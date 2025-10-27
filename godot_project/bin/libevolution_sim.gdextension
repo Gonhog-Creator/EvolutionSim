@@ -1,0 +1,11 @@
+[configuration]
+entry_symbol = "evolution_sim_library_init"
+compatibility_minimum = 4.1
+
+[libraries]
+macos.debug = "res://bin/libevolution_sim.macos.debug.dylib"
+macos.release = "res://bin/libevolution_sim.macos.release.dylib"
+linux.debug.x86_64 = "res://bin/libevolution_sim.linux.debug.x86_64.so"
+linux.release.x86_64 = "res://bin/libevolution_sim.linux.release.x86_64.so"
+windows.debug.x86_64 = "res://bin/libevolution_sim.windows.debug.x86_64.dll"
+windows.release.x86_64 = "res://bin/libevolution_sim.windows.release.x86_64.dll"
