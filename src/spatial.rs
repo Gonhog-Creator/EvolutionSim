@@ -1,0 +1,66 @@
+use bevy::prelude::*;
+use std::collections::HashMap;
+
+use crate::components::Position;
+
+/// Spatial hash grid for O(1) neighbor queries.
+/// Rebuilt every fixed update (incremental updates can come later if profiling demands).
+#[derive(Resource)]
+pub struct SpatialHash {
+    cell_size: f32,
+    buckets: HashMap<(i32, i32), Vec<Entity>>,
+}
+
+impl SpatialHash {
+    pub fn new(cell_size: f32) -> Self {
+        Self {
+            cell_size,
+            buckets: HashMap::new(),
+        }
+    }
+
+    fn world_to_cell(&self, pos: Vec2) -> (i32, i32) {
+        (
+            (pos.x / self.cell_size).floor() as i32,
+            (pos.y / self.cell_size).floor() as i32,
+        )
+    }
+
+    pub fn clear(&mut self) {
+        // Keep allocated bucket Vecs to avoid churn.
+        for bucket in self.buckets.values_mut() {
+            bucket.clear();
+        }
+    }
+
+    pub fn insert(&mut self, entity: Entity, pos: Vec2) {
+        let cell = self.world_to_cell(pos);
+        self.buckets.entry(cell).or_default().push(entity);
+    }
+
+    /// All entities in cells overlapping a circle of `radius` around `pos`.
+    /// Callers must still distance-check candidates.
+    pub fn query_nearby(&self, pos: Vec2, radius: f32) -> Vec<Entity> {
+        let center = self.world_to_cell(pos);
+        let r = (radius / self.cell_size).ceil() as i32;
+        let mut results = Vec::new();
+        for dy in -r..=r {
+            for dx in -r..=r {
+                if let Some(entities) = self.buckets.get(&(center.0 + dx, center.1 + dy)) {
+                    results.extend(entities.iter().copied());
+                }
+            }
+        }
+        results
+    }
+}
+
+pub fn rebuild_spatial_hash(
+    mut spatial: ResMut<SpatialHash>,
+    query: Query<(Entity, &Position)>,
+) {
+    spatial.clear();
+    for (entity, pos) in query.iter() {
+        spatial.insert(entity, pos.0);
+    }
+}
