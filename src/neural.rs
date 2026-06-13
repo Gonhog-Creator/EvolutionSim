@@ -2,11 +2,11 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
 /// Feedforward MLP: inputs → hidden1 (tanh) → hidden2 (tanh) → outputs (tanh)
-/// Default sizes: 8 inputs, 16 hidden, 8 hidden, 4 outputs.
-pub const N_INPUTS: usize = 8;
-pub const N_H1: usize = 16;
-pub const N_H2: usize = 8;
-pub const N_OUTPUTS: usize = 4;
+/// 20 sensor inputs → 32 hidden → 16 hidden → 6 behavior outputs.
+pub const N_INPUTS: usize = 20;
+pub const N_H1: usize = 32;
+pub const N_H2: usize = 16;
+pub const N_OUTPUTS: usize = 6;
 
 #[derive(Clone, Debug)]
 pub struct Brain {
@@ -88,29 +88,3 @@ fn gaussian(rng: &mut StdRng, sigma: f32) -> f32 {
     (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos() * sigma
 }
 
-/// Neural network inputs built from creature state + local tile.
-pub struct NeuralInputs {
-    pub temperature_norm: f32,  // [0,1]
-    pub oxygen_norm: f32,       // [0,1]
-    pub pressure_norm: f32,     // [0,1]
-    pub food_density: f32,      // [0,1]
-    pub energy_norm: f32,       // [0,1]
-    pub thermal_pref_delta: f32,// (T_local - T_pref) normalized
-    pub noise: f32,             // small random noise
-    pub age_norm: f32,          // [0,1]
-}
-
-impl NeuralInputs {
-    pub fn to_array(&self) -> [f32; N_INPUTS] {
-        [
-            self.temperature_norm,
-            self.oxygen_norm,
-            self.pressure_norm,
-            self.food_density,
-            self.energy_norm,
-            self.thermal_pref_delta,
-            self.noise,
-            self.age_norm,
-        ]
-    }
-}

@@ -1,7 +1,8 @@
 use bevy::app::AppExit;
 use bevy::prelude::*;
 
-use crate::state::{AppState, Paused, SimStats};
+use crate::config::Settings;
+use crate::state::{AppState, DebugMenuOpen, DebugZones, Paused, SimSpeed, SimStats, UpsTracker};
 
 const NORMAL_BUTTON: Color = Color::srgb(0.15, 0.17, 0.20);
 const HOVERED_BUTTON: Color = Color::srgb(0.25, 0.30, 0.35);
@@ -22,17 +23,53 @@ struct HudText;
 #[derive(Component)]
 struct PauseOverlay;
 
+/// Marker for the debug options panel.
+#[derive(Component)]
+struct DebugOptions;
+
+/// Marker for the left-side debug info panel.
+#[derive(Component)]
+struct DebugInfo;
+
+/// Marker for UPS text in the debug info panel.
+#[derive(Component)]
+struct UpsText;
+
+/// Marker for UPS history text in the debug info panel.
+#[derive(Component)]
+struct UpsHistoryText;
+
+/// Marker for checkbox elements.
+#[derive(Component)]
+struct Checkbox;
+
+/// Marker for checkmark (the inner tick) elements.
+#[derive(Component)]
+struct Checkmark;
+
+/// Action for zone checkboxes in debug panel.
+#[derive(Component, Clone, Copy)]
+enum ZoneCheckboxAction {
+    PlantZones,
+    ShowNutrients,
+    ShowTemperature,
+}
+
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Menu), setup_menu)
+        app.init_resource::<DebugZones>()
+            .init_resource::<DebugMenuOpen>()
+            .init_resource::<UpsTracker>()
+            .init_resource::<SimSpeed>()
+            .add_systems(OnEnter(AppState::Menu), setup_menu)
             .add_systems(OnEnter(AppState::InGame), setup_hud)
             .add_systems(
                 Update,
                 (
                     menu_interaction.run_if(in_state(AppState::Menu)),
-                    (update_hud, update_pause_overlay).run_if(in_state(AppState::InGame)),
+                    (update_hud, track_frame_time, update_ups_display, update_pause_overlay, update_debug_checkmarks, update_debug_zone_checkbox, update_debug_info).run_if(in_state(AppState::InGame)),
                     keyboard_controls,
                 ),
             );
@@ -105,13 +142,27 @@ fn menu_interaction(
     >,
     mut next_state: ResMut<NextState<AppState>>,
     mut exit: MessageWriter<AppExit>,
+    mut settings: ResMut<Settings>,
+    keys: Res<ButtonInput<KeyCode>>,
 ) {
     for (interaction, mut color, action) in &mut interaction_query {
         match *interaction {
             Interaction::Pressed => {
                 *color = PRESSED_BUTTON.into();
                 match action {
-                    MenuButtonAction::Play => next_state.set(AppState::InGame),
+                    MenuButtonAction::Play => {
+                        // Randomize world seed on every new start
+                        // unless the user holds Shift for a deterministic run.
+                        let shift_held = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+                        if !shift_held {
+                            let time_seed = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap()
+                                .as_nanos() as u64;
+                            settings.simulation.seed = time_seed;
+                        }
+                        next_state.set(AppState::InGame);
+                    }
                     MenuButtonAction::Quit => {
                         exit.write(AppExit::Success);
                     }
@@ -139,6 +190,25 @@ fn setup_hud(mut commands: Commands) {
             ..default()
         },
         HudText,
+        DespawnOnExit(AppState::InGame),
+    ));
+
+    // UPS counter below the main HUD, toggled with debug mode.
+    commands.spawn((
+        Text::new("UPS: -- / 60"),
+        TextFont {
+            font_size: 14.0,
+            ..default()
+        },
+        TextColor(Color::srgb(0.8, 0.8, 0.8)),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(85),
+            left: px(10),
+            ..default()
+        },
+        Visibility::Hidden,
+        UpsText,
         DespawnOnExit(AppState::InGame),
     ));
 
@@ -176,20 +246,200 @@ fn setup_hud(mut commands: Commands) {
             ),
         ],
     ));
+
+    // Left-side debug info panel (UPS, stats), hidden by default.
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(10),
+            left: px(10),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(8),
+            padding: UiRect::all(px(12)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
+        Visibility::Hidden,
+        DebugInfo,
+        DespawnOnExit(AppState::InGame),
+        children![
+            (
+                Text::new("History: --"),
+                TextFont {
+                    font_size: 14.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.8, 0.8, 0.8)),
+                UpsHistoryText,
+            ),
+        ],
+    ));
+
+    // Debug options in HUD, hidden by default.
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(10),
+            right: px(10),
+            flex_direction: FlexDirection::Column,
+            row_gap: px(8),
+            padding: UiRect::all(px(12)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.7)),
+        Visibility::Hidden,
+        DebugOptions,
+        DespawnOnExit(AppState::InGame),
+        children![
+            (
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(8),
+                    ..default()
+                },
+                children![
+                    (
+                        Text::new("Show Plant Zones"),
+                        TextFont {
+                            font_size: 16.0,
+                            ..default()
+                        },
+                        TextColor(Color::WHITE),
+                    ),
+                    (
+                        Name::new("plant_zone_checkbox"),
+                        Button,
+                        Checkbox,
+                        ZoneCheckboxAction::PlantZones,
+                        Node {
+                            width: px(20),
+                            height: px(20),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.3, 0.3, 0.3)),
+                        children![(
+                            Node {
+                                width: px(14),
+                                height: px(14),
+                                margin: UiRect::all(Val::Auto),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.4, 0.9, 0.55)),
+                            Visibility::Hidden,
+                            Checkmark,
+                            Name::new("checkmark"),
+                        )],
+                    ),
+                ],
+            ),
+            (
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(8),
+                    ..default()
+                },
+                children![
+                    (
+                        Text::new("Show Nutrients"),
+                        TextFont {
+                            font_size: 16.0,
+                            ..default()
+                        },
+                        TextColor(Color::WHITE),
+                    ),
+                    (
+                        Name::new("nutrient_checkbox"),
+                        Button,
+                        Checkbox,
+                        ZoneCheckboxAction::ShowNutrients,
+                        Node {
+                            width: px(20),
+                            height: px(20),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.3, 0.3, 0.3)),
+                        children![(
+                            Node {
+                                width: px(14),
+                                height: px(14),
+                                margin: UiRect::all(Val::Auto),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.4, 0.9, 0.55)),
+                            Visibility::Hidden,
+                            Checkmark,
+                            Name::new("nutrient_checkmark"),
+                        )],
+                    ),
+                ],
+            ),
+            (
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(8),
+                    ..default()
+                },
+                children![
+                    (
+                        Text::new("Show Temperature"),
+                        TextFont {
+                            font_size: 16.0,
+                            ..default()
+                        },
+                        TextColor(Color::WHITE),
+                    ),
+                    (
+                        Name::new("temp_checkbox"),
+                        Button,
+                        Checkbox,
+                        ZoneCheckboxAction::ShowTemperature,
+                        Node {
+                            width: px(20),
+                            height: px(20),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.3, 0.3, 0.3)),
+                        children![(
+                            Node {
+                                width: px(14),
+                                height: px(14),
+                                margin: UiRect::all(Val::Auto),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.4, 0.9, 0.55)),
+                            Visibility::Hidden,
+                            Checkmark,
+                            Name::new("temp_checkmark"),
+                        )],
+                    ),
+                ],
+            ),
+        ],
+    ));
 }
 
 fn update_hud(
     stats: Res<SimStats>,
     paused: Res<Paused>,
+    sim_speed: Res<SimSpeed>,
     mut query: Query<&mut Text, With<HudText>>,
 ) {
+    let speed_label = match sim_speed.0 {
+        1.0 => "1x",
+        3.0 => "3x",
+        _ => "10x",
+    };
     for mut text in &mut query {
         text.0 = format!(
-            "Population: {}\nTime: {:.0}s\nBirths: {}   Deaths: {}{}",
+            "Population: {}\nTime: {:.0}s\nBirths: {}   Deaths: {}\nSpeed: {}{}",
             stats.population,
             stats.elapsed,
             stats.births,
             stats.deaths,
+            speed_label,
             if paused.0 { "\n\n[PAUSED]" } else { "" },
         );
     }
@@ -208,11 +458,153 @@ fn update_pause_overlay(
     }
 }
 
+fn update_debug_checkmarks(
+    debug_open: Res<DebugMenuOpen>,
+    debug_zones: Res<DebugZones>,
+    mut checkmark_query: Query<(&Name, &mut Visibility), With<Checkmark>>,
+    mut debug_options_query: Query<&mut Visibility, (With<DebugOptions>, Without<Checkmark>)>,
+) {
+    for (name, mut vis) in checkmark_query.iter_mut() {
+        match name.as_str() {
+            "checkmark" => {
+                *vis = if debug_zones.show_plant_zones {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                };
+            }
+            "nutrient_checkmark" => {
+                *vis = if debug_zones.show_nutrients {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                };
+            }
+            "temp_checkmark" => {
+                *vis = if debug_zones.show_temperature {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                };
+            }
+            _ => {}
+        }
+    }
+
+    for mut vis in &mut debug_options_query {
+        *vis = if debug_open.0 {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+fn update_debug_zone_checkbox(
+    mut debug_zones: ResMut<DebugZones>,
+    mut query: Query<(&Interaction, &mut BackgroundColor, &ZoneCheckboxAction), (Changed<Interaction>, With<Button>, With<Checkbox>)>,
+) {
+    for (interaction, mut color, action) in query.iter_mut() {
+        match *interaction {
+            Interaction::Pressed => {
+                *color = PRESSED_BUTTON.into();
+                match action {
+                    ZoneCheckboxAction::PlantZones => {
+                        debug_zones.show_plant_zones = !debug_zones.show_plant_zones;
+                    }
+                    ZoneCheckboxAction::ShowNutrients => {
+                        debug_zones.show_nutrients = !debug_zones.show_nutrients;
+                    }
+                    ZoneCheckboxAction::ShowTemperature => {
+                        debug_zones.show_temperature = !debug_zones.show_temperature;
+                    }
+                }
+            }
+            Interaction::Hovered => *color = HOVERED_BUTTON.into(),
+            Interaction::None => *color = NORMAL_BUTTON.into(),
+        }
+    }
+}
+
+fn track_frame_time(
+    time: Res<Time>,
+    mut tracker: ResMut<UpsTracker>,
+) {
+    let dt = time.delta_secs();
+    tracker.accumulated_time += dt;
+    tracker.frame_count += 1;
+
+    // Update every ~0.5 seconds for responsive display
+    if tracker.accumulated_time >= 0.5 {
+        let avg_dt = tracker.accumulated_time / tracker.frame_count.max(1) as f32;
+        let ups = 1.0 / avg_dt;
+        let idx = tracker.history_idx;
+        tracker.current = ups;
+        tracker.history[idx] = ups;
+        tracker.history_idx = (idx + 1) % tracker.history.len();
+        tracker.accumulated_time = 0.0;
+        tracker.frame_count = 0;
+    }
+}
+
+fn update_ups_display(
+    debug_open: Res<DebugMenuOpen>,
+    tracker: Res<UpsTracker>,
+    mut text_query: Query<(&mut Text, &mut Visibility), With<UpsText>>,
+) {
+    for (mut text, mut vis) in text_query.iter_mut() {
+        *vis = if debug_open.0 {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+
+        let ups = tracker.current;
+        let ratio = ups / 60.0;
+        let color_tag = if ratio >= 0.95 {
+            "[OK]"
+        } else if ratio >= 0.8 {
+            "[WARN]"
+        } else {
+            "[LOW]"
+        };
+        text.0 = format!("UPS: {:.1} / 60 {}", ups, color_tag);
+    }
+}
+
+fn update_debug_info(
+    debug_open: Res<DebugMenuOpen>,
+    tracker: Res<UpsTracker>,
+    mut history_query: Query<&mut Text, With<UpsHistoryText>>,
+    mut vis_query: Query<&mut Visibility, With<DebugInfo>>,
+) {
+    for mut vis in &mut vis_query {
+        *vis = if debug_open.0 {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+
+    if !debug_open.0 {
+        return;
+    }
+
+    for mut text in history_query.iter_mut() {
+        let avg: f32 = tracker.history.iter().sum::<f32>() / tracker.history.len() as f32;
+        let min = tracker.history.iter().cloned().fold(f32::INFINITY, f32::min);
+        let max = tracker.history.iter().cloned().fold(0.0f32, f32::max);
+        text.0 = format!("Avg: {:.1}  Min: {:.1}  Max: {:.1}", avg, min, max);
+    }
+}
+
 fn keyboard_controls(
     keys: Res<ButtonInput<KeyCode>>,
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
     mut paused: ResMut<Paused>,
+    mut debug_open: ResMut<DebugMenuOpen>,
+    mut sim_speed: ResMut<SimSpeed>,
     mut exit: MessageWriter<AppExit>,
 ) {
     match state.get() {
@@ -228,6 +620,17 @@ fn keyboard_controls(
             if paused.0 && keys.just_pressed(KeyCode::KeyM) {
                 paused.0 = false;
                 next_state.set(AppState::Menu);
+            }
+            if !paused.0 && keys.just_pressed(KeyCode::KeyM) {
+                debug_open.0 = !debug_open.0;
+            }
+            if !paused.0 && keys.just_pressed(KeyCode::Tab) {
+                // Cycle: Normal (1x) -> Fast (3x) -> Ultrafast (10x) -> Normal
+                sim_speed.0 = match sim_speed.0 {
+                    1.0 => 3.0,
+                    3.0 => 10.0,
+                    _ => 1.0,
+                };
             }
         }
     }

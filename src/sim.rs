@@ -4,10 +4,10 @@ use rand::{RngExt, SeedableRng};
 
 use crate::components::*;
 use crate::config::Settings;
+use crate::creature_ai::{sensor_system, behavior_mixer_system, neural_ai_system};
 use crate::genome::{Genome, MutationParams};
-use crate::neural::{Brain, NeuralInputs};
 use crate::spatial::{rebuild_spatial_hash, SpatialHash};
-use crate::state::{sim_active, AppState, SimStats};
+use crate::state::{sim_active, AppState, SimSpeed, SimStats};
 use crate::world::{WorldGrid, do_saturation};
 
 const SPATIAL_CELL_SIZE: f32 = 50.0;
@@ -31,27 +31,35 @@ pub struct SimulationPlugin;
 impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(SpatialHash::new(SPATIAL_CELL_SIZE))
-            .add_systems(OnEnter(AppState::InGame), spawn_initial_creatures)
+            .add_systems(OnEnter(AppState::InGame), spawn_initial_creatures.after(crate::world::init_world))
             .add_systems(
                 FixedUpdate,
                 (
                     rebuild_spatial_hash,
-                    neural_ai_system,
-                    movement_system,
-                    forage_system,
+                    sensor_system
+                        .after(rebuild_spatial_hash),
+                    neural_ai_system
+                        .after(sensor_system),
+                    behavior_mixer_system
+                        .after(neural_ai_system),
+                    movement_system
+                        .after(behavior_mixer_system),
+                    forage_system
+                        .after(rebuild_spatial_hash),
                     metabolism_system,
-                    reproduction_system,
+                    reproduction_system
+                        .after(metabolism_system)
+                        .after(forage_system),
                     death_system,
                     stats_system,
                 )
-                    .chain()
                     .run_if(sim_active),
             )
             .add_systems(Update, sync_transforms);
     }
 }
 
-fn spawn_initial_creatures(mut commands: Commands, settings: Res<Settings>) {
+fn spawn_initial_creatures(mut commands: Commands, settings: Res<Settings>, grid: Res<WorldGrid>) {
     let mut rng = StdRng::seed_from_u64(settings.simulation.seed);
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
@@ -62,74 +70,53 @@ fn spawn_initial_creatures(mut commands: Commands, settings: Res<Settings>) {
     let tile_w = world_width / w as f32;
     let tile_h = world_height / h as f32;
 
-    // Keep spawns inside the stone-free interior (border thickness <= 5 tiles).
+    // Keep spawns inside the solid-free interior (border thickness <= 5 tiles).
     let margin = 5usize.min(w.min(h) / 2);
     let lo_x = margin;
     let hi_x = (w - margin).max(margin + 1);
     let lo_y = margin;
     let hi_y = (h - margin).max(margin + 1);
 
-    for _ in 0..settings.simulation.initial_creatures {
+    let mut spawned = 0;
+    let max_attempts = settings.simulation.initial_creatures * 10;
+
+    for _ in 0..max_attempts {
+        if spawned >= settings.simulation.initial_creatures {
+            break;
+        }
+
         let tx = rng.random_range(lo_x..hi_x);
         let ty = rng.random_range(lo_y..hi_y);
         let pos = Vec2::new(
             (tx as f32 + 0.5) * tile_w - half_w,
             (ty as f32 + 0.5) * tile_h - half_h,
         );
+
+        // Check if this tile is solid (stone or dirt).
+        if grid.is_solid_at(pos, world_width, world_height) {
+            continue;
+        }
+
         let genome = Genome::from_rng(&mut rng);
         commands.spawn((
             CreatureBundle::new(pos, genome),
             DespawnOnExit(AppState::InGame),
         ));
+        spawned += 1;
     }
 
     commands.insert_resource(SimRng(rng));
     commands.insert_resource(SimStats::default());
 }
 
-fn neural_ai_system(
-    mut rng: ResMut<SimRng>,
-    grid: Res<WorldGrid>,
-    settings: Res<Settings>,
-    mut query: Query<(&mut Velocity, &Position, &Energy, &Age, &CreatureBrain, &CreaturePhenotype), With<Creature>>,
-) {
-    let world_width = settings.simulation.world_width;
-    let world_height = settings.simulation.world_height;
-
-    for (mut vel, pos, energy, age, brain, phenotype) in query.iter_mut() {
-        let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
-        let tile = grid.tile(tx, ty);
-
-        let sat = do_saturation(tile.temperature).max(0.001);
-        let inputs = NeuralInputs {
-            temperature_norm: (tile.temperature / 40.0).clamp(0.0, 1.0),
-            oxygen_norm: (tile.oxygen / sat).clamp(0.0, 1.0),
-            pressure_norm: ((tile.pressure - 101_325.0) / 500_000.0).clamp(0.0, 1.0),
-            food_density: tile.nutrients.clamp(0.0, 1.0),
-            energy_norm: (energy.current / energy.max).clamp(0.0, 1.0),
-            thermal_pref_delta: ((tile.temperature - phenotype.0.thermal_pref) / 40.0).clamp(-1.0, 1.0),
-            noise: rng.0.random_range(-0.1..0.1_f32),
-            age_norm: (age.0 / MAX_AGE).clamp(0.0, 1.0),
-        };
-
-        let outputs = brain.0.forward(&inputs.to_array());
-        // outputs: [dx, dy, forage_intent (unused here), mate_intent (unused here)]
-        let dir = Vec2::new(outputs[0], outputs[1]);
-        vel.0 = if dir.length() > 0.001 {
-            dir.normalize() * phenotype.0.speed
-        } else {
-            Vec2::ZERO
-        };
-    }
-}
-
 fn movement_system(
     time: Res<Time>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
+    sim_speed: Res<SimSpeed>,
     mut query: Query<(&mut Position, &mut Velocity, &BoundingBox)>,
 ) {
-    let dt = time.delta_secs();
+    let dt = time.delta_secs() * sim_speed.0;
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let half_w = world_width / 2.0;
@@ -138,11 +125,10 @@ fn movement_system(
     for (mut pos, mut vel, bbox) in query.iter_mut() {
         let cur = pos.0;
 
-        // Resolve each axis independently so creatures slide along stone walls
-        // instead of sticking. A blocked axis cancels that movement and bounces.
+        // Resolve each axis independently so creatures slide along stone walls.
         let try_x = Vec2::new(cur.x + vel.0.x * dt, cur.y);
         let after_x = if grid.is_solid_aabb(try_x, bbox.half_w, bbox.half_h, world_width, world_height) {
-            vel.0.x = -vel.0.x;
+            vel.0.x = 0.0;
             cur.x
         } else {
             try_x.x
@@ -150,7 +136,7 @@ fn movement_system(
 
         let try_y = Vec2::new(after_x, cur.y + vel.0.y * dt);
         let after_y = if grid.is_solid_aabb(try_y, bbox.half_w, bbox.half_h, world_width, world_height) {
-            vel.0.y = -vel.0.y;
+            vel.0.y = 0.0;
             cur.y
         } else {
             try_y.y
@@ -161,11 +147,11 @@ fn movement_system(
         // World-bound safety net (stone border normally blocks first).
         if pos.0.x.abs() > half_w {
             pos.0.x = pos.0.x.clamp(-half_w, half_w);
-            vel.0.x = -vel.0.x;
+            vel.0.x = 0.0;
         }
         if pos.0.y.abs() > half_h {
             pos.0.y = pos.0.y.clamp(-half_h, half_h);
-            vel.0.y = -vel.0.y;
+            vel.0.y = 0.0;
         }
     }
 }
@@ -174,29 +160,33 @@ fn forage_system(
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
     settings: Res<Settings>,
+    spatial: Res<SpatialHash>,
+    sim_speed: Res<SimSpeed>,
     mut creature_query: Query<(&Position, &mut Energy, &CreaturePhenotype, &BoundingBox), With<Creature>>,
     mut bud_query: Query<(Entity, &Position, &mut FoodBud)>,
+    mut nearby_buf: Local<Vec<Entity>>,
 ) {
-    let dt = time.delta_secs();
+    let dt = time.delta_secs() * sim_speed.0;
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
-    for (pos, mut energy, phenotype, bbox) in creature_query.iter_mut() {
-        // First, check for nearby food buds (prioritize over tile nutrients).
+    for (pos, mut energy, phenotype, _bbox) in creature_query.iter_mut() {
         let eat_radius = 15.0;
-        for (bud_entity, bud_pos, mut bud) in bud_query.iter_mut() {
-            if bud.consumed {
-                continue;
-            }
-            let dist = pos.0.distance(bud_pos.0);
-            if dist < eat_radius {
-                // Consume the bud.
-                bud.consumed = true;
-                energy.current = (energy.current + bud.energy_value).min(energy.max * 2.0);
+        spatial.query_nearby_to_vec(pos.0, eat_radius, &mut nearby_buf);
+
+        for &bud_entity in nearby_buf.iter() {
+            if let Ok((_, bud_pos, mut bud)) = bud_query.get_mut(bud_entity) {
+                if bud.consumed {
+                    continue;
+                }
+                let dist = pos.0.distance(bud_pos.0);
+                if dist < eat_radius {
+                    bud.consumed = true;
+                    energy.current = (energy.current + bud.energy_value).min(energy.max * 2.0);
+                }
             }
         }
 
-        // Then, fall back to tile nutrients.
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
         let tile = grid.tile_mut(tx, ty);
 
@@ -210,11 +200,12 @@ fn forage_system(
 
 fn metabolism_system(
     time: Res<Time>,
-    mut grid: ResMut<WorldGrid>,
+    grid: Res<WorldGrid>,
     settings: Res<Settings>,
+    sim_speed: Res<SimSpeed>,
     mut query: Query<(&Position, &mut Energy, &mut Age, &CreaturePhenotype), With<Creature>>,
 ) {
-    let dt = time.delta_secs();
+    let dt = time.delta_secs() * sim_speed.0;
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
@@ -244,7 +235,8 @@ fn reproduction_system(
     mut rng: ResMut<SimRng>,
     settings: Res<Settings>,
     mut stats: ResMut<SimStats>,
-    mut query: Query<(&Position, &mut Energy, &CreatureGenome), With<Creature>>,
+    mut query: Query<(&Position, &mut Energy, &CreatureGenome, &CreaturePhenotype), With<Creature>>,
+    others: Query<(&Position,), With<Creature>>,
     population: Query<&Creature>,
 ) {
     let pop = population.iter().count();
@@ -252,18 +244,34 @@ fn reproduction_system(
         return;
     }
 
-    for (pos, mut energy, genome) in query.iter_mut() {
+    for (pos, mut energy, genome, phenotype) in query.iter_mut() {
         if energy.current < REPRODUCE_THRESHOLD {
+            continue;
+        }
+
+        // Personal-space check: some creatures refuse to reproduce
+        // when others are inside their comfort zone.
+        let space = phenotype.0.personal_space;
+        let mut crowded = false;
+        for (other_pos,) in others.iter() {
+            if other_pos.0 != pos.0 && other_pos.0.distance(pos.0) < space {
+                crowded = true;
+                break;
+            }
+        }
+        if crowded {
             continue;
         }
 
         energy.current -= REPRODUCE_COST;
 
         let child_genome = genome.0.mutate(&mut rng.0, MutationParams::default());
-        let offset = Vec2::new(
-            rng.0.random_range(-20.0..20.0_f32),
-            rng.0.random_range(-20.0..20.0_f32),
-        );
+        // Spawn offspring at least half the personal-space radius away
+        // so they don't immediately violate the parent's comfort zone.
+        let min_dist = space * 0.5;
+        let angle = rng.0.random_range(0.0..std::f32::consts::TAU);
+        let dist = rng.0.random_range(min_dist..(min_dist + 20.0));
+        let offset = Vec2::new(dist * angle.cos(), dist * angle.sin());
         commands.spawn((
             CreatureBundle::new(pos.0 + offset, child_genome),
             DespawnOnExit(AppState::InGame),
@@ -288,10 +296,11 @@ fn death_system(
 fn stats_system(
     time: Res<Time>,
     mut stats: ResMut<SimStats>,
+    sim_speed: Res<SimSpeed>,
     population: Query<&Creature>,
 ) {
     stats.population = population.iter().count();
-    stats.elapsed += time.delta_secs();
+    stats.elapsed += time.delta_secs() * sim_speed.0;
 }
 
 /// Copy simulation positions into render transforms.

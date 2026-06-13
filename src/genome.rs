@@ -19,6 +19,8 @@ pub struct Phenotype {
     pub buoyancy: f32,           // vertical tendency [-1,1]
     pub thermal_pref: f32,       // preferred temp °C
     pub pressure_tolerance: f32, // Pa tolerance
+    pub personal_space: f32,     // desired minimum distance from other creatures (10..60)
+    pub forage_threshold: f32,    // energy fraction below which food-seeking activates (0.1..0.9)
     pub neural_seed: u32,        // seed for NN weight generation
     pub color: [f32; 3],         // RGB [0,1]
 }
@@ -32,6 +34,8 @@ const OFF_GILL_EFF: usize = 4;
 const OFF_BUOYANCY: usize = 5;
 const OFF_THERMAL_PREF: usize = 6;
 const OFF_PRESSURE_TOL: usize = 7;
+const OFF_PERSONAL_SPACE: usize = 15;
+const OFF_FORAGE_THRESHOLD: usize = 16;
 const OFF_NEURAL_SEED: usize = 8; // 4 bytes
 const OFF_COLOR: usize = 12;      // 3 bytes (RGB, 4th reserved)
 
@@ -62,6 +66,8 @@ impl Genome {
             buoyancy: map_byte(self.bytes[OFF_BUOYANCY], -1.0, 1.0),
             thermal_pref: map_byte(self.bytes[OFF_THERMAL_PREF], 0.0, 40.0),
             pressure_tolerance: map_byte(self.bytes[OFF_PRESSURE_TOL], 0.0, 1.0),
+            personal_space: map_byte(self.bytes[OFF_PERSONAL_SPACE], 10.0, 60.0),
+            forage_threshold: map_byte(self.bytes[OFF_FORAGE_THRESHOLD], 0.1, 0.9),
             neural_seed: read_u32(&self.bytes, OFF_NEURAL_SEED),
             color: [
                 self.bytes[OFF_COLOR] as f32 / 255.0,
@@ -88,7 +94,7 @@ impl Genome {
         }
 
         // Gaussian field perturbations on key trait bytes
-        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF] {
+        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF, OFF_PERSONAL_SPACE, OFF_FORAGE_THRESHOLD] {
             if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
                 let delta = gaussian(rng, params.field_sigma);
                 child.bytes[off] = child.bytes[off].saturating_add_signed(delta);
@@ -134,4 +140,107 @@ impl Default for MutationParams {
 pub fn genome_from_seed(seed: u64) -> Genome {
     let mut rng = StdRng::seed_from_u64(seed);
     Genome::from_rng(&mut rng)
+}
+
+// ─── Plant Genome ────────────────────────────────────────────────────────────
+
+/// 32-byte plant genome. Controls growth, shape, color, and food traits.
+#[derive(Clone, Debug)]
+pub struct PlantGenome {
+    pub bytes: [u8; 32],
+}
+
+/// Decoded plant phenotype — all values in natural units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlantGrowthMode {
+    Bush = 0,
+    FanLSystem = 1,
+    Stalactite = 2,
+}
+
+#[derive(Clone, Debug)]
+pub struct PlantPhenotype {
+    pub max_age: f32,
+    pub growth_rate: f32,
+    pub max_depth: usize,
+    pub max_stems: usize,
+    pub segment_length: f32,
+    pub base_thickness: f32,
+    pub bud_interval: f32,
+    pub bud_energy: f32,
+    pub attraction_radius: f32,
+    pub branch_spread: f32,
+    pub color: [f32; 3],
+    pub nutrient_drip: f32,
+    pub growth_mode: PlantGrowthMode,
+}
+
+const PG_VERSION: usize = 0;
+const PG_MAX_AGE: usize = 1;
+const PG_GROWTH_RATE: usize = 2;
+const PG_MAX_DEPTH: usize = 3;
+const PG_MAX_STEMS: usize = 4;
+const PG_SEGMENT_LEN: usize = 5;
+const PG_BASE_THICKNESS: usize = 6;
+const PG_BUD_INTERVAL: usize = 7;
+const PG_BUD_ENERGY: usize = 8;
+const PG_ATTRACTION: usize = 9;
+const PG_BRANCH_SPREAD: usize = 10;
+const PG_COLOR: usize = 11; // 3 bytes
+const PG_NUTRIENT_DRIP: usize = 14;
+const PG_GROWTH_MODE: usize = 15;
+
+impl PlantGenome {
+    pub fn from_rng(rng: &mut StdRng) -> Self {
+        let mut bytes = [0u8; 32];
+        for b in bytes.iter_mut() {
+            *b = rng.random::<u8>();
+        }
+        bytes[PG_VERSION] = 1;
+        Self { bytes }
+    }
+
+    pub fn decode(&self) -> PlantPhenotype {
+        PlantPhenotype {
+            max_age: map_byte(self.bytes[PG_MAX_AGE], 10.0, 100.0),
+            growth_rate: map_byte(self.bytes[PG_GROWTH_RATE], 0.3, 2.0),
+            max_depth: map_byte(self.bytes[PG_MAX_DEPTH], 2.0, 10.0) as usize,
+            max_stems: map_byte(self.bytes[PG_MAX_STEMS], 5.0, 80.0) as usize,
+            segment_length: map_byte(self.bytes[PG_SEGMENT_LEN], 20.0, 60.0),
+            base_thickness: map_byte(self.bytes[PG_BASE_THICKNESS], 2.0, 12.0),
+            bud_interval: map_byte(self.bytes[PG_BUD_INTERVAL], 1.0, 10.0),
+            bud_energy: map_byte(self.bytes[PG_BUD_ENERGY], 5.0, 40.0),
+            attraction_radius: map_byte(self.bytes[PG_ATTRACTION], 20.0, 80.0),
+            branch_spread: map_byte(self.bytes[PG_BRANCH_SPREAD], 0.3, 2.0),
+            color: [
+                self.bytes[PG_COLOR] as f32 / 255.0,
+                self.bytes[PG_COLOR + 1] as f32 / 255.0,
+                self.bytes[PG_COLOR + 2] as f32 / 255.0,
+            ],
+            nutrient_drip: map_byte(self.bytes[PG_NUTRIENT_DRIP], 0.01, 0.05),
+            growth_mode: match self.bytes[PG_GROWTH_MODE] % 3 {
+                0 => PlantGrowthMode::Bush,
+                1 => PlantGrowthMode::FanLSystem,
+                _ => PlantGrowthMode::Stalactite,
+            },
+        }
+    }
+
+    pub fn mutate(&self, rng: &mut StdRng) -> PlantGenome {
+        let mut child = self.clone();
+        // 1-3 bit flips
+        for _ in 0..rng.random_range(1..=3u32) {
+            let bit = rng.random_range(8u32..256) as usize;
+            child.bytes[bit / 8] ^= 1 << (bit % 8);
+        }
+        // Gaussian perturbation on trait bytes
+        for &off in &[PG_MAX_AGE, PG_GROWTH_RATE, PG_MAX_DEPTH, PG_MAX_STEMS,
+                      PG_SEGMENT_LEN, PG_BASE_THICKNESS, PG_BUD_INTERVAL, PG_BUD_ENERGY] {
+            if rng.random_range(0.0..1.0_f32) < 0.3 {
+                let delta = gaussian(rng, 10.0);
+                child.bytes[off] = child.bytes[off].saturating_add_signed(delta);
+            }
+        }
+        child
+    }
 }

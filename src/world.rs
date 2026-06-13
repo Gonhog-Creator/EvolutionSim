@@ -3,7 +3,7 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
 use crate::config::Settings;
-use crate::state::{sim_active, AppState};
+use crate::state::{sim_active, AppState, DebugZones, SimSpeed};
 
 /// Maximum thickness (in tiles) of the random stone border.
 const MAX_BORDER_THICKNESS: usize = 5;
@@ -14,12 +14,16 @@ const BORDER_SMOOTHNESS: usize = 2;
 const P_ATM: f32 = 101_325.0; // Pa
 const RHO_WATER: f32 = 1025.0; // kg/m³
 const G: f32 = 9.806_65; // m/s²
+const ALPHA_THERMAL: f32 = 2.1e-4; // 1/°C thermal expansion coefficient for water
 
 /// Physics tuning constants — match spec defaults
 const D_TEMP: f32 = 2e-6;  // m²/s thermal diffusivity
 const D_O2: f32 = 1.5e-5;  // m²/s oxygen diffusivity
+const D_NUTRIENTS: f32 = 1e-5;  // m²/s nutrient diffusivity
 const DX: f32 = 1.0;        // tile size in metres
 const GAS_TRANSFER_K: f32 = 0.01; // surface reaeration rate
+const CONVECT_DAMPING: f32 = 0.5; // 1/s vertical velocity damping
+const CONVECT_DRIVE: f32 = 0.3;   // m/s² per °C buoyancy
 
 /// Tile terrain flags
 pub mod flags {
@@ -27,6 +31,8 @@ pub mod flags {
     pub const OBSTACLE: u16 = 1 << 1;
     pub const SPAWN: u16 = 1 << 2;
     pub const SURFACE: u16 = 1 << 3;
+    pub const PLANT_ZONE: u16 = 1 << 4;
+    pub const STALACTITE_ZONE: u16 = 1 << 5;
 }
 
 /// Material type of a tile. Solid kinds block movement; fluid kinds are passable.
@@ -35,12 +41,13 @@ pub enum TileKind {
     Air,
     Water,
     Stone,
+    Dirt,
 }
 
 impl TileKind {
     /// Whether creatures are blocked from entering this tile.
     pub fn is_solid(self) -> bool {
-        matches!(self, TileKind::Stone)
+        matches!(self, TileKind::Stone | TileKind::Dirt)
     }
 
     /// Base render colour for this kind.
@@ -49,6 +56,7 @@ impl TileKind {
             TileKind::Air => Color::srgb(0.78, 0.86, 0.94),
             TileKind::Water => Color::srgb(0.10, 0.28, 0.45),
             TileKind::Stone => Color::srgb(0.32, 0.30, 0.28),
+            TileKind::Dirt => Color::srgb(0.55, 0.45, 0.35),
         }
     }
 }
@@ -57,13 +65,15 @@ impl TileKind {
 pub struct Tile {
     pub temperature: f32,          // °C
     pub oxygen: f32,               // mg/L dissolved O₂
-    pub pressure: f32,             // Pa
+    pub pressure: f32,             // Pa (hydrostatic + dynamic)
     pub depth: f32,                // m
     pub nutrients: f32,            // arbitrary food energy [0, 1]
     pub terrain_flags: u16,
     pub heat_source: f32,          // °C/s added (vents, sunlight)
     pub nutrient_regen: f32,       // nutrients/s regeneration rate
     pub kind: TileKind,            // material type (collision + rendering)
+    pub vertical_velocity: f32,    // m/s, positive = upward (convection)
+    pub dynamic_pressure: f32,     // Pa, deviation from hydrostatic
 }
 
 impl Tile {
@@ -73,11 +83,13 @@ impl Tile {
             oxygen: do_saturation(4.0) * 0.7,
             pressure: P_ATM + RHO_WATER * G * depth,
             depth,
-            nutrients: 0.1,
+            nutrients: 0.0,
             terrain_flags: 0,
             heat_source: 0.0,
-            nutrient_regen: 0.0005,
+            nutrient_regen: 0.0,
             kind: TileKind::Water,
+            vertical_velocity: 0.0,
+            dynamic_pressure: 0.0,
         }
     }
 }
@@ -126,12 +138,13 @@ impl WorldGrid {
     }
 
     /// World-space position → tile coordinates (clamped).
+    /// Y is flipped so y=0 (surface) maps to the top of the screen.
     pub fn world_to_tile(&self, pos: Vec2, world_width: f32, world_height: f32) -> (usize, usize) {
         let half_w = world_width / 2.0;
         let half_h = world_height / 2.0;
         let tx = ((pos.x + half_w) / world_width * self.width as f32)
             .clamp(0.0, self.width as f32 - 1.0) as usize;
-        let ty = ((pos.y + half_h) / world_height * self.height as f32)
+        let ty = ((half_h - pos.y) / world_height * self.height as f32)
             .clamp(0.0, self.height as f32 - 1.0) as usize;
         (tx, ty)
     }
@@ -205,67 +218,319 @@ impl WorldGrid {
         }
     }
 
+    /// Generate small dirt clumps in the bottom quarter of the map.
+    pub fn generate_dirt_clumps(&mut self, rng: &mut StdRng) {
+        let w = self.width;
+        let h = self.height;
+        let bottom_start = 3 * h / 4; // Bottom quarter
+        let num_clumps = 15;
+        let clump_radius: i32 = 3;
+
+        for _ in 0..num_clumps {
+            let cx = rng.random_range(clump_radius as usize..w - clump_radius as usize);
+            let cy = rng.random_range(bottom_start.saturating_sub(clump_radius as usize)..h - clump_radius as usize);
+
+            for dy in -clump_radius..=clump_radius {
+                for dx in -clump_radius..=clump_radius {
+                    let x = cx as i32 + dx;
+                    let y = cy as i32 + dy;
+                    if x >= 0 && x < w as i32 && y >= 0 && y < h as i32 {
+                        let dist = ((dx * dx + dy * dy) as f32).sqrt();
+                        if dist <= clump_radius as f32 {
+                            let tile = self.tile_mut(x as usize, y as usize);
+                            if tile.kind == TileKind::Water {
+                                tile.kind = TileKind::Dirt;
+                                tile.terrain_flags |= flags::OBSTACLE;
+                                tile.nutrients = 0.0;
+                                tile.nutrient_regen = 0.0;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Generate small nutrient-emitting clusters (3-4 tiles each) that also emit heat.
+    pub fn generate_nutrient_clumps(&mut self, rng: &mut StdRng) {
+        let w = self.width;
+        let h = self.height;
+        let num_clusters = 18;
+
+        for _ in 0..num_clusters {
+            let cluster_size = rng.random_range(3..=4);
+            // Pick a random water tile as seed.
+            let mut seed_x = rng.random_range(1..w - 1);
+            let mut seed_y = rng.random_range(1..h - 1);
+            while self.tile(seed_x, seed_y).kind != TileKind::Water {
+                seed_x = rng.random_range(1..w - 1);
+                seed_y = rng.random_range(1..h - 1);
+            }
+
+            let mut placed: Vec<(usize, usize)> = vec![(seed_x, seed_y)];
+            let mut frontier: Vec<(usize, usize)> = vec![(seed_x, seed_y)];
+
+            while placed.len() < cluster_size && !frontier.is_empty() {
+                let idx = rng.random_range(0..frontier.len());
+                let (cx, cy) = frontier[idx];
+                let dirs = [(0, 1), (0, -1), (1, 0), (-1, 0)];
+                let dir = dirs[rng.random_range(0..dirs.len())];
+                let nx = (cx as i32 + dir.0) as usize;
+                let ny = (cy as i32 + dir.1) as usize;
+                if nx < w && ny < h && self.tile(nx, ny).kind == TileKind::Water && !placed.contains(&(nx, ny)) {
+                    placed.push((nx, ny));
+                    frontier.push((nx, ny));
+                }
+                // Occasionally remove the explored frontier tile to avoid infinite loops.
+                if rng.random_range(0..3) == 0 {
+                    frontier.remove(idx);
+                }
+            }
+
+            for (x, y) in placed.iter() {
+                let tile = self.tile_mut(*x, *y);
+                tile.nutrient_regen = 0.005;
+                tile.heat_source = 0.02; // Warm nutrient blocks
+            }
+        }
+    }
+
+    /// Detect plant zones: water tiles with 2 consecutive water tiles in a direction and adjacent dirt.
+    pub fn detect_plant_zones(&mut self) {
+        let w = self.width;
+        let h = self.height;
+
+        for y in 0..h {
+            for x in 0..w {
+                let tile = self.tile(x, y);
+                if tile.kind != TileKind::Water {
+                    continue;
+                }
+
+                // Check if adjacent to dirt.
+                let has_adjacent_dirt = self.check_adjacent_dirt(x, y);
+
+                if !has_adjacent_dirt {
+                    continue;
+                }
+
+                // Check for 2 consecutive water tiles in any direction.
+                let has_water_path = self.check_water_path(x, y);
+
+                if has_water_path {
+                    let tile = self.tile_mut(x, y);
+                    tile.terrain_flags |= flags::PLANT_ZONE;
+                }
+            }
+        }
+    }
+
+    fn check_adjacent_dirt(&self, x: usize, y: usize) -> bool {
+        let w = self.width;
+        let h = self.height;
+        let dirs = [(0, 1), (0, -1), (1, 0), (-1, 0)];
+
+        for (dx, dy) in dirs.iter() {
+            let nx = x as i32 + dx;
+            let ny = y as i32 + dy;
+            if nx >= 0 && nx < w as i32 && ny >= 0 && ny < h as i32 {
+                if self.tile(nx as usize, ny as usize).kind == TileKind::Dirt {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn check_water_path(&self, x: usize, y: usize) -> bool {
+        let w = self.width;
+        let h = self.height;
+        let dirs = [(0, 1), (0, -1), (1, 0), (-1, 0)];
+
+        for (dx, dy) in dirs.iter() {
+            // Check first tile in direction.
+            let nx1 = x as i32 + dx;
+            let ny1 = y as i32 + dy;
+            if nx1 < 0 || nx1 >= w as i32 || ny1 < 0 || ny1 >= h as i32 {
+                continue;
+            }
+            if self.tile(nx1 as usize, ny1 as usize).kind != TileKind::Water {
+                continue;
+            }
+
+            // Check second tile in direction.
+            let nx2 = x as i32 + 2 * dx;
+            let ny2 = y as i32 + 2 * dy;
+            if nx2 < 0 || nx2 >= w as i32 || ny2 < 0 || ny2 >= h as i32 {
+                continue;
+            }
+            if self.tile(nx2 as usize, ny2 as usize).kind == TileKind::Water {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Detect stalactite zones: water tiles with 2-4 consecutive stone tiles directly above.
+    pub fn detect_stalactite_zones(&mut self) {
+        let w = self.width;
+        let h = self.height;
+
+        for y in 1..h {
+            for x in 0..w {
+                let tile = self.tile(x, y);
+                if tile.kind != TileKind::Water {
+                    continue;
+                }
+
+                // Count consecutive stone tiles directly above.
+                let mut stone_above = 0usize;
+                for dy in 1..=4 {
+                    if y < dy {
+                        break;
+                    }
+                    let above = self.tile(x, y - dy);
+                    if above.kind == TileKind::Stone {
+                        stone_above += 1;
+                    } else {
+                        break;
+                    }
+                }
+
+                if stone_above >= 2 {
+                    let tile = self.tile_mut(x, y);
+                    tile.terrain_flags |= flags::STALACTITE_ZONE;
+                }
+            }
+        }
+    }
+
     /// Step all tile physics by `dt` seconds.
+    /// Includes diffusion, convection (buoyancy-driven vertical flow), and advection.
+    /// Parallelized with rayon for multi-core tile processing.
     pub fn physics_step(&mut self, dt: f32) {
-        // Copy into next, then apply diffusion
+        use rayon::prelude::*;
+
         self.next.clone_from_slice(&self.tiles);
 
         let w = self.width;
         let h = self.height;
         let dx2 = DX * DX;
+        let inv_dx = 1.0 / DX;
 
-        for y in 0..h {
+        // Parallelize over rows. Each row writes to disjoint indices in self.next,
+        // and reads from the immutable self.tiles, so this is safe.
+        let tiles = &self.tiles;
+        // SAFETY: Cast pointer to usize so it is Send-safe, then cast back inside each thread.
+        // Each thread only writes to indices in its assigned row (disjoint ranges).
+        let next_ptr: usize = self.next.as_mut_ptr() as usize;
+
+        (0..h).into_par_iter().for_each(|y| {
+            let next = next_ptr as *mut Tile;
             for x in 0..w {
                 let i = y * w + x;
 
-                if self.tiles[i].terrain_flags & flags::OBSTACLE != 0 {
+                if tiles[i].terrain_flags & flags::OBSTACLE != 0 {
                     continue;
                 }
 
                 // Gather neighbor values (clamp boundary = reflective)
-                let t_n = |nx: i32, ny: i32| -> (f32, f32) {
+                let t_n = |nx: i32, ny: i32| -> (f32, f32, f32, f32) {
                     let cx = nx.clamp(0, w as i32 - 1) as usize;
                     let cy = ny.clamp(0, h as i32 - 1) as usize;
                     let j = cy * w + cx;
-                    (self.tiles[j].temperature, self.tiles[j].oxygen)
+                    (tiles[j].temperature, tiles[j].oxygen, tiles[j].nutrients, tiles[j].vertical_velocity)
                 };
 
-                let (tt, to) = (self.tiles[i].temperature, self.tiles[i].oxygen);
+                let tt = tiles[i].temperature;
+                let to = tiles[i].oxygen;
+                let tn = tiles[i].nutrients;
+                let tw = tiles[i].vertical_velocity;
 
-                let (tl, ol) = t_n(x as i32 - 1, y as i32);
-                let (tr, or_) = t_n(x as i32 + 1, y as i32);
-                let (td, od) = t_n(x as i32, y as i32 - 1);
-                let (tu, ou) = t_n(x as i32, y as i32 + 1);
+                let (tl, ol, nl, _wl) = t_n(x as i32 - 1, y as i32);
+                let (tr, or_, nr, _wr) = t_n(x as i32 + 1, y as i32);
+                let (td, od, nd, _wd) = t_n(x as i32, y as i32 - 1);
+                let (tu, ou, nu, _wu) = t_n(x as i32, y as i32 + 1);
 
                 let lap_t = (tl + tr + td + tu - 4.0 * tt) / dx2;
                 let lap_o = (ol + or_ + od + ou - 4.0 * to) / dx2;
+                let lap_n = (nl + nr + nd + nu - 4.0 * tn) / dx2;
 
-                let mut new_temp = tt + dt * (D_TEMP * lap_t + self.tiles[i].heat_source);
-                let sat = do_saturation(new_temp);
+                // ---- Convection: buoyancy drives vertical velocity ----
+                let t_below = tu;
+                let buoyancy = G * ALPHA_THERMAL * (tt - t_below);
+                let new_w = tw + dt * (buoyancy - CONVECT_DAMPING * tw);
+                let new_w = new_w.clamp(-2.0, 2.0);
+
+                // ---- Advection: vertical flow carries scalar fields ----
+                let adv_t = if new_w > 0.0 {
+                    new_w * (tu - tt) * inv_dx
+                } else {
+                    new_w * (tt - td) * inv_dx
+                };
+                let adv_o = if new_w > 0.0 {
+                    new_w * (ou - to) * inv_dx
+                } else {
+                    new_w * (to - od) * inv_dx
+                };
+                let adv_n = if new_w > 0.0 {
+                    new_w * (nu - tn) * inv_dx
+                } else {
+                    new_w * (tn - nd) * inv_dx
+                };
+
+                let mut new_temp = tt + dt * (D_TEMP * lap_t + tiles[i].heat_source - adv_t);
+                let sat = do_saturation(new_temp).max(0.001);
+                let new_o2 = (to + dt * (D_O2 * lap_o - adv_o)).clamp(0.0, sat * 1.2);
+                new_temp = new_temp.clamp(-2.0, 80.0);
 
                 // Reaeration at surface tiles
-                let reaeration = if self.tiles[i].terrain_flags & flags::SURFACE != 0 {
+                let sat = do_saturation(new_temp).max(0.001);
+                let reaeration = if tiles[i].terrain_flags & flags::SURFACE != 0 {
                     GAS_TRANSFER_K * (sat - to)
                 } else {
                     0.0
                 };
+                let new_o2 = (new_o2 + dt * reaeration).clamp(0.0, sat * 1.2);
 
-                let new_o2 = (to + dt * (D_O2 * lap_o + reaeration)).clamp(0.0, sat * 1.2);
-                new_temp = new_temp.clamp(-2.0, 80.0);
+                let new_nutrients = (tn + dt * (D_NUTRIENTS * lap_n + tiles[i].nutrient_regen - adv_n))
+                    .clamp(0.0, 1.0);
 
-                // Nutrient regeneration
-                let new_nutrients = (self.tiles[i].nutrients
-                    + dt * self.tiles[i].nutrient_regen)
-                    .min(1.0);
+                // ---- Dynamic pressure ----
+                let rho_local = RHO_WATER * (1.0 - ALPHA_THERMAL * (tt - 4.0));
+                let p_hydro = P_ATM + rho_local * G * tiles[i].depth;
+                let p_dyn = -RHO_WATER * G * new_w * 0.1;
 
-                self.next[i].temperature = new_temp;
-                self.next[i].oxygen = new_o2;
-                self.next[i].nutrients = new_nutrients;
-                // Pressure is static (depth-based), recomputed only if depth changes.
+                // SAFETY: Each thread writes to disjoint indices in its row.
+                unsafe {
+                    let n = next.add(i);
+                    (*n).temperature = new_temp;
+                    (*n).oxygen = new_o2;
+                    (*n).nutrients = new_nutrients;
+                    (*n).vertical_velocity = new_w;
+                    (*n).pressure = p_hydro + p_dyn;
+                    (*n).dynamic_pressure = p_dyn;
+                }
             }
-        }
+        });
 
         std::mem::swap(&mut self.tiles, &mut self.next);
+    }
+
+    /// Set a base temperature gradient: cold at top, hot at bottom.
+    pub fn set_temperature_gradient(&mut self, top_temp: f32, bottom_temp: f32) {
+        let h = self.height;
+        for y in 0..h {
+            let frac = y as f32 / (h.saturating_sub(1).max(1) as f32);
+            let temp = top_temp + frac * (bottom_temp - top_temp);
+            let w = self.width;
+            for x in 0..w {
+                let tile = self.tile_mut(x, y);
+                if tile.kind != TileKind::Stone {
+                    tile.temperature = temp;
+                }
+            }
+        }
     }
 
     /// Mark some tiles as heat vents (for map setup / future map builder).
@@ -281,11 +546,12 @@ pub struct WorldPlugin;
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AppState::InGame), init_world)
-            .add_systems(FixedUpdate, step_world_physics.run_if(sim_active));
+            .add_systems(FixedUpdate, step_world_physics.run_if(sim_active))
+            .add_systems(Update, (shimmer_water_tiles, update_zone_overlays).run_if(in_state(AppState::InGame)));
     }
 }
 
-fn init_world(mut commands: Commands, settings: Res<Settings>) {
+pub fn init_world(mut commands: Commands, settings: Res<Settings>) {
     let w = settings.simulation.world_tiles_width;
     let h = settings.simulation.world_tiles_height;
     let world_width = settings.simulation.world_width;
@@ -296,6 +562,19 @@ fn init_world(mut commands: Commands, settings: Res<Settings>) {
     let mut rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0x5701_4E20);
     grid.generate_stone_border(&mut rng);
 
+    // Dirt clumps in bottom half for plants.
+    grid.generate_dirt_clumps(&mut rng);
+
+    // Detect plant zones for spawning.
+    grid.detect_plant_zones();
+    grid.detect_stalactite_zones();
+
+    // Base temperature gradient: cold surface, warm deep water.
+    grid.set_temperature_gradient(0.0, 25.0);
+
+    // Scatter nutrient-emitting clumps across water tiles.
+    grid.generate_nutrient_clumps(&mut rng);
+
     // Seed a few vents for demo purposes (skip if they landed in stone).
     let mid_x = w / 2;
     let mid_y = h / 2;
@@ -303,6 +582,7 @@ fn init_world(mut commands: Commands, settings: Res<Settings>) {
     grid.set_vent(mid_x + 10, mid_y - 5, 0.03);
 
     // Render the tile map as background sprites (z = 0, below creatures).
+    // Y is flipped so y=0 (surface) renders at the top of the screen.
     let tile_w = world_width / w as f32;
     let tile_h = world_height / h as f32;
     let half_w = world_width / 2.0;
@@ -311,22 +591,173 @@ fn init_world(mut commands: Commands, settings: Res<Settings>) {
         for x in 0..w {
             let kind = grid.tile(x, y).kind;
             let wx = (x as f32 + 0.5) * tile_w - half_w;
-            let wy = (y as f32 + 0.5) * tile_h - half_h;
-            commands.spawn((
-                Sprite {
-                    color: kind.color(),
-                    custom_size: Some(Vec2::new(tile_w, tile_h)),
-                    ..default()
-                },
-                Transform::from_xyz(wx, wy, 0.0),
-                DespawnOnExit(AppState::InGame),
-            ));
+            let wy = half_h - (y as f32 + 0.5) * tile_h;
+            if kind == TileKind::Water {
+                commands.spawn((
+                    Sprite {
+                        color: kind.color(),
+                        custom_size: Some(Vec2::new(tile_w, tile_h)),
+                        ..default()
+                    },
+                    Transform::from_xyz(wx, wy, 0.0),
+                    WaterTile,
+                    DespawnOnExit(AppState::InGame),
+                ));
+            } else {
+                commands.spawn((
+                    Sprite {
+                        color: kind.color(),
+                        custom_size: Some(Vec2::new(tile_w, tile_h)),
+                        ..default()
+                    },
+                    Transform::from_xyz(wx, wy, 0.0),
+                    DespawnOnExit(AppState::InGame),
+                ));
+            }
         }
     }
 
     commands.insert_resource(grid);
 }
 
-fn step_world_physics(mut grid: ResMut<WorldGrid>, time: Res<Time>) {
-    grid.physics_step(time.delta_secs());
+/// Marker for water tile sprites (for shimmer animation).
+#[derive(Component)]
+struct WaterTile;
+
+/// Marker for zone overlay sprites.
+#[derive(Component)]
+struct ZoneOverlay;
+
+fn update_zone_overlays(
+    debug_zones: Res<DebugZones>,
+    grid: Res<WorldGrid>,
+    settings: Res<Settings>,
+    mut commands: Commands,
+    existing_overlays: Query<Entity, With<ZoneOverlay>>,
+) {
+    for entity in existing_overlays.iter() {
+        commands.entity(entity).despawn();
+    }
+
+    let w = grid.width;
+    let h = grid.height;
+    let world_width = settings.simulation.world_width;
+    let world_height = settings.simulation.world_height;
+    let tile_w = world_width / w as f32;
+    let tile_h = world_height / h as f32;
+    let half_w = world_width / 2.0;
+    let half_h = world_height / 2.0;
+
+    if debug_zones.show_plant_zones {
+        for y in 0..h {
+            for x in 0..w {
+                let tile = grid.tile(x, y);
+                let wx = (x as f32 + 0.5) * tile_w - half_w;
+                let wy = half_h - (y as f32 + 0.5) * tile_h;
+                if tile.terrain_flags & flags::PLANT_ZONE != 0 {
+                    commands.spawn((
+                        Sprite {
+                            color: Color::srgba(0.4, 0.9, 0.55, 0.4),
+                            custom_size: Some(Vec2::new(tile_w, tile_h)),
+                            ..default()
+                        },
+                        Transform::from_xyz(wx, wy, 0.1),
+                        ZoneOverlay,
+                        DespawnOnExit(AppState::InGame),
+                    ));
+                }
+                if tile.terrain_flags & flags::STALACTITE_ZONE != 0 {
+                    commands.spawn((
+                        Sprite {
+                            color: Color::srgba(0.7, 0.4, 0.9, 0.5),
+                            custom_size: Some(Vec2::new(tile_w, tile_h)),
+                            ..default()
+                        },
+                        Transform::from_xyz(wx, wy, 0.11),
+                        ZoneOverlay,
+                        DespawnOnExit(AppState::InGame),
+                    ));
+                }
+            }
+        }
+    }
+
+    if debug_zones.show_nutrients {
+        for y in 0..h {
+            for x in 0..w {
+                let tile = grid.tile(x, y);
+                if tile.nutrients > 0.001 {
+                    let wx = (x as f32 + 0.5) * tile_w - half_w;
+                    let wy = half_h - (y as f32 + 0.5) * tile_h;
+                    let intensity = tile.nutrients.sqrt();
+                    commands.spawn((
+                        Sprite {
+                            color: Color::srgba(1.0, 0.6, 0.0, intensity * 0.6),
+                            custom_size: Some(Vec2::new(tile_w, tile_h)),
+                            ..default()
+                        },
+                        Transform::from_xyz(wx, wy, 0.15),
+                        ZoneOverlay,
+                        DespawnOnExit(AppState::InGame),
+                    ));
+                }
+            }
+        }
+    }
+
+    if debug_zones.show_temperature {
+        for y in 0..h {
+            for x in 0..w {
+                let tile = grid.tile(x, y);
+                if (tile.terrain_flags & flags::OBSTACLE) == 0 && tile.kind != TileKind::Stone && tile.kind != TileKind::Dirt {
+                    let wx = (x as f32 + 0.5) * tile_w - half_w;
+                    let wy = half_h - (y as f32 + 0.5) * tile_h;
+                    // Map -2..30°C to blue..red.
+                    let t = tile.temperature.clamp(-2.0, 30.0);
+                    let norm = (t + 2.0) / 32.0;
+                    let r = (norm * 2.0).min(1.0);
+                    let b = ((1.0 - norm) * 2.0).min(1.0);
+                    let g = if norm < 0.5 { norm * 2.0 } else { (1.0 - norm) * 2.0 };
+                    commands.spawn((
+                        Sprite {
+                            color: Color::srgba(r, g, b, 0.5),
+                            custom_size: Some(Vec2::new(tile_w, tile_h)),
+                            ..default()
+                        },
+                        Transform::from_xyz(wx, wy, 0.12),
+                        ZoneOverlay,
+                        DespawnOnExit(AppState::InGame),
+                    ));
+                }
+            }
+        }
+    }
+}
+
+fn shimmer_water_tiles(
+    time: Res<Time>,
+    mut query: Query<(&mut Sprite, &Transform), With<WaterTile>>,
+) {
+    let t = time.elapsed_secs();
+    let base_r = 0.10;
+    let base_g = 0.28;
+    let base_b = 0.45;
+    for (mut sprite, transform) in query.iter_mut() {
+        // Per-tile phase offset so shimmer ripples across the map.
+        let phase = transform.translation.x * 0.3 + transform.translation.y * 0.3;
+        let shimmer = 1.0 + 0.06 * (t * 2.5 + phase).sin();
+        sprite.color = Color::srgb(
+            (base_r * shimmer).clamp(0.0, 1.0),
+            (base_g * shimmer).clamp(0.0, 1.0),
+            (base_b * shimmer).clamp(0.0, 1.0),
+        );
+    }
+}
+
+fn step_world_physics(
+    mut grid: ResMut<WorldGrid>,
+    time: Res<Time>,
+    sim_speed: Res<SimSpeed>,
+) {
+    grid.physics_step(time.delta_secs() * sim_speed.0);
 }

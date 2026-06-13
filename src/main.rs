@@ -4,6 +4,7 @@ use bevy::window::{PresentMode, WindowResolution};
 mod camera;
 mod components;
 mod config;
+mod creature_ai;
 mod genome;
 mod neural;
 mod plants;

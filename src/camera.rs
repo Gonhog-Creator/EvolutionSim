@@ -2,7 +2,8 @@ use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 
 const PAN_SPEED: f32 = 500.0; // world units per second at scale 1.0
-const ZOOM_STEP: f32 = 0.1;
+const ZOOM_STEP: f32 = 0.03;  // lowered for trackpad smoothness
+const KEY_ZOOM_STEP: f32 = 0.1;
 const MIN_SCALE: f32 = 0.1;
 const MAX_SCALE: f32 = 10.0;
 
@@ -53,16 +54,35 @@ fn pan_camera(
 
 fn zoom_camera(
     scroll: Res<AccumulatedMouseScroll>,
+    keys: Res<ButtonInput<KeyCode>>,
     mut query: Query<&mut Projection, With<Camera2d>>,
 ) {
-    if scroll.delta.y == 0.0 {
+    let scroll_delta = scroll.delta.y;
+    let key_zoom = if keys.just_pressed(KeyCode::Equal) || keys.just_pressed(KeyCode::NumpadAdd) {
+        -1.0
+    } else if keys.just_pressed(KeyCode::Minus) || keys.just_pressed(KeyCode::NumpadSubtract) {
+        1.0
+    } else {
+        0.0
+    };
+
+    if scroll_delta == 0.0 && key_zoom == 0.0 {
         return;
     }
 
     for mut projection in query.iter_mut() {
         if let Projection::Orthographic(ortho) = &mut *projection {
-            let factor = 1.0 - scroll.delta.y * ZOOM_STEP;
-            ortho.scale = (ortho.scale * factor).clamp(MIN_SCALE, MAX_SCALE);
+            let scroll_factor = if scroll_delta != 0.0 {
+                1.0 - scroll_delta * ZOOM_STEP
+            } else {
+                1.0
+            };
+            let key_factor = if key_zoom != 0.0 {
+                1.0 - key_zoom * KEY_ZOOM_STEP
+            } else {
+                1.0
+            };
+            ortho.scale = (ortho.scale * scroll_factor * key_factor).clamp(MIN_SCALE, MAX_SCALE);
         }
     }
 }

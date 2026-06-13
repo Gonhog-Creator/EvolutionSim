@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 
+use crate::creature_ai::{BehaviorWeights, SensorArray, SteeringOutput};
 use crate::genome::{Genome, Phenotype};
 use crate::neural::Brain;
 
@@ -45,9 +46,41 @@ pub struct BoundingBox {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Plant;
 
+/// 32-byte plant genome component.
+#[derive(Component, Debug, Clone)]
+pub struct PlantGenome(pub crate::genome::PlantGenome);
+
+/// Cached decoded plant phenotype.
+#[derive(Component, Debug, Clone)]
+pub struct PlantPhenotype(pub crate::genome::PlantPhenotype);
+
+/// Pre-computed L-system segment (start/end positions, angle, thickness).
+#[derive(Clone, Debug)]
+pub struct LSystemSegment {
+    pub start: Vec2,
+    pub end: Vec2,
+    pub angle: f32,
+    pub thickness: f32,
+}
+
+/// L-system growth plan — expanded string interpreted into segments.
+#[derive(Component, Debug, Clone)]
+pub struct LSystem {
+    pub segments: Vec<LSystemSegment>,
+    pub spawned_count: usize,
+}
+
+/// Species of a plant (determines growth pattern and food type).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlantSpecies {
+    Kelp,
+    Stalactite,
+}
+
 /// A stem segment of a plant.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct StemSegment {
+    pub plant: Entity,
     pub parent: Option<Entity>,
     pub length: f32,
     pub angle: f32,
@@ -59,6 +92,7 @@ pub struct StemSegment {
 pub struct FoodBud {
     pub energy_value: f32,
     pub consumed: bool,
+    pub is_glow: bool,
 }
 
 /// Plant growth state.
@@ -69,6 +103,14 @@ pub struct PlantGrowth {
     pub growth_rate: f32,
     pub max_depth: usize,
     pub current_depth: usize,
+    pub max_stems: usize,
+    pub stem_count: usize,
+}
+
+/// Attraction point for space colonization algorithm.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct AttractionPoint {
+    pub assigned: bool,
 }
 
 #[derive(Bundle)]
@@ -81,6 +123,9 @@ pub struct CreatureBundle {
     pub genome: CreatureGenome,
     pub phenotype: CreaturePhenotype,
     pub brain: CreatureBrain,
+    pub sensors: SensorArray,
+    pub behavior_weights: BehaviorWeights,
+    pub steering: SteeringOutput,
     pub bounding_box: BoundingBox,
     pub sprite: Sprite,
     pub transform: Transform,
@@ -93,15 +138,20 @@ impl CreatureBundle {
         let size = 8.0 * phenotype.size;
         let clamped_size = size.clamp(4.0, 24.0);
         let color = Color::srgb(phenotype.color[0], phenotype.color[1], phenotype.color[2]);
+        // Energy scales with creature size so deaths are staggered.
+        let max_energy = 60.0 + 40.0 * phenotype.size;
         Self {
             creature: Creature,
             position: Position(position),
             velocity: Velocity(Vec2::ZERO),
-            energy: Energy { current: 100.0, max: 100.0 },
+            energy: Energy { current: max_energy, max: max_energy },
             age: Age(0.0),
             genome: CreatureGenome(genome),
             phenotype: CreaturePhenotype(phenotype),
             brain: CreatureBrain(brain),
+            sensors: SensorArray::default(),
+            behavior_weights: BehaviorWeights::default(),
+            steering: SteeringOutput::default(),
             bounding_box: BoundingBox {
                 half_w: clamped_size / 2.0,
                 half_h: clamped_size / 2.0,
