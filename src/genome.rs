@@ -1,0 +1,137 @@
+use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
+use sha2::{Digest, Sha256};
+
+/// Fixed 128-byte genome. All mutation operates on raw bytes; hash is derived.
+/// Layout matches the spec in details.txt section 4.
+#[derive(Clone, Debug)]
+pub struct Genome {
+    pub bytes: [u8; 128],
+}
+
+/// Decoded phenotype — all values in [0,1] or natural units, derived from bytes.
+#[derive(Clone, Debug)]
+pub struct Phenotype {
+    pub speed: f32,              // m/s world units
+    pub size: f32,               // multiplier
+    pub metabolism: f32,         // energy/s base cost
+    pub gill_efficiency: f32,    // O2 uptake multiplier
+    pub buoyancy: f32,           // vertical tendency [-1,1]
+    pub thermal_pref: f32,       // preferred temp °C
+    pub pressure_tolerance: f32, // Pa tolerance
+    pub neural_seed: u32,        // seed for NN weight generation
+    pub color: [f32; 3],         // RGB [0,1]
+}
+
+// Genome byte offsets (per spec)
+const OFF_VERSION: usize = 0;
+const OFF_SPEED: usize = 1;
+const OFF_SIZE: usize = 2;
+const OFF_METABOLISM: usize = 3;
+const OFF_GILL_EFF: usize = 4;
+const OFF_BUOYANCY: usize = 5;
+const OFF_THERMAL_PREF: usize = 6;
+const OFF_PRESSURE_TOL: usize = 7;
+const OFF_NEURAL_SEED: usize = 8; // 4 bytes
+const OFF_COLOR: usize = 12;      // 3 bytes (RGB, 4th reserved)
+
+fn map_byte(b: u8, lo: f32, hi: f32) -> f32 {
+    lo + (b as f32 / 255.0) * (hi - lo)
+}
+
+fn read_u32(bytes: &[u8; 128], off: usize) -> u32 {
+    u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
+}
+
+impl Genome {
+    pub fn from_rng(rng: &mut StdRng) -> Self {
+        let mut bytes = [0u8; 128];
+        for b in bytes.iter_mut() {
+            *b = rng.random::<u8>();
+        }
+        bytes[OFF_VERSION] = 1;
+        Self { bytes }
+    }
+
+    pub fn decode(&self) -> Phenotype {
+        Phenotype {
+            speed: map_byte(self.bytes[OFF_SPEED], 10.0, 120.0),
+            size: map_byte(self.bytes[OFF_SIZE], 0.3, 2.5),
+            metabolism: map_byte(self.bytes[OFF_METABOLISM], 0.5, 5.0),
+            gill_efficiency: map_byte(self.bytes[OFF_GILL_EFF], 0.5, 3.0),
+            buoyancy: map_byte(self.bytes[OFF_BUOYANCY], -1.0, 1.0),
+            thermal_pref: map_byte(self.bytes[OFF_THERMAL_PREF], 0.0, 40.0),
+            pressure_tolerance: map_byte(self.bytes[OFF_PRESSURE_TOL], 0.0, 1.0),
+            neural_seed: read_u32(&self.bytes, OFF_NEURAL_SEED),
+            color: [
+                self.bytes[OFF_COLOR] as f32 / 255.0,
+                self.bytes[OFF_COLOR + 1] as f32 / 255.0,
+                self.bytes[OFF_COLOR + 2] as f32 / 255.0,
+            ],
+        }
+    }
+
+    /// Canonical SHA-256 hex ID — used for display / species tracking.
+    pub fn canonical_id(&self) -> String {
+        let hash = Sha256::digest(&self.bytes);
+        hash.iter().map(|b| format!("{:02x}", b)).collect()
+    }
+
+    /// Mutate a copy of the genome; does not modify self.
+    pub fn mutate(&self, rng: &mut StdRng, params: MutationParams) -> Genome {
+        let mut child = self.clone();
+
+        // Bit-flip mutations
+        for _ in 0..params.bit_flips {
+            let bit = rng.random_range(8u32..1024) as usize; // skip version byte
+            child.bytes[bit / 8] ^= 1 << (bit % 8);
+        }
+
+        // Gaussian field perturbations on key trait bytes
+        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF] {
+            if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
+                let delta = gaussian(rng, params.field_sigma);
+                child.bytes[off] = child.bytes[off].saturating_add_signed(delta);
+            }
+        }
+
+        // Neural seed point mutation
+        if rng.random_range(0.0..1.0_f32) < 0.05 {
+            let off = OFF_NEURAL_SEED + rng.random_range(0usize..4);
+            child.bytes[off] ^= rng.random::<u8>();
+        }
+
+        child
+    }
+}
+
+fn gaussian(rng: &mut StdRng, sigma: f32) -> i8 {
+    // Box-Muller approximation
+    let u1 = rng.random_range(0.0001..1.0_f32);
+    let u2 = rng.random_range(0.0001..1.0_f32);
+    let z = (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos();
+    ((z * sigma) as i8).clamp(-30, 30)
+}
+
+#[derive(Clone, Debug)]
+pub struct MutationParams {
+    pub bit_flips: u32,
+    pub field_gauss_prob: f32,
+    pub field_sigma: f32,
+}
+
+impl Default for MutationParams {
+    fn default() -> Self {
+        Self {
+            bit_flips: 2,
+            field_gauss_prob: 0.3,
+            field_sigma: 10.0,
+        }
+    }
+}
+
+/// Seed a new Genome from a deterministic seed u64.
+pub fn genome_from_seed(seed: u64) -> Genome {
+    let mut rng = StdRng::seed_from_u64(seed);
+    Genome::from_rng(&mut rng)
+}

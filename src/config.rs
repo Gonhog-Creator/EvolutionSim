@@ -13,7 +13,11 @@ pub struct SimulationSettings {
     pub target_ups: f64,
     pub seed: u64,
     pub initial_creatures: u32,
-    pub world_size: f32,
+    pub world_width: f32,
+    pub world_height: f32,
+    pub world_tiles_width: usize,
+    pub world_tiles_height: usize,
+    pub population_cap: usize,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -30,7 +34,11 @@ impl Default for Settings {
                 target_ups: 60.0,
                 seed: 42,
                 initial_creatures: 200,
-                world_size: 2000.0,
+                world_width: 2000.0,
+                world_height: 1200.0,
+                world_tiles_width: 90,
+                world_tiles_height: 50,
+                population_cap: 2000,
             },
             graphics: GraphicsSettings {
                 width: 1280.0,

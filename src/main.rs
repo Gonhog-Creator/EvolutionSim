@@ -4,8 +4,15 @@ use bevy::window::{PresentMode, WindowResolution};
 mod camera;
 mod components;
 mod config;
+mod genome;
+mod neural;
+mod plants;
+mod save;
 mod sim;
 mod spatial;
+mod state;
+mod ui;
+mod world;
 
 fn main() {
     let settings = config::load_settings();
@@ -29,6 +36,16 @@ fn main() {
         }))
         .insert_resource(Time::<Fixed>::from_hz(settings.simulation.target_ups))
         .insert_resource(settings)
-        .add_plugins((camera::CameraPlugin, sim::SimulationPlugin))
+        .init_state::<state::AppState>()
+        .init_resource::<state::Paused>()
+        .init_resource::<state::SimStats>()
+        .add_plugins((
+            camera::CameraPlugin,
+            world::WorldPlugin,
+            sim::SimulationPlugin,
+            plants::PlantsPlugin,
+            ui::UiPlugin,
+            save::SavePlugin,
+        ))
         .run();
 }

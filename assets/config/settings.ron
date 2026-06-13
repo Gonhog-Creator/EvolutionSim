@@ -3,7 +3,11 @@
         target_ups: 60.0,
         seed: 42,
         initial_creatures: 200,
-        world_size: 2000.0,
+        world_width: 2000.0,
+        world_height: 1200.0,
+        world_tiles_width: 90,
+        world_tiles_height: 50,
+        population_cap: 2000,
     ),
     graphics: (
         width: 1280.0,
