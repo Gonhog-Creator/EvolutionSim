@@ -10,7 +10,7 @@ pub struct Genome {
 }
 
 /// Decoded phenotype — all values in [0,1] or natural units, derived from bytes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Phenotype {
     pub speed: f32,              // m/s world units
     pub size: f32,               // multiplier
@@ -23,6 +23,17 @@ pub struct Phenotype {
     pub forage_threshold: f32,    // energy fraction below which food-seeking activates (0.1..0.9)
     pub neural_seed: u32,        // seed for NN weight generation
     pub color: [f32; 3],         // RGB [0,1]
+    pub max_health: f32,         // max hit points (50..150)
+    pub regeneration: f32,        // health regen per second (0..3)
+    pub attack_damage: f32,       // damage per attack (5..25)
+    pub diet: Diet,              // herbivore / carnivore / omnivore
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Diet {
+    Herbivore = 0,
+    Carnivore = 1,
+    Omnivore = 2,
 }
 
 // Genome byte offsets (per spec)
@@ -38,6 +49,10 @@ const OFF_PERSONAL_SPACE: usize = 15;
 const OFF_FORAGE_THRESHOLD: usize = 16;
 const OFF_NEURAL_SEED: usize = 8; // 4 bytes
 const OFF_COLOR: usize = 12;      // 3 bytes (RGB, 4th reserved)
+const OFF_MAX_HEALTH: usize = 17;
+const OFF_REGENERATION: usize = 18;
+const OFF_ATTACK_DAMAGE: usize = 19;
+const OFF_DIET: usize = 20;
 
 fn map_byte(b: u8, lo: f32, hi: f32) -> f32 {
     lo + (b as f32 / 255.0) * (hi - lo)
@@ -74,6 +89,14 @@ impl Genome {
                 self.bytes[OFF_COLOR + 1] as f32 / 255.0,
                 self.bytes[OFF_COLOR + 2] as f32 / 255.0,
             ],
+            max_health: map_byte(self.bytes[OFF_MAX_HEALTH], 50.0, 150.0),
+            regeneration: map_byte(self.bytes[OFF_REGENERATION], 0.0, 3.0),
+            attack_damage: map_byte(self.bytes[OFF_ATTACK_DAMAGE], 5.0, 25.0),
+            diet: match self.bytes[OFF_DIET] % 3 {
+                0 => Diet::Herbivore,
+                1 => Diet::Carnivore,
+                _ => Diet::Omnivore,
+            },
         }
     }
 
@@ -94,7 +117,7 @@ impl Genome {
         }
 
         // Gaussian field perturbations on key trait bytes
-        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF, OFF_PERSONAL_SPACE, OFF_FORAGE_THRESHOLD] {
+        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF, OFF_PERSONAL_SPACE, OFF_FORAGE_THRESHOLD, OFF_MAX_HEALTH, OFF_REGENERATION, OFF_ATTACK_DAMAGE, OFF_DIET] {
             if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
                 let delta = gaussian(rng, params.field_sigma);
                 child.bytes[off] = child.bytes[off].saturating_add_signed(delta);
@@ -172,7 +195,6 @@ pub struct PlantPhenotype {
     pub branch_spread: f32,
     pub color: [f32; 3],
     pub nutrient_drip: f32,
-    pub growth_mode: PlantGrowthMode,
 }
 
 const PG_VERSION: usize = 0;
@@ -188,7 +210,7 @@ const PG_ATTRACTION: usize = 9;
 const PG_BRANCH_SPREAD: usize = 10;
 const PG_COLOR: usize = 11; // 3 bytes
 const PG_NUTRIENT_DRIP: usize = 14;
-const PG_GROWTH_MODE: usize = 15;
+const PG_LSYSTEM_ANGLE: usize = 15;
 
 impl PlantGenome {
     pub fn from_rng(rng: &mut StdRng) -> Self {
@@ -218,11 +240,6 @@ impl PlantGenome {
                 self.bytes[PG_COLOR + 2] as f32 / 255.0,
             ],
             nutrient_drip: map_byte(self.bytes[PG_NUTRIENT_DRIP], 0.01, 0.05),
-            growth_mode: match self.bytes[PG_GROWTH_MODE] % 3 {
-                0 => PlantGrowthMode::Bush,
-                1 => PlantGrowthMode::FanLSystem,
-                _ => PlantGrowthMode::Stalactite,
-            },
         }
     }
 

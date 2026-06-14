@@ -104,17 +104,50 @@ pub fn sensor_system(
         sensor.data[2] = (up_steps as f32 / max_f).clamp(0.0, 1.0);
         sensor.data[3] = (down_steps as f32 / max_f).clamp(0.0, 1.0);
 
-        // --- Food sensors (nearest food bud via spatial hash) ---
+        // --- Food sensors (nearest food bud or creature, depending on diet) ---
         spatial.query_nearby_to_vec(pos.0, SENSOR_RANGE, &mut nearby_buf);
         let mut nearest_food_dir = Vec2::ZERO;
         let mut nearest_food_dist = f32::INFINITY;
+
+        let is_carnivore = phenotype.0.diet == crate::genome::Diet::Carnivore;
+        let is_omnivore = phenotype.0.diet == crate::genome::Diet::Omnivore;
+
         for &bud_entity in nearby_buf.iter() {
             if bud_entity == entity { continue; }
-            if let Ok((_, bud_pos)) = food_query.get(bud_entity) {
-                let d = pos.0.distance(bud_pos.0);
-                if d < nearest_food_dist {
-                    nearest_food_dist = d;
-                    nearest_food_dir = (bud_pos.0 - pos.0).normalize_or_zero();
+
+            if is_carnivore {
+                // Carnivores: creatures are food.
+                if let Ok((_, other_pos)) = all_creature_query.get(bud_entity) {
+                    let d = pos.0.distance(other_pos.0);
+                    if d < nearest_food_dist {
+                        nearest_food_dist = d;
+                        nearest_food_dir = (other_pos.0 - pos.0).normalize_or_zero();
+                    }
+                }
+            } else if is_omnivore {
+                // Omnivores: nearest of food bud or creature.
+                if let Ok((_, bud_pos)) = food_query.get(bud_entity) {
+                    let d = pos.0.distance(bud_pos.0);
+                    if d < nearest_food_dist {
+                        nearest_food_dist = d;
+                        nearest_food_dir = (bud_pos.0 - pos.0).normalize_or_zero();
+                    }
+                }
+                if let Ok((_, other_pos)) = all_creature_query.get(bud_entity) {
+                    let d = pos.0.distance(other_pos.0);
+                    if d < nearest_food_dist {
+                        nearest_food_dist = d;
+                        nearest_food_dir = (other_pos.0 - pos.0).normalize_or_zero();
+                    }
+                }
+            } else {
+                // Herbivores: only food buds.
+                if let Ok((_, bud_pos)) = food_query.get(bud_entity) {
+                    let d = pos.0.distance(bud_pos.0);
+                    if d < nearest_food_dist {
+                        nearest_food_dist = d;
+                        nearest_food_dir = (bud_pos.0 - pos.0).normalize_or_zero();
+                    }
                 }
             }
         }

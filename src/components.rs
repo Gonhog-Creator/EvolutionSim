@@ -1,4 +1,6 @@
 use bevy::prelude::*;
+use rand::rngs::StdRng;
+use rand::RngExt;
 
 use crate::creature_ai::{BehaviorWeights, SensorArray, SteeringOutput};
 use crate::genome::{Genome, Phenotype};
@@ -42,6 +44,18 @@ pub struct BoundingBox {
     pub half_h: f32,
 }
 
+#[derive(Component, Debug, Clone, Copy)]
+pub struct Health {
+    pub current: f32,
+    pub max: f32,
+}
+
+#[derive(Component, Debug, Clone, Copy)]
+pub struct AttackCooldown {
+    pub elapsed: f32,
+    pub interval: f32,
+}
+
 /// Plant entity marker.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Plant;
@@ -61,6 +75,7 @@ pub struct LSystemSegment {
     pub end: Vec2,
     pub angle: f32,
     pub thickness: f32,
+    pub depth: usize,
 }
 
 /// L-system growth plan — expanded string interpreted into segments.
@@ -85,6 +100,7 @@ pub struct StemSegment {
     pub length: f32,
     pub angle: f32,
     pub thickness: f32,
+    pub depth: usize,
 }
 
 /// A food bud at the end of a stem.
@@ -129,10 +145,12 @@ pub struct CreatureBundle {
     pub bounding_box: BoundingBox,
     pub sprite: Sprite,
     pub transform: Transform,
+    pub health: Health,
+    pub attack_cooldown: AttackCooldown,
 }
 
 impl CreatureBundle {
-    pub fn new(position: Vec2, genome: Genome) -> Self {
+    pub fn new(position: Vec2, genome: Genome, rng: &mut StdRng) -> Self {
         let phenotype = genome.decode();
         let brain = Brain::from_seed(phenotype.neural_seed);
         let size = 8.0 * phenotype.size;
@@ -140,11 +158,12 @@ impl CreatureBundle {
         let color = Color::srgb(phenotype.color[0], phenotype.color[1], phenotype.color[2]);
         // Energy scales with creature size so deaths are staggered.
         let max_energy = 60.0 + 40.0 * phenotype.size;
+        let start_energy = max_energy * rng.random_range(0.5f32..1.0f32);
         Self {
             creature: Creature,
             position: Position(position),
             velocity: Velocity(Vec2::ZERO),
-            energy: Energy { current: max_energy, max: max_energy },
+            energy: Energy { current: start_energy, max: max_energy },
             age: Age(0.0),
             genome: CreatureGenome(genome),
             phenotype: CreaturePhenotype(phenotype),
@@ -162,6 +181,14 @@ impl CreatureBundle {
                 ..Default::default()
             },
             transform: Transform::from_translation(position.extend(1.0)),
+            health: Health {
+                current: phenotype.max_health,
+                max: phenotype.max_health,
+            },
+            attack_cooldown: AttackCooldown {
+                elapsed: 0.0,
+                interval: 0.5,
+            },
         }
     }
 }

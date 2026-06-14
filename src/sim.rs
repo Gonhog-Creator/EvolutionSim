@@ -21,6 +21,8 @@ const REPRODUCE_THRESHOLD: f32 = 160.0;
 const REPRODUCE_COST: f32 = 80.0;
 /// Maximum lifespan in seconds (creature dies of old age).
 const MAX_AGE: f32 = 120.0;
+/// Movement drag coefficient — larger/faster creatures burn more energy.
+const DRAG_COEFF: f32 = 0.06;
 
 /// Seeded RNG resource; sole randomness source for the simulation.
 #[derive(Resource)]
@@ -47,9 +49,13 @@ impl Plugin for SimulationPlugin {
                     forage_system
                         .after(rebuild_spatial_hash),
                     metabolism_system,
+                    health_regen_system,
+                    attack_system
+                        .after(movement_system),
                     reproduction_system
                         .after(metabolism_system)
-                        .after(forage_system),
+                        .after(forage_system)
+                        .after(attack_system),
                     death_system,
                     stats_system,
                 )
@@ -99,7 +105,7 @@ fn spawn_initial_creatures(mut commands: Commands, settings: Res<Settings>, grid
 
         let genome = Genome::from_rng(&mut rng);
         commands.spawn((
-            CreatureBundle::new(pos, genome),
+            CreatureBundle::new(pos, genome, &mut rng),
             DespawnOnExit(AppState::InGame),
         ));
         spawned += 1;
@@ -114,7 +120,7 @@ fn movement_system(
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
     sim_speed: Res<SimSpeed>,
-    mut query: Query<(&mut Position, &mut Velocity, &BoundingBox)>,
+    mut query: Query<(&mut Position, &mut Velocity, &BoundingBox, &mut Energy, &CreaturePhenotype), With<Creature>>,
 ) {
     let dt = time.delta_secs() * sim_speed.0;
     let world_width = settings.simulation.world_width;
@@ -122,8 +128,13 @@ fn movement_system(
     let half_w = world_width / 2.0;
     let half_h = world_height / 2.0;
 
-    for (mut pos, mut vel, bbox) in query.iter_mut() {
+    for (mut pos, mut vel, bbox, mut energy, phenotype) in query.iter_mut() {
         let cur = pos.0;
+
+        // Drag: moving through water costs energy proportional to speed * body size.
+        let speed = vel.0.length();
+        let drag_cost = speed * phenotype.0.size * DRAG_COEFF * dt;
+        energy.current -= drag_cost;
 
         // Resolve each axis independently so creatures slide along stone walls.
         let try_x = Vec2::new(cur.x + vel.0.x * dt, cur.y);
@@ -225,7 +236,7 @@ fn metabolism_system(
         let o2_frac = (tile.oxygen / sat).clamp(0.0, 1.0);
         let o2_mult = 0.5 + 0.5 * o2_frac;
 
-        let cost = phenotype.0.metabolism * thermo_mult * o2_mult * dt;
+        let cost = phenotype.0.metabolism * thermo_mult * o2_mult * dt * 0.6;
         energy.current -= cost;
     }
 }
@@ -273,20 +284,140 @@ fn reproduction_system(
         let dist = rng.0.random_range(min_dist..(min_dist + 20.0));
         let offset = Vec2::new(dist * angle.cos(), dist * angle.sin());
         commands.spawn((
-            CreatureBundle::new(pos.0 + offset, child_genome),
+            CreatureBundle::new(pos.0 + offset, child_genome, &mut rng.0),
             DespawnOnExit(AppState::InGame),
         ));
         stats.births += 1;
     }
 }
 
+fn health_regen_system(
+    time: Res<Time>,
+    sim_speed: Res<SimSpeed>,
+    mut query: Query<(&mut Health, &mut Energy, &CreaturePhenotype), With<Creature>>,
+) {
+    let dt = time.delta_secs() * sim_speed.0;
+    for (mut health, mut energy, phenotype) in query.iter_mut() {
+        if health.current < health.max {
+            let regen = phenotype.0.regeneration * dt;
+            health.current = (health.current + regen).min(health.max);
+            // Regeneration costs a small amount of energy (healing takes resources).
+            energy.current -= regen * 0.5;
+        }
+    }
+}
+
+const ATTACK_RANGE: f32 = 20.0;
+const ATTACK_COST: f32 = 2.0;
+
+fn same_species(a: &crate::genome::Genome, b: &crate::genome::Genome) -> bool {
+    a.bytes[..8] == b.bytes[..8]
+}
+
+fn attack_system(
+    time: Res<Time>,
+    sim_speed: Res<SimSpeed>,
+    spatial: Res<SpatialHash>,
+    mut attacker_query: Query<(Entity, &Position, &CreaturePhenotype, &CreatureGenome, &mut Energy, &mut AttackCooldown), With<Creature>>,
+    mut victim_query: Query<(&mut Health, &CreatureGenome), With<Creature>>,
+    mut nearby_buf: Local<Vec<Entity>>,
+) {
+    let dt = time.delta_secs() * sim_speed.0;
+
+    // Advance all cooldowns first.
+    for (_, _, _, _, _, mut cooldown) in attacker_query.iter_mut() {
+        cooldown.elapsed += dt;
+    }
+
+    for (entity, pos, phenotype, genome, mut energy, mut cooldown) in attacker_query.iter_mut() {
+        // Only carnivores and omnivores attack.
+        if phenotype.0.diet == crate::genome::Diet::Herbivore {
+            continue;
+        }
+        if cooldown.elapsed < cooldown.interval {
+            continue;
+        }
+        if energy.current < ATTACK_COST {
+            continue;
+        }
+
+        let critical = energy.current < energy.max * 0.3;
+        // Effective damage is capped by body size — tiny creatures can't insta-kill.
+        let effective_damage = phenotype.0.attack_damage.min(phenotype.0.size * 10.0);
+
+        spatial.query_nearby_to_vec(pos.0, ATTACK_RANGE, &mut nearby_buf);
+        let mut victim_entity: Option<Entity> = None;
+        let mut best_dist = f32::INFINITY;
+
+        for &other in nearby_buf.iter() {
+            if other == entity {
+                continue;
+            }
+            if let Ok((other_health, other_genome)) = victim_query.get(other) {
+                if other_health.current <= 0.0 {
+                    continue;
+                }
+                let is_same_species = same_species(&genome.0, &other_genome.0);
+                // Avoid cannibalism unless desperate.
+                if is_same_species && !critical {
+                    continue;
+                }
+                victim_entity = Some(other);
+                break;
+            }
+        }
+
+        // Second pass: if no different-species target, only cannibalize if critical.
+        if victim_entity.is_none() && critical {
+            for &other in nearby_buf.iter() {
+                if other == entity {
+                    continue;
+                }
+                if let Ok((other_health, _)) = victim_query.get(other) {
+                    if other_health.current <= 0.0 {
+                        continue;
+                    }
+                    victim_entity = Some(other);
+                    break;
+                }
+            }
+        }
+
+        if let Some(victim) = victim_entity {
+            if let Ok((mut victim_health, _)) = victim_query.get_mut(victim) {
+                victim_health.current -= effective_damage;
+                energy.current -= ATTACK_COST;
+                cooldown.elapsed = 0.0;
+            }
+        }
+    }
+}
+
 fn death_system(
     mut commands: Commands,
     mut stats: ResMut<SimStats>,
-    query: Query<(Entity, &Energy, &Age), With<Creature>>,
+    query: Query<(Entity, &Position, &Energy, &Age, &Health, &CreaturePhenotype), With<Creature>>,
 ) {
-    for (entity, energy, age) in query.iter() {
-        if energy.current <= 0.0 || age.0 >= MAX_AGE {
+    for (entity, pos, energy, age, health, phenotype) in query.iter() {
+        if energy.current <= 0.0 || age.0 >= MAX_AGE || health.current <= 0.0 {
+            // Drop meat when a creature dies — energy equals what the creature had.
+            let meat_energy = energy.current.max(5.0);
+            if meat_energy > 5.0 {
+                commands.spawn((
+                    FoodBud {
+                        energy_value: meat_energy,
+                        consumed: false,
+                        is_glow: false,
+                    },
+                    Position(pos.0),
+                    Sprite {
+                        color: Color::srgb(0.6, 0.2, 0.1),
+                        custom_size: Some(Vec2::splat(6.0)),
+                        ..Default::default()
+                    },
+                    Transform::from_translation(pos.0.extend(1.0)),
+                ));
+            }
             commands.entity(entity).despawn();
             stats.deaths += 1;
         }

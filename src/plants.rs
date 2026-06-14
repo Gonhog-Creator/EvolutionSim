@@ -48,7 +48,8 @@ pub struct PlantsPlugin;
 impl Plugin for PlantsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AppState::InGame), spawn_plants.after(crate::world::init_world))
-            .add_systems(FixedUpdate, (grow_plants, grow_stalactites, grow_l_systems, continuous_budding, despawn_consumed_buds).run_if(sim_active));
+            .add_systems(FixedUpdate, (grow_stalactites, grow_l_systems, continuous_budding, despawn_consumed_buds).run_if(sim_active))
+            .add_systems(Update, sway_stems);
     }
 }
 
@@ -88,7 +89,7 @@ fn interpret_l_system(
             'F' => {
                 let end = pos + Vec2::new(segment_length * angle.cos(), segment_length * angle.sin());
                 let thickness = (base_thickness / (depth as f32).max(1.0)).max(1.0);
-                segments.push(LSystemSegment { start: pos, end, angle, thickness });
+                segments.push(LSystemSegment { start: pos, end, angle, thickness, depth });
                 pos = end;
             }
             '+' => angle += angle_delta,
@@ -111,15 +112,14 @@ fn interpret_l_system(
 }
 
 fn build_fan_l_system(phenotype: &crate::genome::PlantPhenotype, start_pos: Vec2) -> LSystem {
-    let iterations = phenotype.max_depth.clamp(3, 6);
-    let angle_deg = 20.0 + phenotype.branch_spread * 15.0;
+    let iterations = phenotype.max_depth.clamp(3, 5);
+    let angle_deg = 22.0 + phenotype.branch_spread * 14.0;
     let angle_rad = angle_deg.to_radians();
-    let seg_len = phenotype.segment_length * 0.7;
+    let seg_len = phenotype.segment_length * 0.65;
 
     let axiom = "A";
     let rules: &[(char, &str)] = &[
-        ('A', "F[+A][-A]FA"),
-        ('F', "FF"),
+        ('A', "F[+A][-A]"),
     ];
     let expanded = expand_l_system(axiom, rules, iterations);
     let segments = interpret_l_system(&expanded, start_pos, std::f32::consts::FRAC_PI_2, seg_len, angle_rad, phenotype.base_thickness);
@@ -230,60 +230,9 @@ fn spawn_plants(mut commands: Commands, settings: Res<Settings>, grid: Res<World
             DespawnOnExit(AppState::InGame),
         ));
 
-        match p.growth_mode {
-            crate::genome::PlantGrowthMode::Bush => {
-                let sector_center: f32 = rng.random_range(0.0..std::f32::consts::PI * 2.0);
-                let sector_width = p.branch_spread * std::f32::consts::PI;
-                let num_points: usize = rng.random_range(30..=MAX_ATTRACTION_POINTS);
-                let min_dist: f32 = p.segment_length * 0.8;
-                let max_dist: f32 = p.segment_length * 2.5;
-
-                for _ in 0..num_points {
-                    let angle = sector_center + rng.random_range(-sector_width / 2.0..sector_width / 2.0);
-                    let distance = rng.random_range(min_dist..max_dist);
-                    let point_pos = pos + Vec2::new(
-                        distance * angle.cos(),
-                        distance * angle.sin(),
-                    );
-                    commands.spawn((
-                        AttractionPoint { assigned: false },
-                        Position(point_pos),
-                        DespawnOnExit(AppState::InGame),
-                    ));
-                }
-
-                let initial_angle = sector_center + rng.random_range(-0.3..0.3);
-                let seg_len = p.segment_length;
-                let stem_end = pos + Vec2::new(
-                    seg_len * initial_angle.cos(),
-                    seg_len * initial_angle.sin(),
-                );
-                let thick = p.base_thickness;
-                commands.spawn((
-                    StemSegment {
-                        plant: root,
-                        parent: Some(root),
-                        length: seg_len,
-                        angle: initial_angle,
-                        thickness: thick,
-                    },
-                    Position(stem_end),
-                    Sprite {
-                        color: stem_color,
-                        custom_size: Some(Vec2::new(thick, seg_len)),
-                        ..default()
-                    },
-                    Transform::from_translation(stem_end.extend(0.5))
-                        .with_rotation(Quat::from_rotation_z(initial_angle - std::f32::consts::FRAC_PI_2)),
-                    DespawnOnExit(AppState::InGame),
-                ));
-            }
-            crate::genome::PlantGrowthMode::FanLSystem => {
-                let lsys = build_fan_l_system(p, pos);
-                commands.entity(root).insert(lsys);
-            }
-            _ => {}
-        }
+        // Kelp always grows via L-system.
+        let lsys = build_fan_l_system(p, pos);
+        commands.entity(root).insert(lsys);
 
         // Spawn initial food bud at root for all kelp-zone plants.
         commands.spawn((
@@ -371,168 +320,6 @@ fn spawn_plants(mut commands: Commands, settings: Res<Settings>, grid: Res<World
     }
 }
 
-fn grow_plants(
-    time: Res<Time<Fixed>>,
-    mut commands: Commands,
-    settings: Res<Settings>,
-    grid: Res<WorldGrid>,
-    sim_speed: Res<SimSpeed>,
-    mut plant_query: Query<(Entity, &mut PlantGrowth, &Position, &PlantSpecies, &PlantPhenotype)>,
-    mut stem_query: Query<(Entity, &StemSegment, &Position)>,
-    mut attraction_query: Query<(Entity, &mut AttractionPoint, &Position)>,
-) {
-    let dt = time.delta_secs() * sim_speed.0;
-    let world_width = settings.simulation.world_width;
-    let world_height = settings.simulation.world_height;
-
-    for (_plant_entity, mut growth, _root_pos, _species, phenotype) in plant_query.iter_mut() {
-        if phenotype.0.growth_mode != crate::genome::PlantGrowthMode::Bush {
-            continue;
-        }
-        growth.age += dt;
-
-        if growth.stem_count >= growth.max_stems || growth.current_depth >= growth.max_depth {
-            continue;
-        }
-
-        let p = &phenotype.0;
-        let growth_interval = 1.5 / p.growth_rate.max(0.1);
-        let last_growth = (growth.age / growth_interval).floor() as i32;
-        let current_growth = ((growth.age + dt) / growth_interval).floor() as i32;
-
-        if current_growth > last_growth {
-            growth.current_depth += 1;
-
-            // Find terminal stems.
-            let mut stems_with_children: std::collections::HashSet<Entity> = std::collections::HashSet::new();
-            for (_stem_entity, stem, _) in stem_query.iter() {
-                if let Some(parent) = stem.parent {
-                    stems_with_children.insert(parent);
-                }
-            }
-
-            let mut terminal_stems: Vec<(Entity, Vec2)> = Vec::new();
-            for (stem_entity, _stem, stem_pos) in stem_query.iter() {
-                if !stems_with_children.contains(&stem_entity) {
-                    terminal_stems.push((stem_entity, stem_pos.0));
-                }
-            }
-
-            let mut rng = StdRng::seed_from_u64((growth.age as u64).wrapping_mul(0x9E3779B9));
-            let mut new_stems_this_round = 0;
-            let j = |v: f32| (v - 0.5) * 0.06;
-            let stem_color = Color::srgb(
-                (0.12 + j(p.color[0])).clamp(0.0, 1.0),
-                (0.45 + j(p.color[1])).clamp(0.0, 1.0),
-                (0.10 + j(p.color[2])).clamp(0.0, 1.0),
-            );
-
-            // Each terminal stem finds its nearest unclaimed attraction point and grows toward it.
-            for (stem_entity, stem_pos) in terminal_stems.iter() {
-                if growth.stem_count + new_stems_this_round >= growth.max_stems {
-                    break;
-                }
-
-                // Find nearest unassigned attraction point.
-                let mut nearest: Option<(Entity, Vec2, f32)> = None;
-                for (point_entity, point, point_pos) in attraction_query.iter() {
-                    if point.assigned {
-                        continue;
-                    }
-                    let dist = stem_pos.distance(point_pos.0);
-                    if dist < p.attraction_radius {
-                        match nearest {
-                            None => nearest = Some((point_entity, point_pos.0, dist)),
-                            Some((_, _, best_dist)) if dist < best_dist => {
-                                nearest = Some((point_entity, point_pos.0, dist));
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-
-                if let Some((point_entity, point_pos, _dist)) = nearest {
-                    let direction = (point_pos - *stem_pos).normalize_or_zero();
-                    let new_angle = direction.y.atan2(direction.x);
-                    let length = p.segment_length + rng.random_range(-7.0..7.0);
-                    let thickness = p.base_thickness / (growth.current_depth as f32).max(1.0);
-
-                    let end_pos = *stem_pos + Vec2::new(
-                        length * new_angle.cos(),
-                        length * new_angle.sin(),
-                    );
-
-                    // Prevent growing into dirt or stone.
-                    let (tx, ty) = grid.world_to_tile(end_pos, world_width, world_height);
-                    if grid.tile(tx, ty).kind.is_solid() {
-                        // Kill this attraction point so we don't keep trying.
-                        if let Ok((_, mut point, _)) = attraction_query.get_mut(point_entity) {
-                            point.assigned = true;
-                        }
-                        continue;
-                    }
-
-                    // Spawn stem with correct rotation.
-                    let _new_stem = commands.spawn((
-                        StemSegment {
-                            plant: _plant_entity,
-                            parent: Some(*stem_entity),
-                            length,
-                            angle: new_angle,
-                            thickness,
-                        },
-                        Position(end_pos),
-                        Sprite {
-                            color: stem_color,
-                            custom_size: Some(Vec2::new(thickness, length)),
-                            ..default()
-                        },
-                        Transform::from_translation(end_pos.extend(0.5))
-                            .with_rotation(Quat::from_rotation_z(new_angle - std::f32::consts::FRAC_PI_2)),
-                        DespawnOnExit(AppState::InGame),
-                    )).id();
-
-                    commands.spawn((
-                        FoodBud {
-                            energy_value: p.bud_energy / growth.current_depth as f32,
-                            consumed: false,
-                            is_glow: false,
-                        },
-                        Position(end_pos),
-                        Sprite {
-                            color: Color::srgb(
-                                (0.55 + j(p.color[0])).clamp(0.0, 1.0),
-                                (0.25 + j(p.color[1])).clamp(0.0, 1.0),
-                                (0.15 + j(p.color[2])).clamp(0.0, 1.0),
-                            ),
-                            custom_size: Some(Vec2::splat(thickness + 7.0)),
-                            ..default()
-                        },
-                        Transform::from_translation(end_pos.extend(0.6)),
-                        DespawnOnExit(AppState::InGame),
-                    ));
-
-                    new_stems_this_round += 1;
-
-                    // Mark point as assigned if reached or just claimed.
-                    if let Ok((_, mut point, _)) = attraction_query.get_mut(point_entity) {
-                        point.assigned = true;
-                    }
-                }
-            }
-
-            growth.stem_count += new_stems_this_round;
-
-            // Remove assigned attraction points.
-            for (point_entity, point, _) in attraction_query.iter() {
-                if point.assigned {
-                    commands.entity(point_entity).despawn();
-                }
-            }
-        }
-    }
-}
-
 /// Stalactites grow straight down from their root, getting thinner every 2 segments.
 fn grow_stalactites(
     time: Res<Time<Fixed>>,
@@ -547,8 +334,8 @@ fn grow_stalactites(
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
-    for (plant_entity, mut growth, root_pos, _species, phenotype) in plant_query.iter_mut() {
-        if phenotype.0.growth_mode != crate::genome::PlantGrowthMode::Stalactite {
+    for (plant_entity, mut growth, root_pos, species, phenotype) in plant_query.iter_mut() {
+        if *species != PlantSpecies::Stalactite {
             continue;
         }
         growth.age += dt;
@@ -604,11 +391,12 @@ fn grow_stalactites(
                     length,
                     angle,
                     thickness,
+                    depth: growth.current_depth as usize,
                 },
                 Position(end_pos),
                 Sprite {
                     color: stem_color,
-                    custom_size: Some(Vec2::new(thickness, length)),
+                    custom_size: Some(Vec2::new(thickness, length * 1.4)),
                     ..default()
                 },
                 Transform::from_translation(end_pos.extend(0.5))
@@ -642,12 +430,16 @@ fn grow_stalactites(
 fn grow_l_systems(
     time: Res<Time<Fixed>>,
     mut commands: Commands,
+    settings: Res<Settings>,
+    grid: Res<WorldGrid>,
     sim_speed: Res<SimSpeed>,
-    mut plant_query: Query<(Entity, &mut PlantGrowth, &mut LSystem, &PlantPhenotype)>,
+    mut plant_query: Query<(Entity, &mut PlantGrowth, &mut LSystem, &PlantSpecies, &PlantPhenotype)>,
 ) {
     let dt = time.delta_secs() * sim_speed.0;
-    for (plant_entity, mut growth, mut lsys, phenotype) in plant_query.iter_mut() {
-        if phenotype.0.growth_mode != crate::genome::PlantGrowthMode::FanLSystem {
+    let world_width = settings.simulation.world_width;
+    let world_height = settings.simulation.world_height;
+    for (plant_entity, mut growth, mut lsys, species, phenotype) in plant_query.iter_mut() {
+        if *species != PlantSpecies::Kelp {
             continue;
         }
         growth.age += dt;
@@ -656,7 +448,7 @@ fn grow_l_systems(
             continue;
         }
 
-        let batch_size = (phenotype.0.growth_rate * 3.0).ceil().max(1.0) as usize;
+        let batch_size = (phenotype.0.growth_rate * 1.0).ceil().max(1.0) as usize;
         let end = (lsys.spawned_count + batch_size).min(lsys.segments.len());
         let j = |v: f32| (v - 0.5) * 0.06;
         let stem_color = Color::srgb(
@@ -665,7 +457,15 @@ fn grow_l_systems(
             (0.10 + j(phenotype.0.color[2])).clamp(0.0, 1.0),
         );
 
-        for seg in &lsys.segments[lsys.spawned_count..end] {
+        let mut i = lsys.spawned_count;
+        while i < end {
+            let seg = &lsys.segments[i];
+            // Stop growth if the next segment would enter solid ground.
+            let (tx, ty) = grid.world_to_tile(seg.end, world_width, world_height);
+            if grid.tile(tx, ty).kind.is_solid() {
+                i += 1;
+                continue;
+            }
             let length = seg.start.distance(seg.end);
             commands.spawn((
                 StemSegment {
@@ -674,20 +474,22 @@ fn grow_l_systems(
                     length,
                     angle: seg.angle,
                     thickness: seg.thickness,
+                    depth: seg.depth,
                 },
                 Position(seg.end),
                 Sprite {
                     color: stem_color,
-                    custom_size: Some(Vec2::new(seg.thickness, length)),
+                    custom_size: Some(Vec2::new(seg.thickness, length * 1.4)),
                     ..default()
                 },
                 Transform::from_translation(seg.end.extend(0.5))
                     .with_rotation(Quat::from_rotation_z(seg.angle - std::f32::consts::FRAC_PI_2)),
                 DespawnOnExit(AppState::InGame),
             ));
+            i += 1;
         }
 
-        lsys.spawned_count = end;
+        lsys.spawned_count = i;
         growth.stem_count = lsys.spawned_count;
     }
 }
@@ -859,5 +661,19 @@ fn continuous_budding(
         timer.roll_next(&mut rand::rngs::StdRng::seed_from_u64(
             plant_entity.to_bits().wrapping_add(time.elapsed_secs() as u64)
         ));
+    }
+}
+
+/// Gentle underwater sway for all plant stems.
+fn sway_stems(time: Res<Time>, mut query: Query<(&StemSegment, &Position, &mut Transform)>) {
+    let t = time.elapsed_secs();
+    for (stem, pos, mut transform) in query.iter_mut() {
+        let base_angle = stem.angle - std::f32::consts::FRAC_PI_2;
+        // Amplitude increases with depth (tips sway more than bases).
+        let amplitude = 0.075 + stem.depth as f32 * 0.036;
+        // Phase varies by horizontal position so plants sway out of sync.
+        let phase = t * 1.2 + pos.0.x * 0.008;
+        let sway = phase.sin() * amplitude;
+        transform.rotation = Quat::from_rotation_z(base_angle + sway);
     }
 }

@@ -2,6 +2,8 @@ use std::fs;
 use std::io::Write;
 
 use bevy::prelude::*;
+use rand::rngs::StdRng;
+use rand::SeedableRng;
 use serde::{Deserialize, Serialize};
 
 use crate::components::*;
@@ -118,6 +120,7 @@ fn load_system(
     }
 
     let count = data.creatures.len();
+    let mut load_rng = StdRng::seed_from_u64(0);
     for rec in data.creatures {
         if rec.genome.len() != 128 {
             warn!("load: skipping record with invalid genome length");
@@ -129,7 +132,7 @@ fn load_system(
 
         let id = commands
             .spawn((
-                CreatureBundle::new(Vec2::new(rec.x, rec.y), genome),
+                CreatureBundle::new(Vec2::new(rec.x, rec.y), genome, &mut load_rng),
                 DespawnOnExit(AppState::InGame),
             ))
             .id();
