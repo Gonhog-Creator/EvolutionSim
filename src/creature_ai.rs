@@ -26,6 +26,10 @@ pub struct SensorArray {
     pub data: [f32; NUM_SENSORS],
 }
 
+/// Sensor layout (25 inputs):
+/// 0-3: walls, 4-6: food_dir/distance, 7-8: nearest_creature_dist/color,
+/// 9: aggregate_food_dist, 10-18: eye_0/1/2 (creature, color, food),
+/// 19-20: nutrient_grad, 21: energy, 22: thermal_delta, 23: age, 24: noise.
 impl SensorArray {
     pub fn wall_left(&self) -> f32 { self.data[0] }
     pub fn wall_right(&self) -> f32 { self.data[1] }
@@ -34,19 +38,36 @@ impl SensorArray {
     pub fn food_dir_x(&self) -> f32 { self.data[4] }
     pub fn food_dir_y(&self) -> f32 { self.data[5] }
     pub fn food_dist_inv(&self) -> f32 { self.data[6] }
-    pub fn creature_dir_x(&self) -> f32 { self.data[7] }
-    pub fn creature_dir_y(&self) -> f32 { self.data[8] }
-    pub fn creature_dist_inv(&self) -> f32 { self.data[9] }
-    pub fn creature_count_near(&self) -> f32 { self.data[10] }
-    pub fn nutrient_grad_x(&self) -> f32 { self.data[11] }
-    pub fn nutrient_grad_y(&self) -> f32 { self.data[12] }
-    pub fn temperature_norm(&self) -> f32 { self.data[13] }
-    pub fn oxygen_norm(&self) -> f32 { self.data[14] }
-    pub fn energy_norm(&self) -> f32 { self.data[15] }
-    pub fn thermal_delta(&self) -> f32 { self.data[16] }
-    pub fn age_norm(&self) -> f32 { self.data[17] }
-    pub fn depth_norm(&self) -> f32 { self.data[18] }
-    pub fn noise(&self) -> f32 { self.data[19] }
+    pub fn nearest_creature_dist_inv(&self) -> f32 { self.data[7] }
+    pub fn nearest_creature_color_diff(&self) -> f32 { self.data[8] }
+    pub fn aggregate_food_dist_inv(&self) -> f32 { self.data[9] }
+    pub fn eye_creature(&self, i: usize) -> f32 { self.data[10 + i * 3] }
+    pub fn eye_color(&self, i: usize) -> f32 { self.data[11 + i * 3] }
+    pub fn eye_food(&self, i: usize) -> f32 { self.data[12 + i * 3] }
+    pub fn nutrient_grad_x(&self) -> f32 { self.data[19] }
+    pub fn nutrient_grad_y(&self) -> f32 { self.data[20] }
+    pub fn energy_norm(&self) -> f32 { self.data[21] }
+    pub fn thermal_delta(&self) -> f32 { self.data[22] }
+    pub fn age_norm(&self) -> f32 { self.data[23] }
+    pub fn noise(&self) -> f32 { self.data[24] }
+}
+
+fn wrap_angle(a: f32) -> f32 {
+    let mut a = a;
+    while a > std::f32::consts::PI { a -= std::f32::consts::TAU; }
+    while a < -std::f32::consts::PI { a += std::f32::consts::TAU; }
+    a
+}
+
+fn angle_diff(a: f32, b: f32) -> f32 {
+    wrap_angle(a - b).abs()
+}
+
+fn rgb_dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let dr = a[0] - b[0];
+    let dg = a[1] - b[1];
+    let db = a[2] - b[2];
+    (dr * dr + dg * dg + db * db).sqrt() / 1.7320508
 }
 
 /// Populate sensor arrays for every creature. Runs before neural AI.
@@ -54,9 +75,9 @@ pub fn sensor_system(
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
     spatial: Res<SpatialHash>,
-    creature_query: Query<(Entity, &Position, &Energy, &Age, &BoundingBox, &CreaturePhenotype), With<Creature>>,
+    creature_query: Query<(Entity, &Position, &Velocity, &Energy, &Age, &BoundingBox, &CreaturePhenotype), With<Creature>>,
     food_query: Query<(Entity, &Position), With<FoodBud>>,
-    all_creature_query: Query<(Entity, &Position), With<Creature>>,
+    all_creature_query: Query<(Entity, &Position, &CreaturePhenotype), With<Creature>>,
     mut sensor_query: Query<&mut SensorArray>,
     mut nearby_buf: Local<Vec<Entity>>,
 ) {
@@ -65,7 +86,7 @@ pub fn sensor_system(
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
-    for (entity, pos, energy, age, _bbox, phenotype) in creature_query.iter() {
+    for (entity, pos, vel, energy, age, _bbox, phenotype) in creature_query.iter() {
         let Ok(mut sensor) = sensor_query.get_mut(entity) else { continue };
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
 
@@ -104,103 +125,144 @@ pub fn sensor_system(
         sensor.data[2] = (up_steps as f32 / max_f).clamp(0.0, 1.0);
         sensor.data[3] = (down_steps as f32 / max_f).clamp(0.0, 1.0);
 
-        // --- Food sensors (nearest food bud or creature, depending on diet) ---
-        spatial.query_nearby_to_vec(pos.0, SENSOR_RANGE, &mut nearby_buf);
+        // --- Eye-based directional vision ---
+        let facing = if vel.0.length_squared() > 0.001 {
+            vel.0.normalize()
+        } else {
+            Vec2::Y
+        };
+        let facing_angle = facing.y.atan2(facing.x);
+
+        let eye_count = phenotype.0.eye_count.min(3);
+        let vision_range = phenotype.0.vision_range;
+        let my_color = phenotype.0.color;
+
+        spatial.query_nearby_to_vec(pos.0, vision_range, &mut nearby_buf);
+
+        // Per-eye tracking: [dist, color_diff, food_dist] for each of 3 eyes
+        let mut eye_creature_dist = [f32::INFINITY; 3];
+        let mut eye_creature_color = [1.0f32; 3];
+        let mut eye_food_dist = [f32::INFINITY; 3];
+
         let mut nearest_food_dir = Vec2::ZERO;
         let mut nearest_food_dist = f32::INFINITY;
+
+        let mut nearest_creature_dist = f32::INFINITY;
+        let mut nearest_creature_color_diff = 1.0f32;
 
         let is_carnivore = phenotype.0.diet == crate::genome::Diet::Carnivore;
         let is_omnivore = phenotype.0.diet == crate::genome::Diet::Omnivore;
 
-        for &bud_entity in nearby_buf.iter() {
-            if bud_entity == entity { continue; }
+        for &other in nearby_buf.iter() {
+            if other == entity { continue; }
 
-            if is_carnivore {
-                // Carnivores: creatures are food.
-                if let Ok((_, other_pos)) = all_creature_query.get(bud_entity) {
-                    let d = pos.0.distance(other_pos.0);
-                    if d < nearest_food_dist {
-                        nearest_food_dist = d;
-                        nearest_food_dir = (other_pos.0 - pos.0).normalize_or_zero();
-                    }
-                }
-            } else if is_omnivore {
-                // Omnivores: nearest of food bud or creature.
-                if let Ok((_, bud_pos)) = food_query.get(bud_entity) {
-                    let d = pos.0.distance(bud_pos.0);
-                    if d < nearest_food_dist {
-                        nearest_food_dist = d;
-                        nearest_food_dir = (bud_pos.0 - pos.0).normalize_or_zero();
-                    }
-                }
-                if let Ok((_, other_pos)) = all_creature_query.get(bud_entity) {
-                    let d = pos.0.distance(other_pos.0);
-                    if d < nearest_food_dist {
-                        nearest_food_dist = d;
-                        nearest_food_dir = (other_pos.0 - pos.0).normalize_or_zero();
-                    }
-                }
+            // Try to get position
+            let other_pos = if let Ok((_, p, _)) = all_creature_query.get(other) {
+                Some(p.0)
+            } else if let Ok((_, p)) = food_query.get(other) {
+                Some(p.0)
             } else {
-                // Herbivores: only food buds.
-                if let Ok((_, bud_pos)) = food_query.get(bud_entity) {
-                    let d = pos.0.distance(bud_pos.0);
-                    if d < nearest_food_dist {
-                        nearest_food_dist = d;
-                        nearest_food_dir = (bud_pos.0 - pos.0).normalize_or_zero();
+                None
+            };
+            let Some(other_pos) = other_pos else { continue; };
+
+            let delta = other_pos - pos.0;
+            let dist = delta.length();
+            if dist > vision_range || dist < 0.1 {
+                continue;
+            }
+
+            // Compute relative angle and assign to nearest eye
+            let angle = delta.y.atan2(delta.x);
+            let rel_angle = wrap_angle(angle - facing_angle);
+            let mut best_eye = 0usize;
+            let mut best_diff = f32::INFINITY;
+            for i in 0..eye_count {
+                let diff = angle_diff(rel_angle, phenotype.0.eye_angles[i]);
+                if diff < best_diff {
+                    best_diff = diff;
+                    best_eye = i;
+                }
+            }
+            if best_diff > 1.0 {
+                continue; // outside all eye cones (~57 deg tolerance)
+            }
+
+            // Creature detection
+            if let Ok((_, _, other_pheno)) = all_creature_query.get(other) {
+                let cdiff = rgb_dist(my_color, other_pheno.0.color);
+                if dist < nearest_creature_dist {
+                    nearest_creature_dist = dist;
+                    nearest_creature_color_diff = cdiff;
+                }
+                if dist < eye_creature_dist[best_eye] {
+                    eye_creature_dist[best_eye] = dist;
+                    eye_creature_color[best_eye] = cdiff;
+                }
+                // Carnivores/omnivores: creatures are also food
+                if is_carnivore || is_omnivore {
+                    if dist < nearest_food_dist {
+                        nearest_food_dist = dist;
+                        nearest_food_dir = delta.normalize_or_zero();
+                    }
+                    if dist < eye_food_dist[best_eye] {
+                        eye_food_dist[best_eye] = dist;
+                    }
+                }
+            } else if let Ok((_, _)) = food_query.get(other) {
+                // Food bud
+                if !is_carnivore || is_omnivore {
+                    if dist < nearest_food_dist {
+                        nearest_food_dist = dist;
+                        nearest_food_dir = delta.normalize_or_zero();
+                    }
+                    if dist < eye_food_dist[best_eye] {
+                        eye_food_dist[best_eye] = dist;
                     }
                 }
             }
         }
+
+        // Write sensors
         sensor.data[4] = nearest_food_dir.x;
         sensor.data[5] = nearest_food_dir.y;
         sensor.data[6] = if nearest_food_dist.is_finite() {
             (1.0 / (1.0 + nearest_food_dist / 100.0)).clamp(0.0, 1.0)
         } else { 0.0 };
 
-        // --- Creature sensors (nearest other creature) ---
-        let mut nearest_creature_dir = Vec2::ZERO;
-        let mut nearest_creature_dist = f32::INFINITY;
-        let mut nearby_count = 0usize;
-        for &other in nearby_buf.iter() {
-            if other == entity { continue; }
-            if let Ok((_, other_pos)) = all_creature_query.get(other) {
-                let d = pos.0.distance(other_pos.0);
-                if d < SENSOR_RANGE {
-                    nearby_count += 1;
-                    if d < nearest_creature_dist {
-                        nearest_creature_dist = d;
-                        nearest_creature_dir = (other_pos.0 - pos.0).normalize_or_zero();
-                    }
-                }
-            }
-        }
-        sensor.data[7] = nearest_creature_dir.x;
-        sensor.data[8] = nearest_creature_dir.y;
-        sensor.data[9] = if nearest_creature_dist.is_finite() {
+        sensor.data[7] = if nearest_creature_dist.is_finite() {
             (1.0 / (1.0 + nearest_creature_dist / 100.0)).clamp(0.0, 1.0)
         } else { 0.0 };
-        sensor.data[10] = (nearby_count as f32 / 10.0).clamp(0.0, 1.0);
+        sensor.data[8] = nearest_creature_color_diff.clamp(0.0, 1.0);
+
+        sensor.data[9] = sensor.data[6]; // aggregate food dist
+
+        for i in 0..3 {
+            sensor.data[10 + i * 3] = if eye_creature_dist[i].is_finite() {
+                (1.0 / (1.0 + eye_creature_dist[i] / 100.0)).clamp(0.0, 1.0)
+            } else { 0.0 };
+            sensor.data[11 + i * 3] = eye_creature_color[i].clamp(0.0, 1.0);
+            sensor.data[12 + i * 3] = if eye_food_dist[i].is_finite() {
+                (1.0 / (1.0 + eye_food_dist[i] / 100.0)).clamp(0.0, 1.0)
+            } else { 0.0 };
+        }
 
         // --- Nutrient gradient ---
         let nutrient_left = if tx > 0 { grid.tile(tx - 1, ty).nutrients } else { 0.0 };
         let nutrient_right = if tx + 1 < w { grid.tile(tx + 1, ty).nutrients } else { 0.0 };
         let nutrient_down = if ty > 0 { grid.tile(tx, ty - 1).nutrients } else { 0.0 };
         let nutrient_up = if ty + 1 < h { grid.tile(tx, ty + 1).nutrients } else { 0.0 };
-        sensor.data[11] = ((nutrient_right - nutrient_left) * 0.5).clamp(-1.0, 1.0);
-        sensor.data[12] = ((nutrient_up - nutrient_down) * 0.5).clamp(-1.0, 1.0);
+        sensor.data[19] = ((nutrient_right - nutrient_left) * 0.5).clamp(-1.0, 1.0);
+        sensor.data[20] = ((nutrient_up - nutrient_down) * 0.5).clamp(-1.0, 1.0);
 
         // --- Tile state ---
         let tile = grid.tile(tx, ty);
-        sensor.data[13] = (tile.temperature / 40.0).clamp(0.0, 1.0);
-        let sat = crate::world::do_saturation(tile.temperature).max(0.001);
-        sensor.data[14] = (tile.oxygen / sat).clamp(0.0, 1.0);
-        sensor.data[15] = (energy.current / energy.max).clamp(0.0, 1.0);
-        sensor.data[16] = ((tile.temperature - phenotype.0.thermal_pref) / 40.0).clamp(-1.0, 1.0);
-        sensor.data[17] = (age.0 / 120.0).clamp(0.0, 1.0);
-        sensor.data[18] = (tile.depth / 100.0).clamp(0.0, 1.0);
+        sensor.data[21] = (energy.current / energy.max).clamp(0.0, 1.0);
+        sensor.data[22] = ((tile.temperature - phenotype.0.thermal_pref) / 40.0).clamp(-1.0, 1.0);
+        sensor.data[23] = (age.0 / 120.0).clamp(0.0, 1.0);
 
-        // --- Noise (deterministic per creature based on entity id) ---
-        sensor.data[19] = ((entity.to_bits() as f32 * 0.1).sin() * 0.2).clamp(-0.2, 0.2);
+        // --- Noise ---
+        sensor.data[24] = ((entity.to_bits() as f32 * 0.1).sin() * 0.2).clamp(-0.2, 0.2);
     }
 }
 
@@ -219,6 +281,8 @@ pub mod behavior {
     pub const AVOID_WALLS: usize = 3;
     pub const SEEK_NUTRIENTS: usize = 4;
     pub const SEEK_THERMAL: usize = 5;
+    pub const COHERE: usize = 6;
+    pub const THREAT_AVOID: usize = 7;
 }
 
 /// Steering force produced by a behavior.
@@ -231,6 +295,11 @@ pub struct SteeringOutput {
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct BehaviorWeights {
     pub weights: [f32; N_BEHAVIORS],
+}
+
+fn eye_direction(facing_angle: f32, eye_angle: f32) -> Vec2 {
+    let a = facing_angle + eye_angle;
+    Vec2::new(a.cos(), a.sin())
 }
 
 /// Mix all behaviors into a final steering force, then apply to velocity.
@@ -248,12 +317,18 @@ pub fn behavior_mixer_system(
         let max_speed = phenotype.0.speed;
         let energy_norm = energy.current / energy.max;
 
+        // Facing direction from current velocity (used for eye-based steering).
+        let speed = vel.0.length();
+        let facing_angle = if speed > 0.001 {
+            vel.0.y.atan2(vel.0.x)
+        } else {
+            std::f32::consts::FRAC_PI_2
+        };
+        let eye_count = phenotype.0.eye_count.min(3);
+
         // 0: Seek food (modulated by forage_threshold and hunger)
         if weights.weights[behavior::SEEK_FOOD] > 0.0 && sensor.food_dist_inv() > 0.001 {
             let threshold = phenotype.0.forage_threshold.clamp(0.1, 0.9);
-            // Hunger ramps from 0.25 baseline (well-fed) to 1.0 (starving).
-            // Creatures always have some food-seeking drive, but ramp up
-            // sharply once they drop below their personal threshold.
             let below_threshold = (threshold - energy_norm).max(0.0);
             let hunger = 0.25 + 0.75 * (below_threshold / threshold).min(1.0);
             let seek_strength = weights.weights[behavior::SEEK_FOOD] * hunger;
@@ -263,22 +338,27 @@ pub fn behavior_mixer_system(
             }
         }
 
-        // 1: Flee creatures (repulsion scaled by personal space)
-        if weights.weights[behavior::FLEE_CREATURES] > 0.0 && sensor.creature_dist_inv() > 0.001 {
-            // Recover approximate distance from the inverse-distance sensor.
-            let dist = (1.0 / sensor.creature_dist_inv() - 1.0) * 100.0;
-            let space = phenotype.0.personal_space.clamp(10.0, 60.0);
-            // Proximity factor: 1.0 when intruder is right on top,
-            // fading to 0.0 at the personal_space boundary.
-            let proximity = (1.0 - dist / space).clamp(0.0, 1.0);
-            // Personal-space multiplier: creatures with larger space
-            // react more aggressively to intrusions.
-            let space_mult = (space / 30.0).clamp(0.5, 2.0);
-            let flee_strength = weights.weights[behavior::FLEE_CREATURES] * proximity * space_mult;
-
-            let flee_dir = Vec2::new(-sensor.creature_dir_x(), -sensor.creature_dir_y());
-            let desired = flee_dir * max_speed;
-            total_force += (desired - vel.0) * flee_strength;
+        // 1: Flee creatures (eye-based — flee nearest creature in any eye)
+        if weights.weights[behavior::FLEE_CREATURES] > 0.0 && sensor.nearest_creature_dist_inv() > 0.001 {
+            let mut best_eye = 0usize;
+            let mut best_signal = 0.0f32;
+            for i in 0..eye_count {
+                let s = sensor.eye_creature(i);
+                if s > best_signal {
+                    best_signal = s;
+                    best_eye = i;
+                }
+            }
+            if best_signal > 0.001 {
+                let dist = (1.0 / best_signal - 1.0) * 100.0;
+                let space = phenotype.0.personal_space.clamp(10.0, 60.0);
+                let proximity = (1.0 - dist / space).clamp(0.0, 1.0);
+                let space_mult = (space / 30.0).clamp(0.5, 2.0);
+                let flee_strength = weights.weights[behavior::FLEE_CREATURES] * proximity * space_mult;
+                let dir = eye_direction(facing_angle, phenotype.0.eye_angles[best_eye]);
+                let desired = -dir * max_speed;
+                total_force += (desired - vel.0) * flee_strength;
+            }
         }
 
         // 2: Wander (randomish walk with bias)
@@ -315,10 +395,46 @@ pub fn behavior_mixer_system(
         if weights.weights[behavior::SEEK_THERMAL] > 0.0 {
             let delta = sensor.thermal_delta();
             if delta.abs() > 0.05 {
-                // If too cold, seek deeper (warmer = lower in flipped world).
-                // If too hot, seek shallower (cooler = higher in flipped world).
                 let desired = Vec2::new(0.0, if delta < 0.0 { -1.0 } else { 1.0 }) * max_speed * 0.5;
                 total_force += (desired - vel.0) * weights.weights[behavior::SEEK_THERMAL];
+            }
+        }
+
+        // 6: Cohere — steer toward same-species creatures (low color diff)
+        if weights.weights[behavior::COHERE] > 0.0 {
+            let mut best_eye = None;
+            let mut best_color = f32::INFINITY;
+            for i in 0..eye_count {
+                let cd = sensor.eye_color(i);
+                let cr = sensor.eye_creature(i);
+                if cr > 0.001 && cd < phenotype.0.color_sensitivity && cd < best_color {
+                    best_color = cd;
+                    best_eye = Some(i);
+                }
+            }
+            if let Some(i) = best_eye {
+                let dir = eye_direction(facing_angle, phenotype.0.eye_angles[i]);
+                let desired = dir * max_speed;
+                total_force += (desired - vel.0) * weights.weights[behavior::COHERE];
+            }
+        }
+
+        // 7: Threat avoid — steer away from different-species creatures (high color diff)
+        if weights.weights[behavior::THREAT_AVOID] > 0.0 {
+            let mut best_eye = None;
+            let mut best_color = 0.0f32;
+            for i in 0..eye_count {
+                let cd = sensor.eye_color(i);
+                let cr = sensor.eye_creature(i);
+                if cr > 0.001 && cd > phenotype.0.color_sensitivity && cd > best_color {
+                    best_color = cd;
+                    best_eye = Some(i);
+                }
+            }
+            if let Some(i) = best_eye {
+                let dir = eye_direction(facing_angle, phenotype.0.eye_angles[i]);
+                let desired = -dir * max_speed;
+                total_force += (desired - vel.0) * weights.weights[behavior::THREAT_AVOID];
             }
         }
 

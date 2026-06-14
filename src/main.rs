@@ -1,7 +1,9 @@
 use bevy::prelude::*;
 use bevy::window::{PresentMode, WindowResolution};
 
+mod analytics;
 mod camera;
+mod charts;
 mod components;
 mod config;
 mod creature_ai;
@@ -40,6 +42,8 @@ fn main() {
         .init_state::<state::AppState>()
         .init_resource::<state::Paused>()
         .init_resource::<state::SimStats>()
+        .init_resource::<state::SimLog>()
+        .init_resource::<analytics::AnalyticsData>()
         .add_plugins((
             camera::CameraPlugin,
             world::WorldPlugin,
@@ -47,6 +51,7 @@ fn main() {
             plants::PlantsPlugin,
             ui::UiPlugin,
             save::SavePlugin,
+            charts::ChartsPlugin,
         ))
         .run();
 }

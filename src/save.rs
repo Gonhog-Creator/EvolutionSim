@@ -6,6 +6,7 @@ use rand::rngs::StdRng;
 use rand::SeedableRng;
 use serde::{Deserialize, Serialize};
 
+use crate::analytics::AnalyticsData;
 use crate::components::*;
 use crate::genome::Genome;
 use crate::state::{sim_active, AppState, SimStats};
@@ -28,6 +29,7 @@ struct CreatureRecord {
 struct SaveData {
     elapsed: f32,
     creatures: Vec<CreatureRecord>,
+    analytics: AnalyticsData,
 }
 
 /// Tracks the last elapsed time a stats row was written.
@@ -53,6 +55,7 @@ impl Plugin for SavePlugin {
 fn save_system(
     keys: Res<ButtonInput<KeyCode>>,
     stats: Res<SimStats>,
+    analytics: Res<AnalyticsData>,
     query: Query<(&CreatureGenome, &Position, &Energy, &Age), With<Creature>>,
 ) {
     if !keys.just_pressed(KeyCode::F5) {
@@ -74,6 +77,7 @@ fn save_system(
     let data = SaveData {
         elapsed: stats.elapsed,
         creatures,
+        analytics: analytics.clone(),
     };
 
     if let Err(e) = fs::create_dir_all("saves") {
@@ -93,6 +97,7 @@ fn load_system(
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
     mut stats: ResMut<SimStats>,
+    mut analytics: ResMut<AnalyticsData>,
     existing: Query<Entity, With<Creature>>,
 ) {
     if !keys.just_pressed(KeyCode::F9) {
@@ -132,7 +137,7 @@ fn load_system(
 
         let id = commands
             .spawn((
-                CreatureBundle::new(Vec2::new(rec.x, rec.y), genome, &mut load_rng),
+                CreatureBundle::new(Vec2::new(rec.x, rec.y), genome, &mut load_rng, None),
                 DespawnOnExit(AppState::InGame),
             ))
             .id();
@@ -146,6 +151,7 @@ fn load_system(
     }
 
     stats.elapsed = data.elapsed;
+    *analytics = data.analytics;
     info!("load: restored {count} creatures from {SAVE_PATH}");
 }
 

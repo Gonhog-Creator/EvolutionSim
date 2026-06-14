@@ -19,6 +19,39 @@ pub struct SimStats {
     pub elapsed: f32,
     pub births: u64,
     pub deaths: u64,
+    pub starvation_deaths: u64,
+    pub age_deaths: u64,
+    pub combat_deaths: u64,
+    pub food_eaten: f32,
+    pub meat_eaten: f32,
+    pub nutrients_eaten: f32,
+    pub buds_grown: u64,
+}
+
+/// Ring-buffer event log for debug analysis.
+#[derive(Resource)]
+pub struct SimLog {
+    pub entries: Vec<String>,
+    pub max_entries: usize,
+}
+
+impl Default for SimLog {
+    fn default() -> Self {
+        Self {
+            entries: Vec::with_capacity(4096),
+            max_entries: 4096,
+        }
+    }
+}
+
+impl SimLog {
+    pub fn push(&mut self, elapsed: f32, msg: &str) {
+        let line = format!("[t={:.1}s] {}", elapsed, msg);
+        if self.entries.len() >= self.max_entries {
+            self.entries.remove(0);
+        }
+        self.entries.push(line);
+    }
 }
 
 /// Debug zone visibility toggles.

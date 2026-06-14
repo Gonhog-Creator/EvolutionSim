@@ -5,7 +5,7 @@ use rand::{RngExt, SeedableRng};
 use crate::components::*;
 use crate::config::Settings;
 use crate::genome::PlantGenome;
-use crate::state::{sim_active, AppState, SimSpeed};
+use crate::state::{sim_active, AppState, SimLog, SimSpeed, SimStats};
 use crate::world::WorldGrid;
 
 const MAX_ATTRACTION_POINTS: usize = 60;
@@ -237,9 +237,10 @@ fn spawn_plants(mut commands: Commands, settings: Res<Settings>, grid: Res<World
         // Spawn initial food bud at root for all kelp-zone plants.
         commands.spawn((
             FoodBud {
-                energy_value: p.bud_energy,
+                energy_value: p.bud_energy_min,
                 consumed: false,
                 is_glow: false,
+                is_meat: false,
             },
             Position(pos),
             Sprite {
@@ -316,6 +317,62 @@ fn spawn_plants(mut commands: Commands, settings: Res<Settings>, grid: Res<World
             DespawnOnExit(AppState::InGame),
         ));
 
+        spawned += 1;
+    }
+
+    // Spawn Algae.
+    let algae_count = 40;
+    let mut algae_zones: Vec<(usize, usize)> = Vec::new();
+    for y in margin..h - margin {
+        for x in margin..w - margin {
+            let tile = grid.tile(x, y);
+            if tile.terrain_flags & crate::world::flags::ALGAE_ZONE != 0 {
+                algae_zones.push((x, y));
+            }
+        }
+    }
+    let mut rng3 = StdRng::seed_from_u64(settings.simulation.seed ^ 0xA1CA_3E00);
+    for i in (1..algae_zones.len()).rev() {
+        let j = rng3.random_range(0..=i);
+        algae_zones.swap(i, j);
+    }
+
+    spawned = 0;
+    for (tx, ty) in algae_zones.iter() {
+        if spawned >= algae_count {
+            break;
+        }
+        let pos = Vec2::new(
+            (*tx as f32 + 0.5) * tile_w - half_w,
+            half_h - (*ty as f32 + 0.5) * tile_h,
+        );
+
+        let mut timer = BudTimer::new(3.0, 8.0, 3);
+        timer.next_interval = rng3.random_range(3.0..=8.0);
+        timer.elapsed = rng3.random_range(0.0..timer.next_interval);
+
+        commands.spawn((
+            Plant,
+            PlantSpecies::Algae,
+            Position(pos),
+            PlantGrowth {
+                age: 0.0,
+                max_age: 300.0,
+                growth_rate: 0.0,
+                max_depth: 0,
+                current_depth: 0,
+                max_stems: 0,
+                stem_count: 0,
+            },
+            timer,
+            Sprite {
+                color: Color::srgb(0.15, 0.55, 0.20),
+                custom_size: Some(Vec2::new(tile_w * 0.95, tile_h * 0.45)),
+                ..default()
+            },
+            Transform::from_translation(pos.extend(0.52)),
+            DespawnOnExit(AppState::InGame),
+        ));
         spawned += 1;
     }
 }
@@ -407,9 +464,10 @@ fn grow_stalactites(
             // Spawn a small glow food bud at the tip.
             commands.spawn((
                 FoodBud {
-                    energy_value: p.bud_energy,
+                    energy_value: p.bud_energy_min,
                     consumed: false,
                     is_glow: true,
+                    is_meat: false,
                 },
                 Position(end_pos),
                 Sprite {
@@ -513,9 +571,11 @@ fn continuous_budding(
     sim_speed: Res<SimSpeed>,
     settings: Res<Settings>,
     mut grid: ResMut<WorldGrid>,
-    mut plant_query: Query<(Entity, &mut BudTimer, &PlantSpecies, &PlantPhenotype), With<Plant>>,
+    mut stats: ResMut<SimStats>,
+    mut log: ResMut<SimLog>,
+    mut plant_query: Query<(Entity, &mut BudTimer, &PlantSpecies, &PlantPhenotype, &Position), With<Plant>>,
     stem_query: Query<(Entity, &StemSegment, &Position)>,
-    bud_query: Query<(Entity, &FoodBud, &Position)>,
+    mut bud_query: Query<(Entity, &mut FoodBud, &Position)>,
 ) {
     let dt = time.delta_secs() * sim_speed.0;
     let world_width = settings.simulation.world_width;
@@ -527,7 +587,7 @@ fn continuous_budding(
         .map(|(e, _, pos)| (e, pos.0))
         .collect();
 
-    for (plant_entity, mut timer, species, phenotype) in plant_query.iter_mut() {
+    for (plant_entity, mut timer, species, phenotype, plant_pos) in plant_query.iter_mut() {
         timer.elapsed += dt;
         if timer.elapsed < timer.next_interval {
             continue;
@@ -542,17 +602,22 @@ fn continuous_budding(
             .map(|(_, _, pos)| pos.0)
             .collect();
 
-        if plant_stems.is_empty() {
+        // Algae has no stems — buds spawn directly at the plant position.
+        let stem_positions = if *species == PlantSpecies::Algae {
+            vec![plant_pos.0]
+        } else if plant_stems.is_empty() {
             timer.roll_next(&mut rand::rngs::StdRng::seed_from_u64(
                 plant_entity.to_bits().wrapping_add(time.elapsed_secs() as u64)
             ));
             continue;
-        }
+        } else {
+            plant_stems
+        };
 
         // Count active unconsumed buds near any stem of this plant.
         let mut active_bud_count = 0usize;
         for (_, bud_pos) in &buds {
-            for stem_pos in &plant_stems {
+            for stem_pos in &stem_positions {
                 if bud_pos.distance(*stem_pos) < 14.0 {
                     active_bud_count += 1;
                     break;
@@ -570,33 +635,56 @@ fn continuous_budding(
         let mut rng = rand::rngs::StdRng::seed_from_u64(
             plant_entity.to_bits().wrapping_add(timer.elapsed.to_bits() as u64)
         );
-        let mut stem_positions = plant_stems.clone();
+        let mut stem_positions = stem_positions.clone();
         for i in (1..stem_positions.len()).rev() {
             let k = rng.random_range(0..=i);
             stem_positions.swap(i, k);
         }
 
         let j = |v: f32| (v - 0.5) * 0.06;
+        let mut new_buds = 0usize;
         match species {
             PlantSpecies::Kelp => {
+                // Kelp leaches nutrients into nearby water tiles.
+                for stem_pos in &stem_positions {
+                    let (tx, ty) = grid.world_to_tile(*stem_pos, world_width, world_height);
+                    for dy in -1..=1 {
+                        for dx in -1..=1 {
+                            let nx = (tx as i32 + dx).max(0) as usize;
+                            let ny = (ty as i32 + dy).max(0) as usize;
+                            if nx < grid.width && ny < grid.height {
+                                let tile = grid.tile_mut(nx, ny);
+                                if tile.kind == crate::world::TileKind::Water {
+                                    tile.nutrients = (tile.nutrients + p.nutrient_drip * dt).min(1.0);
+                                }
+                            }
+                        }
+                    }
+                }
                 let bud_color = Color::srgb(
                     (0.55 + j(p.color[0])).clamp(0.0, 1.0),
                     (0.25 + j(p.color[1])).clamp(0.0, 1.0),
                     (0.15 + j(p.color[2])).clamp(0.0, 1.0),
                 );
                 for stem_pos in &stem_positions {
-                    if active_bud_count >= timer.max_active_buds {
-                        break;
-                    }
-                    let has_bud = buds.iter().any(|(_, bud_pos)| {
+                    let existing = buds.iter().find(|(_, bud_pos)| {
                         bud_pos.distance(*stem_pos) < 10.0
                     });
-                    if !has_bud {
+                    if let Some((bud_entity, _)) = existing {
+                        // Grow existing bud toward max.
+                        if let Ok((_, mut bud, _)) = bud_query.get_mut(*bud_entity) {
+                            let new_val = (bud.energy_value + p.bud_growth_rate * dt)
+                                .min(p.bud_energy_max);
+                            bud.energy_value = new_val;
+                        }
+                    } else if active_bud_count < timer.max_active_buds {
+                        // Spawn new bud at min energy.
                         commands.spawn((
                             FoodBud {
-                                energy_value: p.bud_energy * 0.8,
+                                energy_value: p.bud_energy_min,
                                 consumed: false,
                                 is_glow: false,
+                                is_meat: false,
                             },
                             Position(*stem_pos),
                             Sprite {
@@ -608,6 +696,7 @@ fn continuous_budding(
                             DespawnOnExit(AppState::InGame),
                         ));
                         active_bud_count += 1;
+                        new_buds += 1;
                     }
                 }
             }
@@ -628,20 +717,24 @@ fn continuous_budding(
                         }
                     }
                 }
-                // Spawn small glowing buds on stems.
+                // Spawn or grow glowing buds on stems.
                 for stem_pos in &stem_positions {
-                    if active_bud_count >= timer.max_active_buds {
-                        break;
-                    }
-                    let has_bud = buds.iter().any(|(_, bud_pos)| {
+                    let existing = buds.iter().find(|(_, bud_pos)| {
                         bud_pos.distance(*stem_pos) < 10.0
                     });
-                    if !has_bud {
+                    if let Some((bud_entity, _)) = existing {
+                        if let Ok((_, mut bud, _)) = bud_query.get_mut(*bud_entity) {
+                            let new_val = (bud.energy_value + p.bud_growth_rate * dt)
+                                .min(p.bud_energy_max);
+                            bud.energy_value = new_val;
+                        }
+                    } else if active_bud_count < timer.max_active_buds {
                         commands.spawn((
                             FoodBud {
-                                energy_value: p.bud_energy * 0.7,
+                                energy_value: p.bud_energy_min,
                                 consumed: false,
                                 is_glow: true,
+                                is_meat: false,
                             },
                             Position(*stem_pos),
                             Sprite {
@@ -653,9 +746,50 @@ fn continuous_budding(
                             DespawnOnExit(AppState::InGame),
                         ));
                         active_bud_count += 1;
+                        new_buds += 1;
                     }
                 }
             }
+            PlantSpecies::Algae => {
+                // Algae spawns small green buds at its position.
+                for stem_pos in &stem_positions {
+                    let existing = buds.iter().find(|(_, bud_pos)| {
+                        bud_pos.distance(*stem_pos) < 10.0
+                    });
+                    if existing.is_none() && active_bud_count < timer.max_active_buds {
+                        commands.spawn((
+                            FoodBud {
+                                energy_value: 15.0,
+                                consumed: false,
+                                is_glow: false,
+                                is_meat: false,
+                            },
+                            Position(*stem_pos),
+                            Sprite {
+                                color: Color::srgb(0.25, 0.70, 0.30),
+                                custom_size: Some(Vec2::splat(5.0)),
+                                ..default()
+                            },
+                            Transform::from_translation(stem_pos.extend(0.6)),
+                            DespawnOnExit(AppState::InGame),
+                        ));
+                        active_bud_count += 1;
+                        new_buds += 1;
+                    }
+                }
+            }
+        }
+
+        if new_buds > 0 {
+            stats.buds_grown += new_buds as u64;
+            log.push(
+                stats.elapsed,
+                &format!("BUDS: grew {} buds ({})", new_buds, match species {
+                    PlantSpecies::Kelp => "kelp",
+                    PlantSpecies::Stalactite => "stalactite",
+                    PlantSpecies::Algae => "algae",
+                }),
+            );
         }
 
         timer.roll_next(&mut rand::rngs::StdRng::seed_from_u64(
@@ -665,15 +799,27 @@ fn continuous_budding(
 }
 
 /// Gentle underwater sway for all plant stems.
+/// Instead of spinning each segment around its centre, we shift the tip
+/// position in an arc and apply a small rotation so the plant bends as
+/// one connected unit.
 fn sway_stems(time: Res<Time>, mut query: Query<(&StemSegment, &Position, &mut Transform)>) {
     let t = time.elapsed_secs();
     for (stem, pos, mut transform) in query.iter_mut() {
-        let base_angle = stem.angle - std::f32::consts::FRAC_PI_2;
-        // Amplitude increases with depth (tips sway more than bases).
-        let amplitude = 0.075 + stem.depth as f32 * 0.036;
-        // Phase varies by horizontal position so plants sway out of sync.
         let phase = t * 1.2 + pos.0.x * 0.008;
-        let sway = phase.sin() * amplitude;
-        transform.rotation = Quat::from_rotation_z(base_angle + sway);
+        let sway = phase.sin();
+
+        // Bend factor grows with depth — tips move more than bases.
+        let depth_factor = stem.depth as f32 + 1.0;
+        let bend = sway * 0.04 * depth_factor;
+
+        // Shift position perpendicular to the stem for arc-like motion.
+        let perp = Vec2::new(-stem.angle.sin(), stem.angle.cos());
+        let offset = perp * bend * stem.length * 0.6;
+        transform.translation.x = pos.0.x + offset.x;
+        transform.translation.y = pos.0.y + offset.y;
+
+        // Gentle rotation keeps segments aligned without obvious spinning.
+        let base_angle = stem.angle - std::f32::consts::FRAC_PI_2;
+        transform.rotation = Quat::from_rotation_z(base_angle + bend * 0.4);
     }
 }

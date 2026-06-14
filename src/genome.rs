@@ -1,6 +1,32 @@
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+/// Unique identifier for a species, derived from genome hash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bevy::prelude::Component, Serialize, Deserialize)]
+pub struct SpeciesId(pub u64);
+
+impl SpeciesId {
+    /// Compute a species hash from the first 32 bytes of a creature genome.
+    pub fn from_genome(genome: &Genome) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(&genome.bytes[..32]);
+        let result = hasher.finalize();
+        let mut bytes = [0u8; 8];
+        bytes.copy_from_slice(&result[..8]);
+        SpeciesId(u64::from_be_bytes(bytes))
+    }
+
+    /// Compute Hamming distance between two genomes (first 32 bytes).
+    pub fn genome_distance(a: &Genome, b: &Genome) -> usize {
+        a.bytes[..32]
+            .iter()
+            .zip(b.bytes[..32].iter())
+            .filter(|(x, y)| x != y)
+            .count()
+    }
+}
 
 /// Fixed 128-byte genome. All mutation operates on raw bytes; hash is derived.
 /// Layout matches the spec in details.txt section 4.
@@ -27,6 +53,11 @@ pub struct Phenotype {
     pub regeneration: f32,        // health regen per second (0..3)
     pub attack_damage: f32,       // damage per attack (5..25)
     pub diet: Diet,              // herbivore / carnivore / omnivore
+    pub dietary_flexibility: f32, // 0 = easily locked, 1 = never locks (0.0..1.0)
+    pub eye_count: usize,         // number of directional eyes (2..4)
+    pub eye_angles: [f32; 3],     // relative angles in radians for eyes 1-3
+    pub vision_range: f32,        // max sight distance (50..200)
+    pub color_sensitivity: f32,   // color diff threshold for same-species (0.1..0.5)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +84,13 @@ const OFF_MAX_HEALTH: usize = 17;
 const OFF_REGENERATION: usize = 18;
 const OFF_ATTACK_DAMAGE: usize = 19;
 const OFF_DIET: usize = 20;
+const OFF_DIETARY_FLEX: usize = 21;
+const OFF_EYE_COUNT: usize = 22;
+const OFF_EYE_ANGLE_1: usize = 23;
+const OFF_EYE_ANGLE_2: usize = 24;
+const OFF_EYE_ANGLE_3: usize = 25;
+const OFF_VISION_RANGE: usize = 26;
+const OFF_COLOR_SENS: usize = 27;
 
 fn map_byte(b: u8, lo: f32, hi: f32) -> f32 {
     lo + (b as f32 / 255.0) * (hi - lo)
@@ -97,6 +135,15 @@ impl Genome {
                 1 => Diet::Carnivore,
                 _ => Diet::Omnivore,
             },
+            dietary_flexibility: map_byte(self.bytes[OFF_DIETARY_FLEX], 0.0, 1.0),
+            eye_count: ((self.bytes[OFF_EYE_COUNT] % 2) + 2) as usize,
+            eye_angles: [
+                map_byte(self.bytes[OFF_EYE_ANGLE_1], -1.2, 1.2),
+                map_byte(self.bytes[OFF_EYE_ANGLE_2], -1.2, 1.2),
+                map_byte(self.bytes[OFF_EYE_ANGLE_3], -1.2, 1.2),
+            ],
+            vision_range: map_byte(self.bytes[OFF_VISION_RANGE], 50.0, 200.0),
+            color_sensitivity: map_byte(self.bytes[OFF_COLOR_SENS], 0.1, 0.5),
         }
     }
 
@@ -117,7 +164,7 @@ impl Genome {
         }
 
         // Gaussian field perturbations on key trait bytes
-        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF, OFF_PERSONAL_SPACE, OFF_FORAGE_THRESHOLD, OFF_MAX_HEALTH, OFF_REGENERATION, OFF_ATTACK_DAMAGE, OFF_DIET] {
+        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF, OFF_PERSONAL_SPACE, OFF_FORAGE_THRESHOLD, OFF_MAX_HEALTH, OFF_REGENERATION, OFF_ATTACK_DAMAGE, OFF_DIET, OFF_DIETARY_FLEX, OFF_EYE_COUNT, OFF_EYE_ANGLE_1, OFF_EYE_ANGLE_2, OFF_EYE_ANGLE_3, OFF_VISION_RANGE, OFF_COLOR_SENS] {
             if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
                 let delta = gaussian(rng, params.field_sigma);
                 child.bytes[off] = child.bytes[off].saturating_add_signed(delta);
@@ -191,6 +238,9 @@ pub struct PlantPhenotype {
     pub base_thickness: f32,
     pub bud_interval: f32,
     pub bud_energy: f32,
+    pub bud_energy_min: f32,
+    pub bud_energy_max: f32,
+    pub bud_growth_rate: f32, // energy per second added to existing buds
     pub attraction_radius: f32,
     pub branch_spread: f32,
     pub color: [f32; 3],
@@ -206,6 +256,9 @@ const PG_SEGMENT_LEN: usize = 5;
 const PG_BASE_THICKNESS: usize = 6;
 const PG_BUD_INTERVAL: usize = 7;
 const PG_BUD_ENERGY: usize = 8;
+const PG_BUD_ENERGY_MIN: usize = 16;
+const PG_BUD_ENERGY_MAX: usize = 17;
+const PG_BUD_GROWTH_RATE: usize = 18;
 const PG_ATTRACTION: usize = 9;
 const PG_BRANCH_SPREAD: usize = 10;
 const PG_COLOR: usize = 11; // 3 bytes
@@ -232,6 +285,9 @@ impl PlantGenome {
             base_thickness: map_byte(self.bytes[PG_BASE_THICKNESS], 2.0, 12.0),
             bud_interval: map_byte(self.bytes[PG_BUD_INTERVAL], 1.0, 10.0),
             bud_energy: map_byte(self.bytes[PG_BUD_ENERGY], 5.0, 40.0),
+            bud_energy_min: map_byte(self.bytes[PG_BUD_ENERGY_MIN], 2.0, 20.0),
+            bud_energy_max: map_byte(self.bytes[PG_BUD_ENERGY_MAX], 10.0, 80.0),
+            bud_growth_rate: map_byte(self.bytes[PG_BUD_GROWTH_RATE], 0.05, 0.5),
             attraction_radius: map_byte(self.bytes[PG_ATTRACTION], 20.0, 80.0),
             branch_spread: map_byte(self.bytes[PG_BRANCH_SPREAD], 0.3, 2.0),
             color: [
@@ -252,7 +308,8 @@ impl PlantGenome {
         }
         // Gaussian perturbation on trait bytes
         for &off in &[PG_MAX_AGE, PG_GROWTH_RATE, PG_MAX_DEPTH, PG_MAX_STEMS,
-                      PG_SEGMENT_LEN, PG_BASE_THICKNESS, PG_BUD_INTERVAL, PG_BUD_ENERGY] {
+                      PG_SEGMENT_LEN, PG_BASE_THICKNESS, PG_BUD_INTERVAL, PG_BUD_ENERGY,
+                      PG_BUD_ENERGY_MIN, PG_BUD_ENERGY_MAX, PG_BUD_GROWTH_RATE] {
             if rng.random_range(0.0..1.0_f32) < 0.3 {
                 let delta = gaussian(rng, 10.0);
                 child.bytes[off] = child.bytes[off].saturating_add_signed(delta);

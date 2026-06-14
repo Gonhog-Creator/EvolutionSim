@@ -1,8 +1,9 @@
 use bevy::app::AppExit;
 use bevy::prelude::*;
 
+use crate::charts::ChartsOpen;
 use crate::config::Settings;
-use crate::state::{AppState, DebugMenuOpen, DebugZones, Paused, SimSpeed, SimStats, UpsTracker};
+use crate::state::{AppState, DebugMenuOpen, DebugZones, Paused, SimLog, SimSpeed, SimStats, UpsTracker};
 
 const NORMAL_BUTTON: Color = Color::srgb(0.15, 0.17, 0.20);
 const HOVERED_BUTTON: Color = Color::srgb(0.25, 0.30, 0.35);
@@ -13,6 +14,14 @@ const PRESSED_BUTTON: Color = Color::srgb(0.35, 0.75, 0.45);
 enum MenuButtonAction {
     Play,
     Quit,
+}
+
+/// Action dispatched when a pause-menu button is pressed.
+#[derive(Component, Clone, Copy)]
+enum PauseButtonAction {
+    Resume,
+    MainMenu,
+    Analytics,
 }
 
 /// Marker for the live stats HUD text.
@@ -47,6 +56,10 @@ struct Checkbox;
 #[derive(Component)]
 struct Checkmark;
 
+/// Marker for the Save Log button in the debug panel.
+#[derive(Component)]
+struct SaveLogButton;
+
 /// Action for zone checkboxes in debug panel.
 #[derive(Component, Clone, Copy)]
 enum ZoneCheckboxAction {
@@ -69,7 +82,7 @@ impl Plugin for UiPlugin {
                 Update,
                 (
                     menu_interaction.run_if(in_state(AppState::Menu)),
-                    (update_hud, track_frame_time, update_ups_display, update_pause_overlay, update_debug_checkmarks, update_debug_zone_checkbox, update_debug_info).run_if(in_state(AppState::InGame)),
+                    (update_hud, track_frame_time, update_ups_display, update_pause_overlay, update_debug_checkmarks, update_debug_zone_checkbox, update_debug_info, save_log_button_interaction, pause_button_interaction).run_if(in_state(AppState::InGame)),
                     keyboard_controls,
                 ),
             );
@@ -92,6 +105,29 @@ fn menu_button(label: &str, action: MenuButtonAction) -> impl Bundle {
             Text::new(label),
             TextFont {
                 font_size: 28.0,
+                ..default()
+            },
+            TextColor(Color::srgb(0.9, 0.9, 0.9)),
+        )],
+    )
+}
+
+fn pause_button(label: &str, action: PauseButtonAction) -> impl Bundle {
+    (
+        Button,
+        Node {
+            width: px(250),
+            height: px(40),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(Color::srgb(0.47, 0.47, 0.47)),
+        action,
+        children![(
+            Text::new(label),
+            TextFont {
+                font_size: 20.0,
                 ..default()
             },
             TextColor(Color::srgb(0.9, 0.9, 0.9)),
@@ -220,30 +256,25 @@ fn setup_hud(mut commands: Commands) {
             flex_direction: FlexDirection::Column,
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
-            row_gap: px(16),
+            row_gap: px(14),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.65)),
+        BackgroundColor(Color::srgba(0.08, 0.06, 0.04, 1.0)),
         Visibility::Hidden,
         PauseOverlay,
         DespawnOnExit(AppState::InGame),
         children![
             (
-                Text::new("PAUSED"),
+                Text::new("Game Menu"),
                 TextFont {
-                    font_size: 56.0,
+                    font_size: 32.0,
                     ..default()
                 },
                 TextColor(Color::srgb(0.95, 0.95, 0.95)),
             ),
-            (
-                Text::new("Esc: Resume     M: Main Menu     F5: Save     F9: Load"),
-                TextFont {
-                    font_size: 22.0,
-                    ..default()
-                },
-                TextColor(Color::srgb(0.75, 0.8, 0.85)),
-            ),
+            pause_button("Back to Game", PauseButtonAction::Resume),
+            pause_button("Analytics", PauseButtonAction::Analytics),
+            pause_button("Main Menu", PauseButtonAction::MainMenu),
         ],
     ));
 
@@ -417,6 +448,26 @@ fn setup_hud(mut commands: Commands) {
                     ),
                 ],
             ),
+            (
+                Button,
+                SaveLogButton,
+                Node {
+                    padding: UiRect::all(px(8)),
+                    margin: UiRect::top(px(8)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(NORMAL_BUTTON),
+                children![(
+                    Text::new("Save Log"),
+                    TextFont {
+                        font_size: 16.0,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.9, 0.9, 0.9)),
+                )],
+            ),
         ],
     ));
 }
@@ -526,6 +577,89 @@ fn update_debug_zone_checkbox(
     }
 }
 
+fn pause_button_interaction(
+    mut interaction_query: Query<
+        (&Interaction, &mut BackgroundColor, &PauseButtonAction),
+        (Changed<Interaction>, With<Button>),
+    >,
+    mut paused: ResMut<Paused>,
+    mut next_state: ResMut<NextState<AppState>>,
+    mut charts_open: ResMut<ChartsOpen>,
+) {
+    for (interaction, mut color, action) in &mut interaction_query {
+        match *interaction {
+            Interaction::Pressed => {
+                *color = Color::srgb(0.35, 0.35, 0.35).into();
+                match action {
+                    PauseButtonAction::Resume => {
+                        paused.0 = false;
+                    }
+                    PauseButtonAction::Analytics => {
+                        charts_open.0 = true;
+                        paused.0 = false;
+                    }
+                    PauseButtonAction::MainMenu => {
+                        paused.0 = false;
+                        next_state.set(AppState::Menu);
+                    }
+                }
+            }
+            Interaction::Hovered => *color = Color::srgb(0.55, 0.55, 0.55).into(),
+            Interaction::None => *color = Color::srgb(0.47, 0.47, 0.47).into(),
+        }
+    }
+}
+
+fn save_log_button_interaction(
+    mut query: Query<(&Interaction, &mut BackgroundColor), (Changed<Interaction>, With<Button>, With<SaveLogButton>)>,
+    log: Res<SimLog>,
+    stats: Res<SimStats>,
+) {
+    for (interaction, mut color) in query.iter_mut() {
+        match *interaction {
+            Interaction::Pressed => {
+                *color = PRESSED_BUTTON.into();
+                let path = format!(
+                    "logs/sim_log_{}.txt",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_secs()
+                );
+                if let Err(e) = std::fs::create_dir_all("logs") {
+                    bevy::log::error!("save_log: failed to create logs dir: {e}");
+                    continue;
+                }
+                let mut contents = String::new();
+                contents.push_str("=== Simulation Log ===\n\n");
+                contents.push_str(&format!(
+                    "Elapsed: {:.1}s | Population: {} | Births: {} | Deaths: {}\n",
+                    stats.elapsed, stats.population, stats.births, stats.deaths
+                ));
+                contents.push_str(&format!(
+                    "Starvation: {} | Age: {} | Combat: {}\n",
+                    stats.starvation_deaths, stats.age_deaths, stats.combat_deaths
+                ));
+                contents.push_str(&format!(
+                    "Food eaten: {:.1} | Meat eaten: {:.1} | Nutrients eaten: {:.1} | Buds grown: {}\n\n",
+                    stats.food_eaten, stats.meat_eaten, stats.nutrients_eaten, stats.buds_grown
+                ));
+                contents.push_str("--- Events ---\n");
+                for entry in &log.entries {
+                    contents.push_str(entry);
+                    contents.push('\n');
+                }
+                match std::fs::write(&path, contents) {
+                    Ok(_) => bevy::log::info!("save_log: wrote {} entries to {path}", log.entries.len()),
+                    Err(e) => bevy::log::error!("save_log: write failed: {e}"),
+                }
+            }
+            Interaction::Hovered => *color = HOVERED_BUTTON.into(),
+            Interaction::None => *color = NORMAL_BUTTON.into(),
+        }
+    }
+}
+
 fn track_frame_time(
     time: Res<Time>,
     mut tracker: ResMut<UpsTracker>,
@@ -606,6 +740,7 @@ fn keyboard_controls(
     mut debug_open: ResMut<DebugMenuOpen>,
     mut sim_speed: ResMut<SimSpeed>,
     mut exit: MessageWriter<AppExit>,
+    mut charts_open: ResMut<ChartsOpen>,
 ) {
     match state.get() {
         AppState::Menu => {
@@ -615,11 +750,13 @@ fn keyboard_controls(
         }
         AppState::InGame => {
             if keys.just_pressed(KeyCode::Escape) {
-                paused.0 = !paused.0;
-            }
-            if paused.0 && keys.just_pressed(KeyCode::KeyM) {
-                paused.0 = false;
-                next_state.set(AppState::Menu);
+                if charts_open.0 {
+                    charts_open.0 = false;
+                } else if debug_open.0 {
+                    debug_open.0 = false;
+                } else {
+                    paused.0 = !paused.0;
+                }
             }
             if !paused.0 && keys.just_pressed(KeyCode::KeyM) {
                 debug_open.0 = !debug_open.0;

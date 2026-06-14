@@ -10,6 +10,8 @@ ron = "0.12.1"
 rayon = "1.10"
 serde = { version = "1.0.228", features = ["derive"] }
 sha2 = "0.11.0"
+bevy_egui = "0.39"
+egui_plot = "0.34"
 
 # Bevy-recommended: optimize dependencies even in dev builds,
 # otherwise debug performance is unusable.

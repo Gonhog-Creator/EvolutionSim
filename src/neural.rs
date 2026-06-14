@@ -2,11 +2,11 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
 /// Feedforward MLP: inputs → hidden1 (tanh) → hidden2 (tanh) → outputs (tanh)
-/// 20 sensor inputs → 32 hidden → 16 hidden → 6 behavior outputs.
-pub const N_INPUTS: usize = 20;
-pub const N_H1: usize = 32;
-pub const N_H2: usize = 16;
-pub const N_OUTPUTS: usize = 6;
+/// 25 sensor inputs → 40 hidden → 24 hidden → 8 behavior outputs.
+pub const N_INPUTS: usize = 25;
+pub const N_H1: usize = 40;
+pub const N_H2: usize = 24;
+pub const N_OUTPUTS: usize = 8;
 
 #[derive(Clone, Debug)]
 pub struct Brain {

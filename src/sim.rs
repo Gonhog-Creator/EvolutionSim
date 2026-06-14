@@ -2,12 +2,13 @@ use bevy::prelude::*;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
+use crate::analytics::AnalyticsData;
 use crate::components::*;
 use crate::config::Settings;
 use crate::creature_ai::{sensor_system, behavior_mixer_system, neural_ai_system};
-use crate::genome::{Genome, MutationParams};
+use crate::genome::{Genome, MutationParams, SpeciesId};
 use crate::spatial::{rebuild_spatial_hash, SpatialHash};
-use crate::state::{sim_active, AppState, SimSpeed, SimStats};
+use crate::state::{sim_active, AppState, SimLog, SimSpeed, SimStats};
 use crate::world::{WorldGrid, do_saturation};
 
 const SPATIAL_CELL_SIZE: f32 = 50.0;
@@ -20,9 +21,9 @@ const REPRODUCE_THRESHOLD: f32 = 160.0;
 /// Energy cost of spawning an offspring.
 const REPRODUCE_COST: f32 = 80.0;
 /// Maximum lifespan in seconds (creature dies of old age).
-const MAX_AGE: f32 = 120.0;
+const MAX_AGE: f32 = 210.0;
 /// Movement drag coefficient — larger/faster creatures burn more energy.
-const DRAG_COEFF: f32 = 0.06;
+const DRAG_COEFF: f32 = 0.025;
 
 /// Seeded RNG resource; sole randomness source for the simulation.
 #[derive(Resource)]
@@ -65,7 +66,7 @@ impl Plugin for SimulationPlugin {
     }
 }
 
-fn spawn_initial_creatures(mut commands: Commands, settings: Res<Settings>, grid: Res<WorldGrid>) {
+fn spawn_initial_creatures(mut commands: Commands, settings: Res<Settings>, grid: Res<WorldGrid>, mut analytics: ResMut<AnalyticsData>) {
     let mut rng = StdRng::seed_from_u64(settings.simulation.seed);
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
@@ -82,6 +83,18 @@ fn spawn_initial_creatures(mut commands: Commands, settings: Res<Settings>, grid
     let hi_x = (w - margin).max(margin + 1);
     let lo_y = margin;
     let hi_y = (h - margin).max(margin + 1);
+
+    // Generate 5 prototype species.
+    const STARTING_GROUPS: usize = 5;
+    let prototypes: Vec<Genome> = (0..STARTING_GROUPS)
+        .map(|_| Genome::from_rng(&mut rng))
+        .collect();
+    let mut prototype_species = Vec::new();
+    for proto in &prototypes {
+        let phenotype = proto.decode();
+        let sid = analytics.register_birth(0.0, proto, &phenotype, None);
+        prototype_species.push(sid);
+    }
 
     let mut spawned = 0;
     let max_attempts = settings.simulation.initial_creatures * 10;
@@ -103,9 +116,13 @@ fn spawn_initial_creatures(mut commands: Commands, settings: Res<Settings>, grid
             continue;
         }
 
-        let genome = Genome::from_rng(&mut rng);
+        // Assign creature to one of the 5 prototypes.
+        let group_idx = rng.random_range(0..STARTING_GROUPS);
+        let genome = prototypes[group_idx].clone();
+        let sid = prototype_species[group_idx];
+
         commands.spawn((
-            CreatureBundle::new(pos, genome, &mut rng),
+            CreatureBundle::new(pos, genome, &mut rng, Some(sid)),
             DespawnOnExit(AppState::InGame),
         ));
         spawned += 1;
@@ -173,7 +190,8 @@ fn forage_system(
     settings: Res<Settings>,
     spatial: Res<SpatialHash>,
     sim_speed: Res<SimSpeed>,
-    mut creature_query: Query<(&Position, &mut Energy, &CreaturePhenotype, &BoundingBox), With<Creature>>,
+    mut stats: ResMut<SimStats>,
+    mut creature_query: Query<(&Position, &mut Energy, &CreaturePhenotype, &mut DietaryLock), With<Creature>>,
     mut bud_query: Query<(Entity, &Position, &mut FoodBud)>,
     mut nearby_buf: Local<Vec<Entity>>,
 ) {
@@ -181,9 +199,14 @@ fn forage_system(
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
-    for (pos, mut energy, phenotype, _bbox) in creature_query.iter_mut() {
+    for (pos, mut energy, phenotype, mut lock) in creature_query.iter_mut() {
         let eat_radius = 15.0;
         spatial.query_nearby_to_vec(pos.0, eat_radius, &mut nearby_buf);
+
+        let starving = energy.current < energy.max * 0.3;
+        let flex = phenotype.0.dietary_flexibility;
+        let max_lock = (1.0 - flex * 0.5).clamp(0.35, 0.95);
+        let strongly_locked = lock.specialization > 0.85 && !starving;
 
         for &bud_entity in nearby_buf.iter() {
             if let Ok((_, bud_pos, mut bud)) = bud_query.get_mut(bud_entity) {
@@ -192,8 +215,61 @@ fn forage_system(
                 }
                 let dist = pos.0.distance(bud_pos.0);
                 if dist < eat_radius {
+                    let food_type = if bud.is_meat {
+                        FoodType::Meat
+                    } else {
+                        FoodType::Plant
+                    };
+
+                    // Strongly locked creatures refuse non-dominant food unless starving.
+                    if strongly_locked {
+                        if let Some(dominant) = lock.dominant_type {
+                            if food_type != dominant {
+                                continue;
+                            }
+                        }
+                    }
+
                     bud.consumed = true;
-                    energy.current = (energy.current + bud.energy_value).min(energy.max * 2.0);
+
+                    // Efficiency modifier based on dietary lock.
+                    let efficiency = if let Some(dominant) = lock.dominant_type {
+                        if food_type == dominant {
+                            1.0 + lock.specialization * 0.4
+                        } else {
+                            (1.0 - lock.specialization * 0.6).max(0.15)
+                        }
+                    } else {
+                        1.0
+                    };
+
+                    let gained = bud.energy_value * efficiency;
+                    energy.current = (energy.current + gained).min(energy.max * 2.0);
+                    if bud.is_meat {
+                        stats.meat_eaten += gained;
+                    } else {
+                        stats.food_eaten += gained;
+                    }
+
+                    // Reinforce or shift dietary lock.
+                    if let Some(dominant) = lock.dominant_type {
+                        if food_type == dominant {
+                            lock.specialization = (lock.specialization + 0.06 * (1.0 - flex))
+                                .min(max_lock);
+                        } else {
+                            // Eating different food erodes specialization rapidly.
+                            lock.specialization = (lock.specialization - 0.12).max(0.0);
+                            if lock.specialization < 0.2 {
+                                // Lock broken — creature is adapting.
+                                lock.dominant_type = Some(food_type);
+                                lock.specialization = 0.25;
+                            }
+                        }
+                    } else {
+                        // No lock yet — start building one toward this food.
+                        lock.dominant_type = Some(food_type);
+                        lock.specialization = (0.15 + 0.05 * (1.0 - flex)).min(max_lock);
+                    }
                 }
             }
         }
@@ -202,9 +278,49 @@ fn forage_system(
         let tile = grid.tile_mut(tx, ty);
 
         if tile.nutrients > 0.01 {
-            let consumed = (NUTRIENT_DRAIN * dt * phenotype.0.metabolism).min(tile.nutrients);
-            tile.nutrients -= consumed;
-            energy.current = (energy.current + consumed * FORAGE_RATE).min(energy.max * 2.0);
+            let nutrient_type = FoodType::Nutrient;
+
+            // Same lock logic for nutrients.
+            let skip_nutrients = strongly_locked
+                && lock.dominant_type.map_or(false, |d| d != nutrient_type);
+
+            if !skip_nutrients {
+                let consumed = (NUTRIENT_DRAIN * dt * phenotype.0.metabolism).min(tile.nutrients);
+                tile.nutrients -= consumed;
+
+                let efficiency = if let Some(dominant) = lock.dominant_type {
+                    if nutrient_type == dominant {
+                        1.0 + lock.specialization * 0.4
+                    } else {
+                        (1.0 - lock.specialization * 0.6).max(0.15)
+                    }
+                } else {
+                    1.0
+                };
+
+                let gained = consumed * FORAGE_RATE * efficiency;
+                energy.current = (energy.current + gained).min(energy.max * 2.0);
+                stats.nutrients_eaten += gained;
+
+                // Nutrients also reinforce the lock.
+                let flex = phenotype.0.dietary_flexibility;
+                let max_lock = (1.0 - flex * 0.5).clamp(0.35, 0.95);
+                if let Some(dominant) = lock.dominant_type {
+                    if nutrient_type == dominant {
+                        lock.specialization = (lock.specialization + 0.03 * (1.0 - flex))
+                            .min(max_lock);
+                    } else {
+                        lock.specialization = (lock.specialization - 0.06).max(0.0);
+                        if lock.specialization < 0.2 {
+                            lock.dominant_type = Some(nutrient_type);
+                            lock.specialization = 0.25;
+                        }
+                    }
+                } else {
+                    lock.dominant_type = Some(nutrient_type);
+                    lock.specialization = (0.1 + 0.03 * (1.0 - flex)).min(max_lock);
+                }
+            }
         }
     }
 }
@@ -236,7 +352,7 @@ fn metabolism_system(
         let o2_frac = (tile.oxygen / sat).clamp(0.0, 1.0);
         let o2_mult = 0.5 + 0.5 * o2_frac;
 
-        let cost = phenotype.0.metabolism * thermo_mult * o2_mult * dt * 0.6;
+        let cost = phenotype.0.metabolism * thermo_mult * o2_mult * dt * 0.2;
         energy.current -= cost;
     }
 }
@@ -246,7 +362,8 @@ fn reproduction_system(
     mut rng: ResMut<SimRng>,
     settings: Res<Settings>,
     mut stats: ResMut<SimStats>,
-    mut query: Query<(&Position, &mut Energy, &CreatureGenome, &CreaturePhenotype), With<Creature>>,
+    mut analytics: ResMut<AnalyticsData>,
+    mut query: Query<(&Position, &mut Energy, &CreatureGenome, &CreaturePhenotype, &SpeciesId), With<Creature>>,
     others: Query<(&Position,), With<Creature>>,
     population: Query<&Creature>,
 ) {
@@ -255,7 +372,7 @@ fn reproduction_system(
         return;
     }
 
-    for (pos, mut energy, genome, phenotype) in query.iter_mut() {
+    for (pos, mut energy, genome, phenotype, parent_species) in query.iter_mut() {
         if energy.current < REPRODUCE_THRESHOLD {
             continue;
         }
@@ -277,6 +394,16 @@ fn reproduction_system(
         energy.current -= REPRODUCE_COST;
 
         let child_genome = genome.0.mutate(&mut rng.0, MutationParams::default());
+        let child_phenotype = child_genome.decode();
+
+        // Track in analytics before moving the genome.
+        let child_species = analytics.register_birth(
+            stats.elapsed,
+            &child_genome,
+            &child_phenotype,
+            Some(*parent_species),
+        );
+
         // Spawn offspring at least half the personal-space radius away
         // so they don't immediately violate the parent's comfort zone.
         let min_dist = space * 0.5;
@@ -284,7 +411,7 @@ fn reproduction_system(
         let dist = rng.0.random_range(min_dist..(min_dist + 20.0));
         let offset = Vec2::new(dist * angle.cos(), dist * angle.sin());
         commands.spawn((
-            CreatureBundle::new(pos.0 + offset, child_genome, &mut rng.0),
+            CreatureBundle::new(pos.0 + offset, child_genome, &mut rng.0, Some(child_species)),
             DespawnOnExit(AppState::InGame),
         ));
         stats.births += 1;
@@ -308,28 +435,28 @@ fn health_regen_system(
 }
 
 const ATTACK_RANGE: f32 = 20.0;
-const ATTACK_COST: f32 = 2.0;
+const ATTACK_COST: f32 = 8.0;
 
-fn same_species(a: &crate::genome::Genome, b: &crate::genome::Genome) -> bool {
-    a.bytes[..8] == b.bytes[..8]
+fn same_species(a: &crate::genome::SpeciesId, b: &crate::genome::SpeciesId) -> bool {
+    a.0 == b.0
 }
 
 fn attack_system(
     time: Res<Time>,
     sim_speed: Res<SimSpeed>,
     spatial: Res<SpatialHash>,
-    mut attacker_query: Query<(Entity, &Position, &CreaturePhenotype, &CreatureGenome, &mut Energy, &mut AttackCooldown), With<Creature>>,
-    mut victim_query: Query<(&mut Health, &CreatureGenome), With<Creature>>,
+    mut attacker_query: Query<(Entity, &Position, &CreaturePhenotype, &CreatureGenome, &mut Energy, &mut AttackCooldown, &SpeciesId), With<Creature>>,
+    mut victim_query: Query<(&mut Health, &CreatureGenome, &CreaturePhenotype, &SpeciesId), With<Creature>>,
     mut nearby_buf: Local<Vec<Entity>>,
 ) {
     let dt = time.delta_secs() * sim_speed.0;
 
     // Advance all cooldowns first.
-    for (_, _, _, _, _, mut cooldown) in attacker_query.iter_mut() {
+    for (_, _, _, _, _, mut cooldown, _) in attacker_query.iter_mut() {
         cooldown.elapsed += dt;
     }
 
-    for (entity, pos, phenotype, genome, mut energy, mut cooldown) in attacker_query.iter_mut() {
+    for (entity, pos, phenotype, genome, mut energy, mut cooldown, species_id) in attacker_query.iter_mut() {
         // Only carnivores and omnivores attack.
         if phenotype.0.diet == crate::genome::Diet::Herbivore {
             continue;
@@ -342,22 +469,19 @@ fn attack_system(
         }
 
         let critical = energy.current < energy.max * 0.3;
-        // Effective damage is capped by body size — tiny creatures can't insta-kill.
-        let effective_damage = phenotype.0.attack_damage.min(phenotype.0.size * 10.0);
 
         spatial.query_nearby_to_vec(pos.0, ATTACK_RANGE, &mut nearby_buf);
         let mut victim_entity: Option<Entity> = None;
-        let mut best_dist = f32::INFINITY;
 
         for &other in nearby_buf.iter() {
             if other == entity {
                 continue;
             }
-            if let Ok((other_health, other_genome)) = victim_query.get(other) {
+            if let Ok((other_health, _, _, other_species_id)) = victim_query.get(other) {
                 if other_health.current <= 0.0 {
                     continue;
                 }
-                let is_same_species = same_species(&genome.0, &other_genome.0);
+                let is_same_species = same_species(species_id, other_species_id);
                 // Avoid cannibalism unless desperate.
                 if is_same_species && !critical {
                     continue;
@@ -373,7 +497,7 @@ fn attack_system(
                 if other == entity {
                     continue;
                 }
-                if let Ok((other_health, _)) = victim_query.get(other) {
+                if let Ok((other_health, _, _, _)) = victim_query.get(other) {
                     if other_health.current <= 0.0 {
                         continue;
                     }
@@ -384,7 +508,11 @@ fn attack_system(
         }
 
         if let Some(victim) = victim_entity {
-            if let Ok((mut victim_health, _)) = victim_query.get_mut(victim) {
+            if let Ok((mut victim_health, _, victim_phenotype, _)) = victim_query.get_mut(victim) {
+                let size_ratio = phenotype.0.size / victim_phenotype.0.size;
+                let size_factor = size_ratio.clamp(0.25, 2.0);
+                let effective_damage = (phenotype.0.attack_damage * size_factor)
+                    .min(phenotype.0.size * 10.0);
                 victim_health.current -= effective_damage;
                 energy.current -= ATTACK_COST;
                 cooldown.elapsed = 0.0;
@@ -396,10 +524,30 @@ fn attack_system(
 fn death_system(
     mut commands: Commands,
     mut stats: ResMut<SimStats>,
-    query: Query<(Entity, &Position, &Energy, &Age, &Health, &CreaturePhenotype), With<Creature>>,
+    mut log: ResMut<SimLog>,
+    mut analytics: ResMut<AnalyticsData>,
+    query: Query<(Entity, &Position, &Energy, &Age, &Health, &CreaturePhenotype, &SpeciesId), With<Creature>>,
 ) {
-    for (entity, pos, energy, age, health, phenotype) in query.iter() {
+    for (entity, pos, energy, age, health, phenotype, species_id) in query.iter() {
         if energy.current <= 0.0 || age.0 >= MAX_AGE || health.current <= 0.0 {
+            let reason = if health.current <= 0.0 {
+                stats.combat_deaths += 1;
+                "combat"
+            } else if energy.current <= 0.0 {
+                stats.starvation_deaths += 1;
+                "starvation"
+            } else {
+                stats.age_deaths += 1;
+                "age"
+            };
+            log.push(
+                stats.elapsed,
+                &format!(
+                    "DEATH: {} (size={:.1}, energy={:.1}, age={:.0}s)",
+                    reason, phenotype.0.size, energy.current, age.0
+                ),
+            );
+
             // Drop meat when a creature dies — energy equals what the creature had.
             let meat_energy = energy.current.max(5.0);
             if meat_energy > 5.0 {
@@ -408,6 +556,7 @@ fn death_system(
                         energy_value: meat_energy,
                         consumed: false,
                         is_glow: false,
+                        is_meat: true,
                     },
                     Position(pos.0),
                     Sprite {
@@ -418,6 +567,7 @@ fn death_system(
                     Transform::from_translation(pos.0.extend(1.0)),
                 ));
             }
+            analytics.register_death(stats.elapsed, *species_id);
             commands.entity(entity).despawn();
             stats.deaths += 1;
         }
@@ -428,14 +578,17 @@ fn stats_system(
     time: Res<Time>,
     mut stats: ResMut<SimStats>,
     sim_speed: Res<SimSpeed>,
+    mut analytics: ResMut<AnalyticsData>,
     population: Query<&Creature>,
 ) {
     stats.population = population.iter().count();
     stats.elapsed += time.delta_secs() * sim_speed.0;
+    analytics.sample(&stats);
 }
 
 /// Copy simulation positions into render transforms.
-fn sync_transforms(mut query: Query<(&Position, &mut Transform)>) {
+/// Skips plant stems so their sway offset isn't overwritten.
+fn sync_transforms(mut query: Query<(&Position, &mut Transform), Without<StemSegment>>) {
     for (pos, mut transform) in query.iter_mut() {
         transform.translation.x = pos.0.x;
         transform.translation.y = pos.0.y;

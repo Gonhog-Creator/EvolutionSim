@@ -37,6 +37,23 @@ pub struct CreatureBrain(pub Brain);
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Creature;
 
+/// Classification of food a creature can consume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FoodType {
+    Plant,
+    Meat,
+    Nutrient,
+}
+
+/// Runtime dietary specialization of a creature.
+/// `specialization` in [0,1] — how locked the creature is toward `dominant_type`.
+/// Max specialization is capped by genome `dietary_flexibility`.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct DietaryLock {
+    pub specialization: f32,
+    pub dominant_type: Option<FoodType>,
+}
+
 /// Axis-aligned bounding box half-extents for collision detection.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct BoundingBox {
@@ -90,6 +107,7 @@ pub struct LSystem {
 pub enum PlantSpecies {
     Kelp,
     Stalactite,
+    Algae,
 }
 
 /// A stem segment of a plant.
@@ -109,6 +127,7 @@ pub struct FoodBud {
     pub energy_value: f32,
     pub consumed: bool,
     pub is_glow: bool,
+    pub is_meat: bool,
 }
 
 /// Plant growth state.
@@ -138,6 +157,7 @@ pub struct CreatureBundle {
     pub age: Age,
     pub genome: CreatureGenome,
     pub phenotype: CreaturePhenotype,
+    pub dietary_lock: DietaryLock,
     pub brain: CreatureBrain,
     pub sensors: SensorArray,
     pub behavior_weights: BehaviorWeights,
@@ -147,10 +167,11 @@ pub struct CreatureBundle {
     pub transform: Transform,
     pub health: Health,
     pub attack_cooldown: AttackCooldown,
+    pub species_id: crate::genome::SpeciesId,
 }
 
 impl CreatureBundle {
-    pub fn new(position: Vec2, genome: Genome, rng: &mut StdRng) -> Self {
+    pub fn new(position: Vec2, genome: Genome, rng: &mut StdRng, opt_species_id: Option<crate::genome::SpeciesId>) -> Self {
         let phenotype = genome.decode();
         let brain = Brain::from_seed(phenotype.neural_seed);
         let size = 8.0 * phenotype.size;
@@ -158,7 +179,13 @@ impl CreatureBundle {
         let color = Color::srgb(phenotype.color[0], phenotype.color[1], phenotype.color[2]);
         // Energy scales with creature size so deaths are staggered.
         let max_energy = 60.0 + 40.0 * phenotype.size;
-        let start_energy = max_energy * rng.random_range(0.5f32..1.0f32);
+        let start_energy = max_energy * rng.random_range(0.7f32..1.0f32);
+        let species_id = opt_species_id.unwrap_or_else(|| crate::genome::SpeciesId::from_genome(&genome));
+        let (dominant_type, specialization) = match phenotype.diet {
+            crate::genome::Diet::Herbivore => (Some(FoodType::Plant), 0.2),
+            crate::genome::Diet::Carnivore => (Some(FoodType::Meat), 0.2),
+            crate::genome::Diet::Omnivore => (None, 0.0),
+        };
         Self {
             creature: Creature,
             position: Position(position),
@@ -167,6 +194,10 @@ impl CreatureBundle {
             age: Age(0.0),
             genome: CreatureGenome(genome),
             phenotype: CreaturePhenotype(phenotype),
+            dietary_lock: DietaryLock {
+                specialization,
+                dominant_type,
+            },
             brain: CreatureBrain(brain),
             sensors: SensorArray::default(),
             behavior_weights: BehaviorWeights::default(),
@@ -187,8 +218,9 @@ impl CreatureBundle {
             },
             attack_cooldown: AttackCooldown {
                 elapsed: 0.0,
-                interval: 0.5,
+                interval: 1.0,
             },
+            species_id,
         }
     }
 }

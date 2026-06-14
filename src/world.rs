@@ -33,6 +33,7 @@ pub mod flags {
     pub const SURFACE: u16 = 1 << 3;
     pub const PLANT_ZONE: u16 = 1 << 4;
     pub const STALACTITE_ZONE: u16 = 1 << 5;
+    pub const ALGAE_ZONE: u16 = 1 << 6;
 }
 
 /// Material type of a tile. Solid kinds block movement; fluid kinds are passable.
@@ -59,6 +60,49 @@ impl TileKind {
             TileKind::Dirt => Color::srgb(0.55, 0.45, 0.35),
         }
     }
+}
+
+/// Group contiguous tiles of the same kind into axis-aligned rectangles.
+/// Returns (tile_x, tile_y, width_in_tiles, height_in_tiles).
+fn group_tile_rectangles(grid: &WorldGrid, kind: TileKind) -> Vec<(usize, usize, usize, usize)> {
+    let w = grid.width;
+    let h = grid.height;
+    let mut visited = vec![false; w * h];
+    let mut rects = Vec::new();
+
+    for y in 0..h {
+        for x in 0..w {
+            if grid.tile(x, y).kind != kind || visited[y * w + x] {
+                continue;
+            }
+            // Expand right as far as possible.
+            let mut rw = 1;
+            while x + rw < w
+                && grid.tile(x + rw, y).kind == kind
+                && !visited[y * w + (x + rw)]
+            {
+                rw += 1;
+            }
+            // Expand down while every cell in the new row matches.
+            let mut rh = 1;
+            'down: while y + rh < h {
+                for dx in 0..rw {
+                    if grid.tile(x + dx, y + rh).kind != kind || visited[(y + rh) * w + (x + dx)] {
+                        break 'down;
+                    }
+                }
+                rh += 1;
+            }
+            // Mark rectangle visited.
+            for dy in 0..rh {
+                for dx in 0..rw {
+                    visited[(y + dy) * w + (x + dx)] = true;
+                }
+            }
+            rects.push((x, y, rw, rh));
+        }
+    }
+    rects
 }
 
 #[derive(Clone, Debug)]
@@ -405,6 +449,22 @@ impl WorldGrid {
         }
     }
 
+    /// Detect algae zones: water tiles in the bottom third of the map.
+    pub fn detect_algae_zones(&mut self) {
+        let w = self.width;
+        let h = self.height;
+        let bottom_third = (h / 3).max(2);
+
+        for y in 1..bottom_third {
+            for x in 0..w {
+                if self.tile(x, y).kind == TileKind::Water {
+                    let tile = self.tile_mut(x, y);
+                    tile.terrain_flags |= flags::ALGAE_ZONE;
+                }
+            }
+        }
+    }
+
     /// Step all tile physics by `dt` seconds.
     /// Includes diffusion, convection (buoyancy-driven vertical flow), and advection.
     /// Parallelized with rayon for multi-core tile processing.
@@ -551,7 +611,11 @@ impl Plugin for WorldPlugin {
     }
 }
 
-pub fn init_world(mut commands: Commands, settings: Res<Settings>) {
+pub fn init_world(
+    mut commands: Commands,
+    settings: Res<Settings>,
+    asset_server: Res<AssetServer>,
+) {
     let w = settings.simulation.world_tiles_width;
     let h = settings.simulation.world_tiles_height;
     let world_width = settings.simulation.world_width;
@@ -568,12 +632,10 @@ pub fn init_world(mut commands: Commands, settings: Res<Settings>) {
     // Detect plant zones for spawning.
     grid.detect_plant_zones();
     grid.detect_stalactite_zones();
+    grid.detect_algae_zones();
 
     // Base temperature gradient: cold surface, warm deep water.
     grid.set_temperature_gradient(0.0, 25.0);
-
-    // Scatter nutrient-emitting clumps across water tiles.
-    grid.generate_nutrient_clumps(&mut rng);
 
     // Seed a few vents for demo purposes (skip if they landed in stone).
     let mid_x = w / 2;
@@ -587,15 +649,16 @@ pub fn init_world(mut commands: Commands, settings: Res<Settings>) {
     let tile_h = world_height / h as f32;
     let half_w = world_width / 2.0;
     let half_h = world_height / 2.0;
+
+    // Water tiles are rendered individually so the shimmer system can animate them.
     for y in 0..h {
         for x in 0..w {
-            let kind = grid.tile(x, y).kind;
-            let wx = (x as f32 + 0.5) * tile_w - half_w;
-            let wy = half_h - (y as f32 + 0.5) * tile_h;
-            if kind == TileKind::Water {
+            if grid.tile(x, y).kind == TileKind::Water {
+                let wx = (x as f32 + 0.5) * tile_w - half_w;
+                let wy = half_h - (y as f32 + 0.5) * tile_h;
                 commands.spawn((
                     Sprite {
-                        color: kind.color(),
+                        color: TileKind::Water.color(),
                         custom_size: Some(Vec2::new(tile_w, tile_h)),
                         ..default()
                     },
@@ -603,14 +666,97 @@ pub fn init_world(mut commands: Commands, settings: Res<Settings>) {
                     WaterTile,
                     DespawnOnExit(AppState::InGame),
                 ));
-            } else {
+            }
+        }
+    }
+
+    // Solid tiles are rendered individually so edge masking can create
+    // seamless same-material transitions and jagged different-material borders.
+    let stone_tex = asset_server.load("tiles/stone.png");
+    let dirt_tex = asset_server.load("tiles/dirt.png");
+
+    for y in 0..h {
+        for x in 0..w {
+            let kind = grid.tile(x, y).kind;
+            if kind != TileKind::Stone && kind != TileKind::Dirt {
+                continue;
+            }
+            let wx = (x as f32 + 0.5) * tile_w - half_w;
+            let wy = half_h - (y as f32 + 0.5) * tile_h;
+            let image = match kind {
+                TileKind::Stone => stone_tex.clone(),
+                TileKind::Dirt => dirt_tex.clone(),
+                _ => continue,
+            };
+            commands.spawn((
+                Sprite {
+                    image,
+                    custom_size: Some(Vec2::new(tile_w, tile_h)),
+                    ..default()
+                },
+                Transform::from_xyz(wx, wy, 0.01),
+                DespawnOnExit(AppState::InGame),
+            ));
+        }
+    }
+
+    // Edge overlays: at every boundary where a solid tile touches a
+    // different material, spawn a small semi-transparent sprite to
+    // soften / jag the transition.
+    let mut rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0x8E11_FADE);
+    for y in 0..h {
+        for x in 0..w {
+            let kind = grid.tile(x, y).kind;
+            if !kind.is_solid() {
+                continue;
+            }
+            let wx = (x as f32 + 0.5) * tile_w - half_w;
+            let wy = half_h - (y as f32 + 0.5) * tile_h;
+
+            // Check right and bottom neighbors only (to avoid double-drawing edges).
+            for (dx, dy) in [(1i32, 0i32), (0, 1)] {
+                let nx = x as i32 + dx;
+                let ny = y as i32 + dy;
+                if nx < 0 || nx >= w as i32 || ny < 0 || ny >= h as i32 {
+                    continue;
+                }
+                let nx = nx as usize;
+                let ny = ny as usize;
+                let nkind = grid.tile(nx, ny).kind;
+                if nkind == kind {
+                    continue; // same material – seamless, nothing to do
+                }
+
+                // Determine the neighbor's colour for the blend overlay.
+                let blend_color = if nkind.is_solid() {
+                    nkind.color().to_linear() * 0.35 // partial blend between solids
+                } else {
+                    // solid → fluid/air: stronger darkening for a natural crust
+                    kind.color().to_linear() * 0.55
+                };
+
+                let ex = wx + dx as f32 * tile_w * 0.5;
+                let ey = wy - dy as f32 * tile_h * 0.5;
+                let jitter_x = (rng.random::<f32>() - 0.5) * tile_w * 0.35;
+                let jitter_y = (rng.random::<f32>() - 0.5) * tile_h * 0.35;
+                let edge_w = if dx != 0 {
+                    tile_w * 0.35
+                } else {
+                    tile_w * 0.55
+                };
+                let edge_h = if dy != 0 {
+                    tile_h * 0.35
+                } else {
+                    tile_h * 0.55
+                };
+
                 commands.spawn((
                     Sprite {
-                        color: kind.color(),
-                        custom_size: Some(Vec2::new(tile_w, tile_h)),
+                        color: Color::from(blend_color).with_alpha(0.45),
+                        custom_size: Some(Vec2::new(edge_w, edge_h)),
                         ..default()
                     },
-                    Transform::from_xyz(wx, wy, 0.0),
+                    Transform::from_xyz(ex + jitter_x, ey + jitter_y, 0.02),
                     DespawnOnExit(AppState::InGame),
                 ));
             }
