@@ -1,0 +1,451 @@
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+use crate::genome::{Genome, Phenotype, SpeciesId};
+use crate::state::SimStats;
+
+/// How many genome bytes must differ to create a new species.
+const SPECIES_SPLIT_THRESHOLD: usize = 6;
+/// Sample interval for time-series data (simulation seconds).
+const SAMPLE_INTERVAL: f32 = 1.0;
+
+/// A single data point in a time series.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct DataPoint {
+    pub time: f32,
+    pub value: f32,
+}
+
+/// Time-series metric tracker. Stores every sample; no ring buffer.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TimeSeries {
+    pub points: Vec<DataPoint>,
+}
+
+impl TimeSeries {
+    pub fn push(&mut self, time: f32, value: f32) {
+        self.points.push(DataPoint { time, value });
+    }
+
+    /// Get points within a time window [start, end].
+    pub fn window(&self, start: f32, end: f32) -> impl Iterator<Item = &DataPoint> + use<'_> {
+        self.points
+            .iter()
+            .filter(move |p| p.time >= start && p.time <= end)
+    }
+
+    /// Downsample for display: every Nth point, or average buckets.
+    pub fn downsample(&self, max_points: usize) -> Vec<DataPoint> {
+        if self.points.len() <= max_points {
+            return self.points.clone();
+        }
+        let step = self.points.len() / max_points;
+        self.points
+            .iter()
+            .step_by(step.max(1))
+            .cloned()
+            .collect()
+    }
+}
+
+/// Statistics snapshot for a species at a point in time.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpeciesStats {
+    pub count: usize,
+    pub avg_speed: f32,
+    pub avg_size: f32,
+    pub avg_metabolism: f32,
+    pub avg_thermal_pref: f32,
+    pub dominant_diet: String,
+}
+
+/// A node in the genealogy tree representing one species.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpeciesNode {
+    pub id: SpeciesId,
+    pub parent_id: Option<SpeciesId>,
+    pub latin_name: String,
+    pub first_seen: f32,
+    pub last_seen: f32,
+    pub peak_population: usize,
+    pub total_births: u64,
+    pub total_deaths: u64,
+    pub representative_genome: [u8; 32],
+    pub stats_history: Vec<(f32, SpeciesStats)>,
+    /// Children species that diverged from this one.
+    pub children: Vec<SpeciesId>,
+}
+
+impl SpeciesNode {
+    pub fn new(
+        id: SpeciesId,
+        parent_id: Option<SpeciesId>,
+        name: String,
+        first_seen: f32,
+        genome: &Genome,
+    ) -> Self {
+        let mut rep = [0u8; 32];
+        rep.copy_from_slice(&genome.bytes[..32]);
+        Self {
+            id,
+            parent_id,
+            latin_name: name,
+            first_seen,
+            last_seen: first_seen,
+            peak_population: 0,
+            total_births: 0,
+            total_deaths: 0,
+            representative_genome: rep,
+            stats_history: Vec::new(),
+            children: Vec::new(),
+        }
+    }
+}
+
+/// Generates Latin-sounding names from genome hashes.
+pub struct LatinNameGenerator;
+
+impl LatinNameGenerator {
+    const GENERA: &'static [&'static str] = &[
+        "Aquila", "Arbor", "Astro", "Aurum", "Bellator", "Brevi", "Caelum", "Calcar",
+        "Canis", "Celer", "Cerva", "Citrin", "Coleo", "Corax", "Corpus", "Crusta",
+        "Cupid", "Decur", "Densus", "Draco", "Dulci", "Electr", "Ferox", "Flumen",
+        "Fulgor", "Glacies", "Gravis", "Ignis", "Imber", "Lacus", "Lapis", "Latus",
+        "Lepus", "Levis", "Limus", "Litor", "Lucid", "Lupis", "Macul", "Marin",
+        "Mollis", "Monta", "Murus", "Nebul", "Nigrum", "Nodus", "Ocul", "Omnis",
+        "Orbis", "Palus", "Pardus", "Patul", "Pectus", "Piger", "Planus", "Pondus",
+        "Porta", "Pulcher", "Pumex", "Purum", "Rapid", "Rarus", "Rector", "Rex",
+        "Rigor", "Rubrum", "Rupes", "Salix", "Saltu", "Sanguis", "Saxum", "Scutum",
+        "Serpens", "Silex", "Solid", "Spina", "Spiril", "Stella", "Strep", "Tardum",
+        "Tectus", "Tener", "Tenuis", "Terra", "Tigris", "Torpor", "Tumul", "Umbra",
+        "Unguis", "Vacuus", "Valens", "Varius", "Velox", "Venter", "Ventus", "Verum",
+        "Vexill", "Vibran", "Virid", "Vitrum", "Volucr", "Vorax", "Vulgus",
+    ];
+
+    const EPITHETS: &'static [&'static str] = &[
+        "acanthus", "acutus", "aeneus", "alatus", "albus", "ambulans", "amoenus",
+        "angularis", "aquaticus", "arboris", "argenteus", "ater", "atrox", "aureus",
+        "barbatus", "brevipes", "caecus", "caeruleus", "callidus", "canorus",
+        "capillaris", "carnivorus", "celeris", "chalybeus", "chloris", "cineraceus",
+        "cinereus", "clavatus", "concolor", "coronatus", "cristatus", "croceus",
+        "crudelis", "crystallinus", "cupreus", "cyaneus", "degener", "delicatus",
+        "dentatus", "dilutus", "domesticus", "elegans", "enormis", "equester",
+        "excelsus", "ferrugineus", "flammeus", "flavus", "flexilis", "formosus",
+        "fragilis", "frigidus", "fulgidus", "fuscus", "gibbosus", "glaber",
+        "glaucus", "gracilis", "grandis", "gularis", "herbivorus", "hirsutus",
+        "hyacinthinus", "ignavus", "immaculatus", "imperator", "inermis", "inops",
+        "insignis", "intermedius", "jaculus", "lacteus", "laevus", "laticeps",
+        "lepidus", "lepturus", "leucurus", "lividus", "longicaudus", "lucidus",
+        "luteus", "maculatus", "magnificus", "major", "marmoratus", "maximus",
+        "medius", "melanurus", "migratorius", "minimus", "minor", "mirabilis",
+        "modestus", "mollis", "monstrosus", "mutabilis", "niger", "nigriceps",
+        "notatus", "novus", "obscurus", "occidentalis", "ochraceus", "olivaceus",
+        "omnivorus", "opacus", "orientalis", "ornatus", "pallidus", "paradoxus",
+        "parvus", "pectoralis", "pennatus", "perdix", "personatus", "pictus",
+        "plumbeus", "pratensis", "procerus", "pulcher", "pumilus", "punctatus",
+        "pusillus", "pygmaeus", "radiatus", "recurvirostris", "rigidus", "roseus",
+        "rotundus", "rubecula", "ruber", "rufus", "sagittarius", "sanguineus",
+        "semper", "sibilans", "silvestris", "similis", "spectabilis", "squalidus",
+        "striatus", "subfuscus", "sulphureus", "superbus", "sylvaticus", "tenebrosus",
+        "terrestris", "timidus", "torquatus", "triangularis", "tristis", "tuberculatus",
+        "umbrosus", "undulatus", "unicolor", "urbanus", "ustulatus", "vagans",
+        "variegatus", "velox", "vernus", "versicolor", "verticalis", "virgatus",
+        "virens", "virescens", "viridis", "vitellinus", "volans", "vulgaris",
+    ];
+
+    /// Generate a binomial Latin name from a genome hash.
+    pub fn generate(genome: &Genome) -> String {
+        let genus_idx = Self::hash_to_index(genome, 0, Self::GENERA.len());
+        let epithet_idx = Self::hash_to_index(genome, 4, Self::EPITHETS.len());
+        format!(
+            "{} {}",
+            Self::GENERA[genus_idx],
+            Self::EPITHETS[epithet_idx]
+        )
+    }
+
+    /// Generate a related name when a species diverges.
+    /// Keeps the genus if divergence is moderate, changes both if major.
+    pub fn diverge(parent_genome: &Genome, child_genome: &Genome, distance: usize) -> String {
+        let genus_idx = Self::hash_to_index(child_genome, 0, Self::GENERA.len());
+        let epithet_idx = Self::hash_to_index(child_genome, 4, Self::EPITHETS.len());
+
+        // If divergence is very high (>20 bytes), change genus too.
+        if distance > 20 {
+            return format!("{} {}", Self::GENERA[genus_idx], Self::EPITHETS[epithet_idx]);
+        }
+
+        // Keep parent's genus, new epithet.
+        let parent_genus = Self::GENERA[Self::hash_to_index(parent_genome, 0, Self::GENERA.len())];
+        format!("{} {}", parent_genus, Self::EPITHETS[epithet_idx])
+    }
+
+    fn hash_to_index(genome: &Genome, offset: usize, max: usize) -> usize {
+        let slice = &genome.bytes[offset..offset + 4];
+        let val = u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]);
+        (val as usize) % max
+    }
+}
+
+/// The full genealogy tree of all observed species.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GenealogyTree {
+    pub nodes: HashMap<SpeciesId, SpeciesNode>,
+    pub root_species: Vec<SpeciesId>,
+}
+
+impl GenealogyTree {
+    pub fn add_species(&mut self, node: SpeciesNode) {
+        if let Some(parent) = node.parent_id {
+            if let Some(p) = self.nodes.get_mut(&parent) {
+                p.children.push(node.id);
+            }
+        } else {
+            self.root_species.push(node.id);
+        }
+        self.nodes.insert(node.id, node);
+    }
+
+    pub fn get(&self, id: SpeciesId) -> Option<&SpeciesNode> {
+        self.nodes.get(&id)
+    }
+
+    pub fn get_mut(&mut self, id: SpeciesId) -> Option<&mut SpeciesNode> {
+        self.nodes.get_mut(&id)
+    }
+
+    /// Compute a hierarchical tree layout returning screen positions for each node.
+    /// Positions are (x, depth) pairs where depth starts at 0 for roots.
+    pub fn compute_layout(&self) -> Vec<(SpeciesId, f32, usize)> {
+        let mut positions = Vec::new();
+        let mut x_cursor: f32 = 0.0;
+        const H_GAP: f32 = 60.0;
+
+        for root_id in &self.root_species {
+            x_cursor = self.layout_subtree(root_id, 0, x_cursor, H_GAP, &mut positions);
+            x_cursor += H_GAP * 2.0;
+        }
+        positions
+    }
+
+    fn layout_subtree(
+        &self,
+        node_id: &SpeciesId,
+        depth: usize,
+        x_cursor: f32,
+        h_gap: f32,
+        positions: &mut Vec<(SpeciesId, f32, usize)>,
+    ) -> f32 {
+        let node = match self.nodes.get(node_id) {
+            Some(n) => n,
+            None => return x_cursor,
+        };
+
+        if node.children.is_empty() {
+            positions.push((*node_id, x_cursor, depth));
+            return x_cursor + h_gap;
+        }
+
+        let mut child_x = x_cursor;
+        for child_id in &node.children {
+            child_x = self.layout_subtree(child_id, depth + 1, child_x, h_gap, positions);
+        }
+
+        let first_child_pos = positions
+            .iter()
+            .find(|(id, _, d)| *id == node.children[0] && *d == depth + 1)
+            .map(|(_, x, _)| *x)
+            .unwrap_or(x_cursor);
+        let last_child_pos = positions
+            .iter()
+            .filter(|(id, _, d)| node.children.contains(id) && *d == depth + 1)
+            .last()
+            .map(|(_, x, _)| *x)
+            .unwrap_or(child_x - h_gap);
+
+        let node_x = (first_child_pos + last_child_pos) / 2.0;
+        positions.push((*node_id, node_x, depth));
+        child_x
+    }
+}
+
+/// Full analytics resource. Persisted to save files.
+#[derive(Resource, Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AnalyticsData {
+    pub population: TimeSeries,
+    pub births: TimeSeries,
+    pub deaths: TimeSeries,
+    pub starvation_deaths: TimeSeries,
+    pub age_deaths: TimeSeries,
+    pub combat_deaths: TimeSeries,
+    pub genealogy: GenealogyTree,
+    /// Map from species ID to its current population count.
+    pub species_population: HashMap<SpeciesId, usize>,
+    /// Last sample time to avoid duplicate entries.
+    pub last_sample_time: f32,
+    /// Next species serial number for disambiguation.
+    pub species_counter: u64,
+}
+
+impl AnalyticsData {
+    /// Sample current simulation stats into time series.
+    pub fn sample(&mut self, stats: &SimStats) {
+        let t = stats.elapsed;
+        if t - self.last_sample_time < SAMPLE_INTERVAL {
+            return;
+        }
+        self.last_sample_time = t;
+
+        self.population.push(t, stats.population as f32);
+        self.births.push(t, stats.births as f32);
+        self.deaths.push(t, stats.deaths as f32);
+        self.starvation_deaths.push(t, stats.starvation_deaths as f32);
+        self.age_deaths.push(t, stats.age_deaths as f32);
+        self.combat_deaths.push(t, stats.combat_deaths as f32);
+    }
+
+    /// Register a creature birth and track/speciate it.
+    pub fn register_birth(
+        &mut self,
+        elapsed: f32,
+        genome: &Genome,
+        _phenotype: &Phenotype,
+        parent_species: Option<SpeciesId>,
+    ) -> SpeciesId {
+        let id = SpeciesId::from_genome(genome);
+
+        // First: check if this genome still matches its parent species.
+        // Children are most likely to belong to their parent's species.
+        if let Some(parent_id) = parent_species {
+            if let Some(parent_node) = self.genealogy.get(parent_id) {
+                let parent_genome = Genome {
+                    bytes: {
+                        let mut b = [0u8; 128];
+                        b[..32].copy_from_slice(&parent_node.representative_genome);
+                        b
+                    },
+                };
+                if crate::genome::SpeciesId::genome_distance(genome, &parent_genome)
+                    <= SPECIES_SPLIT_THRESHOLD
+                {
+                    *self.species_population.entry(parent_id).or_insert(0) += 1;
+                    if let Some(node) = self.genealogy.get_mut(parent_id) {
+                        node.last_seen = elapsed;
+                        node.total_births += 1;
+                        node.peak_population =
+                            node.peak_population.max(self.species_population[&parent_id]);
+                    }
+                    return parent_id;
+                }
+            }
+        }
+
+        // Second: check against all currently LIVING species.
+        let mut matched = None;
+        for (sid, node) in &self.genealogy.nodes {
+            // Skip extinct species — their representatives may accidentally
+            // capture new mutations and prevent tree growth.
+            if self.species_population.get(sid).copied().unwrap_or(0) == 0 {
+                continue;
+            }
+            let rep = Genome {
+                bytes: {
+                    let mut b = [0u8; 128];
+                    b[..32].copy_from_slice(&node.representative_genome);
+                    b
+                },
+            };
+            if crate::genome::SpeciesId::genome_distance(genome, &rep)
+                <= SPECIES_SPLIT_THRESHOLD
+            {
+                matched = Some(*sid);
+                break;
+            }
+        }
+
+        if let Some(sid) = matched {
+            *self.species_population.entry(sid).or_insert(0) += 1;
+            if let Some(node) = self.genealogy.get_mut(sid) {
+                node.last_seen = elapsed;
+                node.total_births += 1;
+                node.peak_population = node.peak_population.max(self.species_population[&sid]);
+            }
+            return sid;
+        }
+
+        // New species.
+        let name = if let Some(parent_id) = parent_species {
+            if let Some(parent_node) = self.genealogy.get(parent_id) {
+                let parent_genome = Genome {
+                    bytes: {
+                        let mut b = [0u8; 128];
+                        b[..32].copy_from_slice(&parent_node.representative_genome);
+                        b
+                    },
+                };
+                let dist = crate::genome::SpeciesId::genome_distance(genome, &parent_genome);
+                LatinNameGenerator::diverge(&parent_genome, genome, dist)
+            } else {
+                LatinNameGenerator::generate(genome)
+            }
+        } else {
+            LatinNameGenerator::generate(genome)
+        };
+
+        let node = SpeciesNode::new(id, parent_species, name, elapsed, genome);
+        self.genealogy.add_species(node);
+        self.species_population.insert(id, 1);
+        id
+    }
+
+    /// Register a creature death.
+    pub fn register_death(&mut self, elapsed: f32, species_id: SpeciesId) {
+        if let Some(count) = self.species_population.get_mut(&species_id) {
+            *count = count.saturating_sub(1);
+        }
+        if let Some(node) = self.genealogy.get_mut(species_id) {
+            node.last_seen = elapsed;
+            node.total_deaths += 1;
+        }
+    }
+
+    /// Update species stats snapshot for all living species.
+    pub fn update_species_stats(
+        &mut self,
+        elapsed: f32,
+        creatures: &[(SpeciesId, Phenotype)],
+    ) {
+        // Group by species.
+        let mut groups: HashMap<SpeciesId, Vec<&Phenotype>> = HashMap::new();
+        for (sid, pheno) in creatures {
+            groups.entry(*sid).or_default().push(pheno);
+        }
+
+        for (sid, phenos) in groups {
+            let count = phenos.len();
+            let avg_speed = phenos.iter().map(|p| p.speed).sum::<f32>() / count as f32;
+            let avg_size = phenos.iter().map(|p| p.size).sum::<f32>() / count as f32;
+            let avg_metabolism = phenos.iter().map(|p| p.metabolism).sum::<f32>() / count as f32;
+            let avg_thermal = phenos.iter().map(|p| p.thermal_pref).sum::<f32>() / count as f32;
+
+            let herb = phenos.iter().filter(|p| matches!(p.diet, crate::genome::Diet::Herbivore)).count();
+            let carn = phenos.iter().filter(|p| matches!(p.diet, crate::genome::Diet::Carnivore)).count();
+            let dominant = if herb > carn { "herbivore" } else if carn > herb { "carnivore" } else { "omnivore" };
+
+            if let Some(node) = self.genealogy.get_mut(sid) {
+                node.stats_history.push((
+                    elapsed,
+                    SpeciesStats {
+                        count,
+                        avg_speed,
+                        avg_size,
+                        avg_metabolism,
+                        avg_thermal_pref: avg_thermal,
+                        dominant_diet: dominant.to_string(),
+                    },
+                ));
+            }
+        }
+    }
+}

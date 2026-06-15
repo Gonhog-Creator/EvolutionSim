@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use bevy::window::{PresentMode, WindowResolution};
 
 mod analytics;
+mod biomes;
 mod camera;
 mod charts;
 mod components;

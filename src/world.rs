@@ -34,21 +34,70 @@ pub mod flags {
     pub const PLANT_ZONE: u16 = 1 << 4;
     pub const STALACTITE_ZONE: u16 = 1 << 5;
     pub const ALGAE_ZONE: u16 = 1 << 6;
+    /// Biome-specific plant slot (filled in `mark_biome_plant_zones`).
+    pub const BIOME_PLANT_ZONE: u16 = 1 << 7;
+    /// Hot vent (hydrothermal): bigger heat source than VENT.
+    pub const HOT_VENT: u16 = 1 << 8;
+    /// Cold vent (frozen sea): negative heat source.
+    pub const COLD_VENT: u16 = 1 << 9;
 }
 
 /// Material type of a tile. Solid kinds block movement; fluid kinds are passable.
+///
+/// Solids: Stone, Dirt, Sand, Coral, Ice, Basalt, Slime, Salt, Glowstone.
+/// Fluids: Air, Water, Magma, PollutedWater, BrineWater.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileKind {
     Air,
     Water,
     Stone,
     Dirt,
+    /// Soft sandy floor.
+    Sand,
+    /// Coral solid (reef biome).
+    Coral,
+    /// Frozen water solid (frozen sea biome).
+    Ice,
+    /// Volcanic rock (hydrothermal vent biome).
+    Basalt,
+    /// Toxic biological solid (slime biome).
+    Slime,
+    /// Hardened salt (salt flats biome).
+    Salt,
+    /// Bioluminescent rock (abyssal plain biome).
+    Glowstone,
+    /// Hot fluid (hydrothermal vent biome).
+    Magma,
+    /// Toxic fluid (slime biome).
+    PollutedWater,
+    /// Cold dense salt water (salt flats / frozen sea).
+    BrineWater,
 }
 
 impl TileKind {
     /// Whether creatures are blocked from entering this tile.
     pub fn is_solid(self) -> bool {
-        matches!(self, TileKind::Stone | TileKind::Dirt)
+        matches!(
+            self,
+            TileKind::Stone
+                | TileKind::Dirt
+                | TileKind::Sand
+                | TileKind::Coral
+                | TileKind::Ice
+                | TileKind::Basalt
+                | TileKind::Slime
+                | TileKind::Salt
+                | TileKind::Glowstone
+        )
+    }
+
+    /// Whether this kind is a fluid (Water, Magma, PollutedWater, BrineWater, Air).
+    pub fn is_fluid(self) -> bool {
+        matches!(
+            self,
+            TileKind::Air | TileKind::Water | TileKind::Magma
+                | TileKind::PollutedWater | TileKind::BrineWater
+        )
     }
 
     /// Base render colour for this kind.
@@ -58,6 +107,16 @@ impl TileKind {
             TileKind::Water => Color::srgb(0.10, 0.28, 0.45),
             TileKind::Stone => Color::srgb(0.32, 0.30, 0.28),
             TileKind::Dirt => Color::srgb(0.55, 0.45, 0.35),
+            TileKind::Sand => Color::srgb(0.86, 0.78, 0.55),
+            TileKind::Coral => Color::srgb(0.92, 0.55, 0.62),
+            TileKind::Ice => Color::srgb(0.78, 0.92, 0.96),
+            TileKind::Basalt => Color::srgb(0.18, 0.16, 0.18),
+            TileKind::Slime => Color::srgb(0.45, 0.62, 0.18),
+            TileKind::Salt => Color::srgb(0.92, 0.92, 0.85),
+            TileKind::Glowstone => Color::srgb(0.55, 0.85, 1.00),
+            TileKind::Magma => Color::srgb(0.95, 0.40, 0.10),
+            TileKind::PollutedWater => Color::srgb(0.22, 0.32, 0.18),
+            TileKind::BrineWater => Color::srgb(0.30, 0.55, 0.62),
         }
     }
 }
@@ -118,6 +177,8 @@ pub struct Tile {
     pub kind: TileKind,            // material type (collision + rendering)
     pub vertical_velocity: f32,    // m/s, positive = upward (convection)
     pub dynamic_pressure: f32,     // Pa, deviation from hydrostatic
+    /// Biome this tile belongs to (set by `biomes::generate_world_biomes`).
+    pub biome: crate::biomes::Biome,
 }
 
 impl Tile {
@@ -134,6 +195,7 @@ impl Tile {
             kind: TileKind::Water,
             vertical_velocity: 0.0,
             dynamic_pressure: 0.0,
+            biome: crate::biomes::Biome::OpenOcean,
         }
     }
 }
@@ -622,26 +684,21 @@ pub fn init_world(
     let world_height = settings.simulation.world_height;
     let mut grid = WorldGrid::new(w, h);
 
-    // Stone border with random thickness, seeded for determinism.
+    // ── Multi-biome generation: assigns biomes (Voronoi-style),
+    // applies ambient (fluid + temperature + oxygen), scatters
+    // biome-specific solids, places features (vents, magma pockets,
+    // nutrient seeps), and marks BIOME_PLANT_ZONE flags. ──
+    let mut biome_rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0xB10E_5EED);
+    crate::biomes::generate_world_biomes(&mut grid, &mut biome_rng, settings.simulation.seed);
+
+    // Hard stone border around the map for confinement (overlays biomes at edges).
     let mut rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0x5701_4E20);
     grid.generate_stone_border(&mut rng);
 
-    // Dirt clumps in bottom half for plants.
-    grid.generate_dirt_clumps(&mut rng);
-
-    // Detect plant zones for spawning.
+    // Legacy zone flags for debug overlays and the existing kelp/stalactite/algae logic.
     grid.detect_plant_zones();
     grid.detect_stalactite_zones();
     grid.detect_algae_zones();
-
-    // Base temperature gradient: cold surface, warm deep water.
-    grid.set_temperature_gradient(0.0, 25.0);
-
-    // Seed a few vents for demo purposes (skip if they landed in stone).
-    let mid_x = w / 2;
-    let mid_y = h / 2;
-    grid.set_vent(mid_x, mid_y, 0.05);
-    grid.set_vent(mid_x + 10, mid_y - 5, 0.03);
 
     // Render the tile map as background sprites (z = 0, below creatures).
     // Y is flipped so y=0 (surface) renders at the top of the screen.
@@ -650,53 +707,83 @@ pub fn init_world(
     let half_w = world_width / 2.0;
     let half_h = world_height / 2.0;
 
-    // Water tiles are rendered individually so the shimmer system can animate them.
+    // 1. Fluid tiles: shimmering colored sprites with biome-tinted color.
     for y in 0..h {
         for x in 0..w {
-            if grid.tile(x, y).kind == TileKind::Water {
-                let wx = (x as f32 + 0.5) * tile_w - half_w;
-                let wy = half_h - (y as f32 + 0.5) * tile_h;
-                commands.spawn((
-                    Sprite {
-                        color: TileKind::Water.color(),
-                        custom_size: Some(Vec2::new(tile_w, tile_h)),
-                        ..default()
-                    },
-                    Transform::from_xyz(wx, wy, 0.0),
-                    WaterTile,
-                    DespawnOnExit(AppState::InGame),
-                ));
+            let t = grid.tile(x, y);
+            if !t.kind.is_fluid() || t.kind == TileKind::Air {
+                continue;
             }
+            let base_color = match t.kind {
+                TileKind::Water => t.biome.water_tint(),
+                _ => t.kind.color(),
+            };
+            let animated = matches!(
+                t.kind,
+                TileKind::Water | TileKind::BrineWater | TileKind::PollutedWater
+            );
+            let wx = (x as f32 + 0.5) * tile_w - half_w;
+            let wy = half_h - (y as f32 + 0.5) * tile_h;
+            commands.spawn((
+                Sprite {
+                    color: base_color,
+                    custom_size: Some(Vec2::new(tile_w, tile_h)),
+                    ..default()
+                },
+                Transform::from_xyz(wx, wy, 0.0),
+                WaterTile { base_color, animated },
+                DespawnOnExit(AppState::InGame),
+            ));
         }
     }
 
-    // Solid tiles are rendered individually so edge masking can create
-    // seamless same-material transitions and jagged different-material borders.
+    // 2. Solid tiles: stone/dirt use textures; new solids use solid colors.
     let stone_tex = asset_server.load("tiles/stone.png");
     let dirt_tex = asset_server.load("tiles/dirt.png");
 
     for y in 0..h {
         for x in 0..w {
             let kind = grid.tile(x, y).kind;
-            if kind != TileKind::Stone && kind != TileKind::Dirt {
+            if !kind.is_solid() {
                 continue;
             }
             let wx = (x as f32 + 0.5) * tile_w - half_w;
             let wy = half_h - (y as f32 + 0.5) * tile_h;
-            let image = match kind {
-                TileKind::Stone => stone_tex.clone(),
-                TileKind::Dirt => dirt_tex.clone(),
-                _ => continue,
-            };
-            commands.spawn((
-                Sprite {
-                    image,
-                    custom_size: Some(Vec2::new(tile_w, tile_h)),
-                    ..default()
-                },
-                Transform::from_xyz(wx, wy, 0.01),
-                DespawnOnExit(AppState::InGame),
-            ));
+            match kind {
+                TileKind::Stone => {
+                    commands.spawn((
+                        Sprite {
+                            image: stone_tex.clone(),
+                            custom_size: Some(Vec2::new(tile_w, tile_h)),
+                            ..default()
+                        },
+                        Transform::from_xyz(wx, wy, 0.01),
+                        DespawnOnExit(AppState::InGame),
+                    ));
+                }
+                TileKind::Dirt => {
+                    commands.spawn((
+                        Sprite {
+                            image: dirt_tex.clone(),
+                            custom_size: Some(Vec2::new(tile_w, tile_h)),
+                            ..default()
+                        },
+                        Transform::from_xyz(wx, wy, 0.01),
+                        DespawnOnExit(AppState::InGame),
+                    ));
+                }
+                _ => {
+                    commands.spawn((
+                        Sprite {
+                            color: kind.color(),
+                            custom_size: Some(Vec2::new(tile_w, tile_h)),
+                            ..default()
+                        },
+                        Transform::from_xyz(wx, wy, 0.01),
+                        DespawnOnExit(AppState::InGame),
+                    ));
+                }
+            }
         }
     }
 
@@ -766,9 +853,14 @@ pub fn init_world(
     commands.insert_resource(grid);
 }
 
-/// Marker for water tile sprites (for shimmer animation).
+/// Marker for fluid tile sprites (for shimmer animation).
 #[derive(Component)]
-struct WaterTile;
+struct WaterTile {
+    /// Base color (biome-tinted for Water; intrinsic for BrineWater/PollutedWater).
+    base_color: Color,
+    /// Whether the tile should shimmer (true for water-like fluids, false for Magma/Air).
+    animated: bool,
+}
 
 /// Marker for zone overlay sprites.
 #[derive(Component)]
@@ -855,7 +947,7 @@ fn update_zone_overlays(
         for y in 0..h {
             for x in 0..w {
                 let tile = grid.tile(x, y);
-                if (tile.terrain_flags & flags::OBSTACLE) == 0 && tile.kind != TileKind::Stone && tile.kind != TileKind::Dirt {
+                if (tile.terrain_flags & flags::OBSTACLE) == 0 && !tile.kind.is_solid() {
                     let wx = (x as f32 + 0.5) * tile_w - half_w;
                     let wy = half_h - (y as f32 + 0.5) * tile_h;
                     // Map -2..30°C to blue..red.
@@ -882,20 +974,21 @@ fn update_zone_overlays(
 
 fn shimmer_water_tiles(
     time: Res<Time>,
-    mut query: Query<(&mut Sprite, &Transform), With<WaterTile>>,
+    mut query: Query<(&mut Sprite, &Transform, &WaterTile)>,
 ) {
     let t = time.elapsed_secs();
-    let base_r = 0.10;
-    let base_g = 0.28;
-    let base_b = 0.45;
-    for (mut sprite, transform) in query.iter_mut() {
+    for (mut sprite, transform, water) in query.iter_mut() {
+        if !water.animated {
+            continue;
+        }
         // Per-tile phase offset so shimmer ripples across the map.
         let phase = transform.translation.x * 0.3 + transform.translation.y * 0.3;
         let shimmer = 1.0 + 0.06 * (t * 2.5 + phase).sin();
-        sprite.color = Color::srgb(
-            (base_r * shimmer).clamp(0.0, 1.0),
-            (base_g * shimmer).clamp(0.0, 1.0),
-            (base_b * shimmer).clamp(0.0, 1.0),
+        let lin = water.base_color.to_linear();
+        sprite.color = Color::linear_rgb(
+            (lin.red * shimmer).clamp(0.0, 1.0),
+            (lin.green * shimmer).clamp(0.0, 1.0),
+            (lin.blue * shimmer).clamp(0.0, 1.0),
         );
     }
 }
