@@ -67,6 +67,61 @@ pub struct Phenotype {
     pub mark_strength: f32,       // overall marking strength (0..1)
 }
 
+/// Decoded body plan — pseudo-segmented visual layout derived from genome bytes.
+/// Segments are cosmetic only; physics collider stays a single box.
+#[derive(Clone, Debug)]
+pub struct BodyPlan {
+    /// (offset_x, size_scale) for each visible segment, relative to main body.
+    pub segments: Vec<(f32, f32)>,
+    /// Tail length as a fraction of body size (0..1.5).
+    pub tail_len: f32,
+    /// Lateral fin size as a fraction of body size (0..1).
+    pub fin_size: f32,
+    /// Color gradient: 0 = head brighter, 1 = tail brighter.
+    pub gradient_dir: f32,
+    /// Extra metabolic cost per segment per second.
+    pub segment_metabolic_cost: f32,
+}
+
+impl Genome {
+    /// Decode body plan from genome bytes. Deterministic, no growth simulation.
+    pub fn build_body_plan(&self) -> BodyPlan {
+        let raw_count = (self.bytes[OFF_BP_SEGMENT_COUNT] % 5) as usize; // 0..4
+        let fusion = self.bytes[OFF_BP_FUSION] as f32 / 255.0; // 0..1
+        let taper = map_byte(self.bytes[OFF_BP_TAPER], 0.3, 1.0); // segment scale ratio
+        let tail_len = map_byte(self.bytes[OFF_BP_TAIL_LEN], 0.0, 1.5);
+        let fin_size = map_byte(self.bytes[OFF_BP_FIN_SIZE], 0.0, 1.0);
+        let gradient_dir = self.bytes[OFF_BP_GRADIENT] as f32 / 255.0;
+
+        // Fusion: high fusion value merges adjacent segments, reducing effective count.
+        // Each segment has `fusion` probability of being absorbed into the previous one.
+        let mut segments: Vec<(f32, f32)> = Vec::new();
+        let mut x_offset = 0.0;
+        for i in 0..raw_count {
+            // Deterministic "random" from byte index for fusion check
+            let fuse_roll = (self.bytes[OFF_BP_FUSION].wrapping_add(i as u8)) as f32 / 255.0;
+            if i > 0 && fuse_roll < fusion {
+                // Merge: skip this segment, previous one already covers this space
+                continue;
+            }
+            // Each segment is progressively smaller (taper) and offset behind the head
+            let scale = taper.powi(i as i32);
+            x_offset -= 0.6 * scale; // segments stack behind the head
+            segments.push((x_offset, scale));
+        }
+
+        let segment_metabolic_cost = segments.len() as f32 * 0.15;
+
+        BodyPlan {
+            segments,
+            tail_len,
+            fin_size,
+            gradient_dir,
+            segment_metabolic_cost,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Diet {
     Herbivore = 0,
@@ -127,7 +182,7 @@ pub const OFF_COLOR: usize = 12;      // 3 bytes (RGB, 4th reserved)
 const OFF_MAX_HEALTH: usize = 17;
 const OFF_REGENERATION: usize = 18;
 const OFF_ATTACK_SPEED: usize = 19;
-const OFF_FOOD_MASK: usize = 20;  // bit mask of edible FoodTypes
+pub(crate) const OFF_FOOD_MASK: usize = 20;  // bit mask of edible FoodTypes
 const OFF_DIETARY_FLEX: usize = 21;
 const OFF_EYE_COUNT: usize = 22;
 const OFF_EYE_ANGLE_1: usize = 23;
@@ -142,6 +197,13 @@ const OFF_SENS_STRENGTH: usize = 30;  // overall sensitivity strength (0..1)
 const OFF_MARK_PEAK: usize = 31;      // spectral marking peak (0..N_SPECTRAL_BANDS)
 const OFF_MARK_WIDTH: usize = 32;     // spectral marking width (bands)
 const OFF_MARK_STRENGTH: usize = 33;  // overall marking strength (0..1)
+// Body plan bytes (using previously unused space starting at 35)
+pub(crate) const OFF_BP_SEGMENT_COUNT: usize = 35; // 0..4 visible segments
+pub(crate) const OFF_BP_FUSION: usize = 36;       // fusion threshold (0=none, 255=max)
+const OFF_BP_TAPER: usize = 37;        // head/tail size ratio
+const OFF_BP_TAIL_LEN: usize = 38;     // tail length multiplier
+const OFF_BP_FIN_SIZE: usize = 39;     // lateral fin/wing size
+const OFF_BP_GRADIENT: usize = 40;     // color gradient direction (0=head bright, 255=tail bright)
 
 fn map_byte(b: u8, lo: f32, hi: f32) -> f32 {
     lo + (b as f32 / 255.0) * (hi - lo)
@@ -158,12 +220,13 @@ impl Genome {
             *b = rng.random::<u8>();
         }
         bytes[OFF_VERSION] = 1;
-        // Give newly generated creatures a viable classic diet.
-        bytes[OFF_FOOD_MASK] = match rng.random_range(0..3u8) {
-            0 => FOOD_PLANT,
-            1 => FOOD_MEAT,
-            _ => FOOD_PLANT | FOOD_MEAT,
-        };
+        // Start as simple nutrient-absorbing creatures with no eyes.
+        bytes[OFF_FOOD_MASK] = FOOD_NUTRIENT;
+        bytes[OFF_EYE_COUNT] = 0;
+        // No body plan segments, tail, or fins — evolve those later.
+        bytes[OFF_BP_SEGMENT_COUNT] = 0;
+        bytes[OFF_BP_TAIL_LEN] = 0;
+        bytes[OFF_BP_FIN_SIZE] = 0;
         Self { bytes }
     }
 
@@ -218,7 +281,7 @@ impl Genome {
         }
 
         // Gaussian field perturbations on key trait bytes (diet is handled separately).
-        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF, OFF_PERSONAL_SPACE, OFF_FORAGE_THRESHOLD, OFF_MAX_HEALTH, OFF_REGENERATION, OFF_ATTACK_SPEED, OFF_DIETARY_FLEX, OFF_EYE_COUNT, OFF_EYE_ANGLE_1, OFF_EYE_ANGLE_2, OFF_EYE_ANGLE_3, OFF_EYE_FOV, OFF_VISION_RANGE, OFF_COLOR_SENS, OFF_SENS_PEAK, OFF_SENS_WIDTH, OFF_SENS_STRENGTH, OFF_MARK_PEAK, OFF_MARK_WIDTH, OFF_MARK_STRENGTH] {
+        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF, OFF_PERSONAL_SPACE, OFF_FORAGE_THRESHOLD, OFF_MAX_HEALTH, OFF_REGENERATION, OFF_ATTACK_SPEED, OFF_DIETARY_FLEX, OFF_EYE_COUNT, OFF_EYE_ANGLE_1, OFF_EYE_ANGLE_2, OFF_EYE_ANGLE_3, OFF_EYE_FOV, OFF_VISION_RANGE, OFF_COLOR_SENS, OFF_SENS_PEAK, OFF_SENS_WIDTH, OFF_SENS_STRENGTH, OFF_MARK_PEAK, OFF_MARK_WIDTH, OFF_MARK_STRENGTH, OFF_BP_SEGMENT_COUNT, OFF_BP_FUSION, OFF_BP_TAPER, OFF_BP_TAIL_LEN, OFF_BP_FIN_SIZE, OFF_BP_GRADIENT] {
             if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
                 let delta = gaussian(rng, params.field_sigma);
                 child.bytes[off] = child.bytes[off].saturating_add_signed(delta);
@@ -234,7 +297,7 @@ impl Genome {
             let food = FoodType::ALL[idx];
             child.bytes[OFF_FOOD_MASK] ^= food.mask();
             if child.bytes[OFF_FOOD_MASK] == 0 {
-                child.bytes[OFF_FOOD_MASK] = FOOD_PLANT;
+                child.bytes[OFF_FOOD_MASK] = FOOD_NUTRIENT;
             }
         }
 
@@ -382,5 +445,130 @@ impl PlantGenome {
             }
         }
         child
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn genome_decode_roundtrip() {
+        let mut rng = StdRng::seed_from_u64(123);
+        let genome = Genome::from_rng(&mut rng);
+        let pheno = genome.decode();
+        assert!(pheno.speed >= 10.0 && pheno.speed <= 120.0);
+        assert!(pheno.size >= 0.3 && pheno.size <= 2.5);
+        assert!(pheno.metabolism >= 0.5 && pheno.metabolism <= 5.0);
+        assert!(pheno.max_health >= 80.0 && pheno.max_health <= 200.0);
+        assert!(pheno.eye_count <= 3);
+    }
+
+    #[test]
+    fn genome_from_rng_produces_simple_creatures() {
+        let mut rng = StdRng::seed_from_u64(42);
+        let genome = Genome::from_rng(&mut rng);
+        let pheno = genome.decode();
+        assert_eq!(pheno.eye_count, 0);
+        assert_eq!(genome.bytes[OFF_FOOD_MASK], FOOD_NUTRIENT);
+        assert_eq!(genome.bytes[OFF_BP_SEGMENT_COUNT] % 5, 0);
+    }
+
+    #[test]
+    fn mutation_is_deterministic() {
+        let parent = Genome::from_rng(&mut StdRng::seed_from_u64(1));
+        let params = MutationParams::default();
+        let child1 = parent.mutate(&mut StdRng::seed_from_u64(999), params.clone());
+        let child2 = parent.mutate(&mut StdRng::seed_from_u64(999), params);
+        assert_eq!(child1.bytes, child2.bytes);
+    }
+
+    #[test]
+    fn mutation_changes_some_bytes() {
+        let parent = Genome::from_rng(&mut StdRng::seed_from_u64(1));
+        let child = parent.mutate(&mut StdRng::seed_from_u64(7), MutationParams::default());
+        let diffs = parent.bytes.iter().zip(child.bytes.iter())
+            .filter(|(a, b)| a != b).count();
+        assert!(diffs > 0);
+    }
+
+    #[test]
+    fn mutation_preserves_version_byte() {
+        let parent = Genome::from_rng(&mut StdRng::seed_from_u64(1));
+        let version = parent.bytes[OFF_VERSION];
+        let child = parent.mutate(&mut StdRng::seed_from_u64(7), MutationParams::default());
+        assert_eq!(child.bytes[OFF_VERSION], version);
+    }
+
+    #[test]
+    fn mutation_never_loses_all_food_sources() {
+        let parent = Genome::from_rng(&mut StdRng::seed_from_u64(1));
+        let params = MutationParams {
+            diet_mutation_prob: 1.0,
+            ..Default::default()
+        };
+        let mut current = parent;
+        for _ in 0..100 {
+            current = current.mutate(&mut StdRng::seed_from_u64(3), params.clone());
+            assert!(current.bytes[OFF_FOOD_MASK] != 0);
+        }
+    }
+
+    #[test]
+    fn species_id_is_deterministic() {
+        let genome = Genome::from_rng(&mut StdRng::seed_from_u64(55));
+        let id1 = SpeciesId::from_genome(&genome);
+        let id2 = SpeciesId::from_genome(&genome);
+        assert_eq!(id1, id2);
+    }
+
+    #[test]
+    fn species_id_differs_for_different_genomes() {
+        let g1 = Genome::from_rng(&mut StdRng::seed_from_u64(1));
+        let g2 = Genome::from_rng(&mut StdRng::seed_from_u64(2));
+        assert_ne!(SpeciesId::from_genome(&g1), SpeciesId::from_genome(&g2));
+    }
+
+    #[test]
+    fn genome_distance_is_symmetric() {
+        let g1 = Genome::from_rng(&mut StdRng::seed_from_u64(1));
+        let g2 = Genome::from_rng(&mut StdRng::seed_from_u64(2));
+        let d12 = SpeciesId::genome_distance(&g1, &g2);
+        let d21 = SpeciesId::genome_distance(&g2, &g1);
+        assert_eq!(d12, d21);
+    }
+
+    #[test]
+    fn body_plan_no_segments_for_simple_creature() {
+        let genome = Genome::from_rng(&mut StdRng::seed_from_u64(42));
+        let bp = genome.build_body_plan();
+        assert!(bp.segments.is_empty());
+        assert_eq!(bp.tail_len, 0.0);
+        assert_eq!(bp.fin_size, 0.0);
+        assert_eq!(bp.segment_metabolic_cost, 0.0);
+    }
+
+    #[test]
+    fn body_plan_produces_segments_when_enabled() {
+        let mut genome = Genome::from_rng(&mut StdRng::seed_from_u64(42));
+        genome.bytes[OFF_BP_SEGMENT_COUNT] = 3;
+        genome.bytes[OFF_BP_FUSION] = 0;
+        genome.bytes[OFF_BP_TAPER] = 128;
+        let bp = genome.build_body_plan();
+        assert_eq!(bp.segments.len(), 3);
+        assert!(bp.segment_metabolic_cost > 0.0);
+        for &(offset_x, _) in &bp.segments {
+            assert!(offset_x < 0.0);
+        }
+    }
+
+    #[test]
+    fn body_plan_fusion_reduces_segment_count() {
+        let mut genome = Genome::from_rng(&mut StdRng::seed_from_u64(42));
+        genome.bytes[OFF_BP_SEGMENT_COUNT] = 4;
+        genome.bytes[OFF_BP_FUSION] = 255;
+        genome.bytes[OFF_BP_TAPER] = 128;
+        let bp = genome.build_body_plan();
+        assert!(bp.segments.len() < 4);
     }
 }

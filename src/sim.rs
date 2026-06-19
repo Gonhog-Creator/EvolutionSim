@@ -64,7 +64,7 @@ impl Plugin for SimulationPlugin {
                 )
                     .run_if(sim_active),
             )
-            .add_systems(Update, sync_transforms);
+            .add_systems(Update, (sync_transforms, spawn_body_plan_segments));
     }
 }
 
@@ -356,13 +356,13 @@ fn metabolism_system(
     grid: Res<WorldGrid>,
     settings: Res<Settings>,
     sim_speed: Res<SimSpeed>,
-    mut query: Query<(&Position, &mut Energy, &mut Age, &CreaturePhenotype), With<Creature>>,
+    mut query: Query<(&Position, &mut Energy, &mut Age, &CreaturePhenotype, &CreatureBodyPlan), With<Creature>>,
 ) {
     let dt = time.delta_secs() * sim_speed.0;
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
-    for (pos, mut energy, mut age, phenotype) in query.iter_mut() {
+    for (pos, mut energy, mut age, phenotype, body_plan) in query.iter_mut() {
         age.0 += dt;
 
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
@@ -381,7 +381,7 @@ fn metabolism_system(
         // Visual system cost: each eye plus its field-of-view consumes energy.
         let eye_count = phenotype.0.eye_count as f32;
         let vision_cost = 0.10 * eye_count + 0.05 * phenotype.0.eye_fov * eye_count;
-        let total_metabolism = phenotype.0.metabolism + vision_cost;
+        let total_metabolism = phenotype.0.metabolism + vision_cost + body_plan.0.segment_metabolic_cost;
 
         let cost = total_metabolism * thermo_mult * o2_mult * dt * 0.14;
         energy.current -= cost;
@@ -637,9 +637,351 @@ fn stats_system(
 
 /// Copy simulation positions into render transforms.
 /// Skips plant stems so their sway offset isn't overwritten.
-fn sync_transforms(mut query: Query<(&Position, &mut Transform), Without<StemSegment>>) {
-    for (pos, mut transform) in query.iter_mut() {
+fn sync_transforms(mut query: Query<(&Position, &Velocity, &mut Transform), Without<StemSegment>>) {
+    for (pos, vel, mut transform) in query.iter_mut() {
         transform.translation.x = pos.0.x;
         transform.translation.y = pos.0.y;
+        // Face movement direction; segments/tail trail behind.
+        let speed = vel.0.length();
+        if speed > 1.0 {
+            let angle = vel.0.y.atan2(vel.0.x);
+            transform.rotation = Quat::from_rotation_z(angle);
+        }
+    }
+}
+
+/// Spawn cosmetic child sprites for creatures whose body plan hasn't been visualized yet.
+/// Segments, tail, and fins are children of the creature entity and move with it.
+fn spawn_body_plan_segments(
+    mut commands: Commands,
+    query: Query<(Entity, &CreatureBodyPlan, &Sprite), (With<Creature>, Without<BodyPlanSpawned>)>,
+) {
+    for (entity, body_plan, sprite) in query.iter() {
+        let base_size = sprite.custom_size.unwrap_or(Vec2::splat(8.0));
+        let base_color = sprite.color;
+        let bp = &body_plan.0;
+        let n_segs = bp.segments.len();
+
+        commands.entity(entity).with_children(|parent| {
+            // Body segments behind the main body
+            for (i, &(offset_x, scale)) in bp.segments.iter().enumerate() {
+                let seg_size = base_size * scale;
+                let c = base_color.to_srgba();
+                let seg_color = if bp.gradient_dir > 0.5 {
+                    // Tail bright: segments get progressively brighter
+                    let t = (i + 1) as f32 / n_segs.max(1) as f32;
+                    Color::srgba(
+                        (c.red * (0.6 + 0.4 * t)).min(1.0),
+                        (c.green * (0.6 + 0.4 * t)).min(1.0),
+                        (c.blue * (0.6 + 0.4 * t)).min(1.0),
+                        1.0,
+                    )
+                } else {
+                    // Head bright: segments get progressively darker
+                    let t = (i + 1) as f32 / n_segs.max(1) as f32;
+                    Color::srgba(
+                        c.red * (1.0 - 0.4 * t),
+                        c.green * (1.0 - 0.4 * t),
+                        c.blue * (1.0 - 0.4 * t),
+                        1.0,
+                    )
+                };
+
+                parent.spawn((
+                    Sprite {
+                        color: seg_color,
+                        custom_size: Some(seg_size),
+                        ..default()
+                    },
+                    Transform::from_xyz(offset_x * base_size.x, 0.0, -0.1),
+                ));
+            }
+
+            // Tail: thin rectangle extending behind the last segment
+            if bp.tail_len > 0.05 {
+                let tail_len = bp.tail_len * base_size.x;
+                let tail_thickness = base_size.y * 0.3;
+                let tail_x = if n_segs > 0 {
+                    bp.segments.last().unwrap().0 * base_size.x - tail_len * 0.5
+                } else {
+                    -base_size.x * 0.5 - tail_len * 0.5
+                };
+                parent.spawn((
+                    Sprite {
+                        color: base_color,
+                        custom_size: Some(Vec2::new(tail_len, tail_thickness)),
+                        ..default()
+                    },
+                    Transform::from_xyz(tail_x, 0.0, -0.2),
+                ));
+            }
+
+            // Lateral fins: two thin rectangles on the sides of the main body
+            if bp.fin_size > 0.05 {
+                let fin_len = bp.fin_size * base_size.x * 0.8;
+                let fin_thickness = base_size.y * 0.2;
+                let fin_y = base_size.y * 0.5;
+                parent.spawn((
+                    Sprite {
+                        color: base_color,
+                        custom_size: Some(Vec2::new(fin_len, fin_thickness)),
+                        ..default()
+                    },
+                    Transform::from_xyz(0.0, fin_y, -0.15),
+                ));
+                parent.spawn((
+                    Sprite {
+                        color: base_color,
+                        custom_size: Some(Vec2::new(fin_len, fin_thickness)),
+                        ..default()
+                    },
+                    Transform::from_xyz(0.0, -fin_y, -0.15),
+                ));
+            }
+        });
+
+        commands.entity(entity).insert(BodyPlanSpawned);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::genome::FOOD_NUTRIENT;
+
+    /// Build a minimal Bevy app with only the systems needed for testing.
+    /// No rendering, no UI — just simulation logic.
+    fn test_app() -> App {
+        let mut app = App::new();
+        app.insert_resource(Settings::default())
+            .insert_resource(SimSpeed(1.0))
+            .insert_resource(SpatialHash::new(SPATIAL_CELL_SIZE))
+            .insert_resource(SimStats::default())
+            .insert_resource(SimLog::default())
+            .insert_resource(AnalyticsData::default())
+            .insert_resource(SimRng(StdRng::seed_from_u64(42)))
+            .insert_resource(WorldGrid::new(160, 90))
+            .insert_resource(Time::<()>::default())
+            .add_systems(First, advance_test_time)
+            .add_systems(
+                Update,
+                (
+                    rebuild_spatial_hash,
+                    metabolism_system,
+                    forage_system.after(rebuild_spatial_hash),
+                    movement_system,
+                    death_system,
+                    reproduction_system
+                        .after(metabolism_system)
+                        .after(forage_system),
+                    spawn_body_plan_segments,
+                ),
+            );
+        app
+    }
+
+    fn advance_test_time(mut time: ResMut<Time>) {
+        time.advance_by(std::time::Duration::from_secs_f32(1.0 / 60.0));
+    }
+
+    /// Advance the simulation by `steps` ticks.
+    fn step(app: &mut App, steps: usize) {
+        for _ in 0..steps {
+            app.update();
+        }
+    }
+
+    /// Spawn a single simple creature at a given position with given energy.
+    fn spawn_creature(app: &mut App, pos: Vec2, energy: f32) -> Entity {
+        let mut rng = StdRng::seed_from_u64(42);
+        let genome = Genome::from_rng(&mut rng);
+        let mut bundle = CreatureBundle::new(pos, genome, &mut rng, None);
+        bundle.energy = Energy { current: energy, max: 100.0 };
+        app.world_mut().spawn(bundle ).id()
+    }
+
+    #[test]
+    fn creature_metabolism_drains_energy() {
+        let mut app = test_app();
+        let entity = spawn_creature(&mut app, Vec2::new(0.0, 0.0), 50.0);
+
+        step(&mut app, 10);
+
+        let energy = app.world_mut().get::<Energy>(entity).unwrap();
+        assert!(
+            energy.current < 50.0,
+            "Energy should decrease over time due to metabolism, got {}",
+            energy.current
+        );
+    }
+
+    #[test]
+    fn creature_dies_when_energy_reaches_zero() {
+        let mut app = test_app();
+        let entity = spawn_creature(&mut app, Vec2::new(0.0, 0.0), 1.0);
+
+        // Set tile temperature to match creature's thermal preference so metabolism isn't suppressed
+        let thermal_pref = app.world_mut().get::<CreaturePhenotype>(entity).unwrap().0.thermal_pref;
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 3200.0, 1800.0);
+            grid.tile_mut(tx, ty).temperature = thermal_pref;
+        }
+
+        step(&mut app, 2000);
+
+        assert!(
+            app.world_mut().get_entity(entity).is_err(),
+            "Creature with 1.0 energy should die from starvation"
+        );
+    }
+
+    #[test]
+    fn creature_absorbs_nutrients_from_tile() {
+        let mut app = test_app();
+
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 3200.0, 1800.0);
+            grid.tile_mut(tx, ty).nutrients = 0.5;
+        }
+
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut genome = Genome::from_rng(&mut rng);
+        genome.bytes[crate::genome::OFF_FOOD_MASK] = FOOD_NUTRIENT;
+        let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
+        bundle.energy = Energy { current: 20.0, max: 100.0 };
+        let entity = app.world_mut().spawn(bundle ).id();
+
+        step(&mut app, 10);
+
+        let energy = app.world_mut().get::<Energy>(entity).unwrap();
+        assert!(
+            energy.current > 20.0,
+            "Creature should gain energy from nutrients, got {}",
+            energy.current
+        );
+    }
+
+    #[test]
+    fn creature_cannot_eat_without_food_mask() {
+        let mut app = test_app();
+
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 3200.0, 1800.0);
+            grid.tile_mut(tx, ty).nutrients = 0.5;
+        }
+
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut genome = Genome::from_rng(&mut rng);
+        genome.bytes[crate::genome::OFF_FOOD_MASK] = 0;
+        let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
+        bundle.energy = Energy { current: 20.0, max: 100.0 };
+        let entity = app.world_mut().spawn(bundle ).id();
+
+        step(&mut app, 10);
+
+        let energy = app.world_mut().get::<Energy>(entity).unwrap();
+        assert!(
+            energy.current <= 20.0,
+            "Creature with no food mask should not gain energy from nutrients, got {}",
+            energy.current
+        );
+    }
+
+    #[test]
+    fn creature_reproduces_when_energy_is_high() {
+        let mut app = test_app();
+        let _entity = spawn_creature(&mut app, Vec2::new(0.0, 0.0), 150.0);
+
+        let count_before = app.world_mut().query::<&Creature>().iter(&app.world_mut()).count();
+
+        step(&mut app, 300);
+
+        let count_after = app.world_mut().query::<&Creature>().iter(&app.world_mut()).count();
+        assert!(
+            count_after > count_before,
+            "Creature with high energy should reproduce, count before={} after={}",
+            count_before,
+            count_after
+        );
+    }
+
+    #[test]
+    fn creature_does_not_reproduce_with_low_energy() {
+        let mut app = test_app();
+        let _entity = spawn_creature(&mut app, Vec2::new(0.0, 0.0), 10.0);
+
+        let count_before = app.world_mut().query::<&Creature>().iter(&app.world_mut()).count();
+
+        step(&mut app, 50);
+
+        let count_after = app.world_mut().query::<&Creature>().iter(&app.world_mut()).count();
+        assert_eq!(
+            count_after, count_before,
+            "Creature with low energy should not reproduce"
+        );
+    }
+
+    #[test]
+    fn movement_system_updates_position() {
+        let mut app = test_app();
+
+        let mut rng = StdRng::seed_from_u64(42);
+        let genome = Genome::from_rng(&mut rng);
+        let bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
+        let entity = app.world_mut().spawn(bundle ).id();
+
+        let mut vel = app.world_mut().get_mut::<Velocity>(entity).unwrap();
+        vel.0 = Vec2::new(50.0, 0.0);
+
+        let pos_before = app.world_mut().get::<Position>(entity).unwrap().0;
+
+        step(&mut app, 5);
+
+        let pos_after = app.world_mut().get::<Position>(entity).unwrap().0;
+        assert!(
+            pos_after.x > pos_before.x,
+            "Creature with positive x velocity should move in +x direction, before={} after={}",
+            pos_before.x,
+            pos_after.x
+        );
+    }
+
+    #[test]
+    fn body_plan_segments_spawn_for_creature() {
+        let mut app = test_app();
+
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut genome = Genome::from_rng(&mut rng);
+        genome.bytes[crate::genome::OFF_BP_SEGMENT_COUNT] = 3;
+        genome.bytes[crate::genome::OFF_BP_FUSION] = 0;
+        let bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
+        let entity = app.world_mut().spawn(bundle ).id();
+
+        step(&mut app, 1);
+
+        assert!(
+            app.world_mut().get::<BodyPlanSpawned>(entity).is_some(),
+            "BodyPlanSpawned marker should be inserted after spawn_body_plan_segments runs"
+        );
+    }
+
+    #[test]
+    fn population_cap_prevents_reproduction() {
+        let mut app = test_app();
+
+        app.world_mut().resource_mut::<Settings>().simulation.population_cap = 1;
+
+        let _entity = spawn_creature(&mut app, Vec2::new(0.0, 0.0), 200.0);
+
+        step(&mut app, 100);
+
+        let count = app.world_mut().query::<&Creature>().iter(&app.world_mut()).count();
+        assert_eq!(
+            count, 1,
+            "Population cap should prevent reproduction beyond cap"
+        );
     }
 }

@@ -6,7 +6,7 @@ use crate::genome::{derive_diet, Genome, Phenotype, SpeciesId};
 use crate::state::SimStats;
 
 /// How many genome bytes must differ to create a new species.
-const SPECIES_SPLIT_THRESHOLD: usize = 12;
+const SPECIES_SPLIT_THRESHOLD: usize = 18;
 /// Sample interval for time-series data (simulation seconds).
 const SAMPLE_INTERVAL: f32 = 1.0;
 

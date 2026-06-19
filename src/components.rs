@@ -3,7 +3,7 @@ use rand::rngs::StdRng;
 use rand::RngExt;
 
 use crate::creature_ai::{BehaviorWeights, SensorArray, SteeringOutput};
-use crate::genome::{derive_diet, FoodType, Genome, Phenotype};
+use crate::genome::{derive_diet, BodyPlan, FoodType, Genome, Phenotype};
 use crate::neural::Brain;
 
 /// Simulation-space position, separate from render Transform for determinism.
@@ -29,6 +29,14 @@ pub struct CreatureGenome(pub Genome);
 /// Cached decoded phenotype — recomputed after mutation.
 #[derive(Component, Debug, Clone)]
 pub struct CreaturePhenotype(pub Phenotype);
+
+/// Decoded body plan — pseudo-segmented visual layout.
+#[derive(Component, Debug, Clone)]
+pub struct CreatureBodyPlan(pub BodyPlan);
+
+/// Marker: visual segment children have been spawned for this creature.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct BodyPlanSpawned;
 
 /// Neural network brain component.
 #[derive(Component, Debug, Clone)]
@@ -173,6 +181,7 @@ pub struct CreatureBundle {
     pub health: Health,
     pub attack_state: AttackState,
     pub species_id: crate::genome::SpeciesId,
+    pub body_plan: CreatureBodyPlan,
 }
 
 impl CreatureBundle {
@@ -191,6 +200,7 @@ impl CreatureBundle {
             crate::genome::Diet::Carnivore => (Some(FoodType::Meat), 0.2),
             crate::genome::Diet::Omnivore => (None, 0.0),
         };
+        let body_plan = genome.build_body_plan();
         Self {
             creature: Creature,
             position: Position(position),
@@ -199,6 +209,7 @@ impl CreatureBundle {
             age: Age(0.0),
             genome: CreatureGenome(genome),
             phenotype: CreaturePhenotype(phenotype),
+            body_plan: CreatureBodyPlan(body_plan),
             dietary_lock: DietaryLock {
                 specialization,
                 dominant_type,
