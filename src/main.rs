@@ -17,6 +17,7 @@ mod spatial;
 mod state;
 mod ui;
 mod world;
+mod world_mesh;
 
 fn main() {
     let settings = config::load_settings();

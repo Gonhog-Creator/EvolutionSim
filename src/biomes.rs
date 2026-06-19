@@ -167,15 +167,15 @@ impl Biome {
     pub fn plants(self) -> &'static [PlantSpecies] {
         match self {
             Biome::SunlitShallows => &[PlantSpecies::Algae, PlantSpecies::Algae, PlantSpecies::Kelp],
-            Biome::OpenOcean => &[PlantSpecies::Algae],
+            Biome::OpenOcean => &[PlantSpecies::Algae, PlantSpecies::Kelp],
             Biome::KelpForest => &[PlantSpecies::Kelp, PlantSpecies::Kelp, PlantSpecies::Algae],
-            Biome::CoralReef => &[PlantSpecies::CoralPolyp, PlantSpecies::CoralPolyp, PlantSpecies::Algae],
-            Biome::HydrothermalVent => &[PlantSpecies::Tubeworm, PlantSpecies::Tubeworm],
-            Biome::AbyssalPlain => &[PlantSpecies::Glowfern, PlantSpecies::Stalactite],
-            Biome::FrozenSea => &[PlantSpecies::IcePlant],
-            Biome::SlimeBiome => &[PlantSpecies::SlimeMold, PlantSpecies::SlimeMold],
-            Biome::SaltFlats => &[PlantSpecies::Saltbush],
-            Biome::FossilCave => &[PlantSpecies::Stalactite, PlantSpecies::Stalactite, PlantSpecies::Glowfern],
+            Biome::CoralReef => &[PlantSpecies::CoralPolyp, PlantSpecies::CoralPolyp, PlantSpecies::Algae, PlantSpecies::Kelp],
+            Biome::HydrothermalVent => &[PlantSpecies::Tubeworm, PlantSpecies::Tubeworm, PlantSpecies::Kelp],
+            Biome::AbyssalPlain => &[PlantSpecies::Glowfern, PlantSpecies::Stalactite, PlantSpecies::Kelp],
+            Biome::FrozenSea => &[PlantSpecies::IcePlant, PlantSpecies::Kelp],
+            Biome::SlimeBiome => &[PlantSpecies::SlimeMold, PlantSpecies::SlimeMold, PlantSpecies::Kelp],
+            Biome::SaltFlats => &[PlantSpecies::Saltbush, PlantSpecies::Kelp],
+            Biome::FossilCave => &[PlantSpecies::Stalactite, PlantSpecies::Stalactite, PlantSpecies::Glowfern, PlantSpecies::Kelp],
         }
     }
 
@@ -229,7 +229,7 @@ impl Biome {
 }
 
 // ────────────────────────────────────────────────────────────────────────────
-// Voronoi-style seed layout
+// Voronoi-style seed layout  (3-4 large biomes per world)
 // ────────────────────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy)]
@@ -241,30 +241,73 @@ struct BiomeSeed {
     biome: Biome,
     /// Distance bias subtracted from this seed's distance. Higher = larger region.
     weight: f32,
+    /// Horizontal stretch factor.  >1 = wide oval, <1 = tall oval.
+    stretch_x: f32,
+    /// Vertical stretch factor.
+    stretch_y: f32,
+    /// Rotation angle (radians) for the oval orientation.
+    angle: f32,
 }
 
-/// Strategic seed placement for the world. The exact layout is hand-tuned to
-/// give an ONI-like depth-banded structure with horizontal pockets.
-const BIOME_SEEDS: &[BiomeSeed] = &[
-    // ── Top: shallows + frozen corners ──
-    BiomeSeed { nx: 0.50, ny: 0.07, biome: Biome::SunlitShallows,    weight: 0.04 },
-    BiomeSeed { nx: 0.10, ny: 0.10, biome: Biome::FrozenSea,         weight: 0.02 },
-    BiomeSeed { nx: 0.90, ny: 0.10, biome: Biome::FrozenSea,         weight: 0.02 },
-    // ── Upper-mid biomes ──
-    BiomeSeed { nx: 0.25, ny: 0.30, biome: Biome::CoralReef,         weight: 0.01 },
-    BiomeSeed { nx: 0.72, ny: 0.32, biome: Biome::KelpForest,        weight: 0.01 },
-    BiomeSeed { nx: 0.50, ny: 0.32, biome: Biome::OpenOcean,         weight: 0.03 },
-    // ── Middle biomes ──
-    BiomeSeed { nx: 0.18, ny: 0.55, biome: Biome::SlimeBiome,        weight: 0.01 },
-    BiomeSeed { nx: 0.82, ny: 0.55, biome: Biome::SaltFlats,         weight: 0.01 },
-    BiomeSeed { nx: 0.50, ny: 0.55, biome: Biome::OpenOcean,         weight: 0.04 },
-    // ── Lower-mid: cave ──
-    BiomeSeed { nx: 0.48, ny: 0.72, biome: Biome::FossilCave,        weight: 0.01 },
-    // ── Deep biomes ──
-    BiomeSeed { nx: 0.22, ny: 0.85, biome: Biome::HydrothermalVent,  weight: 0.01 },
-    BiomeSeed { nx: 0.78, ny: 0.85, biome: Biome::HydrothermalVent,  weight: 0.01 },
-    BiomeSeed { nx: 0.50, ny: 0.94, biome: Biome::AbyssalPlain,      weight: 0.05 },
-];
+/// Pick 3-4 biomes and scatter large, possibly-oval seeds.
+/// Weights are much higher than the old 10-biome layout so each region is huge.
+fn build_seeds(rng: &mut StdRng) -> Vec<BiomeSeed> {
+    let mut pool = Biome::ALL.to_vec();
+    // Remove OpenOcean from the pool — it is too generic; keep it as a fallback.
+    pool.retain(|b| *b != Biome::OpenOcean);
+
+    // Shuffle with Fisher-Yates using the rng.
+    for i in (1..pool.len()).rev() {
+        let j = rng.random_range(0..=i);
+        pool.swap(i, j);
+    }
+
+    let count = rng.random_range(3..=4);
+    let chosen: Vec<Biome> = pool.into_iter().take(count).collect();
+
+    let mut seeds = Vec::new();
+
+    for biome in chosen {
+        // Exactly 1 seed per biome → one large contiguous region.
+        for _ in 0..1 {
+            let nx = rng.random::<f32>() * 0.86 + 0.07; // keep away from extreme edges
+            let ny = rng.random::<f32>() * 0.86 + 0.07;
+            // Large weight → huge region.
+            let weight = rng.random_range(0.06_f32..0.14);
+            // Oval distortion: random orientation and aspect ratio.
+            let angle = rng.random::<f32>() * std::f32::consts::TAU;
+            let aspect = rng.random_range(0.4_f32..2.5);
+            let (stretch_x, stretch_y) = if rng.random::<f32>() < 0.5 {
+                (aspect, 1.0)
+            } else {
+                (1.0, aspect)
+            };
+
+            seeds.push(BiomeSeed {
+                nx,
+                ny,
+                biome,
+                weight,
+                stretch_x,
+                stretch_y,
+                angle,
+            });
+        }
+    }
+
+    // Always add one central OpenOcean seed so there is guaranteed filler.
+    seeds.push(BiomeSeed {
+        nx: 0.50,
+        ny: 0.50,
+        biome: Biome::OpenOcean,
+        weight: 0.10,
+        stretch_x: 1.0,
+        stretch_y: 1.0,
+        angle: 0.0,
+    });
+
+    seeds
+}
 
 /// Quick deterministic 2D hash → float in [0, 1).
 fn hash_noise(x: i32, y: i32, seed: u64) -> f32 {
@@ -286,15 +329,36 @@ fn hash_noise(x: i32, y: i32, seed: u64) -> f32 {
 
 /// Top-level: generate the entire biome layer of the world.
 pub fn generate_world_biomes(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) {
-    assign_biomes(grid, seed);
+    assign_biomes(grid, rng, seed);
+    smooth_biome_boundaries(grid);
+    smooth_biome_boundaries(grid);
+    place_insulation_borders(grid, rng);
     apply_biome_ambient(grid);
     place_biome_solids(grid, rng);
     place_biome_features(grid, rng);
     mark_biome_plant_zones(grid);
+
+    // Bottom smoothing: ensure the bottom 2 rows are uniformly Stone
+    // so biome solids/features don't create a spotty edge.
+    let w = grid.width;
+    let h = grid.height;
+    for y in (h.saturating_sub(2))..h {
+        for x in 0..w {
+            let tile = grid.tile_mut(x, y);
+            tile.kind = TileKind::Stone;
+            tile.terrain_flags = flags::OBSTACLE;
+            tile.nutrients = 0.0;
+            tile.nutrient_regen = 0.0;
+            tile.heat_source = 0.0;
+            tile.temperature = 0.0;
+        }
+    }
 }
 
 /// Assign every tile a biome via Voronoi-with-noise nearest-seed search.
-fn assign_biomes(grid: &mut WorldGrid, seed: u64) {
+/// Uses anisotropic (stretched) distance so regions can be oval.
+fn assign_biomes(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) {
+    let seeds = build_seeds(rng);
     let w = grid.width;
     let h = grid.height;
     let inv_w = 1.0 / w as f32;
@@ -305,24 +369,99 @@ fn assign_biomes(grid: &mut WorldGrid, seed: u64) {
             let nx = (x as f32 + 0.5) * inv_w;
             let ny = (y as f32 + 0.5) * inv_h;
 
-            // Position perturbation gives organic, ONI-style boundaries.
-            let jitter_x = (hash_noise(x as i32, y as i32, seed) - 0.5) * 0.05;
-            let jitter_y = (hash_noise(x as i32, y as i32, seed.wrapping_add(7)) - 0.5) * 0.05;
+            // Small position perturbation → smoother boundaries with organic waviness.
+            let jitter_x = (hash_noise(x as i32, y as i32, seed) - 0.5) * 0.04;
+            let jitter_y = (hash_noise(x as i32, y as i32, seed.wrapping_add(7)) - 0.5) * 0.04;
             let nx_p = nx + jitter_x;
             let ny_p = ny + jitter_y;
 
             let mut best_dist = f32::INFINITY;
             let mut best_biome = Biome::OpenOcean;
-            for s in BIOME_SEEDS {
+            for s in &seeds {
                 let dx = nx_p - s.nx;
                 let dy = ny_p - s.ny;
-                let d = (dx * dx + dy * dy).sqrt() - s.weight;
+                // Rotate point into the seed's local frame, then stretch.
+                let cos_a = s.angle.cos();
+                let sin_a = s.angle.sin();
+                let lx = cos_a * dx + sin_a * dy;
+                let ly = -sin_a * dx + cos_a * dy;
+                let d = ((lx / s.stretch_x).powi(2) + (ly / s.stretch_y).powi(2)).sqrt() - s.weight;
                 if d < best_dist {
                     best_dist = d;
                     best_biome = s.biome;
                 }
             }
             grid.tile_mut(x, y).biome = best_biome;
+        }
+    }
+}
+
+/// Smooth biome boundaries by majority-vote: any tile surrounded by
+/// mostly a different biome flips to that biome.  This rounds off small
+/// fingers and pockets, greatly reducing total boundary length.
+fn smooth_biome_boundaries(grid: &mut WorldGrid) {
+    let w = grid.width as i32;
+    let h = grid.height as i32;
+    let mut changes = Vec::new();
+
+    for y in 0..h {
+        for x in 0..w {
+            let current = grid.tile(x as usize, y as usize).biome;
+            let mut counts: HashMap<Biome, usize> = HashMap::new();
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                let nx = x + dx;
+                let ny = y + dy;
+                if nx >= 0 && nx < w && ny >= 0 && ny < h {
+                    let b = grid.tile(nx as usize, ny as usize).biome;
+                    *counts.entry(b).or_insert(0) += 1;
+                }
+            }
+            // If a different biome has a strict majority (>= 5 of 8), flip.
+            if let Some((&best, &cnt)) = counts.iter().max_by_key(|&(_, c)| c) {
+                if best != current && cnt >= 5 {
+                    changes.push((x as usize, y as usize, best));
+                }
+            }
+        }
+    }
+
+    for (x, y, biome) in changes {
+        grid.tile_mut(x, y).biome = biome;
+    }
+}
+
+/// Place a thin stone border along biome boundaries.
+/// Tiles that directly touch a different biome are converted to Stone,
+/// creating a ~2-tile visible separator (one tile from each side).
+fn place_insulation_borders(grid: &mut WorldGrid, _rng: &mut StdRng) {
+    let w = grid.width as i32;
+    let h = grid.height as i32;
+    // Convert every tile that directly touches a different biome into Stone.
+    // This creates a solid ~2-tile thick border (1 tile from each side of the
+    // boundary).  Diagonal corner touches make it up to 3 tiles locally.
+    for y in 0..h {
+        for x in 0..w {
+            let biome = grid.tile(x as usize, y as usize).biome;
+            let mut is_border = false;
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                let nx = x + dx;
+                let ny = y + dy;
+                if nx >= 0 && nx < w && ny >= 0 && ny < h {
+                    if grid.tile(nx as usize, ny as usize).biome != biome {
+                        is_border = true;
+                        break;
+                    }
+                }
+            }
+            if is_border {
+                let tile = grid.tile_mut(x as usize, y as usize);
+                if !tile.kind.is_solid() {
+                    tile.kind = TileKind::Stone;
+                    tile.terrain_flags |= flags::OBSTACLE;
+                    tile.nutrients = 0.0;
+                    tile.nutrient_regen = 0.0;
+                }
+            }
         }
     }
 }
@@ -344,7 +483,10 @@ fn apply_biome_ambient(grid: &mut WorldGrid) {
             let oxygen_baseline = (do_saturation(temp).max(0.0)) * biome.oxygen_factor();
 
             let tile = grid.tile_mut(x, y);
-            tile.kind = fluid;
+            // Don't overwrite solid tiles (e.g. Insulation borders, map border stone).
+            if !tile.kind.is_solid() {
+                tile.kind = fluid;
+            }
             tile.temperature = temp;
             tile.oxygen = oxygen_baseline;
         }
@@ -352,16 +494,17 @@ fn apply_biome_ambient(grid: &mut WorldGrid) {
 }
 
 /// Scatter solid clumps of biome-appropriate floor tiles.
+/// Clumps are large organic blobs (random-walk) rather than small circles.
 fn place_biome_solids(grid: &mut WorldGrid, rng: &mut StdRng) {
-    let w = grid.width;
-    let h = grid.height;
+    let w = grid.width as i32;
+    let h = grid.height as i32;
 
     // Collect tiles per biome for clump placement.
     let mut biome_tiles: HashMap<Biome, Vec<(usize, usize)>> = HashMap::new();
     for y in 0..h {
         for x in 0..w {
-            let b = grid.tile(x, y).biome;
-            biome_tiles.entry(b).or_default().push((x, y));
+            let b = grid.tile(x as usize, y as usize).biome;
+            biome_tiles.entry(b).or_default().push((x as usize, y as usize));
         }
     }
 
@@ -370,46 +513,61 @@ fn place_biome_solids(grid: &mut WorldGrid, rng: &mut StdRng) {
         if floor_options.is_empty() || tiles.is_empty() {
             continue;
         }
-        // Total solid tile target for this biome
         let target_solids = (tiles.len() as f32 * biome.solid_density()) as usize;
-        // Average ~5 tiles per clump
-        let target_clumps = (target_solids / 5).max(1);
+        // Average ~30 tiles per blob → fewer, larger clumps.
+        let blob_size = rng.random_range(20_usize..=50);
+        let target_clumps = (target_solids / blob_size).max(1);
 
         for _ in 0..target_clumps {
             let (cx, cy) = tiles[rng.random_range(0..tiles.len())];
-            let radius = rng.random_range(1..=2) as i32;
             let kind = floor_options[rng.random_range(0..floor_options.len())];
+            let size = rng.random_range(20_usize..=55);
 
-            for dy in -radius..=radius {
-                for dx in -radius..=radius {
-                    let dist_sq = dx * dx + dy * dy;
-                    if dist_sq > radius * radius {
-                        continue;
-                    }
-                    let nx = cx as i32 + dx;
-                    let ny = cy as i32 + dy;
-                    if nx < 0 || nx >= w as i32 || ny < 0 || ny >= h as i32 {
-                        continue;
-                    }
-                    let nx = nx as usize;
-                    let ny = ny as usize;
-                    let tile = grid.tile_mut(nx, ny);
-                    if !tile.kind.is_solid() {
-                        tile.kind = kind;
-                        tile.terrain_flags |= flags::OBSTACLE;
-                        tile.nutrients = 0.0;
-                        tile.nutrient_regen = 0.0;
+            // Random-walk blob: start at centre, repeatedly step to a random
+            // neighbour and mark it solid.  This creates jagged, polygon-like
+            // clumps instead of perfect circles.
+            let mut filled = Vec::new();
+            let mut frontier = Vec::new();
+            frontier.push((cx as i32, cy as i32));
+
+            while !frontier.is_empty() && filled.len() < size {
+                let idx = rng.random_range(0..frontier.len());
+                let (fx, fy) = frontier.swap_remove(idx);
+
+                if fx < 0 || fx >= w || fy < 0 || fy >= h {
+                    continue;
+                }
+                let tile = grid.tile_mut(fx as usize, fy as usize);
+                if tile.kind.is_solid() {
+                    continue;
+                }
+                // Only fill tiles that belong to this biome (keeps blobs coherent).
+                if tile.biome != biome {
+                    continue;
+                }
+
+                tile.kind = kind;
+                tile.terrain_flags |= flags::OBSTACLE;
+                tile.nutrients = 0.0;
+                tile.nutrient_regen = 0.0;
+                filled.push((fx, fy));
+
+                // Add neighbours as candidates (8-way for organic blobs).
+                for (dx, dy) in [(-1,0),(1,0),(0,-1),(0,1),(-1,-1),(1,-1),(-1,1),(1,1)] {
+                    let nx = fx + dx;
+                    let ny = fy + dy;
+                    if nx >= 0 && nx < w && ny >= 0 && ny < h {
+                        frontier.push((nx, ny));
                     }
                 }
             }
         }
     }
 
-    // ── Floor pass: thicken solids near the bottom of the map and biome boundaries
-    // so each biome has a recognizable "ground" and inter-biome walls.
+    // ── Floor pass: thicken solids near the bottom and biome boundaries ──
     for y in 0..h {
         for x in 0..w {
-            let tile = grid.tile(x, y);
+            let tile = grid.tile(x as usize, y as usize);
             if tile.kind.is_solid() {
                 continue;
             }
@@ -418,32 +576,33 @@ fn place_biome_solids(grid: &mut WorldGrid, rng: &mut StdRng) {
             if floor_options.is_empty() {
                 continue;
             }
-            // Bottom of map: very high chance to be floor.
             let row_frac = y as f32 / h.max(1) as f32;
-            let bottom_chance: f32 = if row_frac > 0.92 { 0.55 } else { 0.0 };
+            let bottom_chance: f32 = if row_frac > 0.92 { 0.15 } else { 0.0 };
 
-            // Boundary pass: any cardinal neighbor in a *different* biome
-            // becomes a candidate for a wall tile.
             let mut neighbor_diff = false;
             for (dx, dy) in [(-1i32, 0), (1, 0), (0, -1), (0, 1)] {
                 let nx = x as i32 + dx;
                 let ny = y as i32 + dy;
-                if nx >= 0 && nx < w as i32 && ny >= 0 && ny < h as i32 {
+                if nx >= 0 && nx < w && ny >= 0 && ny < h {
                     if grid.tile(nx as usize, ny as usize).biome != biome {
                         neighbor_diff = true;
                         break;
                     }
                 }
             }
+            // Skip if this tile is already a stone border.
+            if tile.kind == TileKind::Stone {
+                continue;
+            }
             let wall_chance: f32 = if neighbor_diff {
-                0.18_f32 * biome.solid_density().sqrt()
+                0.08_f32 * biome.solid_density().sqrt()
             } else {
                 0.0
             };
             let chance = bottom_chance.max(wall_chance);
             if chance > 0.0 && rng.random::<f32>() < chance {
                 let kind = floor_options[rng.random_range(0..floor_options.len())];
-                let tile = grid.tile_mut(x, y);
+                let tile = grid.tile_mut(x as usize, y as usize);
                 tile.kind = kind;
                 tile.terrain_flags |= flags::OBSTACLE;
                 tile.nutrients = 0.0;

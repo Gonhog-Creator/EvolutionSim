@@ -68,9 +68,10 @@ pub struct Health {
 }
 
 #[derive(Component, Debug, Clone, Copy)]
-pub struct AttackCooldown {
-    pub elapsed: f32,
-    pub interval: f32,
+pub struct AttackState {
+    pub charge_elapsed: f32,
+    pub charge_target: Option<Entity>,
+    pub cooldown_elapsed: f32,
 }
 
 /// Plant entity marker.
@@ -179,7 +180,7 @@ pub struct CreatureBundle {
     pub sprite: Sprite,
     pub transform: Transform,
     pub health: Health,
-    pub attack_cooldown: AttackCooldown,
+    pub attack_state: AttackState,
     pub species_id: crate::genome::SpeciesId,
 }
 
@@ -229,9 +230,10 @@ impl CreatureBundle {
                 current: phenotype.max_health,
                 max: phenotype.max_health,
             },
-            attack_cooldown: AttackCooldown {
-                elapsed: 0.0,
-                interval: 1.0,
+            attack_state: AttackState {
+                charge_elapsed: 0.0,
+                charge_target: None,
+                cooldown_elapsed: 1.0,
             },
             species_id,
         }

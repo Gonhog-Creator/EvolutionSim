@@ -46,7 +46,7 @@ pub mod flags {
 ///
 /// Solids: Stone, Dirt, Sand, Coral, Ice, Basalt, Slime, Salt, Glowstone.
 /// Fluids: Air, Water, Magma, PollutedWater, BrineWater.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TileKind {
     Air,
     Water,
@@ -72,6 +72,8 @@ pub enum TileKind {
     PollutedWater,
     /// Cold dense salt water (salt flats / frozen sea).
     BrineWater,
+    /// Dark stone-like thermal barrier between biomes.
+    Insulation,
 }
 
 impl TileKind {
@@ -88,6 +90,7 @@ impl TileKind {
                 | TileKind::Slime
                 | TileKind::Salt
                 | TileKind::Glowstone
+                | TileKind::Insulation
         )
     }
 
@@ -117,6 +120,7 @@ impl TileKind {
             TileKind::Magma => Color::srgb(0.95, 0.40, 0.10),
             TileKind::PollutedWater => Color::srgb(0.22, 0.32, 0.18),
             TileKind::BrineWater => Color::srgb(0.30, 0.55, 0.62),
+            TileKind::Insulation => Color::srgb(0.22, 0.20, 0.18),
         }
     }
 }
@@ -287,24 +291,31 @@ impl WorldGrid {
         let mut left: Vec<usize> = (0..h).map(|_| rng.random_range(1..max_t + 1)).collect();
         let mut right: Vec<usize> = (0..h).map(|_| rng.random_range(1..max_t + 1)).collect();
 
-        // Smooth each edge by limiting adjacent differences.
-        for arr in [&mut top, &mut bottom].iter_mut() {
-            for i in 1..arr.len() {
-                let diff = (arr[i] as isize - arr[i - 1] as isize).abs();
-                if diff > BORDER_SMOOTHNESS as isize {
-                    let sign = (arr[i] as isize - arr[i - 1] as isize).signum();
-                    arr[i] = (arr[i - 1] as isize + sign * BORDER_SMOOTHNESS as isize) as usize;
+        // Smooth each edge by limiting adjacent differences (run multiple passes).
+        fn smooth_edge(arr: &mut [usize], max_diff: isize) {
+            for _ in 0..4 {
+                for i in 1..arr.len() {
+                    let diff = (arr[i] as isize - arr[i - 1] as isize).abs();
+                    if diff > max_diff {
+                        let sign = (arr[i] as isize - arr[i - 1] as isize).signum();
+                        arr[i] = (arr[i - 1] as isize + sign * max_diff) as usize;
+                    }
+                }
+                // Reverse pass for symmetry.
+                for i in (1..arr.len()).rev() {
+                    let diff = (arr[i] as isize - arr[i - 1] as isize).abs();
+                    if diff > max_diff {
+                        let sign = (arr[i - 1] as isize - arr[i] as isize).signum();
+                        arr[i - 1] = (arr[i] as isize + sign * max_diff) as usize;
+                    }
                 }
             }
         }
+        for arr in [&mut top, &mut bottom].iter_mut() {
+            smooth_edge(arr, BORDER_SMOOTHNESS as isize);
+        }
         for arr in [&mut left, &mut right].iter_mut() {
-            for i in 1..arr.len() {
-                let diff = (arr[i] as isize - arr[i - 1] as isize).abs();
-                if diff > BORDER_SMOOTHNESS as isize {
-                    let sign = (arr[i] as isize - arr[i - 1] as isize).signum();
-                    arr[i] = (arr[i - 1] as isize + sign * BORDER_SMOOTHNESS as isize) as usize;
-                }
-            }
+            smooth_edge(arr, BORDER_SMOOTHNESS as isize);
         }
 
         for y in 0..h {
@@ -668,6 +679,7 @@ pub struct WorldPlugin;
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AppState::InGame), init_world)
+            .add_systems(OnEnter(AppState::InGame), crate::world_mesh::spawn_terrain_meshes.after(init_world))
             .add_systems(FixedUpdate, step_world_physics.run_if(sim_active))
             .add_systems(Update, (shimmer_water_tiles, update_zone_overlays).run_if(in_state(AppState::InGame)));
     }
@@ -676,7 +688,7 @@ impl Plugin for WorldPlugin {
 pub fn init_world(
     mut commands: Commands,
     settings: Res<Settings>,
-    asset_server: Res<AssetServer>,
+    _asset_server: Res<AssetServer>,
 ) {
     let w = settings.simulation.world_tiles_width;
     let h = settings.simulation.world_tiles_height;
@@ -700,155 +712,15 @@ pub fn init_world(
     grid.detect_stalactite_zones();
     grid.detect_algae_zones();
 
+    // Write world creation log (seed, biomes, tile counts, plant zones).
+    crate::save::write_world_log(&grid, &settings);
+
     // Render the tile map as background sprites (z = 0, below creatures).
     // Y is flipped so y=0 (surface) renders at the top of the screen.
     let tile_w = world_width / w as f32;
     let tile_h = world_height / h as f32;
     let half_w = world_width / 2.0;
     let half_h = world_height / 2.0;
-
-    // 1. Fluid tiles: shimmering colored sprites with biome-tinted color.
-    for y in 0..h {
-        for x in 0..w {
-            let t = grid.tile(x, y);
-            if !t.kind.is_fluid() || t.kind == TileKind::Air {
-                continue;
-            }
-            let base_color = match t.kind {
-                TileKind::Water => t.biome.water_tint(),
-                _ => t.kind.color(),
-            };
-            let animated = matches!(
-                t.kind,
-                TileKind::Water | TileKind::BrineWater | TileKind::PollutedWater
-            );
-            let wx = (x as f32 + 0.5) * tile_w - half_w;
-            let wy = half_h - (y as f32 + 0.5) * tile_h;
-            commands.spawn((
-                Sprite {
-                    color: base_color,
-                    custom_size: Some(Vec2::new(tile_w, tile_h)),
-                    ..default()
-                },
-                Transform::from_xyz(wx, wy, 0.0),
-                WaterTile { base_color, animated },
-                DespawnOnExit(AppState::InGame),
-            ));
-        }
-    }
-
-    // 2. Solid tiles: stone/dirt use textures; new solids use solid colors.
-    let stone_tex = asset_server.load("tiles/stone.png");
-    let dirt_tex = asset_server.load("tiles/dirt.png");
-
-    for y in 0..h {
-        for x in 0..w {
-            let kind = grid.tile(x, y).kind;
-            if !kind.is_solid() {
-                continue;
-            }
-            let wx = (x as f32 + 0.5) * tile_w - half_w;
-            let wy = half_h - (y as f32 + 0.5) * tile_h;
-            match kind {
-                TileKind::Stone => {
-                    commands.spawn((
-                        Sprite {
-                            image: stone_tex.clone(),
-                            custom_size: Some(Vec2::new(tile_w, tile_h)),
-                            ..default()
-                        },
-                        Transform::from_xyz(wx, wy, 0.01),
-                        DespawnOnExit(AppState::InGame),
-                    ));
-                }
-                TileKind::Dirt => {
-                    commands.spawn((
-                        Sprite {
-                            image: dirt_tex.clone(),
-                            custom_size: Some(Vec2::new(tile_w, tile_h)),
-                            ..default()
-                        },
-                        Transform::from_xyz(wx, wy, 0.01),
-                        DespawnOnExit(AppState::InGame),
-                    ));
-                }
-                _ => {
-                    commands.spawn((
-                        Sprite {
-                            color: kind.color(),
-                            custom_size: Some(Vec2::new(tile_w, tile_h)),
-                            ..default()
-                        },
-                        Transform::from_xyz(wx, wy, 0.01),
-                        DespawnOnExit(AppState::InGame),
-                    ));
-                }
-            }
-        }
-    }
-
-    // Edge overlays: at every boundary where a solid tile touches a
-    // different material, spawn a small semi-transparent sprite to
-    // soften / jag the transition.
-    let mut rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0x8E11_FADE);
-    for y in 0..h {
-        for x in 0..w {
-            let kind = grid.tile(x, y).kind;
-            if !kind.is_solid() {
-                continue;
-            }
-            let wx = (x as f32 + 0.5) * tile_w - half_w;
-            let wy = half_h - (y as f32 + 0.5) * tile_h;
-
-            // Check right and bottom neighbors only (to avoid double-drawing edges).
-            for (dx, dy) in [(1i32, 0i32), (0, 1)] {
-                let nx = x as i32 + dx;
-                let ny = y as i32 + dy;
-                if nx < 0 || nx >= w as i32 || ny < 0 || ny >= h as i32 {
-                    continue;
-                }
-                let nx = nx as usize;
-                let ny = ny as usize;
-                let nkind = grid.tile(nx, ny).kind;
-                if nkind == kind {
-                    continue; // same material – seamless, nothing to do
-                }
-
-                // Determine the neighbor's colour for the blend overlay.
-                let blend_color = if nkind.is_solid() {
-                    nkind.color().to_linear() * 0.35 // partial blend between solids
-                } else {
-                    // solid → fluid/air: stronger darkening for a natural crust
-                    kind.color().to_linear() * 0.55
-                };
-
-                let ex = wx + dx as f32 * tile_w * 0.5;
-                let ey = wy - dy as f32 * tile_h * 0.5;
-                let jitter_x = (rng.random::<f32>() - 0.5) * tile_w * 0.35;
-                let jitter_y = (rng.random::<f32>() - 0.5) * tile_h * 0.35;
-                let edge_w = if dx != 0 {
-                    tile_w * 0.35
-                } else {
-                    tile_w * 0.55
-                };
-                let edge_h = if dy != 0 {
-                    tile_h * 0.35
-                } else {
-                    tile_h * 0.55
-                };
-
-                commands.spawn((
-                    Sprite {
-                        color: Color::from(blend_color).with_alpha(0.45),
-                        custom_size: Some(Vec2::new(edge_w, edge_h)),
-                        ..default()
-                    },
-                    Transform::from_xyz(ex + jitter_x, ey + jitter_y, 0.02),
-                    DespawnOnExit(AppState::InGame),
-                ));
-            }
-        }
-    }
 
     commands.insert_resource(grid);
 }

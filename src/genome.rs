@@ -49,9 +49,9 @@ pub struct Phenotype {
     pub forage_threshold: f32,    // energy fraction below which food-seeking activates (0.1..0.9)
     pub neural_seed: u32,        // seed for NN weight generation
     pub color: [f32; 3],         // RGB [0,1]
-    pub max_health: f32,         // max hit points (50..150)
+    pub max_health: f32,         // max hit points (80..200)
     pub regeneration: f32,        // health regen per second (0..3)
-    pub attack_damage: f32,       // damage per attack (5..25)
+    pub attack_speed: f32,        // seconds to charge an attack (0.5..5.0)
     pub diet: Diet,              // herbivore / carnivore / omnivore
     pub dietary_flexibility: f32, // 0 = easily locked, 1 = never locks (0.0..1.0)
     pub eye_count: usize,         // number of directional eyes (2..4)
@@ -79,10 +79,10 @@ const OFF_PRESSURE_TOL: usize = 7;
 const OFF_PERSONAL_SPACE: usize = 15;
 const OFF_FORAGE_THRESHOLD: usize = 16;
 const OFF_NEURAL_SEED: usize = 8; // 4 bytes
-const OFF_COLOR: usize = 12;      // 3 bytes (RGB, 4th reserved)
+pub const OFF_COLOR: usize = 12;      // 3 bytes (RGB, 4th reserved)
 const OFF_MAX_HEALTH: usize = 17;
 const OFF_REGENERATION: usize = 18;
-const OFF_ATTACK_DAMAGE: usize = 19;
+const OFF_ATTACK_SPEED: usize = 19;
 const OFF_DIET: usize = 20;
 const OFF_DIETARY_FLEX: usize = 21;
 const OFF_EYE_COUNT: usize = 22;
@@ -127,9 +127,9 @@ impl Genome {
                 self.bytes[OFF_COLOR + 1] as f32 / 255.0,
                 self.bytes[OFF_COLOR + 2] as f32 / 255.0,
             ],
-            max_health: map_byte(self.bytes[OFF_MAX_HEALTH], 50.0, 150.0),
+            max_health: map_byte(self.bytes[OFF_MAX_HEALTH], 80.0, 200.0),
             regeneration: map_byte(self.bytes[OFF_REGENERATION], 0.0, 3.0),
-            attack_damage: map_byte(self.bytes[OFF_ATTACK_DAMAGE], 5.0, 25.0),
+            attack_speed: map_byte(self.bytes[OFF_ATTACK_SPEED], 0.5, 5.0),
             diet: match self.bytes[OFF_DIET] % 3 {
                 0 => Diet::Herbivore,
                 1 => Diet::Carnivore,
@@ -164,7 +164,7 @@ impl Genome {
         }
 
         // Gaussian field perturbations on key trait bytes
-        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF, OFF_PERSONAL_SPACE, OFF_FORAGE_THRESHOLD, OFF_MAX_HEALTH, OFF_REGENERATION, OFF_ATTACK_DAMAGE, OFF_DIET, OFF_DIETARY_FLEX, OFF_EYE_COUNT, OFF_EYE_ANGLE_1, OFF_EYE_ANGLE_2, OFF_EYE_ANGLE_3, OFF_VISION_RANGE, OFF_COLOR_SENS] {
+        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF, OFF_PERSONAL_SPACE, OFF_FORAGE_THRESHOLD, OFF_MAX_HEALTH, OFF_REGENERATION, OFF_ATTACK_SPEED, OFF_DIET, OFF_DIETARY_FLEX, OFF_EYE_COUNT, OFF_EYE_ANGLE_1, OFF_EYE_ANGLE_2, OFF_EYE_ANGLE_3, OFF_VISION_RANGE, OFF_COLOR_SENS] {
             if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
                 let delta = gaussian(rng, params.field_sigma);
                 child.bytes[off] = child.bytes[off].saturating_add_signed(delta);

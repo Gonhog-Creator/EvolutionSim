@@ -1,8 +1,10 @@
 use bevy::prelude::*;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
+use std::collections::{HashMap, HashSet};
 
 use crate::analytics::AnalyticsData;
+use crate::biomes::Biome;
 use crate::components::*;
 use crate::config::Settings;
 use crate::creature_ai::{sensor_system, behavior_mixer_system, neural_ai_system};
@@ -17,7 +19,7 @@ const FORAGE_RATE: f32 = 30.0;
 /// Fraction of nutrients removed per forage action per second.
 const NUTRIENT_DRAIN: f32 = 0.3;
 /// Energy threshold to trigger reproduction.
-const REPRODUCE_THRESHOLD: f32 = 160.0;
+const REPRODUCE_THRESHOLD: f32 = 120.0;
 /// Energy cost of spawning an offspring.
 const REPRODUCE_COST: f32 = 80.0;
 /// Maximum lifespan in seconds (creature dies of old age).
@@ -84,20 +86,31 @@ fn spawn_initial_creatures(mut commands: Commands, settings: Res<Settings>, grid
     let lo_y = margin;
     let hi_y = (h - margin).max(margin + 1);
 
-    // Generate 5 prototype species.
-    const STARTING_GROUPS: usize = 5;
-    let prototypes: Vec<Genome> = (0..STARTING_GROUPS)
-        .map(|_| Genome::from_rng(&mut rng))
-        .collect();
-    let mut prototype_species = Vec::new();
-    for proto in &prototypes {
-        let phenotype = proto.decode();
-        let sid = analytics.register_birth(0.0, proto, &phenotype, None);
-        prototype_species.push(sid);
+    // Determine which biomes have non-solid spawn tiles.
+    let mut present_biomes: HashSet<Biome> = HashSet::new();
+    for y in lo_y..hi_y {
+        for x in lo_x..hi_x {
+            if !grid.tile(x, y).kind.is_solid() {
+                present_biomes.insert(grid.tile(x, y).biome);
+            }
+        }
+    }
+
+    // Create up to 3 species per present biome; each species is bound to one biome.
+    const MAX_SPECIES_PER_BIOME: usize = 3;
+    let mut species_by_biome: HashMap<Biome, Vec<(SpeciesId, Genome)>> = HashMap::new();
+    for &biome in &present_biomes {
+        let count = rng.random_range(1..=MAX_SPECIES_PER_BIOME);
+        for _ in 0..count {
+            let genome = Genome::from_rng(&mut rng);
+            let phenotype = genome.decode();
+            let sid = analytics.register_birth(0.0, &genome, &phenotype, None);
+            species_by_biome.entry(biome).or_default().push((sid, genome));
+        }
     }
 
     let mut spawned = 0;
-    let max_attempts = settings.simulation.initial_creatures * 10;
+    let max_attempts = settings.simulation.initial_creatures * 20;
 
     for _ in 0..max_attempts {
         if spawned >= settings.simulation.initial_creatures {
@@ -116,10 +129,13 @@ fn spawn_initial_creatures(mut commands: Commands, settings: Res<Settings>, grid
             continue;
         }
 
-        // Assign creature to one of the 5 prototypes.
-        let group_idx = rng.random_range(0..STARTING_GROUPS);
-        let genome = prototypes[group_idx].clone();
-        let sid = prototype_species[group_idx];
+        // Only spawn a species that belongs to this tile's biome.
+        let biome = grid.tile(tx, ty).biome;
+        let pool = match species_by_biome.get(&biome) {
+            Some(p) => p,
+            None => continue,
+        };
+        let (sid, genome) = pool[rng.random_range(0..pool.len())].clone();
 
         commands.spawn((
             CreatureBundle::new(pos, genome, &mut rng, Some(sid)),
@@ -352,7 +368,7 @@ fn metabolism_system(
         let o2_frac = (tile.oxygen / sat).clamp(0.0, 1.0);
         let o2_mult = 0.5 + 0.5 * o2_frac;
 
-        let cost = phenotype.0.metabolism * thermo_mult * o2_mult * dt * 0.2;
+        let cost = phenotype.0.metabolism * thermo_mult * o2_mult * dt * 0.14;
         energy.current -= cost;
     }
 }
@@ -445,54 +461,79 @@ fn attack_system(
     time: Res<Time>,
     sim_speed: Res<SimSpeed>,
     spatial: Res<SpatialHash>,
-    mut attacker_query: Query<(Entity, &Position, &CreaturePhenotype, &CreatureGenome, &mut Energy, &mut AttackCooldown, &SpeciesId), With<Creature>>,
-    mut victim_query: Query<(&mut Health, &CreatureGenome, &CreaturePhenotype, &SpeciesId), With<Creature>>,
+    mut attacker_query: Query<(Entity, &Position, &CreaturePhenotype, &mut Energy, &mut AttackState, &SpeciesId), With<Creature>>,
+    mut victim_query: Query<(&mut Health, &CreaturePhenotype, &SpeciesId, &Position), With<Creature>>,
     mut nearby_buf: Local<Vec<Entity>>,
 ) {
     let dt = time.delta_secs() * sim_speed.0;
 
-    // Advance all cooldowns first.
-    for (_, _, _, _, _, mut cooldown, _) in attacker_query.iter_mut() {
-        cooldown.elapsed += dt;
+    // Advance cooldowns for all creatures.
+    for (_, _, _, _, mut state, _) in attacker_query.iter_mut() {
+        state.cooldown_elapsed += dt;
     }
 
-    for (entity, pos, phenotype, genome, mut energy, mut cooldown, species_id) in attacker_query.iter_mut() {
+    for (entity, pos, phenotype, mut energy, mut state, species_id) in attacker_query.iter_mut() {
         // Only carnivores and omnivores attack.
         if phenotype.0.diet == crate::genome::Diet::Herbivore {
             continue;
         }
-        if cooldown.elapsed < cooldown.interval {
+
+        // --- STRIKE PHASE: charge complete ---
+        if let Some(target) = state.charge_target {
+            state.charge_elapsed += dt;
+
+            if state.charge_elapsed >= phenotype.0.attack_speed {
+                // Attack animation finishes — pay cost even on miss.
+                energy.current -= ATTACK_COST;
+                state.charge_elapsed = 0.0;
+                state.charge_target = None;
+                state.cooldown_elapsed = 0.0;
+
+                // Deal damage only if target is still alive and in range.
+                if let Ok((mut victim_health, victim_phenotype, _, victim_pos)) = victim_query.get_mut(target) {
+                    if victim_health.current > 0.0 && pos.0.distance(victim_pos.0) <= ATTACK_RANGE {
+                        let size_ratio = phenotype.0.size / victim_phenotype.0.size;
+                        let size_factor = size_ratio.clamp(0.25, 2.0);
+                        // Damage scales with size: larger creatures hit harder but attack slower.
+                        let damage = (5.0 * phenotype.0.size * size_factor)
+                            .min(phenotype.0.size * 10.0);
+                        victim_health.current -= damage;
+                    }
+                }
+            }
+            // Still charging — target may flee; we do not interrupt.
             continue;
         }
-        if energy.current < ATTACK_COST {
+
+        // --- ACQUISITION PHASE: pick a target and begin charging ---
+        if state.cooldown_elapsed < 0.2 || energy.current < ATTACK_COST {
             continue;
         }
 
         let critical = energy.current < energy.max * 0.3;
 
         spatial.query_nearby_to_vec(pos.0, ATTACK_RANGE, &mut nearby_buf);
-        let mut victim_entity: Option<Entity> = None;
+        let mut target_entity: Option<Entity> = None;
 
         for &other in nearby_buf.iter() {
             if other == entity {
                 continue;
             }
-            if let Ok((other_health, _, _, other_species_id)) = victim_query.get(other) {
+            if let Ok((other_health, _, other_species_id, _)) = victim_query.get(other) {
                 if other_health.current <= 0.0 {
                     continue;
                 }
-                let is_same_species = same_species(species_id, other_species_id);
-                // Avoid cannibalism unless desperate.
-                if is_same_species && !critical {
+                let is_same = same_species(species_id, other_species_id);
+                if is_same && !critical {
                     continue;
                 }
-                victim_entity = Some(other);
+                target_entity = Some(other);
                 break;
             }
         }
 
-        // Second pass: if no different-species target, only cannibalize if critical.
-        if victim_entity.is_none() && critical {
+        // Second pass: desperate cannibalism.
+        if target_entity.is_none() && critical {
             for &other in nearby_buf.iter() {
                 if other == entity {
                     continue;
@@ -501,22 +542,15 @@ fn attack_system(
                     if other_health.current <= 0.0 {
                         continue;
                     }
-                    victim_entity = Some(other);
+                    target_entity = Some(other);
                     break;
                 }
             }
         }
 
-        if let Some(victim) = victim_entity {
-            if let Ok((mut victim_health, _, victim_phenotype, _)) = victim_query.get_mut(victim) {
-                let size_ratio = phenotype.0.size / victim_phenotype.0.size;
-                let size_factor = size_ratio.clamp(0.25, 2.0);
-                let effective_damage = (phenotype.0.attack_damage * size_factor)
-                    .min(phenotype.0.size * 10.0);
-                victim_health.current -= effective_damage;
-                energy.current -= ATTACK_COST;
-                cooldown.elapsed = 0.0;
-            }
+        if let Some(target) = target_entity {
+            state.charge_target = Some(target);
+            state.charge_elapsed = 0.0;
         }
     }
 }

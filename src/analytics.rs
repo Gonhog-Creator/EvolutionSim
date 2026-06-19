@@ -6,7 +6,7 @@ use crate::genome::{Genome, Phenotype, SpeciesId};
 use crate::state::SimStats;
 
 /// How many genome bytes must differ to create a new species.
-const SPECIES_SPLIT_THRESHOLD: usize = 6;
+const SPECIES_SPLIT_THRESHOLD: usize = 12;
 /// Sample interval for time-series data (simulation seconds).
 const SAMPLE_INTERVAL: f32 = 1.0;
 
@@ -217,14 +217,17 @@ impl GenealogyTree {
 
     /// Compute a hierarchical tree layout returning screen positions for each node.
     /// Positions are (x, depth) pairs where depth starts at 0 for roots.
-    pub fn compute_layout(&self) -> Vec<(SpeciesId, f32, usize)> {
+    /// Only nodes present in `visible` are included; the tree compresses around hidden branches.
+    pub fn compute_layout(&self, visible: &std::collections::HashSet<SpeciesId>) -> Vec<(SpeciesId, f32, usize)> {
         let mut positions = Vec::new();
         let mut x_cursor: f32 = 0.0;
         const H_GAP: f32 = 60.0;
 
         for root_id in &self.root_species {
-            x_cursor = self.layout_subtree(root_id, 0, x_cursor, H_GAP, &mut positions);
-            x_cursor += H_GAP * 2.0;
+            if visible.contains(root_id) {
+                x_cursor = self.layout_subtree(root_id, 0, x_cursor, H_GAP, visible, &mut positions);
+                x_cursor += H_GAP * 2.0;
+            }
         }
         positions
     }
@@ -235,6 +238,7 @@ impl GenealogyTree {
         depth: usize,
         x_cursor: f32,
         h_gap: f32,
+        visible: &std::collections::HashSet<SpeciesId>,
         positions: &mut Vec<(SpeciesId, f32, usize)>,
     ) -> f32 {
         let node = match self.nodes.get(node_id) {
@@ -242,24 +246,27 @@ impl GenealogyTree {
             None => return x_cursor,
         };
 
-        if node.children.is_empty() {
+        // Filter children to only those that are visible.
+        let visible_children: Vec<SpeciesId> = node.children.iter().filter(|c| visible.contains(c)).copied().collect();
+
+        if visible_children.is_empty() {
             positions.push((*node_id, x_cursor, depth));
             return x_cursor + h_gap;
         }
 
         let mut child_x = x_cursor;
-        for child_id in &node.children {
-            child_x = self.layout_subtree(child_id, depth + 1, child_x, h_gap, positions);
+        for child_id in &visible_children {
+            child_x = self.layout_subtree(child_id, depth + 1, child_x, h_gap, visible, positions);
         }
 
         let first_child_pos = positions
             .iter()
-            .find(|(id, _, d)| *id == node.children[0] && *d == depth + 1)
+            .find(|(id, _, d)| *id == visible_children[0] && *d == depth + 1)
             .map(|(_, x, _)| *x)
             .unwrap_or(x_cursor);
         let last_child_pos = positions
             .iter()
-            .filter(|(id, _, d)| node.children.contains(id) && *d == depth + 1)
+            .filter(|(id, _, d)| visible_children.contains(id) && *d == depth + 1)
             .last()
             .map(|(_, x, _)| *x)
             .unwrap_or(child_x - h_gap);

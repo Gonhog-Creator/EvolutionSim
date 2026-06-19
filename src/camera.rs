@@ -1,5 +1,6 @@
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
+use bevy_egui::EguiContexts;
 
 const PAN_SPEED: f32 = 500.0; // world units per second at scale 1.0
 const ZOOM_STEP: f32 = 0.03;  // lowered for trackpad smoothness
@@ -55,8 +56,16 @@ fn pan_camera(
 fn zoom_camera(
     scroll: Res<AccumulatedMouseScroll>,
     keys: Res<ButtonInput<KeyCode>>,
+    mut egui_ctx: EguiContexts,
     mut query: Query<&mut Projection, With<Camera2d>>,
 ) {
+    // Don't zoom the game map when the pointer is over an egui window (e.g. charts).
+    if let Ok(ctx) = egui_ctx.ctx_mut() {
+        if ctx.is_pointer_over_area() {
+            return;
+        }
+    }
+
     let scroll_delta = scroll.delta.y;
     let key_zoom = if keys.just_pressed(KeyCode::Equal) || keys.just_pressed(KeyCode::NumpadAdd) {
         -1.0

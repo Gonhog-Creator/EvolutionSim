@@ -11,7 +11,7 @@ use crate::world::WorldGrid;
 const MAX_ATTRACTION_POINTS: usize = 60;
 
 /// Cap of plants per biome to bound entity count.
-const MAX_PLANTS_PER_BIOME: usize = 28;
+const MAX_PLANTS_PER_BIOME: usize = 7777755;
 
 /// Visual style group: how a species grows.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -425,8 +425,8 @@ fn spawn_algae_style(
     let phenotype = genome.decode();
     let p = &phenotype;
 
-    let mut timer = BudTimer::new(3.0, 8.0, 3);
-    timer.next_interval = rng.random_range(3.0..=8.0);
+    let mut timer = BudTimer::new(2.0, 5.0, 5);
+    timer.next_interval = rng.random_range(2.0..=5.0);
     timer.elapsed = rng.random_range(0.0..timer.next_interval);
 
     let stem_color = species_stem_color(species, p);
