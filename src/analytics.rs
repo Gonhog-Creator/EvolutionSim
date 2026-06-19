@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-use crate::genome::{Genome, Phenotype, SpeciesId};
+use crate::genome::{derive_diet, Genome, Phenotype, SpeciesId};
 use crate::state::SimStats;
 
 /// How many genome bytes must differ to create a new species.
@@ -36,6 +36,7 @@ impl TimeSeries {
     }
 
     /// Downsample for display: every Nth point, or average buckets.
+    #[allow(dead_code)]
     pub fn downsample(&self, max_points: usize) -> Vec<DataPoint> {
         if self.points.len() <= max_points {
             return self.points.clone();
@@ -418,6 +419,7 @@ impl AnalyticsData {
     }
 
     /// Update species stats snapshot for all living species.
+    #[allow(dead_code)]
     pub fn update_species_stats(
         &mut self,
         elapsed: f32,
@@ -436,8 +438,8 @@ impl AnalyticsData {
             let avg_metabolism = phenos.iter().map(|p| p.metabolism).sum::<f32>() / count as f32;
             let avg_thermal = phenos.iter().map(|p| p.thermal_pref).sum::<f32>() / count as f32;
 
-            let herb = phenos.iter().filter(|p| matches!(p.diet, crate::genome::Diet::Herbivore)).count();
-            let carn = phenos.iter().filter(|p| matches!(p.diet, crate::genome::Diet::Carnivore)).count();
+            let herb = phenos.iter().filter(|p| matches!(derive_diet(p.food_mask), crate::genome::Diet::Herbivore)).count();
+            let carn = phenos.iter().filter(|p| matches!(derive_diet(p.food_mask), crate::genome::Diet::Carnivore)).count();
             let dominant = if herb > carn { "herbivore" } else if carn > herb { "carnivore" } else { "omnivore" };
 
             if let Some(node) = self.genealogy.get_mut(sid) {

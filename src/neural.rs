@@ -2,8 +2,8 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
 /// Feedforward MLP: inputs → hidden1 (tanh) → hidden2 (tanh) → outputs (tanh)
-/// 25 sensor inputs → 40 hidden → 24 hidden → 8 behavior outputs.
-pub const N_INPUTS: usize = 25;
+/// 27 sensor inputs → 40 hidden → 24 hidden → 8 behavior outputs.
+pub const N_INPUTS: usize = 27;
 pub const N_H1: usize = 40;
 pub const N_H2: usize = 24;
 pub const N_OUTPUTS: usize = 8;
@@ -41,6 +41,7 @@ impl Brain {
     }
 
     /// Perturb weights by Gaussian noise (neuro mutation).
+    #[allow(dead_code)]
     pub fn mutate(&mut self, rng: &mut StdRng, sigma: f32) {
         for w in self.w1.iter_mut().chain(self.b1.iter_mut())
             .chain(self.w2.iter_mut()).chain(self.b2.iter_mut())
@@ -82,6 +83,7 @@ fn random_weights<const N: usize>(rng: &mut StdRng) -> [f32; N] {
     arr
 }
 
+#[allow(dead_code)]
 fn gaussian(rng: &mut StdRng, sigma: f32) -> f32 {
     let u1 = rng.random_range(0.0001..1.0_f32);
     let u2 = rng.random_range(0.0001..1.0_f32);

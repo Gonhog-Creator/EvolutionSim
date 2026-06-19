@@ -5,17 +5,16 @@ use bevy::prelude::*;
 
 use crate::components::*;
 use crate::config::Settings;
+use crate::genome::FoodType;
 use crate::neural::{N_INPUTS, N_OUTPUTS};
 use crate::spatial::SpatialHash;
 use crate::state::SimSpeed;
-use crate::world::{WorldGrid, flags, TileKind};
+use crate::world::{LightGrid, WorldGrid};
 
 // ============================================================================
 // SENSOR SYSTEM — Per-creature perception of the world
 // ============================================================================
 
-/// Maximum distance a creature can "see" or sense.
-const SENSOR_RANGE: f32 = 150.0;
 const WALL_SENSE_RANGE_TILES: usize = 8;
 const NUM_SENSORS: usize = N_INPUTS;
 
@@ -26,10 +25,11 @@ pub struct SensorArray {
     pub data: [f32; NUM_SENSORS],
 }
 
-/// Sensor layout (25 inputs):
+/// Sensor layout (27 inputs):
 /// 0-3: walls, 4-6: food_dir/distance, 7-8: nearest_creature_dist/color,
 /// 9: aggregate_food_dist, 10-18: eye_0/1/2 (creature, color, food),
-/// 19-20: nutrient_grad, 21: energy, 22: thermal_delta, 23: age, 24: noise.
+/// 19-20: nutrient_grad, 21: energy, 22: thermal_delta, 23: age, 24: noise,
+/// 25: light_in_sens_band, 26: nearest_creature_spectral_match.
 impl SensorArray {
     pub fn wall_left(&self) -> f32 { self.data[0] }
     pub fn wall_right(&self) -> f32 { self.data[1] }
@@ -39,17 +39,28 @@ impl SensorArray {
     pub fn food_dir_y(&self) -> f32 { self.data[5] }
     pub fn food_dist_inv(&self) -> f32 { self.data[6] }
     pub fn nearest_creature_dist_inv(&self) -> f32 { self.data[7] }
+    #[allow(dead_code)]
     pub fn nearest_creature_color_diff(&self) -> f32 { self.data[8] }
+    #[allow(dead_code)]
     pub fn aggregate_food_dist_inv(&self) -> f32 { self.data[9] }
     pub fn eye_creature(&self, i: usize) -> f32 { self.data[10 + i * 3] }
     pub fn eye_color(&self, i: usize) -> f32 { self.data[11 + i * 3] }
+    #[allow(dead_code)]
     pub fn eye_food(&self, i: usize) -> f32 { self.data[12 + i * 3] }
     pub fn nutrient_grad_x(&self) -> f32 { self.data[19] }
     pub fn nutrient_grad_y(&self) -> f32 { self.data[20] }
+    #[allow(dead_code)]
     pub fn energy_norm(&self) -> f32 { self.data[21] }
+    #[allow(dead_code)]
     pub fn thermal_delta(&self) -> f32 { self.data[22] }
+    #[allow(dead_code)]
     pub fn age_norm(&self) -> f32 { self.data[23] }
+    #[allow(dead_code)]
     pub fn noise(&self) -> f32 { self.data[24] }
+    #[allow(dead_code)]
+    pub fn light_level(&self) -> f32 { self.data[25] }
+    #[allow(dead_code)]
+    pub fn spectral_match(&self) -> f32 { self.data[26] }
 }
 
 fn wrap_angle(a: f32) -> f32 {
@@ -70,10 +81,48 @@ fn rgb_dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     (dr * dr + dg * dg + db * db).sqrt() / 1.7320508
 }
 
+/// Response of a spectral filter (peak, half-width) at a given band index.
+fn band_response(band: f32, peak: f32, half_width: f32) -> f32 {
+    if half_width <= 0.01 {
+        return if (band - peak).abs() < 0.5 { 1.0 } else { 0.0 };
+    }
+    (1.0 - ((band - peak) / half_width).abs()).max(0.0)
+}
+
+/// Integrate a spectrum through a sensitivity filter, normalized by filter area.
+fn spectral_signal(spectrum: &crate::world::LightSpectrum, peak: f32, half_width: f32) -> f32 {
+    let mut num = 0.0f32;
+    let mut den = 0.0f32;
+    for i in 0..crate::world::N_SPECTRAL_BANDS {
+        let b = i as f32;
+        let r = band_response(b, peak, half_width);
+        num += spectrum.bands[i] * r;
+        den += r;
+    }
+    if den < 0.001 { return 0.0; }
+    num / den
+}
+
+/// Overlap between two spectral filters (peak + half-width), 0..1.
+fn spectral_overlap(peak_a: f32, width_a: f32, peak_b: f32, width_b: f32) -> f32 {
+    let mut num = 0.0f32;
+    let mut den = 0.0f32;
+    for i in 0..crate::world::N_SPECTRAL_BANDS {
+        let b = i as f32;
+        let ra = band_response(b, peak_a, width_a);
+        let rb = band_response(b, peak_b, width_b);
+        num += ra * rb;
+        den += ra * ra;
+    }
+    if den < 0.001 { return 0.0; }
+    (num / den).min(1.0)
+}
+
 /// Populate sensor arrays for every creature. Runs before neural AI.
 pub fn sensor_system(
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
+    light_grid: Res<LightGrid>,
     spatial: Res<SpatialHash>,
     creature_query: Query<(Entity, &Position, &Velocity, &Energy, &Age, &BoundingBox, &CreaturePhenotype), With<Creature>>,
     food_query: Query<(Entity, &Position), With<FoodBud>>,
@@ -134,6 +183,7 @@ pub fn sensor_system(
         let facing_angle = facing.y.atan2(facing.x);
 
         let eye_count = phenotype.0.eye_count.min(3);
+        let eye_fov = phenotype.0.eye_fov;
         let vision_range = phenotype.0.vision_range;
         let my_color = phenotype.0.color;
 
@@ -149,9 +199,10 @@ pub fn sensor_system(
 
         let mut nearest_creature_dist = f32::INFINITY;
         let mut nearest_creature_color_diff = 1.0f32;
+        let mut nearest_creature_spectral_match = 0.0f32;
 
-        let is_carnivore = phenotype.0.diet == crate::genome::Diet::Carnivore;
-        let is_omnivore = phenotype.0.diet == crate::genome::Diet::Omnivore;
+        let can_eat_meat = phenotype.0.food_mask & FoodType::Meat.mask() != 0;
+        let can_eat_plants = phenotype.0.food_mask & FoodType::Plant.mask() != 0;
 
         for &other in nearby_buf.iter() {
             if other == entity { continue; }
@@ -184,23 +235,28 @@ pub fn sensor_system(
                     best_eye = i;
                 }
             }
-            if best_diff > 1.0 {
-                continue; // outside all eye cones (~57 deg tolerance)
+            if best_diff > eye_fov {
+                continue; // outside all eye cones
             }
 
             // Creature detection
             if let Ok((_, _, other_pheno)) = all_creature_query.get(other) {
                 let cdiff = rgb_dist(my_color, other_pheno.0.color);
+                let spectral_match = spectral_overlap(
+                    phenotype.0.sens_peak, phenotype.0.sens_width,
+                    other_pheno.0.mark_peak, other_pheno.0.mark_width,
+                ) * other_pheno.0.mark_strength;
                 if dist < nearest_creature_dist {
                     nearest_creature_dist = dist;
                     nearest_creature_color_diff = cdiff;
+                    nearest_creature_spectral_match = spectral_match;
                 }
                 if dist < eye_creature_dist[best_eye] {
                     eye_creature_dist[best_eye] = dist;
                     eye_creature_color[best_eye] = cdiff;
                 }
-                // Carnivores/omnivores: creatures are also food
-                if is_carnivore || is_omnivore {
+                // Meat-eaters: creatures are also food
+                if can_eat_meat {
                     if dist < nearest_food_dist {
                         nearest_food_dist = dist;
                         nearest_food_dir = delta.normalize_or_zero();
@@ -210,8 +266,8 @@ pub fn sensor_system(
                     }
                 }
             } else if let Ok((_, _)) = food_query.get(other) {
-                // Food bud
-                if !is_carnivore || is_omnivore {
+                // Food bud (plant matter)
+                if can_eat_plants {
                     if dist < nearest_food_dist {
                         nearest_food_dist = dist;
                         nearest_food_dir = delta.normalize_or_zero();
@@ -263,6 +319,18 @@ pub fn sensor_system(
 
         // --- Noise ---
         sensor.data[24] = ((entity.to_bits() as f32 * 0.1).sin() * 0.2).clamp(-0.2, 0.2);
+
+        // --- Light & spectral markings ---
+        let tile_light = light_grid.light(tx as usize, ty as usize);
+        // Light intensity as seen by this creature's sensitivity band.
+        sensor.data[25] = (spectral_signal(
+            &tile_light.spectrum,
+            phenotype.0.sens_peak,
+            phenotype.0.sens_width,
+        ) * phenotype.0.sens_strength).clamp(0.0, 1.0);
+        // Spectral match: how much the nearest creature's markings reflect in the
+        // viewer's sensitive band. Strong when both creatures share a spectral niche.
+        sensor.data[26] = (nearest_creature_spectral_match * phenotype.0.sens_strength).clamp(0.0, 1.0);
     }
 }
 
@@ -305,7 +373,7 @@ fn eye_direction(facing_angle: f32, eye_angle: f32) -> Vec2 {
 /// Mix all behaviors into a final steering force, then apply to velocity.
 pub fn behavior_mixer_system(
     time: Res<Time>,
-    settings: Res<Settings>,
+    _settings: Res<Settings>,
     _grid: Res<WorldGrid>,
     sim_speed: Res<SimSpeed>,
     mut query: Query<(&SensorArray, &BehaviorWeights, &CreaturePhenotype, &Energy, &mut Velocity, &mut SteeringOutput), With<Creature>>,
@@ -450,9 +518,11 @@ pub fn behavior_mixer_system(
 
 // ============================================================================
 // PATHFINDING — A* on the tile grid for long-range navigation
+// (WIP: not wired into creature AI yet.)
 // ============================================================================
 
 /// A* node for the priority queue.
+#[allow(dead_code)]
 #[derive(Clone, Copy)]
 struct AStarNode {
     x: usize,
@@ -481,6 +551,7 @@ impl PartialOrd for AStarNode {
 
 /// Result of a path query.
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 pub struct Path {
     pub waypoints: Vec<(usize, usize)>,
 }
@@ -488,6 +559,7 @@ pub struct Path {
 /// Simple A* pathfinder operating on the tile grid.
 /// Returns the next tile step toward the target, or None if blocked.
 impl WorldGrid {
+    #[allow(dead_code)]
     pub fn find_path_step(&self, start: (usize, usize), goal: (usize, usize)) -> Option<(usize, usize)> {
         let w = self.width;
         let h = self.height;
@@ -546,6 +618,7 @@ impl WorldGrid {
     }
 
     /// Find a path step toward the nearest tile matching a predicate.
+    #[allow(dead_code)]
     pub fn find_path_to_nearest<F>(
         &self,
         start: (usize, usize),
@@ -592,9 +665,9 @@ impl WorldGrid {
 // ============================================================================
 
 pub fn neural_ai_system(
-    mut query: Query<(&SensorArray, &mut CreatureBrain, &mut BehaviorWeights), With<Creature>>,
+    mut query: Query<(&SensorArray, &CreatureBrain, &mut BehaviorWeights), With<Creature>>,
 ) {
-    for (sensor, mut brain, mut weights) in query.iter_mut() {
+    for (sensor, brain, mut weights) in query.iter_mut() {
         let outputs = brain.0.forward(&sensor.data);
         for i in 0..N_BEHAVIORS.min(outputs.len()) {
             weights.weights[i] = outputs[i];

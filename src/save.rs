@@ -11,7 +11,7 @@ use crate::analytics::{AnalyticsData, SpeciesNode};
 use crate::biomes::Biome;
 use crate::components::*;
 use crate::config::Settings;
-use crate::genome::{Genome, SpeciesId};
+use crate::genome::Genome;
 use crate::state::{sim_active, AppState, SimStats};
 use crate::world::{TileKind, WorldGrid};
 

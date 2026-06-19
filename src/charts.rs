@@ -3,7 +3,7 @@ use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use egui_plot::{Line, Plot, PlotPoints};
 
 use crate::analytics::{AnalyticsData, TimeSeries};
-use crate::genome::{Diet, Genome, OFF_COLOR};
+use crate::genome::{derive_diet, Diet, Genome, OFF_COLOR};
 use crate::state::AppState;
 
 /// Whether the analytics charts window is open.
@@ -109,6 +109,7 @@ fn charts_window_system(
     mut show_extinct: ResMut<ShowExtinct>,
     mut tree_zoom: ResMut<TreeZoom>,
     analytics: Res<AnalyticsData>,
+    spectral_config: Res<crate::world::SpectralConfig>,
 ) {
     if !open.0 {
         return;
@@ -140,6 +141,7 @@ fn charts_window_system(
                     &mut *selected,
                     &mut *show_extinct,
                     &mut *tree_zoom,
+                    &spectral_config,
                 ),
             }
         });
@@ -267,6 +269,7 @@ fn render_genealogy_tab(
     selected: &mut SelectedSpecies,
     show_extinct: &mut ShowExtinct,
     tree_zoom: &mut TreeZoom,
+    spectral_config: &crate::world::SpectralConfig,
 ) {
     ui.horizontal_top(|ui| {
         let available = ui.available_size();
@@ -332,7 +335,7 @@ fn render_genealogy_tab(
                 let canvas_h = (max_depth as f32 * V_GAP + NODE_H + MARGIN * 2.0) * zoom;
 
                 egui::ScrollArea::both()
-                    .id_source("genealogy_tree")
+                    .id_salt("genealogy_tree")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let (response, painter) = ui.allocate_painter(
@@ -455,7 +458,7 @@ fn render_genealogy_tab(
                                     b
                                 },
                             };
-                            let diet = genome.decode().diet;
+                            let diet = derive_diet(genome.decode().food_mask);
                             let diet_color = match diet {
                                 Diet::Herbivore => egui::Color32::from_rgb(50, 180, 80),
                                 Diet::Omnivore => egui::Color32::from_rgb(255, 150, 50),
@@ -515,7 +518,7 @@ fn render_genealogy_tab(
                 ui.separator();
 
                 egui::ScrollArea::vertical()
-                    .id_source("genealogy_detail")
+                    .id_salt("genealogy_detail")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if let Some(sid) = selected.0 {
@@ -580,7 +583,16 @@ fn render_genealogy_tab(
                                 stat_bar(ui, "Max health", ph.max_health, 80.0, 200.0, green);
                                 stat_bar(ui, "Regeneration", ph.regeneration, 0.0, 3.0, green);
                                 stat_bar(ui, "Attack speed", ph.attack_speed, 0.5, 5.0, green);
-                                ui.label(format!("  Diet: {:?}", ph.diet));
+                                let foods: Vec<&str> = [
+                                    ("Plant", crate::genome::FOOD_PLANT),
+                                    ("Meat", crate::genome::FOOD_MEAT),
+                                    ("Nutrient", crate::genome::FOOD_NUTRIENT),
+                                ]
+                                .iter()
+                                .filter(|(_, mask)| ph.food_mask & *mask != 0)
+                                .map(|(name, _)| *name)
+                                .collect();
+                                ui.label(format!("  Diet: {:?} ({})", derive_diet(ph.food_mask), foods.join(", ")));
 
                                 // --- Metabolism ---
                                 ui.add_space(4.0);
@@ -593,9 +605,26 @@ fn render_genealogy_tab(
                                 ui.add_space(4.0);
                                 ui.label("Senses:");
                                 ui.label(format!("  Eyes: {}", ph.eye_count));
+                                ui.label(format!("  Eye angles: {:.2}, {:.2}, {:.2}", ph.eye_angles[0], ph.eye_angles[1], ph.eye_angles[2]));
+                                stat_bar(ui, "Eye FOV", ph.eye_fov, 0.2, 2.0, green);
                                 stat_bar(ui, "Vision range", ph.vision_range, 50.0, 200.0, green);
                                 stat_bar(ui, "Color sensitivity", ph.color_sensitivity, 0.1, 0.5, green);
-                                ui.label(format!("  Eye angles: {:.2}, {:.2}, {:.2}", ph.eye_angles[0], ph.eye_angles[1], ph.eye_angles[2]));
+                                stat_bar(ui, "Sens peak", ph.sens_peak, 0.0, crate::world::N_SPECTRAL_BANDS as f32, green);
+                                let sens_band = ph.sens_peak as usize % crate::world::N_SPECTRAL_BANDS;
+                                ui.label(format!("  Sens band: {} ({} nm)",
+                                    spectral_config.label_band(sens_band),
+                                    crate::world::LightSpectrum::band_center_nm(sens_band) as u32));
+                                stat_bar(ui, "Sens width", ph.sens_width, 0.5, crate::world::N_SPECTRAL_BANDS as f32, green);
+                                stat_bar(ui, "Sens strength", ph.sens_strength, 0.0, 1.0, green);
+                                stat_bar(ui, "Mark peak", ph.mark_peak, 0.0, crate::world::N_SPECTRAL_BANDS as f32, green);
+                                let mark_band = ph.mark_peak as usize % crate::world::N_SPECTRAL_BANDS;
+                                ui.label(format!("  Mark band: {} ({} nm)",
+                                    spectral_config.label_band(mark_band),
+                                    crate::world::LightSpectrum::band_center_nm(mark_band) as u32));
+                                stat_bar(ui, "Mark width", ph.mark_width, 0.5, crate::world::N_SPECTRAL_BANDS as f32, green);
+                                stat_bar(ui, "Mark strength", ph.mark_strength, 0.0, 1.0, green);
+                                let vision_cost = 0.10 * ph.eye_count as f32 + 0.05 * ph.eye_fov * ph.eye_count as f32;
+                                ui.label(format!("  Vision cost: +{:.2}", vision_cost));
 
                                 // --- Environment ---
                                 ui.add_space(4.0);

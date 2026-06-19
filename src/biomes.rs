@@ -196,6 +196,7 @@ impl Biome {
     }
 
     /// Tint applied to `Water` tiles inside this biome (the water sprite color).
+    #[allow(dead_code)]
     pub fn water_tint(self) -> Color {
         match self {
             Biome::SunlitShallows => Color::srgb(0.18, 0.45, 0.62),
@@ -212,6 +213,7 @@ impl Biome {
     }
 
     /// Solid color for the biome label / overlay UI.
+    #[allow(dead_code)]
     pub fn label_color(self) -> Color {
         match self {
             Biome::SunlitShallows => Color::srgb(0.95, 0.85, 0.50),

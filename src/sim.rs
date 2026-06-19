@@ -8,7 +8,7 @@ use crate::biomes::Biome;
 use crate::components::*;
 use crate::config::Settings;
 use crate::creature_ai::{sensor_system, behavior_mixer_system, neural_ai_system};
-use crate::genome::{Genome, MutationParams, SpeciesId};
+use crate::genome::{FoodType, Genome, MutationParams, SpeciesId};
 use crate::spatial::{rebuild_spatial_hash, SpatialHash};
 use crate::state::{sim_active, AppState, SimLog, SimSpeed, SimStats};
 use crate::world::{WorldGrid, do_saturation};
@@ -237,6 +237,11 @@ fn forage_system(
                         FoodType::Plant
                     };
 
+                    // Genome-encoded food preference: cannot eat what the food mask lacks.
+                    if phenotype.0.food_mask & food_type.mask() == 0 {
+                        continue;
+                    }
+
                     // Strongly locked creatures refuse non-dominant food unless starving.
                     if strongly_locked {
                         if let Some(dominant) = lock.dominant_type {
@@ -295,6 +300,11 @@ fn forage_system(
 
         if tile.nutrients > 0.01 {
             let nutrient_type = FoodType::Nutrient;
+
+            // Cannot eat nutrients if the genome lacks the nutrient bit.
+            if phenotype.0.food_mask & nutrient_type.mask() == 0 {
+                continue;
+            }
 
             // Same lock logic for nutrients.
             let skip_nutrients = strongly_locked
@@ -368,7 +378,12 @@ fn metabolism_system(
         let o2_frac = (tile.oxygen / sat).clamp(0.0, 1.0);
         let o2_mult = 0.5 + 0.5 * o2_frac;
 
-        let cost = phenotype.0.metabolism * thermo_mult * o2_mult * dt * 0.14;
+        // Visual system cost: each eye plus its field-of-view consumes energy.
+        let eye_count = phenotype.0.eye_count as f32;
+        let vision_cost = 0.10 * eye_count + 0.05 * phenotype.0.eye_fov * eye_count;
+        let total_metabolism = phenotype.0.metabolism + vision_cost;
+
+        let cost = total_metabolism * thermo_mult * o2_mult * dt * 0.14;
         energy.current -= cost;
     }
 }
@@ -473,8 +488,8 @@ fn attack_system(
     }
 
     for (entity, pos, phenotype, mut energy, mut state, species_id) in attacker_query.iter_mut() {
-        // Only carnivores and omnivores attack.
-        if phenotype.0.diet == crate::genome::Diet::Herbivore {
+        // Only creatures that can eat meat attack other creatures.
+        if phenotype.0.food_mask & FoodType::Meat.mask() == 0 {
             continue;
         }
 

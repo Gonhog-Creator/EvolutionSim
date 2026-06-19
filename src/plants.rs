@@ -8,8 +8,6 @@ use crate::genome::PlantGenome;
 use crate::state::{sim_active, AppState, SimLog, SimSpeed, SimStats};
 use crate::world::WorldGrid;
 
-const MAX_ATTRACTION_POINTS: usize = 60;
-
 /// Cap of plants per biome to bound entity count.
 const MAX_PLANTS_PER_BIOME: usize = 7777755;
 

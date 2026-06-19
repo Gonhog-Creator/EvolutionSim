@@ -3,7 +3,7 @@ use rand::rngs::StdRng;
 use rand::RngExt;
 
 use crate::creature_ai::{BehaviorWeights, SensorArray, SteeringOutput};
-use crate::genome::{Genome, Phenotype};
+use crate::genome::{derive_diet, FoodType, Genome, Phenotype};
 use crate::neural::Brain;
 
 /// Simulation-space position, separate from render Transform for determinism.
@@ -36,14 +36,6 @@ pub struct CreatureBrain(pub Brain);
 
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Creature;
-
-/// Classification of food a creature can consume.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FoodType {
-    Plant,
-    Meat,
-    Nutrient,
-}
 
 /// Runtime dietary specialization of a creature.
 /// `specialization` in [0,1] — how locked the creature is toward `dominant_type`.
@@ -80,7 +72,7 @@ pub struct Plant;
 
 /// 32-byte plant genome component.
 #[derive(Component, Debug, Clone)]
-pub struct PlantGenome(pub crate::genome::PlantGenome);
+pub struct PlantGenome(#[allow(dead_code)] pub crate::genome::PlantGenome);
 
 /// Cached decoded plant phenotype.
 #[derive(Component, Debug, Clone)]
@@ -128,9 +120,11 @@ pub enum PlantSpecies {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct StemSegment {
     pub plant: Entity,
+    #[allow(dead_code)]
     pub parent: Option<Entity>,
     pub length: f32,
     pub angle: f32,
+    #[allow(dead_code)]
     pub thickness: f32,
     pub depth: usize,
 }
@@ -140,6 +134,7 @@ pub struct StemSegment {
 pub struct FoodBud {
     pub energy_value: f32,
     pub consumed: bool,
+    #[allow(dead_code)]
     pub is_glow: bool,
     pub is_meat: bool,
 }
@@ -148,18 +143,14 @@ pub struct FoodBud {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct PlantGrowth {
     pub age: f32,
+    #[allow(dead_code)]
     pub max_age: f32,
+    #[allow(dead_code)]
     pub growth_rate: f32,
     pub max_depth: usize,
     pub current_depth: usize,
     pub max_stems: usize,
     pub stem_count: usize,
-}
-
-/// Attraction point for space colonization algorithm.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct AttractionPoint {
-    pub assigned: bool,
 }
 
 #[derive(Bundle)]
@@ -195,7 +186,7 @@ impl CreatureBundle {
         let max_energy = 60.0 + 40.0 * phenotype.size;
         let start_energy = max_energy * rng.random_range(0.7f32..1.0f32);
         let species_id = opt_species_id.unwrap_or_else(|| crate::genome::SpeciesId::from_genome(&genome));
-        let (dominant_type, specialization) = match phenotype.diet {
+        let (dominant_type, specialization) = match derive_diet(phenotype.food_mask) {
             crate::genome::Diet::Herbivore => (Some(FoodType::Plant), 0.2),
             crate::genome::Diet::Carnivore => (Some(FoodType::Meat), 0.2),
             crate::genome::Diet::Omnivore => (None, 0.0),

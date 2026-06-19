@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use crate::charts::ChartsOpen;
 use crate::config::Settings;
 use crate::state::{AppState, DebugMenuOpen, DebugZones, Paused, SimLog, SimSpeed, SimStats, UpsTracker};
+use crate::world::{format_time_of_day, SelectedLightBand, SpectralConfig, N_SPECTRAL_BANDS};
 
 const NORMAL_BUTTON: Color = Color::srgb(0.15, 0.17, 0.20);
 const HOVERED_BUTTON: Color = Color::srgb(0.25, 0.30, 0.35);
@@ -56,6 +57,16 @@ struct Checkbox;
 #[derive(Component)]
 struct Checkmark;
 
+/// Marker for a light-band selector button.
+#[derive(Component)]
+struct LightBandButton {
+    band: usize,
+}
+
+/// Marker for the light-band info label.
+#[derive(Component)]
+struct LightBandLabel;
+
 /// Marker for the Save Log button in the debug panel.
 #[derive(Component)]
 struct SaveLogButton;
@@ -66,6 +77,7 @@ enum ZoneCheckboxAction {
     PlantZones,
     ShowNutrients,
     ShowTemperature,
+    ShowLight,
 }
 
 pub struct UiPlugin;
@@ -82,7 +94,7 @@ impl Plugin for UiPlugin {
                 Update,
                 (
                     menu_interaction.run_if(in_state(AppState::Menu)),
-                    (update_hud, track_frame_time, update_ups_display, update_pause_overlay, update_debug_checkmarks, update_debug_zone_checkbox, update_debug_info, save_log_button_interaction, pause_button_interaction).run_if(in_state(AppState::InGame)),
+                    (update_hud, track_frame_time, update_ups_display, update_pause_overlay, update_debug_checkmarks, update_debug_zone_checkbox, update_debug_info, save_log_button_interaction, pause_button_interaction, light_band_button_interaction, update_light_band_label, update_light_band_button_highlights).run_if(in_state(AppState::InGame)),
                     keyboard_controls,
                 ),
             );
@@ -449,6 +461,123 @@ fn setup_hud(mut commands: Commands) {
                 ],
             ),
             (
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(8),
+                    ..default()
+                },
+                children![
+                    (
+                        Text::new("Show Light"),
+                        TextFont {
+                            font_size: 16.0,
+                            ..default()
+                        },
+                        TextColor(Color::WHITE),
+                    ),
+                    (
+                        Name::new("light_checkbox"),
+                        Button,
+                        Checkbox,
+                        ZoneCheckboxAction::ShowLight,
+                        Node {
+                            width: px(20),
+                            height: px(20),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.3, 0.3, 0.3)),
+                        children![(
+                            Node {
+                                width: px(14),
+                                height: px(14),
+                                margin: UiRect::all(Val::Auto),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.4, 0.9, 0.55)),
+                            Visibility::Hidden,
+                            Checkmark,
+                            Name::new("light_checkmark"),
+                        )],
+                    ),
+                ],
+            ),
+            (
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    column_gap: px(4),
+                    margin: UiRect::top(px(8)),
+                    ..default()
+                },
+                children![
+                    (Text::new("Band:"), TextFont { font_size: 14.0, ..default() }, TextColor(Color::WHITE)),
+                    (
+                        Button,
+                        LightBandButton { band: 0 },
+                        Node { width: px(18), height: px(18), border: UiRect::all(px(2)), ..default() },
+                        BackgroundColor(Color::srgb(0.7, 0.4, 1.0)),
+                        BorderColor::all(Color::NONE),
+                    ),
+                    (
+                        Button,
+                        LightBandButton { band: 1 },
+                        Node { width: px(18), height: px(18), border: UiRect::all(px(2)), ..default() },
+                        BackgroundColor(Color::srgb(0.1, 0.4, 1.0)),
+                        BorderColor::all(Color::NONE),
+                    ),
+                    (
+                        Button,
+                        LightBandButton { band: 2 },
+                        Node { width: px(18), height: px(18), border: UiRect::all(px(2)), ..default() },
+                        BackgroundColor(Color::srgb(0.1, 0.9, 0.3)),
+                        BorderColor::all(Color::NONE),
+                    ),
+                    (
+                        Button,
+                        LightBandButton { band: 3 },
+                        Node { width: px(18), height: px(18), border: UiRect::all(px(2)), ..default() },
+                        BackgroundColor(Color::srgb(0.9, 0.8, 0.1)),
+                        BorderColor::all(Color::NONE),
+                    ),
+                    (
+                        Button,
+                        LightBandButton { band: 4 },
+                        Node { width: px(18), height: px(18), border: UiRect::all(px(2)), ..default() },
+                        BackgroundColor(Color::srgb(1.0, 0.3, 0.1)),
+                        BorderColor::all(Color::NONE),
+                    ),
+                    (
+                        Button,
+                        LightBandButton { band: 5 },
+                        Node { width: px(18), height: px(18), border: UiRect::all(px(2)), ..default() },
+                        BackgroundColor(Color::srgb(0.7, 0.15, 0.15)),
+                        BorderColor::all(Color::NONE),
+                    ),
+                    (
+                        Button,
+                        LightBandButton { band: 6 },
+                        Node { width: px(18), height: px(18), border: UiRect::all(px(2)), ..default() },
+                        BackgroundColor(Color::srgb(0.6, 0.1, 0.1)),
+                        BorderColor::all(Color::NONE),
+                    ),
+                    (
+                        Button,
+                        LightBandButton { band: 7 },
+                        Node { width: px(18), height: px(18), border: UiRect::all(px(2)), ..default() },
+                        BackgroundColor(Color::srgb(0.5, 0.05, 0.05)),
+                        BorderColor::all(Color::NONE),
+                    ),
+                ],
+            ),
+            (
+                Text::new("Band 0: 300-400 nm (UV)"),
+                TextFont { font_size: 12.0, ..default() },
+                TextColor(Color::srgb(0.8, 0.8, 0.8)),
+                LightBandLabel,
+                Node { margin: UiRect::top(px(4)), ..default() },
+            ),
+            (
                 Button,
                 SaveLogButton,
                 Node {
@@ -485,9 +614,9 @@ fn update_hud(
     };
     for mut text in &mut query {
         text.0 = format!(
-            "Population: {}\nTime: {:.0}s\nBirths: {}   Deaths: {}\nSpeed: {}{}",
+            "Population: {}\n{}\nBirths: {}   Deaths: {}\nSpeed: {}{}",
             stats.population,
-            stats.elapsed,
+            format_time_of_day(stats.elapsed),
             stats.births,
             stats.deaths,
             speed_label,
@@ -538,6 +667,13 @@ fn update_debug_checkmarks(
                     Visibility::Hidden
                 };
             }
+            "light_checkmark" => {
+                *vis = if debug_zones.show_light {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                };
+            }
             _ => {}
         }
     }
@@ -568,6 +704,9 @@ fn update_debug_zone_checkbox(
                     }
                     ZoneCheckboxAction::ShowTemperature => {
                         debug_zones.show_temperature = !debug_zones.show_temperature;
+                    }
+                    ZoneCheckboxAction::ShowLight => {
+                        debug_zones.show_light = !debug_zones.show_light;
                     }
                 }
             }
@@ -660,6 +799,46 @@ fn save_log_button_interaction(
     }
 }
 
+fn light_band_button_interaction(
+    mut selected: ResMut<SelectedLightBand>,
+    mut query: Query<(&Interaction, &LightBandButton), (Changed<Interaction>, With<Button>)>,
+) {
+    for (interaction, button) in query.iter_mut() {
+        if *interaction == Interaction::Pressed {
+            selected.band = button.band.min(N_SPECTRAL_BANDS - 1);
+        }
+    }
+}
+
+fn update_light_band_label(
+    selected: Res<SelectedLightBand>,
+    spectral_config: Res<SpectralConfig>,
+    mut query: Query<&mut Text, With<LightBandLabel>>,
+) {
+    if selected.is_changed() || spectral_config.is_changed() {
+        let band = selected.band.min(N_SPECTRAL_BANDS - 1);
+        let start = crate::world::LightSpectrum::band_start_nm(band) as u32;
+        let end = crate::world::LightSpectrum::band_start_nm(band + 1) as u32;
+        let label = spectral_config.label_band(band);
+        for mut text in query.iter_mut() {
+            text.0 = format!("Band {}: {}-{} nm ({})", band, start, end, label);
+        }
+    }
+}
+
+fn update_light_band_button_highlights(
+    selected: Res<SelectedLightBand>,
+    mut query: Query<(&LightBandButton, &mut BorderColor), With<Button>>,
+) {
+    for (button, mut border) in query.iter_mut() {
+        if button.band == selected.band {
+            *border = BorderColor::all(Color::WHITE);
+        } else {
+            *border = BorderColor::all(Color::NONE);
+        }
+    }
+}
+
 fn track_frame_time(
     time: Res<Time>,
     mut tracker: ResMut<UpsTracker>,
@@ -735,7 +914,6 @@ fn update_debug_info(
 fn keyboard_controls(
     keys: Res<ButtonInput<KeyCode>>,
     state: Res<State<AppState>>,
-    mut next_state: ResMut<NextState<AppState>>,
     mut paused: ResMut<Paused>,
     mut debug_open: ResMut<DebugMenuOpen>,
     mut sim_speed: ResMut<SimSpeed>,

@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use bevy::ecs::schedule::common_conditions::resource_changed;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
@@ -9,6 +10,156 @@ use crate::state::{sim_active, AppState, DebugZones, SimSpeed};
 const MAX_BORDER_THICKNESS: usize = 5;
 /// Maximum difference in thickness between adjacent border cells (smoothness).
 const BORDER_SMOOTHNESS: usize = 2;
+
+// ============================================================================
+// LIGHT SYSTEM
+// ============================================================================
+
+/// Number of discrete spectral bands (300 nm – 1100 nm, 100 nm each).
+pub const N_SPECTRAL_BANDS: usize = 8;
+
+/// Minimum wavelength (nm) represented by band 0.
+pub const SPECTRUM_MIN_NM: f32 = 300.0;
+
+/// Maximum wavelength (nm) represented by the last band.
+pub const SPECTRUM_MAX_NM: f32 = 1100.0;
+
+/// Light intensity per wavelength band. Expandable for day/night/shadows.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LightSpectrum {
+    pub bands: [f32; N_SPECTRAL_BANDS],
+}
+
+impl LightSpectrum {
+    /// Full-spectrum light at a given intensity (used for development/testing).
+    pub fn full(intensity: f32) -> Self {
+        Self {
+            bands: [intensity; N_SPECTRAL_BANDS],
+        }
+    }
+
+    /// Start wavelength (nm) for a band (band N maps to SPECTRUM_MAX_NM).
+    pub fn band_start_nm(band: usize) -> f32 {
+        SPECTRUM_MIN_NM + (band as f32) * (SPECTRUM_MAX_NM - SPECTRUM_MIN_NM) / N_SPECTRAL_BANDS as f32
+    }
+
+    /// Center wavelength (nm) for a band.
+    pub fn band_center_nm(band: usize) -> f32 {
+        SPECTRUM_MIN_NM + (band as f32 + 0.5) * (SPECTRUM_MAX_NM - SPECTRUM_MIN_NM) / N_SPECTRAL_BANDS as f32
+    }
+
+    /// Total energy across all bands.
+    #[allow(dead_code)]
+    pub fn total(&self) -> f32 {
+        self.bands.iter().sum()
+    }
+
+    /// Sum of intensity in a contiguous band range.
+    #[allow(dead_code)]
+    pub fn sum_bands(&self, start: usize, end: usize) -> f32 {
+        self.bands[start.min(N_SPECTRAL_BANDS)..end.min(N_SPECTRAL_BANDS)].iter().sum()
+    }
+}
+
+/// Light arriving at a single tile.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LightLevel {
+    pub spectrum: LightSpectrum,
+}
+
+/// Fixed real-world spectral band ranges: UV, visible, and near-IR.
+#[derive(Resource, Clone, Debug)]
+pub struct SpectralConfig {
+    #[allow(dead_code)]
+    pub uv_start: usize,    // 0 -> 300 nm
+    pub uv_end: usize,      // 1 -> 400 nm
+    #[allow(dead_code)]
+    pub visible_start: usize, // 1 -> 400 nm
+    pub visible_end: usize,   // 5 -> 700 nm
+    #[allow(dead_code)]
+    pub ir_start: usize,      // 5 -> 700 nm
+    #[allow(dead_code)]
+    pub ir_end: usize,        // 8 -> 1100 nm
+}
+
+impl Default for SpectralConfig {
+    fn default() -> Self {
+        Self {
+            uv_start: 0,
+            uv_end: 1,
+            visible_start: 1,
+            visible_end: 5,
+            ir_start: 5,
+            ir_end: 8,
+        }
+    }
+}
+
+impl SpectralConfig {
+    /// Label for a single band index.
+    pub fn label_band(&self, band: usize) -> &'static str {
+        if band < self.uv_end {
+            "UV"
+        } else if band < self.visible_end {
+            "visible"
+        } else {
+            "IR"
+        }
+    }
+
+    /// All band labels as (band index, start nm, end nm, label).
+    #[allow(dead_code)]
+    pub fn band_info(&self) -> Vec<(usize, u32, u32, &'static str)> {
+        let mut out = Vec::with_capacity(N_SPECTRAL_BANDS);
+        for i in 0..N_SPECTRAL_BANDS {
+            let start = LightSpectrum::band_start_nm(i) as u32;
+            let end = LightSpectrum::band_start_nm(i + 1) as u32;
+            out.push((i, start, end, self.label_band(i)));
+        }
+        out
+    }
+}
+
+/// Per-tile light grid. Mirrors WorldGrid dimensions and indexing.
+#[derive(Resource, Clone, Debug)]
+pub struct LightGrid {
+    pub width: usize,
+    #[allow(dead_code)]
+    pub height: usize,
+    pub levels: Vec<LightLevel>,
+}
+
+impl LightGrid {
+    pub fn new(width: usize, height: usize) -> Self {
+        let mut levels = Vec::with_capacity(width * height);
+        levels.resize(width * height, LightLevel::default());
+        Self { width, height, levels }
+    }
+
+    pub fn idx(&self, x: usize, y: usize) -> usize {
+        y * self.width + x
+    }
+
+    pub fn light(&self, x: usize, y: usize) -> &LightLevel {
+        &self.levels[self.idx(x, y)]
+    }
+
+    #[allow(dead_code)]
+    pub fn light_mut(&mut self, x: usize, y: usize) -> &mut LightLevel {
+        let idx = self.idx(x, y);
+        &mut self.levels[idx]
+    }
+
+    /// Fill the entire grid with uniform full-spectrum light.
+    pub fn fill_full_spectrum(&mut self, intensity: f32) {
+        let level = LightLevel {
+            spectrum: LightSpectrum::full(intensity),
+        };
+        for l in self.levels.iter_mut() {
+            *l = level;
+        }
+    }
+}
 
 /// Physical constants
 const P_ATM: f32 = 101_325.0; // Pa
@@ -23,23 +174,21 @@ const D_NUTRIENTS: f32 = 1e-5;  // m²/s nutrient diffusivity
 const DX: f32 = 1.0;        // tile size in metres
 const GAS_TRANSFER_K: f32 = 0.01; // surface reaeration rate
 const CONVECT_DAMPING: f32 = 0.5; // 1/s vertical velocity damping
-const CONVECT_DRIVE: f32 = 0.3;   // m/s² per °C buoyancy
 
 /// Tile terrain flags
 pub mod flags {
     pub const VENT: u16 = 1 << 0;
     pub const OBSTACLE: u16 = 1 << 1;
-    pub const SPAWN: u16 = 1 << 2;
-    pub const SURFACE: u16 = 1 << 3;
-    pub const PLANT_ZONE: u16 = 1 << 4;
-    pub const STALACTITE_ZONE: u16 = 1 << 5;
-    pub const ALGAE_ZONE: u16 = 1 << 6;
+    pub const SURFACE: u16 = 1 << 2;
+    pub const PLANT_ZONE: u16 = 1 << 3;
+    pub const STALACTITE_ZONE: u16 = 1 << 4;
+    pub const ALGAE_ZONE: u16 = 1 << 5;
     /// Biome-specific plant slot (filled in `mark_biome_plant_zones`).
-    pub const BIOME_PLANT_ZONE: u16 = 1 << 7;
+    pub const BIOME_PLANT_ZONE: u16 = 1 << 6;
     /// Hot vent (hydrothermal): bigger heat source than VENT.
-    pub const HOT_VENT: u16 = 1 << 8;
+    pub const HOT_VENT: u16 = 1 << 7;
     /// Cold vent (frozen sea): negative heat source.
-    pub const COLD_VENT: u16 = 1 << 9;
+    pub const COLD_VENT: u16 = 1 << 8;
 }
 
 /// Material type of a tile. Solid kinds block movement; fluid kinds are passable.
@@ -123,49 +272,6 @@ impl TileKind {
             TileKind::Insulation => Color::srgb(0.22, 0.20, 0.18),
         }
     }
-}
-
-/// Group contiguous tiles of the same kind into axis-aligned rectangles.
-/// Returns (tile_x, tile_y, width_in_tiles, height_in_tiles).
-fn group_tile_rectangles(grid: &WorldGrid, kind: TileKind) -> Vec<(usize, usize, usize, usize)> {
-    let w = grid.width;
-    let h = grid.height;
-    let mut visited = vec![false; w * h];
-    let mut rects = Vec::new();
-
-    for y in 0..h {
-        for x in 0..w {
-            if grid.tile(x, y).kind != kind || visited[y * w + x] {
-                continue;
-            }
-            // Expand right as far as possible.
-            let mut rw = 1;
-            while x + rw < w
-                && grid.tile(x + rw, y).kind == kind
-                && !visited[y * w + (x + rw)]
-            {
-                rw += 1;
-            }
-            // Expand down while every cell in the new row matches.
-            let mut rh = 1;
-            'down: while y + rh < h {
-                for dx in 0..rw {
-                    if grid.tile(x + dx, y + rh).kind != kind || visited[(y + rh) * w + (x + dx)] {
-                        break 'down;
-                    }
-                }
-                rh += 1;
-            }
-            // Mark rectangle visited.
-            for dy in 0..rh {
-                for dx in 0..rw {
-                    visited[(y + dy) * w + (x + dx)] = true;
-                }
-            }
-            rects.push((x, y, rw, rh));
-        }
-    }
-    rects
 }
 
 #[derive(Clone, Debug)]
@@ -331,83 +437,6 @@ impl WorldGrid {
                     tile.nutrients = 0.0;
                     tile.nutrient_regen = 0.0;
                 }
-            }
-        }
-    }
-
-    /// Generate small dirt clumps in the bottom quarter of the map.
-    pub fn generate_dirt_clumps(&mut self, rng: &mut StdRng) {
-        let w = self.width;
-        let h = self.height;
-        let bottom_start = 3 * h / 4; // Bottom quarter
-        let num_clumps = 15;
-        let clump_radius: i32 = 3;
-
-        for _ in 0..num_clumps {
-            let cx = rng.random_range(clump_radius as usize..w - clump_radius as usize);
-            let cy = rng.random_range(bottom_start.saturating_sub(clump_radius as usize)..h - clump_radius as usize);
-
-            for dy in -clump_radius..=clump_radius {
-                for dx in -clump_radius..=clump_radius {
-                    let x = cx as i32 + dx;
-                    let y = cy as i32 + dy;
-                    if x >= 0 && x < w as i32 && y >= 0 && y < h as i32 {
-                        let dist = ((dx * dx + dy * dy) as f32).sqrt();
-                        if dist <= clump_radius as f32 {
-                            let tile = self.tile_mut(x as usize, y as usize);
-                            if tile.kind == TileKind::Water {
-                                tile.kind = TileKind::Dirt;
-                                tile.terrain_flags |= flags::OBSTACLE;
-                                tile.nutrients = 0.0;
-                                tile.nutrient_regen = 0.0;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Generate small nutrient-emitting clusters (3-4 tiles each) that also emit heat.
-    pub fn generate_nutrient_clumps(&mut self, rng: &mut StdRng) {
-        let w = self.width;
-        let h = self.height;
-        let num_clusters = 18;
-
-        for _ in 0..num_clusters {
-            let cluster_size = rng.random_range(3..=4);
-            // Pick a random water tile as seed.
-            let mut seed_x = rng.random_range(1..w - 1);
-            let mut seed_y = rng.random_range(1..h - 1);
-            while self.tile(seed_x, seed_y).kind != TileKind::Water {
-                seed_x = rng.random_range(1..w - 1);
-                seed_y = rng.random_range(1..h - 1);
-            }
-
-            let mut placed: Vec<(usize, usize)> = vec![(seed_x, seed_y)];
-            let mut frontier: Vec<(usize, usize)> = vec![(seed_x, seed_y)];
-
-            while placed.len() < cluster_size && !frontier.is_empty() {
-                let idx = rng.random_range(0..frontier.len());
-                let (cx, cy) = frontier[idx];
-                let dirs = [(0, 1), (0, -1), (1, 0), (-1, 0)];
-                let dir = dirs[rng.random_range(0..dirs.len())];
-                let nx = (cx as i32 + dir.0) as usize;
-                let ny = (cy as i32 + dir.1) as usize;
-                if nx < w && ny < h && self.tile(nx, ny).kind == TileKind::Water && !placed.contains(&(nx, ny)) {
-                    placed.push((nx, ny));
-                    frontier.push((nx, ny));
-                }
-                // Occasionally remove the explored frontier tile to avoid infinite loops.
-                if rng.random_range(0..3) == 0 {
-                    frontier.remove(idx);
-                }
-            }
-
-            for (x, y) in placed.iter() {
-                let tile = self.tile_mut(*x, *y);
-                tile.nutrient_regen = 0.005;
-                tile.heat_source = 0.02; // Warm nutrient blocks
             }
         }
     }
@@ -650,38 +679,62 @@ impl WorldGrid {
         std::mem::swap(&mut self.tiles, &mut self.next);
     }
 
-    /// Set a base temperature gradient: cold at top, hot at bottom.
-    pub fn set_temperature_gradient(&mut self, top_temp: f32, bottom_temp: f32) {
-        let h = self.height;
-        for y in 0..h {
-            let frac = y as f32 / (h.saturating_sub(1).max(1) as f32);
-            let temp = top_temp + frac * (bottom_temp - top_temp);
-            let w = self.width;
-            for x in 0..w {
-                let tile = self.tile_mut(x, y);
-                if tile.kind != TileKind::Stone {
-                    tile.temperature = temp;
-                }
-            }
-        }
-    }
-
-    /// Mark some tiles as heat vents (for map setup / future map builder).
-    pub fn set_vent(&mut self, x: usize, y: usize, heat: f32) {
-        let tile = self.tile_mut(x, y);
-        tile.terrain_flags |= flags::VENT;
-        tile.heat_source = heat;
-    }
 }
 
 pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::InGame), init_world)
+        app.init_resource::<SelectedLightBand>()
+            .init_resource::<SpectralConfig>()
+            .add_systems(OnEnter(AppState::InGame), init_world)
             .add_systems(OnEnter(AppState::InGame), crate::world_mesh::spawn_terrain_meshes.after(init_world))
-            .add_systems(FixedUpdate, step_world_physics.run_if(sim_active))
-            .add_systems(Update, (shimmer_water_tiles, update_zone_overlays).run_if(in_state(AppState::InGame)));
+            .add_systems(FixedUpdate, (step_world_physics, update_light_grid).run_if(sim_active))
+            .add_systems(Update, shimmer_water_tiles.run_if(in_state(AppState::InGame)))
+            .add_systems(Update, update_zone_overlays.run_if(in_state(AppState::InGame)).run_if(resource_changed::<DebugZones>.or(resource_changed::<SelectedLightBand>)))
+            .add_systems(Update, update_light_overlay_colors.run_if(in_state(AppState::InGame)));
+    }
+}
+
+/// Length of a full day/night cycle in simulation seconds.
+pub const DAY_LENGTH: f32 = 120.0;
+
+/// Format a simulation time as a day/night label (e.g. "Day 3, 14:24").
+pub fn format_time_of_day(elapsed: f32) -> String {
+    let day = (elapsed / DAY_LENGTH).floor() as u32 + 1;
+    let hour_frac = (elapsed % DAY_LENGTH) / DAY_LENGTH;
+    let hour = (hour_frac * 24.0).floor() as u32;
+    let minute = ((hour_frac * 24.0 * 60.0) % 60.0).floor() as u32;
+    format!("Day {}, {:02}:{:02}", day, hour, minute)
+}
+
+/// Basic day/night cycle: uniform light intensity varies sinusoidally
+/// with simulation time across all spectral bands. Blue/UV bands fade
+/// more at night; red bands retain a base glow. This is a development
+/// stepping stone toward per-tile ray-casting with depth attenuation.
+fn update_light_grid(
+    mut light_grid: ResMut<LightGrid>,
+    stats: Res<crate::state::SimStats>,
+) {
+    if light_grid.levels.is_empty() {
+        return;
+    }
+
+    let day_phase = (stats.elapsed / DAY_LENGTH) * std::f32::consts::TAU;
+    // Sun arc: 0.0 at midnight, 1.0 at noon, smooth sinusoid.
+    let sun_arc = day_phase.sin().max(0.0);
+
+    let mut spectrum = LightSpectrum::default();
+    for (i, band) in spectrum.bands.iter_mut().enumerate() {
+        // Band 0 is UV/shortest wavelength; band N-1 is longest/red.
+        // Short wavelengths fade to zero at night; long wavelengths keep a base glow.
+        let shortwave_factor = 1.0 - (i as f32 / (N_SPECTRAL_BANDS - 1) as f32);
+        let base = 0.2 + 0.15 * (1.0 - shortwave_factor);
+        *band = base + (1.0 - base) * sun_arc;
+    }
+
+    for level in light_grid.levels.iter_mut() {
+        level.spectrum = spectrum;
     }
 }
 
@@ -692,9 +745,12 @@ pub fn init_world(
 ) {
     let w = settings.simulation.world_tiles_width;
     let h = settings.simulation.world_tiles_height;
-    let world_width = settings.simulation.world_width;
-    let world_height = settings.simulation.world_height;
     let mut grid = WorldGrid::new(w, h);
+    let mut light_grid = LightGrid::new(w, h);
+
+    // Full-spectrum light everywhere for development/testing.
+    // Later replaced by a day/night ray-casting system with depth attenuation.
+    light_grid.fill_full_spectrum(1.0);
 
     // ── Multi-biome generation: assigns biomes (Voronoi-style),
     // applies ambient (fluid + temperature + oxygen), scatters
@@ -715,14 +771,10 @@ pub fn init_world(
     // Write world creation log (seed, biomes, tile counts, plant zones).
     crate::save::write_world_log(&grid, &settings);
 
-    // Render the tile map as background sprites (z = 0, below creatures).
-    // Y is flipped so y=0 (surface) renders at the top of the screen.
-    let tile_w = world_width / w as f32;
-    let tile_h = world_height / h as f32;
-    let half_w = world_width / 2.0;
-    let half_h = world_height / 2.0;
-
     commands.insert_resource(grid);
+    commands.insert_resource(light_grid);
+    commands.insert_resource(SpectralConfig::default());
+    commands.insert_resource(SelectedLightBand::default());
 }
 
 /// Marker for fluid tile sprites (for shimmer animation).
@@ -738,9 +790,21 @@ struct WaterTile {
 #[derive(Component)]
 struct ZoneOverlay;
 
+/// Marker for light overlay sprites (updated every frame with the selected band).
+#[derive(Component)]
+struct LightOverlay;
+
+/// Currently selected spectral band for the light debug overlay.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct SelectedLightBand {
+    pub band: usize,
+}
+
 fn update_zone_overlays(
     debug_zones: Res<DebugZones>,
     grid: Res<WorldGrid>,
+    light_grid: Res<LightGrid>,
+    selected_band: Res<SelectedLightBand>,
     settings: Res<Settings>,
     mut commands: Commands,
     existing_overlays: Query<Entity, With<ZoneOverlay>>,
@@ -841,6 +905,91 @@ fn update_zone_overlays(
                 }
             }
         }
+    }
+
+    if debug_zones.show_light {
+        let band = selected_band.band.min(N_SPECTRAL_BANDS - 1);
+        let center_nm = LightSpectrum::band_center_nm(band);
+        // Approximate color for the selected band: UV=violet, visible=rainbow, IR=red/dark.
+        let (r, g, b) = spectral_color(center_nm);
+        for y in 0..h {
+            for x in 0..w {
+                let light = light_grid.light(x, y);
+                let intensity = light.spectrum.bands[band];
+                if intensity > 0.001 {
+                    let wx = (x as f32 + 0.5) * tile_w - half_w;
+                    let wy = half_h - (y as f32 + 0.5) * tile_h;
+                    commands.spawn((
+                        Sprite {
+                            color: Color::srgba(r, g, b, intensity * 0.5),
+                            custom_size: Some(Vec2::new(tile_w, tile_h)),
+                            ..default()
+                        },
+                        Transform::from_xyz(wx, wy, 0.13),
+                        ZoneOverlay,
+                        LightOverlay,
+                        DespawnOnExit(AppState::InGame),
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// Map a wavelength (nm) to an approximate RGB color.
+fn spectral_color(nm: f32) -> (f32, f32, f32) {
+    if nm < 400.0 {
+        // UV: violet/white hint
+        (0.7, 0.4, 1.0)
+    } else if nm < 475.0 {
+        // Blue
+        (0.1, 0.4, 1.0)
+    } else if nm < 560.0 {
+        // Green
+        (0.1, 0.9, 0.3)
+    } else if nm < 600.0 {
+        // Yellow
+        (0.9, 0.8, 0.1)
+    } else if nm < 700.0 {
+        // Red
+        (1.0, 0.3, 0.1)
+    } else {
+        // IR: dark red
+        (0.6, 0.05, 0.05)
+    }
+}
+
+/// Update light overlay sprite colors every frame so the day/night cycle animates
+/// without rebuilding the overlay entities.
+fn update_light_overlay_colors(
+    light_grid: Res<LightGrid>,
+    grid: Res<WorldGrid>,
+    selected_band: Res<SelectedLightBand>,
+    settings: Res<crate::config::Settings>,
+    mut query: Query<(&mut Sprite, &Transform), With<LightOverlay>>,
+) {
+    let band = selected_band.band.min(N_SPECTRAL_BANDS - 1);
+    let (r, g, b) = spectral_color(LightSpectrum::band_center_nm(band));
+    let w = grid.width;
+    let h = grid.height;
+    let world_width = settings.simulation.world_width;
+    let world_height = settings.simulation.world_height;
+    let tile_w = world_width / w as f32;
+    let tile_h = world_height / h as f32;
+    let half_w = world_width / 2.0;
+    let half_h = world_height / 2.0;
+
+    for (mut sprite, transform) in query.iter_mut() {
+        let wx = transform.translation.x;
+        let wy = transform.translation.y;
+        let x = ((wx + half_w) / tile_w - 0.5).round() as usize;
+        let y = ((half_h - wy) / tile_h - 0.5).round() as usize;
+        let intensity = if x < w && y < h {
+            light_grid.light(x, y).spectrum.bands[band]
+        } else {
+            0.0
+        };
+        sprite.color = Color::srgba(r, g, b, intensity * 0.5);
     }
 }
 
