@@ -1,5 +1,5 @@
 use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -370,6 +370,7 @@ pub struct PlantGenome {
 /// Decoded plant phenotype — all values in natural units.
 #[derive(Clone, Debug)]
 pub struct PlantPhenotype {
+    #[allow(dead_code)]
     pub max_age: f32,
     pub growth_rate: f32,
     pub max_depth: usize,
@@ -436,6 +437,7 @@ impl PlantGenome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::SeedableRng;
 
     #[test]
     fn genome_decode_roundtrip() {

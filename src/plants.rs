@@ -86,13 +86,6 @@ fn species_bud_color(species: PlantSpecies, p: &crate::genome::PlantPhenotype) -
     }
 }
 
-fn species_bud_is_glow(species: PlantSpecies) -> bool {
-    matches!(
-        species,
-        PlantSpecies::Stalactite | PlantSpecies::Glowfern | PlantSpecies::Tubeworm
-    )
-}
-
 /// Timer tracking when each plant should spawn new buds.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct BudTimer {
@@ -316,8 +309,6 @@ fn spawn_kelp_style(
         Position(pos),
         PlantGrowth {
             age: 0.0,
-            max_age: p.max_age,
-            growth_rate: p.growth_rate,
             max_depth: p.max_depth,
             current_depth: 0,
             max_stems: p.max_stems,
@@ -344,12 +335,10 @@ fn spawn_kelp_style(
 
     // Initial food bud at the root.
     let bud_color = species_bud_color(species, p);
-    let is_glow = species_bud_is_glow(species);
     commands.spawn((
         FoodBud {
             energy_value: p.bud_energy_min,
             consumed: false,
-            is_glow,
             is_meat: false,
         },
         Position(pos),
@@ -387,8 +376,6 @@ fn spawn_stalactite_style(
         Position(pos),
         PlantGrowth {
             age: 0.0,
-            max_age: p.max_age * 1.5,
-            growth_rate: p.growth_rate * 0.6,
             max_depth: p.max_depth,
             current_depth: 0,
             max_stems: p.max_stems.min(12),
@@ -442,8 +429,6 @@ fn spawn_algae_style(
         Position(pos),
         PlantGrowth {
             age: 0.0,
-            max_age: 300.0,
-            growth_rate: 0.0,
             max_depth: 0,
             current_depth: 0,
             max_stems: 0,
@@ -497,11 +482,9 @@ fn grow_stalactites(
 
             // Find the lowest stem of this stalactite to grow from.
             let mut lowest_pos = root_pos.0;
-            let mut lowest_entity = plant_entity;
-            for (stem_entity, stem, stem_pos) in stem_query.iter() {
-                if stem.plant == plant_entity && stem_pos.0.y < lowest_pos.y {
+            for (_, _, stem_pos) in stem_query.iter() {
+                if stem_pos.0.y < lowest_pos.y {
                     lowest_pos = stem_pos.0;
-                    lowest_entity = stem_entity;
                 }
             }
 
@@ -529,10 +512,8 @@ fn grow_stalactites(
             commands.spawn((
                 StemSegment {
                     plant: plant_entity,
-                    parent: Some(lowest_entity),
                     length,
                     angle,
-                    thickness,
                     depth: growth.current_depth as usize,
                 },
                 Position(end_pos),
@@ -551,7 +532,6 @@ fn grow_stalactites(
                 FoodBud {
                     energy_value: p.bud_energy_min,
                     consumed: false,
-                    is_glow: true,
                     is_meat: false,
                 },
                 Position(end_pos),
@@ -608,10 +588,8 @@ fn grow_l_systems(
             commands.spawn((
                 StemSegment {
                     plant: plant_entity,
-                    parent: Some(plant_entity),
                     length,
                     angle: seg.angle,
-                    thickness: seg.thickness,
                     depth: seg.depth,
                 },
                 Position(seg.end),
@@ -743,7 +721,6 @@ fn continuous_budding(
                     }
                 }
                 let bud_color = species_bud_color(*species, p);
-                let bud_is_glow = species_bud_is_glow(*species);
                 for stem_pos in &stem_positions {
                     let existing = buds.iter().find(|(_, bud_pos)| {
                         bud_pos.distance(*stem_pos) < 10.0
@@ -761,7 +738,6 @@ fn continuous_budding(
                             FoodBud {
                                 energy_value: p.bud_energy_min,
                                 consumed: false,
-                                is_glow: bud_is_glow,
                                 is_meat: false,
                             },
                             Position(*stem_pos),
@@ -811,7 +787,6 @@ fn continuous_budding(
                             FoodBud {
                                 energy_value: p.bud_energy_min,
                                 consumed: false,
-                                is_glow: true,
                                 is_meat: false,
                             },
                             Position(*stem_pos),
@@ -849,7 +824,6 @@ fn continuous_budding(
                             FoodBud {
                                 energy_value: 15.0,
                                 consumed: false,
-                                is_glow: false,
                                 is_meat: false,
                             },
                             Position(*stem_pos),

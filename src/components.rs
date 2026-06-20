@@ -80,6 +80,7 @@ pub struct Plant;
 
 /// 32-byte plant genome component.
 #[derive(Component, Debug, Clone)]
+#[allow(dead_code)]
 pub struct PlantGenome(pub crate::genome::PlantGenome);
 
 /// Cached decoded plant phenotype.

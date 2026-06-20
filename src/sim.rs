@@ -669,7 +669,6 @@ fn death_system(
                     FoodBud {
                         energy_value: meat_energy,
                         consumed: false,
-                        is_glow: false,
                         is_meat: true,
                     },
                     Position(pos.0),
