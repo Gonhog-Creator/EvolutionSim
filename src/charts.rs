@@ -2,8 +2,10 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use egui_plot::{Line, Plot, PlotPoints};
 
-use crate::analytics::{AnalyticsData, TimeSeries};
-use crate::genome::{derive_diet, Diet, Genome, OFF_COLOR};
+use crate::analytics::{AnalyticsData, TimeSeries, genome_from_vec};
+use crate::creature_inspect::{NeuralNetData, SelectedCreature};
+use crate::genome::{derive_diet, Diet, BodyPlan, OFF_COLOR};
+use crate::neural::{N_INPUTS, N_OUTPUTS};
 use crate::state::AppState;
 
 /// Whether the analytics charts window is open.
@@ -82,7 +84,10 @@ impl Plugin for ChartsPlugin {
             .init_resource::<TreeZoom>()
             .add_systems(
                 EguiPrimaryContextPass,
-                charts_window_system.run_if(in_state(AppState::InGame)),
+                (
+                    charts_window_system.run_if(in_state(AppState::InGame)),
+                    neural_network_window_system.run_if(in_state(AppState::InGame)),
+                ),
             )
             .add_systems(
                 Update,
@@ -451,13 +456,7 @@ fn render_genealogy_tab(
                             };
 
                             // Decode diet for border color.
-                            let genome = Genome {
-                                bytes: {
-                                    let mut b = [0u8; 128];
-                                    b[..32].copy_from_slice(&node.representative_genome);
-                                    b
-                                },
-                            };
+                            let genome = genome_from_vec(&node.representative_genome);
                             let diet = derive_diet(genome.decode().food_mask);
                             let diet_color = match diet {
                                 Diet::Herbivore => egui::Color32::from_rgb(50, 180, 80),
@@ -550,19 +549,15 @@ fn render_genealogy_tab(
                                 ui.add_space(8.0);
                                 ui.label("Creature Preview:");
                                 let (rect, _) =
-                                    ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
+                                    ui.allocate_exact_size(egui::vec2(120.0, 80.0), egui::Sense::hover());
                                 let color = species_color(&node.representative_genome);
-                                ui.painter().rect_filled(rect, 4.0, color);
+                                let genome = genome_from_vec(&node.representative_genome);
+                                let bp = genome.build_body_plan();
+                                draw_creature_preview(ui, rect, color, &bp);
 
                                 ui.add_space(8.0);
                                 // Decode representative genome to show full phenotype.
-                                let genome = Genome {
-                                    bytes: {
-                                        let mut b = [0u8; 128];
-                                        b[..32].copy_from_slice(&node.representative_genome);
-                                        b
-                                    },
-                                };
+                                let genome = genome_from_vec(&node.representative_genome);
                                 let ph = genome.decode();
 
                                 ui.label("Phenotype (decoded from genome):");
@@ -663,7 +658,7 @@ fn render_genealogy_tab(
 }
 
 /// Derive a display color from the same genome bytes as the creature phenotype.
-fn species_color(bytes: &[u8; 32]) -> egui::Color32 {
+fn species_color(bytes: &[u8]) -> egui::Color32 {
     egui::Color32::from_rgb(
         bytes[OFF_COLOR],
         bytes[OFF_COLOR + 1],
@@ -685,4 +680,370 @@ fn stat_bar(ui: &mut egui::Ui, label: &str, value: f32, min: f32, max: f32, colo
             );
         });
     });
+}
+
+/// Draw a creature preview using its body plan: main body, segments, tail, and fins.
+/// Autoscales to fill the preview rect. Draws an organic creature silhouette
+/// (elliptical body, head bump, eye, triangular tail/fins) rather than flat rectangles.
+fn draw_creature_preview(ui: &mut egui::Ui, rect: egui::Rect, color: egui::Color32, bp: &BodyPlan) {
+    let painter = ui.painter();
+
+    let n_segs = bp.segments.len();
+
+    // --- Compute total extent in body-units (bu) for autoscaling ---
+    let right_extent = 0.5; // front of body
+    let seg_left = if n_segs > 0 {
+        bp.segments.iter().map(|&(ox, sc)| ox - sc * 0.5).fold(-0.5f32, f32::min)
+    } else {
+        -0.5
+    };
+    let tail_left = if bp.tail_len > 0.05 {
+        let tail_start = if n_segs > 0 {
+            bp.segments.last().unwrap().0 - bp.tail_len
+        } else {
+            -0.5 - bp.tail_len
+        };
+        seg_left.min(tail_start)
+    } else {
+        seg_left
+    };
+
+    let total_width_bu = (right_extent - tail_left).max(0.1);
+    let total_height_bu = 1.0 + if bp.fin_size > 0.05 { bp.fin_size * 0.8 } else { 0.0 };
+
+    let avail_w = rect.width() * 0.85;
+    let avail_h = rect.height() * 0.85;
+    let scale = (avail_w / total_width_bu).min(avail_h / total_height_bu);
+
+    let body_w = scale;
+    let body_h = scale * 0.67;
+    let center = rect.center();
+
+    // Center the full creature extent within the rect
+    let creature_center_offset = ((right_extent + tail_left) * 0.5) * body_w;
+    let cx = center.x - creature_center_offset;
+    let cy = center.y;
+
+    let c = [color.r() as f32, color.g() as f32, color.b() as f32];
+
+    // Helper to shade a color darker/brighter
+    let shade = |c: [f32; 3], factor: f32| {
+        egui::Color32::from_rgb(
+            ((c[0] * factor).clamp(0.0, 255.0)) as u8,
+            ((c[1] * factor).clamp(0.0, 255.0)) as u8,
+            ((c[2] * factor).clamp(0.0, 255.0)) as u8,
+        )
+    };
+
+    // --- Tail: triangle pointing backward ---
+    if bp.tail_len > 0.05 {
+        let tail_len = bp.tail_len * body_w;
+        let tail_thickness = body_h * 0.35;
+        let tail_base_x = if n_segs > 0 {
+            cx + bp.segments.last().unwrap().0 * body_w - bp.segments.last().unwrap().1 * body_w * 0.5
+        } else {
+            cx - body_w * 0.5
+        };
+        let tail_tip_x = tail_base_x - tail_len;
+        let tail_color = shade(c, 0.7);
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                egui::pos2(tail_base_x, cy - tail_thickness * 0.5),
+                egui::pos2(tail_base_x, cy + tail_thickness * 0.5),
+                egui::pos2(tail_tip_x, cy),
+            ],
+            tail_color,
+            egui::Stroke::NONE,
+        ));
+    }
+
+    // --- Fins: triangular fins on top and bottom ---
+    if bp.fin_size > 0.05 {
+        let fin_len = bp.fin_size * body_w * 0.7;
+        let fin_height = bp.fin_size * body_h * 0.8;
+        let fin_color = shade(c, 0.6);
+        // Top fin
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                egui::pos2(cx - fin_len * 0.5, cy - body_h * 0.5),
+                egui::pos2(cx + fin_len * 0.5, cy - body_h * 0.5),
+                egui::pos2(cx, cy - body_h * 0.5 - fin_height),
+            ],
+            fin_color,
+            egui::Stroke::NONE,
+        ));
+        // Bottom fin
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                egui::pos2(cx - fin_len * 0.5, cy + body_h * 0.5),
+                egui::pos2(cx + fin_len * 0.5, cy + body_h * 0.5),
+                egui::pos2(cx, cy + body_h * 0.5 + fin_height),
+            ],
+            fin_color,
+            egui::Stroke::NONE,
+        ));
+    }
+
+    // --- Body segments: ellipses behind the main body ---
+    for (i, &(offset_x, seg_scale)) in bp.segments.iter().enumerate() {
+        let seg_w = body_w * seg_scale;
+        let seg_h = body_h * seg_scale;
+        let seg_x = cx + offset_x * body_w;
+        let t = (i + 1) as f32 / n_segs.max(1) as f32;
+        let seg_color = if bp.gradient_dir > 0.5 {
+            shade(c, 0.6 + 0.4 * t)
+        } else {
+            shade(c, 1.0 - 0.4 * t)
+        };
+        draw_ellipse(painter, egui::pos2(seg_x, cy), seg_w * 0.5, seg_h * 0.5, seg_color);
+    }
+
+    // --- Main body: ellipse ---
+    draw_ellipse(painter, egui::pos2(cx, cy), body_w * 0.5, body_h * 0.5, color);
+
+    // --- Head: slightly lighter bump at the front ---
+    let head_r = body_h * 0.35;
+    let head_x = cx + body_w * 0.35;
+    let head_color = shade(c, 1.15);
+    painter.circle_filled(
+        egui::pos2(head_x, cy),
+        head_r,
+        head_color,
+    );
+
+    // --- Eye: small dark dot on the head ---
+    let eye_r = head_r * 0.35;
+    let eye_x = head_x + head_r * 0.4;
+    painter.circle_filled(
+        egui::pos2(eye_x, cy - head_r * 0.2),
+        eye_r,
+        egui::Color32::from_rgb(20, 20, 30),
+    );
+    // Eye highlight
+    painter.circle_filled(
+        egui::pos2(eye_x + eye_r * 0.3, cy - head_r * 0.35),
+        eye_r * 0.35,
+        egui::Color32::from_rgb(200, 200, 220),
+    );
+}
+
+/// Draw a filled ellipse using a convex polygon approximation.
+fn draw_ellipse(painter: &egui::Painter, center: egui::Pos2, rx: f32, ry: f32, color: egui::Color32) {
+    const N: usize = 24;
+    let mut points = Vec::with_capacity(N);
+    for i in 0..N {
+        let angle = i as f32 / N as f32 * std::f32::consts::TAU;
+        points.push(egui::pos2(
+            center.x + rx * angle.cos(),
+            center.y + ry * angle.sin(),
+        ));
+    }
+    painter.add(egui::Shape::convex_polygon(
+        points,
+        color,
+        egui::Stroke::NONE,
+    ));
+}
+
+// ============================================================================
+// NEURAL NETWORK VISUALIZATION
+// ============================================================================
+
+const SENSOR_LABELS: [&str; N_INPUTS] = [
+    "Wall L", "Wall R", "Wall U", "Wall D",
+    "Food X", "Food Y", "Food Dist",
+    "Creature Dist", "Color Diff",
+    "Food Aggr",
+    "Eye0 Cr", "Eye0 Cl", "Eye0 Food",
+    "Eye1 Cr", "Eye1 Cl", "Eye1 Food",
+    "Eye2 Cr", "Eye2 Cl", "Eye2 Food",
+    "Nutr X", "Nutr Y",
+    "Energy", "Thermal", "Age", "Noise",
+    "Light", "Spectral",
+    "Gen Sim", "Pop Dens", "Pop Fwd", "Pop LR",
+    "Oscillator", "Probe Cr", "Probe Bar",
+    "Last X", "Last Y",
+    "Sig Here", "Sig Fwd", "Sig LR",
+];
+
+const OUTPUT_LABELS: [&str; N_OUTPUTS] = [
+    "Seek Food", "Flee", "Wander", "Avoid Walls",
+    "Seek Nutr", "Seek Temp", "Cohere", "Threat Avoid",
+    "Emit Signal", "Attack",
+];
+
+fn neural_network_window_system(
+    mut contexts: EguiContexts,
+    selected: Res<SelectedCreature>,
+    nn_data: Res<NeuralNetData>,
+) {
+    if selected.0.is_none() {
+        return;
+    }
+
+    let Ok(ctx) = contexts.ctx_mut() else { return; };
+
+    egui::Window::new("Neural Network")
+        .default_size([280.0, 400.0])
+        .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
+        .resizable(true)
+        .collapsible(true)
+        .show(ctx, |ui| {
+            if !nn_data.valid {
+                ui.label("No data (creature may have died)");
+                return;
+            }
+            draw_neural_network(ui, &nn_data.activations);
+        });
+}
+
+fn draw_neural_network(ui: &mut egui::Ui, activations: &crate::neural::BrainActivations) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), ui.available_height().min(350.0)),
+        egui::Sense::hover(),
+    );
+    let painter = ui.painter();
+
+    // Background
+    painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(15, 15, 20));
+
+    // Layer layout: inputs (left), hidden1, hidden2, outputs (right)
+    let layers: [&[f32]; 4] = [
+        &activations.inputs,
+        &activations.hidden1,
+        &activations.hidden2,
+        &activations.outputs,
+    ];
+    let layer_labels: [&str; 4] = ["Inputs", "Hidden 1", "Hidden 2", "Outputs"];
+
+    let n_layers = layers.len();
+    let margin = 60.0;
+    let layer_spacing = if n_layers > 1 {
+        (rect.width() - 2.0 * margin) / (n_layers - 1) as f32
+    } else {
+        0.0
+    };
+
+    // Compute node positions for each layer
+    let node_positions: Vec<Vec<egui::Pos2>> = layers
+        .iter()
+        .enumerate()
+        .map(|(li, layer)| {
+            let x = rect.left() + margin + li as f32 * layer_spacing;
+            let n = layer.len();
+            let usable_h = rect.height() - 2.0 * margin;
+            let spacing = if n > 1 { usable_h / (n - 1) as f32 } else { 0.0 };
+            (0..n)
+                .map(|i| {
+                    let y = rect.top() + margin + i as f32 * spacing;
+                    egui::pos2(x, y)
+                })
+                .collect()
+        })
+        .collect();
+
+    // Draw connections between layers (sampled — too many to draw all)
+    // For each pair of adjacent layers, draw a subset of connections.
+    for li in 0..n_layers - 1 {
+        let from_layer = layers[li];
+        let to_layer = layers[li + 1];
+        let from_pos = &node_positions[li];
+        let to_pos = &node_positions[li + 1];
+
+        // To keep it readable, sample connections: for each target node,
+        // draw lines from a few source nodes with the strongest activations.
+        let max_lines_per_node = match li {
+            0 => 3, // inputs -> h1: sample 3
+            1 => 2, // h1 -> h2: sample 2
+            _ => 2,
+        };
+
+        for (ti, &t_val) in to_layer.iter().enumerate() {
+            // Find top source nodes by |activation|
+            let mut indices: Vec<usize> = (0..from_layer.len()).collect();
+            indices.sort_by(|&a, &b| {
+                from_layer[b].abs().partial_cmp(&from_layer[a].abs()).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            for &si in indices.iter().take(max_lines_per_node) {
+                let s_val = from_layer[si];
+                let strength = (s_val * t_val).abs(); // correlation
+                let alpha = (strength * 180.0).min(160.0) as u8;
+                let color = if s_val * t_val > 0.0 {
+                    egui::Color32::from_rgba_unmultiplied(80, 160, 255, alpha) // excitatory: blue
+                } else {
+                    egui::Color32::from_rgba_unmultiplied(255, 80, 80, alpha) // inhibitory: red
+                };
+                painter.line_segment(
+                    [from_pos[si], to_pos[ti]],
+                    egui::Stroke::new(0.8, color),
+                );
+            }
+        }
+    }
+
+    // Draw nodes
+    let node_radius = 4.0;
+    for (li, layer) in layers.iter().enumerate() {
+        let positions = &node_positions[li];
+        for (i, &val) in layer.iter().enumerate() {
+            let pos = positions[i];
+            let intensity = val.abs().min(1.0);
+            let color = if val >= 0.0 {
+                egui::Color32::from_rgb(
+                    40 + (intensity * 80.0) as u8,
+                    100 + (intensity * 155.0) as u8,
+                    40 + (intensity * 80.0) as u8,
+                )
+            } else {
+                egui::Color32::from_rgb(
+                    100 + (intensity * 155.0) as u8,
+                    40 + (intensity * 60.0) as u8,
+                    40 + (intensity * 60.0) as u8,
+                )
+            };
+            painter.circle_filled(pos, node_radius, color);
+            // Outline
+            painter.circle_stroke(pos, node_radius, egui::Stroke::new(0.5, egui::Color32::from_gray(60)));
+        }
+    }
+
+    // Draw labels for input and output layers
+    let font = egui::FontId::proportional(9.0);
+    // Input labels (left side)
+    for (i, &pos) in node_positions[0].iter().enumerate() {
+        let label = SENSOR_LABELS.get(i).copied().unwrap_or("");
+        let text_pos = egui::pos2(pos.x - node_radius - 4.0, pos.y);
+        painter.text(
+            text_pos,
+            egui::Align2::RIGHT_CENTER,
+            label,
+            font.clone(),
+            egui::Color32::from_gray(160),
+        );
+    }
+    // Output labels (right side)
+    for (i, &pos) in node_positions[3].iter().enumerate() {
+        let label = OUTPUT_LABELS.get(i).copied().unwrap_or("");
+        let text_pos = egui::pos2(pos.x + node_radius + 4.0, pos.y);
+        painter.text(
+            text_pos,
+            egui::Align2::LEFT_CENTER,
+            label,
+            font.clone(),
+            egui::Color32::from_gray(160),
+        );
+    }
+
+    // Layer labels at top
+    let label_font = egui::FontId::proportional(10.0);
+    for (li, &label) in layer_labels.iter().enumerate() {
+        let x = rect.left() + margin + li as f32 * layer_spacing;
+        painter.text(
+            egui::pos2(x, rect.top() + 4.0),
+            egui::Align2::CENTER_TOP,
+            label,
+            label_font.clone(),
+            egui::Color32::from_gray(200),
+        );
+    }
 }

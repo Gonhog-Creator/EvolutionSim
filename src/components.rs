@@ -80,7 +80,7 @@ pub struct Plant;
 
 /// 32-byte plant genome component.
 #[derive(Component, Debug, Clone)]
-pub struct PlantGenome(#[allow(dead_code)] pub crate::genome::PlantGenome);
+pub struct PlantGenome(pub crate::genome::PlantGenome);
 
 /// Cached decoded plant phenotype.
 #[derive(Component, Debug, Clone)]
@@ -128,12 +128,8 @@ pub enum PlantSpecies {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct StemSegment {
     pub plant: Entity,
-    #[allow(dead_code)]
-    pub parent: Option<Entity>,
     pub length: f32,
     pub angle: f32,
-    #[allow(dead_code)]
-    pub thickness: f32,
     pub depth: usize,
 }
 
@@ -142,8 +138,6 @@ pub struct StemSegment {
 pub struct FoodBud {
     pub energy_value: f32,
     pub consumed: bool,
-    #[allow(dead_code)]
-    pub is_glow: bool,
     pub is_meat: bool,
 }
 
@@ -151,10 +145,6 @@ pub struct FoodBud {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct PlantGrowth {
     pub age: f32,
-    #[allow(dead_code)]
-    pub max_age: f32,
-    #[allow(dead_code)]
-    pub growth_rate: f32,
     pub max_depth: usize,
     pub current_depth: usize,
     pub max_stems: usize,
@@ -175,6 +165,7 @@ pub struct CreatureBundle {
     pub sensors: SensorArray,
     pub behavior_weights: BehaviorWeights,
     pub steering: SteeringOutput,
+    pub neural_actions: crate::creature_ai::NeuralActions,
     pub bounding_box: BoundingBox,
     pub sprite: Sprite,
     pub transform: Transform,
@@ -218,6 +209,7 @@ impl CreatureBundle {
             sensors: SensorArray::default(),
             behavior_weights: BehaviorWeights::default(),
             steering: SteeringOutput::default(),
+            neural_actions: crate::creature_ai::NeuralActions::default(),
             bounding_box: BoundingBox {
                 half_w: clamped_size / 2.0,
                 half_h: clamped_size / 2.0,

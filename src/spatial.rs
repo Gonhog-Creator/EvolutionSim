@@ -38,15 +38,6 @@ impl SpatialHash {
         self.buckets.entry(cell).or_default().push(entity);
     }
 
-    /// All entities in cells overlapping a circle of `radius` around `pos`.
-    /// Callers must still distance-check candidates.
-    #[allow(dead_code)]
-    pub fn query_nearby(&self, pos: Vec2, radius: f32) -> Vec<Entity> {
-        let mut out = Vec::new();
-        self.query_nearby_to_vec(pos, radius, &mut out);
-        out
-    }
-
     /// Same as `query_nearby` but writes into an existing buffer to avoid allocation.
     pub fn query_nearby_to_vec(&self, pos: Vec2, radius: f32, out: &mut Vec<Entity>) {
         out.clear();
@@ -70,14 +61,4 @@ pub fn rebuild_spatial_hash(
     for (entity, pos) in query.iter() {
         spatial.insert(entity, pos.0);
     }
-}
-
-/// Query all entities within radius of a position using spatial hash.
-#[allow(dead_code)]
-pub fn query_entities_nearby(
-    spatial: &SpatialHash,
-    pos: Vec2,
-    radius: f32,
-) -> Vec<Entity> {
-    spatial.query_nearby(pos, radius)
 }

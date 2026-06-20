@@ -9,7 +9,7 @@ use crate::state::{sim_active, AppState, DebugZones, SimSpeed};
 /// Maximum thickness (in tiles) of the random stone border.
 const MAX_BORDER_THICKNESS: usize = 5;
 /// Maximum difference in thickness between adjacent border cells (smoothness).
-const BORDER_SMOOTHNESS: usize = 2;
+const BORDER_SMOOTHNESS: usize = 1;
 
 // ============================================================================
 // LIGHT SYSTEM
@@ -48,17 +48,6 @@ impl LightSpectrum {
         SPECTRUM_MIN_NM + (band as f32 + 0.5) * (SPECTRUM_MAX_NM - SPECTRUM_MIN_NM) / N_SPECTRAL_BANDS as f32
     }
 
-    /// Total energy across all bands.
-    #[allow(dead_code)]
-    pub fn total(&self) -> f32 {
-        self.bands.iter().sum()
-    }
-
-    /// Sum of intensity in a contiguous band range.
-    #[allow(dead_code)]
-    pub fn sum_bands(&self, start: usize, end: usize) -> f32 {
-        self.bands[start.min(N_SPECTRAL_BANDS)..end.min(N_SPECTRAL_BANDS)].iter().sum()
-    }
 }
 
 /// Light arriving at a single tile.
@@ -70,27 +59,15 @@ pub struct LightLevel {
 /// Fixed real-world spectral band ranges: UV, visible, and near-IR.
 #[derive(Resource, Clone, Debug)]
 pub struct SpectralConfig {
-    #[allow(dead_code)]
-    pub uv_start: usize,    // 0 -> 300 nm
     pub uv_end: usize,      // 1 -> 400 nm
-    #[allow(dead_code)]
-    pub visible_start: usize, // 1 -> 400 nm
     pub visible_end: usize,   // 5 -> 700 nm
-    #[allow(dead_code)]
-    pub ir_start: usize,      // 5 -> 700 nm
-    #[allow(dead_code)]
-    pub ir_end: usize,        // 8 -> 1100 nm
 }
 
 impl Default for SpectralConfig {
     fn default() -> Self {
         Self {
-            uv_start: 0,
             uv_end: 1,
-            visible_start: 1,
             visible_end: 5,
-            ir_start: 5,
-            ir_end: 8,
         }
     }
 }
@@ -107,25 +84,12 @@ impl SpectralConfig {
         }
     }
 
-    /// All band labels as (band index, start nm, end nm, label).
-    #[allow(dead_code)]
-    pub fn band_info(&self) -> Vec<(usize, u32, u32, &'static str)> {
-        let mut out = Vec::with_capacity(N_SPECTRAL_BANDS);
-        for i in 0..N_SPECTRAL_BANDS {
-            let start = LightSpectrum::band_start_nm(i) as u32;
-            let end = LightSpectrum::band_start_nm(i + 1) as u32;
-            out.push((i, start, end, self.label_band(i)));
-        }
-        out
-    }
 }
 
 /// Per-tile light grid. Mirrors WorldGrid dimensions and indexing.
 #[derive(Resource, Clone, Debug)]
 pub struct LightGrid {
     pub width: usize,
-    #[allow(dead_code)]
-    pub height: usize,
     pub levels: Vec<LightLevel>,
 }
 
@@ -133,7 +97,7 @@ impl LightGrid {
     pub fn new(width: usize, height: usize) -> Self {
         let mut levels = Vec::with_capacity(width * height);
         levels.resize(width * height, LightLevel::default());
-        Self { width, height, levels }
+        Self { width, levels }
     }
 
     pub fn idx(&self, x: usize, y: usize) -> usize {
@@ -142,12 +106,6 @@ impl LightGrid {
 
     pub fn light(&self, x: usize, y: usize) -> &LightLevel {
         &self.levels[self.idx(x, y)]
-    }
-
-    #[allow(dead_code)]
-    pub fn light_mut(&mut self, x: usize, y: usize) -> &mut LightLevel {
-        let idx = self.idx(x, y);
-        &mut self.levels[idx]
     }
 
     /// Fill the entire grid with uniform full-spectrum light.
@@ -399,7 +357,7 @@ impl WorldGrid {
 
         // Smooth each edge by limiting adjacent differences (run multiple passes).
         fn smooth_edge(arr: &mut [usize], max_diff: isize) {
-            for _ in 0..4 {
+            for _ in 0..8 {
                 for i in 1..arr.len() {
                     let diff = (arr[i] as isize - arr[i - 1] as isize).abs();
                     if diff > max_diff {
@@ -681,6 +639,91 @@ impl WorldGrid {
 
 }
 
+// ============================================================================
+// PHEROMONE / SIGNAL GRID
+// ============================================================================
+
+const SIGNAL_DECAY: f32 = 0.98;   // per-step multiplicative decay
+const SIGNAL_DIFFUSE: f32 = 0.12; // diffusion rate
+const SIGNAL_MAX: f32 = 255.0;
+
+/// Pheromone signal grid overlaying the world tiles.
+/// Creatures emit signals that diffuse and decay over time.
+#[derive(Resource)]
+pub struct SignalGrid {
+    pub width: usize,
+    pub height: usize,
+    cells: Vec<f32>,
+    next: Vec<f32>,
+}
+
+impl SignalGrid {
+    pub fn new(width: usize, height: usize) -> Self {
+        Self {
+            width,
+            height,
+            cells: vec![0.0; width * height],
+            next: vec![0.0; width * height],
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, x: usize, y: usize) -> f32 {
+        self.cells[y * self.width + x]
+    }
+
+    /// Emit pheromone at a tile, increasing the level in a small neighborhood.
+    pub fn emit(&mut self, x: usize, y: usize, amount: f32) {
+        for dy in -1..=1i32 {
+            for dx in -1..=1i32 {
+                let nx = x as i32 + dx;
+                let ny = y as i32 + dy;
+                if nx < 0 || nx >= self.width as i32 || ny < 0 || ny >= self.height as i32 {
+                    continue;
+                }
+                let nx = nx as usize;
+                let ny = ny as usize;
+                let boost = if dx == 0 && dy == 0 { amount } else { amount * 0.5 };
+                let idx = ny * self.width + nx;
+                self.cells[idx] = (self.cells[idx] + boost).min(SIGNAL_MAX);
+            }
+        }
+    }
+
+    /// Diffuse and decay all signal cells by one step.
+    /// `solid_mask` marks tiles where signals should not propagate (obstacles).
+    pub fn step(&mut self, solid_mask: &[bool]) {
+        use rayon::prelude::*;
+
+        let w = self.width;
+        let h = self.height;
+        let cells = &self.cells;
+
+        // Process row-by-row in parallel using par_chunks_mut on the next buffer.
+        self.next.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+            for x in 0..w {
+                let i = y * w + x;
+
+                // Don't propagate signals into solid tiles.
+                if solid_mask[i] {
+                    row[x] = 0.0;
+                    continue;
+                }
+
+                let c = cells[i];
+                let left = if x > 0 && !solid_mask[i - 1] { cells[i - 1] } else { c };
+                let right = if x + 1 < w && !solid_mask[i + 1] { cells[i + 1] } else { c };
+                let down = if y > 0 && !solid_mask[i - w] { cells[i - w] } else { c };
+                let up = if y + 1 < h && !solid_mask[i + w] { cells[i + w] } else { c };
+                let lap = (left + right + down + up - 4.0 * c) * SIGNAL_DIFFUSE;
+                row[x] = ((c + lap) * SIGNAL_DECAY).max(0.0);
+            }
+        });
+
+        std::mem::swap(&mut self.cells, &mut self.next);
+    }
+}
+
 pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
@@ -689,7 +732,7 @@ impl Plugin for WorldPlugin {
             .init_resource::<SpectralConfig>()
             .add_systems(OnEnter(AppState::InGame), init_world)
             .add_systems(OnEnter(AppState::InGame), crate::world_mesh::spawn_terrain_meshes.after(init_world))
-            .add_systems(FixedUpdate, (step_world_physics, update_light_grid).run_if(sim_active))
+            .add_systems(FixedUpdate, (step_world_physics, update_light_grid, step_signals).run_if(sim_active))
             .add_systems(Update, shimmer_water_tiles.run_if(in_state(AppState::InGame)))
             .add_systems(Update, update_zone_overlays.run_if(in_state(AppState::InGame)).run_if(resource_changed::<DebugZones>.or(resource_changed::<SelectedLightBand>)))
             .add_systems(Update, update_light_overlay_colors.run_if(in_state(AppState::InGame)));
@@ -768,13 +811,24 @@ pub fn init_world(
     grid.detect_stalactite_zones();
     grid.detect_algae_zones();
 
-    // Write world creation log (seed, biomes, tile counts, plant zones).
-    crate::save::write_world_log(&grid, &settings);
-
     commands.insert_resource(grid);
     commands.insert_resource(light_grid);
+    commands.insert_resource(SignalGrid::new(w, h));
     commands.insert_resource(SpectralConfig::default());
     commands.insert_resource(SelectedLightBand::default());
+}
+
+/// Step the pheromone signal grid: diffuse and decay.
+fn step_signals(mut signals: ResMut<SignalGrid>, grid: Res<WorldGrid>, mut solid_mask: Local<Vec<bool>>) {
+    let w = grid.width;
+    let h = grid.height;
+    solid_mask.resize(w * h, false);
+    for y in 0..h {
+        for x in 0..w {
+            solid_mask[y * w + x] = grid.tile(x, y).kind.is_solid();
+        }
+    }
+    signals.step(solid_mask.as_ref());
 }
 
 /// Marker for fluid tile sprites (for shimmer animation).
@@ -1020,4 +1074,58 @@ fn step_world_physics(
     sim_speed: Res<SimSpeed>,
 ) {
     grid.physics_step(time.delta_secs() * sim_speed.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signal_grid_emit_increases_cell() {
+        let mut grid = SignalGrid::new(10, 10);
+        grid.emit(5, 5, 50.0);
+        assert!(grid.get(5, 5) >= 50.0, "Center cell should have at least the emitted amount");
+        // Neighbors should also have some signal (0.5 * amount)
+        assert!(grid.get(4, 5) > 0.0, "Neighbor cell should have diffuse signal");
+        assert!(grid.get(5, 4) > 0.0, "Neighbor cell should have diffuse signal");
+    }
+
+    #[test]
+    fn signal_grid_decay_toward_zero() {
+        let mut grid = SignalGrid::new(10, 10);
+        grid.emit(5, 5, 100.0);
+        let initial = grid.get(5, 5);
+        let solid_mask = vec![false; 100];
+        for _ in 0..200 {
+            grid.step(&solid_mask);
+        }
+        let final_val = grid.get(5, 5);
+        assert!(final_val < initial, "Signal should decay over time: initial={}, final={}", initial, final_val);
+        assert!(final_val < 1.0, "Signal should decay to near zero after 200 steps, got {}", final_val);
+    }
+
+    #[test]
+    fn signal_grid_solid_tiles_stay_zero() {
+        let mut grid = SignalGrid::new(10, 10);
+        // Mark tile (5,5) as solid
+        let mut solid_mask = vec![false; 100];
+        solid_mask[5 * 10 + 5] = true;
+        // Emit at a neighbor — it should diffuse but not into the solid tile
+        grid.emit(4, 5, 100.0);
+        grid.step(&solid_mask);
+        assert_eq!(grid.get(5, 5), 0.0, "Solid tile should remain zero");
+    }
+
+    #[test]
+    fn signal_grid_diffusion_spreads_to_neighbors() {
+        let mut grid = SignalGrid::new(10, 10);
+        grid.emit(5, 5, 100.0);
+        let solid_mask = vec![false; 100];
+        // After one step, neighbors should still have positive signal from diffusion
+        grid.step(&solid_mask);
+        let after = grid.get(4, 5);
+        // The neighbor may have gained or lost signal depending on diffusion vs decay,
+        // but it should still be positive.
+        assert!(after > 0.0, "Diffusion should spread signal to neighbors, got {}", after);
+    }
 }

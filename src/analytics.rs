@@ -5,6 +5,14 @@ use std::collections::HashMap;
 use crate::genome::{derive_diet, Genome, Phenotype, SpeciesId};
 use crate::state::SimStats;
 
+/// Reconstruct a Genome from a stored representative_genome Vec.
+pub(crate) fn genome_from_vec(v: &[u8]) -> Genome {
+    let mut bytes = [0u8; 128];
+    let len = v.len().min(128);
+    bytes[..len].copy_from_slice(&v[..len]);
+    Genome { bytes }
+}
+
 /// How many genome bytes must differ to create a new species.
 const SPECIES_SPLIT_THRESHOLD: usize = 18;
 /// Sample interval for time-series data (simulation seconds).
@@ -72,7 +80,7 @@ pub struct SpeciesNode {
     pub peak_population: usize,
     pub total_births: u64,
     pub total_deaths: u64,
-    pub representative_genome: [u8; 32],
+    pub representative_genome: Vec<u8>,
     pub stats_history: Vec<(f32, SpeciesStats)>,
     /// Children species that diverged from this one.
     pub children: Vec<SpeciesId>,
@@ -86,8 +94,7 @@ impl SpeciesNode {
         first_seen: f32,
         genome: &Genome,
     ) -> Self {
-        let mut rep = [0u8; 32];
-        rep.copy_from_slice(&genome.bytes[..32]);
+        let rep = genome.bytes.to_vec();
         Self {
             id,
             parent_id,
@@ -327,13 +334,7 @@ impl AnalyticsData {
         // Children are most likely to belong to their parent's species.
         if let Some(parent_id) = parent_species {
             if let Some(parent_node) = self.genealogy.get(parent_id) {
-                let parent_genome = Genome {
-                    bytes: {
-                        let mut b = [0u8; 128];
-                        b[..32].copy_from_slice(&parent_node.representative_genome);
-                        b
-                    },
-                };
+                let parent_genome = genome_from_vec(&parent_node.representative_genome);
                 if crate::genome::SpeciesId::genome_distance(genome, &parent_genome)
                     <= SPECIES_SPLIT_THRESHOLD
                 {
@@ -357,13 +358,7 @@ impl AnalyticsData {
             if self.species_population.get(sid).copied().unwrap_or(0) == 0 {
                 continue;
             }
-            let rep = Genome {
-                bytes: {
-                    let mut b = [0u8; 128];
-                    b[..32].copy_from_slice(&node.representative_genome);
-                    b
-                },
-            };
+            let rep = genome_from_vec(&node.representative_genome);
             if crate::genome::SpeciesId::genome_distance(genome, &rep)
                 <= SPECIES_SPLIT_THRESHOLD
             {
@@ -385,13 +380,7 @@ impl AnalyticsData {
         // New species.
         let name = if let Some(parent_id) = parent_species {
             if let Some(parent_node) = self.genealogy.get(parent_id) {
-                let parent_genome = Genome {
-                    bytes: {
-                        let mut b = [0u8; 128];
-                        b[..32].copy_from_slice(&parent_node.representative_genome);
-                        b
-                    },
-                };
+                let parent_genome = genome_from_vec(&parent_node.representative_genome);
                 let dist = crate::genome::SpeciesId::genome_distance(genome, &parent_genome);
                 LatinNameGenerator::diverge(&parent_genome, genome, dist)
             } else {

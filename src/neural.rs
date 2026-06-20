@@ -2,11 +2,11 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
 /// Feedforward MLP: inputs → hidden1 (tanh) → hidden2 (tanh) → outputs (tanh)
-/// 27 sensor inputs → 40 hidden → 24 hidden → 8 behavior outputs.
-pub const N_INPUTS: usize = 27;
+/// 39 sensor inputs → 40 hidden → 24 hidden → 10 behavior outputs.
+pub const N_INPUTS: usize = 39;
 pub const N_H1: usize = 40;
 pub const N_H2: usize = 24;
-pub const N_OUTPUTS: usize = 8;
+pub const N_OUTPUTS: usize = 10;
 
 #[derive(Clone, Debug)]
 pub struct Brain {
@@ -17,6 +17,26 @@ pub struct Brain {
     b2: [f32; N_H2],
     w3: [f32; N_OUTPUTS * N_H2],
     b3: [f32; N_OUTPUTS],
+}
+
+/// Snapshot of all layer activations for a single forward pass.
+#[derive(Clone, Debug)]
+pub struct BrainActivations {
+    pub inputs: [f32; N_INPUTS],
+    pub hidden1: [f32; N_H1],
+    pub hidden2: [f32; N_H2],
+    pub outputs: [f32; N_OUTPUTS],
+}
+
+impl Default for BrainActivations {
+    fn default() -> Self {
+        Self {
+            inputs: [0.0; N_INPUTS],
+            hidden1: [0.0; N_H1],
+            hidden2: [0.0; N_H2],
+            outputs: [0.0; N_OUTPUTS],
+        }
+    }
 }
 
 impl Brain {
@@ -40,16 +60,16 @@ impl Brain {
         layer_forward::<N_H2, N_OUTPUTS>(&self.w3, &self.b3, &h2, tanh)
     }
 
-    /// Perturb weights by Gaussian noise (neuro mutation).
-    #[allow(dead_code)]
-    pub fn mutate(&mut self, rng: &mut StdRng, sigma: f32) {
-        for w in self.w1.iter_mut().chain(self.b1.iter_mut())
-            .chain(self.w2.iter_mut()).chain(self.b2.iter_mut())
-            .chain(self.w3.iter_mut()).chain(self.b3.iter_mut())
-        {
-            if rng.random_range(0.0..1.0_f32) < 0.1 {
-                *w += gaussian(rng, sigma);
-            }
+    /// Forward pass that also returns intermediate activations for visualization.
+    pub fn forward_with_activations(&self, inputs: &[f32; N_INPUTS]) -> BrainActivations {
+        let h1 = layer_forward::<N_INPUTS, N_H1>(&self.w1, &self.b1, inputs, tanh);
+        let h2 = layer_forward::<N_H1, N_H2>(&self.w2, &self.b2, &h1, tanh);
+        let out = layer_forward::<N_H2, N_OUTPUTS>(&self.w3, &self.b3, &h2, tanh);
+        BrainActivations {
+            inputs: *inputs,
+            hidden1: h1,
+            hidden2: h2,
+            outputs: out,
         }
     }
 }
@@ -82,11 +102,3 @@ fn random_weights<const N: usize>(rng: &mut StdRng) -> [f32; N] {
     }
     arr
 }
-
-#[allow(dead_code)]
-fn gaussian(rng: &mut StdRng, sigma: f32) -> f32 {
-    let u1 = rng.random_range(0.0001..1.0_f32);
-    let u2 = rng.random_range(0.0001..1.0_f32);
-    (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos() * sigma
-}
-

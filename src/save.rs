@@ -216,6 +216,7 @@ fn log_system(stats: Res<SimStats>, mut timer: ResMut<LogTimer>) {
 
 /// Write a human-readable log of the world creation to `logs/world_creation.txt`.
 /// Includes seed, dimensions, biome list, tile counts, and boundary stats.
+#[allow(dead_code)]
 pub fn write_world_log(grid: &WorldGrid, settings: &Settings) {
     let w = grid.width;
     let h = grid.height;

@@ -7,7 +7,7 @@ use crate::analytics::AnalyticsData;
 use crate::biomes::Biome;
 use crate::components::*;
 use crate::config::Settings;
-use crate::creature_ai::{sensor_system, behavior_mixer_system, neural_ai_system};
+use crate::creature_ai::{sensor_system, behavior_mixer_system, neural_ai_system, signal_emission_system, neural_attack_system};
 use crate::genome::{FoodType, Genome, MutationParams, SpeciesId};
 use crate::spatial::{rebuild_spatial_hash, SpatialHash};
 use crate::state::{sim_active, AppState, SimLog, SimSpeed, SimStats};
@@ -17,11 +17,7 @@ const SPATIAL_CELL_SIZE: f32 = 50.0;
 /// Energy gained per unit of nutrients consumed.
 const FORAGE_RATE: f32 = 30.0;
 /// Fraction of nutrients removed per forage action per second.
-const NUTRIENT_DRAIN: f32 = 0.3;
-/// Energy threshold to trigger reproduction.
-const REPRODUCE_THRESHOLD: f32 = 120.0;
-/// Energy cost of spawning an offspring.
-const REPRODUCE_COST: f32 = 80.0;
+const NUTRIENT_DRAIN: f32 = 0.05;
 /// Maximum lifespan in seconds (creature dies of old age).
 const MAX_AGE: f32 = 210.0;
 /// Movement drag coefficient — larger/faster creatures burn more energy.
@@ -47,6 +43,8 @@ impl Plugin for SimulationPlugin {
                         .after(sensor_system),
                     behavior_mixer_system
                         .after(neural_ai_system),
+                    signal_emission_system
+                        .after(behavior_mixer_system),
                     movement_system
                         .after(behavior_mixer_system),
                     forage_system
@@ -55,10 +53,13 @@ impl Plugin for SimulationPlugin {
                     health_regen_system,
                     attack_system
                         .after(movement_system),
+                    neural_attack_system
+                        .after(movement_system),
                     reproduction_system
                         .after(metabolism_system)
                         .after(forage_system)
-                        .after(attack_system),
+                        .after(attack_system)
+                        .after(neural_attack_system),
                     death_system,
                     stats_system,
                 )
@@ -392,57 +393,121 @@ fn reproduction_system(
     mut commands: Commands,
     mut rng: ResMut<SimRng>,
     settings: Res<Settings>,
+    spatial: Res<SpatialHash>,
     mut stats: ResMut<SimStats>,
     mut analytics: ResMut<AnalyticsData>,
-    mut query: Query<(&Position, &mut Energy, &CreatureGenome, &CreaturePhenotype, &SpeciesId), With<Creature>>,
-    others: Query<(&Position,), With<Creature>>,
+    mut queries: ParamSet<(
+        Query<(Entity, &Position, &mut Energy, &CreatureGenome, &CreaturePhenotype, &SpeciesId), With<Creature>>,
+        Query<(Entity, &Position, &Energy, &CreatureGenome), With<Creature>>,
+    )>,
     population: Query<&Creature>,
+    mut nearby_buf: Local<Vec<Entity>>,
+    mut mate_fitness: Local<HashMap<Entity, f32>>,
 ) {
     let pop = population.iter().count();
     if pop >= settings.simulation.population_cap {
         return;
     }
 
-    for (pos, mut energy, genome, phenotype, parent_species) in query.iter_mut() {
-        if energy.current < REPRODUCE_THRESHOLD {
-            continue;
+    // Build fitness + position lookup maps (read-only pass).
+    // Genomes are queried on-demand to avoid cloning all genomes upfront.
+    mate_fitness.clear();
+    let mut mate_positions: HashMap<Entity, Vec2> = HashMap::new();
+    {
+        let mate_query = queries.p1();
+        for (other_entity, other_pos, other_energy, _) in mate_query.iter() {
+            mate_fitness.insert(other_entity, other_energy.current / other_energy.max);
+            mate_positions.insert(other_entity, other_pos.0);
         }
+    }
 
-        // Personal-space check: some creatures refuse to reproduce
-        // when others are inside their comfort zone.
-        let space = phenotype.0.personal_space;
-        let mut crowded = false;
-        for (other_pos,) in others.iter() {
-            if other_pos.0 != pos.0 && other_pos.0.distance(pos.0) < space {
-                crowded = true;
-                break;
+    // Collect reproduction actions in a first pass (can't hold ParamSet queries simultaneously).
+    struct ReproAction {
+        pos: Vec2,
+        space: f32,
+        parent_genome: Genome,
+        parent_species: SpeciesId,
+        mate_entity: Option<Entity>,
+    }
+    let mut actions: Vec<ReproAction> = Vec::new();
+
+    {
+        let mut query = queries.p0();
+        for (entity, pos, mut energy, genome, phenotype, parent_species) in query.iter_mut() {
+            if energy.current < energy.max * 0.85 {
+                continue;
             }
-        }
-        if crowded {
-            continue;
-        }
 
-        energy.current -= REPRODUCE_COST;
+            let space = phenotype.0.personal_space;
+            // Personal-space check using pre-collected positions.
+            let mut crowded = false;
+            for (&other_entity, &other_pos) in mate_positions.iter() {
+                if other_entity != entity && other_pos.distance(pos.0) < space {
+                    crowded = true;
+                    break;
+                }
+            }
+            if crowded {
+                continue;
+            }
 
-        let child_genome = genome.0.mutate(&mut rng.0, MutationParams::default());
+            energy.current -= energy.max * 0.5;
+
+            // Try sexual reproduction: find a nearby fit mate.
+            let mate_radius = space * 3.0;
+            spatial.query_nearby_to_vec(pos.0, mate_radius, &mut nearby_buf);
+
+            let mut best_mate_entity: Option<Entity> = None;
+            let mut best_fitness = 0.0f32;
+            for &other in nearby_buf.iter() {
+                if other == entity { continue; }
+                let Some(&fitness) = mate_fitness.get(&other) else { continue; };
+                let Some(&other_pos) = mate_positions.get(&other) else { continue; };
+                let dist = pos.0.distance(other_pos);
+                if dist > mate_radius { continue; }
+                if fitness < 0.5 { continue; }
+                if fitness > best_fitness {
+                    best_fitness = fitness;
+                    best_mate_entity = Some(other);
+                }
+            }
+
+            actions.push(ReproAction {
+                pos: pos.0,
+                space,
+                parent_genome: genome.0.clone(),
+                parent_species: *parent_species,
+                mate_entity: best_mate_entity,
+            });
+        }
+    }
+
+    // Execute crossover + spawns outside of ParamSet borrow.
+    for action in actions.drain(..) {
+        let child_genome = if let Some(mate_entity) = action.mate_entity {
+            let mate_query = queries.p1();
+            if let Ok((_, _, _, mate_genome)) = mate_query.get(mate_entity) {
+                action.parent_genome.crossover_and_mutate(&mate_genome.0, &mut rng.0, MutationParams::default())
+            } else {
+                action.parent_genome.mutate(&mut rng.0, MutationParams::default())
+            }
+        } else {
+            action.parent_genome.mutate(&mut rng.0, MutationParams::default())
+        };
+
         let child_phenotype = child_genome.decode();
-
-        // Track in analytics before moving the genome.
         let child_species = analytics.register_birth(
             stats.elapsed,
             &child_genome,
             &child_phenotype,
-            Some(*parent_species),
+            Some(action.parent_species),
         );
-
-        // Spawn offspring at least half the personal-space radius away
-        // so they don't immediately violate the parent's comfort zone.
-        let min_dist = space * 0.5;
+        let min_dist = action.space * 0.5;
         let angle = rng.0.random_range(0.0..std::f32::consts::TAU);
         let dist = rng.0.random_range(min_dist..(min_dist + 20.0));
         let offset = Vec2::new(dist * angle.cos(), dist * angle.sin());
         commands.spawn((
-            CreatureBundle::new(pos.0 + offset, child_genome, &mut rng.0, Some(child_species)),
+            CreatureBundle::new(action.pos + offset, child_genome, &mut rng.0, Some(child_species)),
             DespawnOnExit(AppState::InGame),
         ));
         stats.births += 1;
@@ -748,6 +813,8 @@ fn spawn_body_plan_segments(
 mod tests {
     use super::*;
     use crate::genome::FOOD_NUTRIENT;
+    use crate::creature_ai::{NeuralActions, signal_emission_system, neural_attack_system};
+    use crate::world::{SignalGrid, LightGrid};
 
     /// Build a minimal Bevy app with only the systems needed for testing.
     /// No rendering, no UI — just simulation logic.
@@ -761,19 +828,25 @@ mod tests {
             .insert_resource(AnalyticsData::default())
             .insert_resource(SimRng(StdRng::seed_from_u64(42)))
             .insert_resource(WorldGrid::new(160, 90))
+            .insert_resource(LightGrid::new(160, 90))
+            .insert_resource(SignalGrid::new(160, 90))
             .insert_resource(Time::<()>::default())
             .add_systems(First, advance_test_time)
             .add_systems(
                 Update,
                 (
                     rebuild_spatial_hash,
+                    test_nutrient_regen,
                     metabolism_system,
                     forage_system.after(rebuild_spatial_hash),
                     movement_system,
+                    neural_attack_system.after(movement_system),
+                    signal_emission_system,
                     death_system,
                     reproduction_system
                         .after(metabolism_system)
-                        .after(forage_system),
+                        .after(forage_system)
+                        .after(neural_attack_system),
                     spawn_body_plan_segments,
                 ),
             );
@@ -782,6 +855,21 @@ mod tests {
 
     fn advance_test_time(mut time: ResMut<Time>) {
         time.advance_by(std::time::Duration::from_secs_f32(1.0 / 60.0));
+    }
+
+    /// Simplified nutrient regen for tests (real game uses physics_step in world.rs).
+    fn test_nutrient_regen(mut grid: ResMut<WorldGrid>, time: Res<Time>) {
+        let dt = time.delta_secs();
+        let w = grid.width;
+        let h = grid.height;
+        for y in 0..h {
+            for x in 0..w {
+                let tile = grid.tile_mut(x, y);
+                if !tile.kind.is_solid() && tile.nutrient_regen > 0.0 {
+                    tile.nutrients = (tile.nutrients + tile.nutrient_regen * dt).min(1.0);
+                }
+            }
+        }
     }
 
     /// Advance the simulation by `steps` ticks.
@@ -891,6 +979,56 @@ mod tests {
     }
 
     #[test]
+    fn creature_sustained_by_nutrients_survives_longer() {
+        // A creature on a nutrient-rich tile should survive much longer
+        // than one on a barren tile, proving forage outpaces metabolism.
+        let mut app_with = test_app();
+        let mut app_without = test_app();
+
+        // Set tile temperature to match creature thermal preference in both.
+        let mut rng = StdRng::seed_from_u64(42);
+        let genome = Genome::from_rng(&mut rng);
+        let thermal_pref = genome.decode().thermal_pref;
+
+        for app in [&mut app_with, &mut app_without] {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 3200.0, 1800.0);
+            grid.tile_mut(tx, ty).temperature = thermal_pref;
+        }
+
+        // Give the "with" tile nutrients and a slow regen (simulating plant drip).
+        {
+            let mut grid = app_with.world_mut().resource_mut::<WorldGrid>();
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 3200.0, 1800.0);
+            grid.tile_mut(tx, ty).nutrients = 0.5;
+            grid.tile_mut(tx, ty).nutrient_regen = 0.05;
+        }
+
+        // Both creatures start with low energy (10) so the starving one dies quickly.
+        let mut rng = StdRng::seed_from_u64(42);
+        let genome = Genome::from_rng(&mut rng);
+        let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
+        bundle.energy = Energy { current: 10.0, max: 100.0 };
+        let e_with = app_with.world_mut().spawn(bundle).id();
+
+        let mut rng = StdRng::seed_from_u64(42);
+        let genome = Genome::from_rng(&mut rng);
+        let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
+        bundle.energy = Energy { current: 10.0, max: 100.0 };
+        let e_without = app_without.world_mut().spawn(bundle).id();
+
+        // 6000 steps = 100s sim time, well under MAX_AGE (210s).
+        step(&mut app_with, 6000);
+        step(&mut app_without, 6000);
+
+        let alive_with = app_with.world_mut().get::<Energy>(e_with).is_some();
+        let alive_without = app_without.world_mut().get::<Energy>(e_without).is_some();
+
+        assert!(alive_with, "Creature with nutrients should survive 100s");
+        assert!(!alive_without, "Creature without nutrients should die within 100s");
+    }
+
+    #[test]
     fn creature_reproduces_when_energy_is_high() {
         let mut app = test_app();
         let _entity = spawn_creature(&mut app, Vec2::new(0.0, 0.0), 150.0);
@@ -982,6 +1120,106 @@ mod tests {
         assert_eq!(
             count, 1,
             "Population cap should prevent reproduction beyond cap"
+        );
+    }
+
+    #[test]
+    fn neural_attack_damages_nearby_creature() {
+        let mut app = test_app();
+
+        // Spawn attacker at origin with high attack action
+        let attacker = spawn_creature(&mut app, Vec2::new(0.0, 0.0), 100.0);
+        app.world_mut().entity_mut(attacker).insert(NeuralActions {
+            emit_signal: 0.0,
+            attack: 1.0,
+        });
+
+        // Spawn victim nearby within attack range (25.0)
+        let victim = spawn_creature(&mut app, Vec2::new(10.0, 0.0), 100.0);
+        let health_before = app.world_mut().get::<Health>(victim).unwrap().current;
+
+        step(&mut app, 1);
+
+        let health_after = app.world_mut().get::<Health>(victim).unwrap().current;
+        assert!(
+            health_after < health_before,
+            "Victim health should decrease after being attacked: before={}, after={}",
+            health_before,
+            health_after
+        );
+    }
+
+    #[test]
+    fn neural_attack_costs_attacker_energy() {
+        let mut app = test_app();
+
+        let attacker = spawn_creature(&mut app, Vec2::new(0.0, 0.0), 100.0);
+        app.world_mut().entity_mut(attacker).insert(NeuralActions {
+            emit_signal: 0.0,
+            attack: 1.0,
+        });
+
+        // Spawn victim nearby
+        let _victim = spawn_creature(&mut app, Vec2::new(10.0, 0.0), 100.0);
+
+        let energy_before = app.world_mut().get::<Energy>(attacker).unwrap().current;
+        step(&mut app, 1);
+        let energy_after = app.world_mut().get::<Energy>(attacker).unwrap().current;
+
+        assert!(
+            energy_after < energy_before,
+            "Attacker should lose energy from attacking: before={}, after={}",
+            energy_before,
+            energy_after
+        );
+    }
+
+    #[test]
+    fn neural_attack_does_not_trigger_without_target() {
+        let mut app = test_app();
+
+        let attacker = spawn_creature(&mut app, Vec2::new(0.0, 0.0), 100.0);
+        app.world_mut().entity_mut(attacker).insert(NeuralActions {
+            emit_signal: 0.0,
+            attack: 1.0,
+        });
+
+        // Spawn a control creature far away (no attack action) to measure metabolism-only drain
+        let control = spawn_creature(&mut app, Vec2::new(500.0, 500.0), 100.0);
+        app.world_mut().entity_mut(control).insert(NeuralActions::default());
+
+        step(&mut app, 1);
+        let energy_attacker = app.world_mut().get::<Energy>(attacker).unwrap().current;
+        let energy_control = app.world_mut().get::<Energy>(control).unwrap().current;
+
+        // Attacker should have the same energy as control (only metabolism drain, no attack cost)
+        assert!(
+            (energy_attacker - energy_control).abs() < 0.1,
+            "Attacker without target should only lose metabolism energy, not attack cost: attacker={}, control={}",
+            energy_attacker,
+            energy_control
+        );
+    }
+
+    #[test]
+    fn signal_emission_deposits_pheromone() {
+        let mut app = test_app();
+
+        let creature = spawn_creature(&mut app, Vec2::new(0.0, 0.0), 100.0);
+        app.world_mut().entity_mut(creature).insert(NeuralActions {
+            emit_signal: 1.0,
+            attack: 0.0,
+        });
+
+        step(&mut app, 1);
+
+        // Check that the signal grid has some pheromone at the creature's tile
+        let grid = app.world().resource::<WorldGrid>();
+        let signal = app.world().resource::<SignalGrid>();
+        let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 3200.0, 1800.0);
+        assert!(
+            signal.get(tx, ty) > 0.0,
+            "Signal grid should have pheromone at creature's tile after emission"
         );
     }
 }

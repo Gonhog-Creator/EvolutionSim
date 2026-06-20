@@ -578,8 +578,7 @@ fn place_biome_solids(grid: &mut WorldGrid, rng: &mut StdRng) {
             if floor_options.is_empty() {
                 continue;
             }
-            let row_frac = y as f32 / h.max(1) as f32;
-            let bottom_chance: f32 = if row_frac > 0.92 { 0.15 } else { 0.0 };
+            let bottom_chance: f32 = 0.0;
 
             let mut neighbor_diff = false;
             for (dx, dy) in [(-1i32, 0), (1, 0), (0, -1), (0, 1)] {

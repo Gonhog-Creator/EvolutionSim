@@ -65,6 +65,8 @@ pub struct Phenotype {
     pub mark_peak: f32,           // center of reflective marking band (0..N_SPECTRAL_BANDS)
     pub mark_width: f32,          // width of reflective marking band (bands)
     pub mark_strength: f32,       // overall marking strength (0..1)
+    pub oscillator_period: f32,   // internal clock period in seconds (2..20)
+    pub attack_power: f32,        // neural attack damage multiplier (0.5..3.0)
 }
 
 /// Decoded body plan — pseudo-segmented visual layout derived from genome bytes.
@@ -204,6 +206,8 @@ const OFF_BP_TAPER: usize = 37;        // head/tail size ratio
 const OFF_BP_TAIL_LEN: usize = 38;     // tail length multiplier
 const OFF_BP_FIN_SIZE: usize = 39;     // lateral fin/wing size
 const OFF_BP_GRADIENT: usize = 40;     // color gradient direction (0=head bright, 255=tail bright)
+const OFF_OSC_PERIOD: usize = 41;      // oscillator period (2..20 seconds)
+const OFF_ATTACK_POWER: usize = 42;    // neural attack power multiplier (0.5..3.0)
 
 fn map_byte(b: u8, lo: f32, hi: f32) -> f32 {
     lo + (b as f32 / 255.0) * (hi - lo)
@@ -267,6 +271,8 @@ impl Genome {
             mark_peak: map_byte(self.bytes[OFF_MARK_PEAK], 0.0, crate::world::N_SPECTRAL_BANDS as f32),
             mark_width: map_byte(self.bytes[OFF_MARK_WIDTH], 0.5, crate::world::N_SPECTRAL_BANDS as f32),
             mark_strength: map_byte(self.bytes[OFF_MARK_STRENGTH], 0.0, 1.0),
+            oscillator_period: map_byte(self.bytes[OFF_OSC_PERIOD], 2.0, 20.0),
+            attack_power: map_byte(self.bytes[OFF_ATTACK_POWER], 0.5, 3.0),
         }
     }
 
@@ -281,7 +287,7 @@ impl Genome {
         }
 
         // Gaussian field perturbations on key trait bytes (diet is handled separately).
-        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF, OFF_PERSONAL_SPACE, OFF_FORAGE_THRESHOLD, OFF_MAX_HEALTH, OFF_REGENERATION, OFF_ATTACK_SPEED, OFF_DIETARY_FLEX, OFF_EYE_COUNT, OFF_EYE_ANGLE_1, OFF_EYE_ANGLE_2, OFF_EYE_ANGLE_3, OFF_EYE_FOV, OFF_VISION_RANGE, OFF_COLOR_SENS, OFF_SENS_PEAK, OFF_SENS_WIDTH, OFF_SENS_STRENGTH, OFF_MARK_PEAK, OFF_MARK_WIDTH, OFF_MARK_STRENGTH, OFF_BP_SEGMENT_COUNT, OFF_BP_FUSION, OFF_BP_TAPER, OFF_BP_TAIL_LEN, OFF_BP_FIN_SIZE, OFF_BP_GRADIENT] {
+        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF, OFF_PERSONAL_SPACE, OFF_FORAGE_THRESHOLD, OFF_MAX_HEALTH, OFF_REGENERATION, OFF_ATTACK_SPEED, OFF_DIETARY_FLEX, OFF_EYE_COUNT, OFF_EYE_ANGLE_1, OFF_EYE_ANGLE_2, OFF_EYE_ANGLE_3, OFF_EYE_FOV, OFF_VISION_RANGE, OFF_COLOR_SENS, OFF_SENS_PEAK, OFF_SENS_WIDTH, OFF_SENS_STRENGTH, OFF_MARK_PEAK, OFF_MARK_WIDTH, OFF_MARK_STRENGTH, OFF_BP_SEGMENT_COUNT, OFF_BP_FUSION, OFF_BP_TAPER, OFF_BP_TAIL_LEN, OFF_BP_FIN_SIZE, OFF_BP_GRADIENT, OFF_OSC_PERIOD, OFF_ATTACK_POWER] {
             if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
                 let delta = gaussian(rng, params.field_sigma);
                 child.bytes[off] = child.bytes[off].saturating_add_signed(delta);
@@ -308,6 +314,20 @@ impl Genome {
         }
 
         child
+    }
+
+    /// Sexual reproduction: uniform crossover with another parent, then mutate.
+    pub fn crossover_and_mutate(&self, other: &Genome, rng: &mut StdRng, params: MutationParams) -> Genome {
+        let mut child = self.clone();
+        // Uniform crossover: for each byte, randomly pick from either parent.
+        // Preserve version byte from self.
+        for i in 1..128 {
+            if rng.random_range(0.0..1.0_f32) < 0.5 {
+                child.bytes[i] = other.bytes[i];
+            }
+        }
+        // Apply the same mutation pipeline as asexual reproduction.
+        child.mutate(rng, params)
     }
 }
 
@@ -339,13 +359,6 @@ impl Default for MutationParams {
     }
 }
 
-/// Seed a new Genome from a deterministic seed u64.
-#[allow(dead_code)]
-pub fn genome_from_seed(seed: u64) -> Genome {
-    let mut rng = StdRng::seed_from_u64(seed);
-    Genome::from_rng(&mut rng)
-}
-
 // ─── Plant Genome ────────────────────────────────────────────────────────────
 
 /// 32-byte plant genome. Controls growth, shape, color, and food traits.
@@ -364,13 +377,9 @@ pub struct PlantPhenotype {
     pub segment_length: f32,
     pub base_thickness: f32,
     pub bud_interval: f32,
-    #[allow(dead_code)]
-    pub bud_energy: f32,
     pub bud_energy_min: f32,
     pub bud_energy_max: f32,
     pub bud_growth_rate: f32, // energy per second added to existing buds
-    #[allow(dead_code)]
-    pub attraction_radius: f32,
     pub branch_spread: f32,
     pub color: [f32; 3],
     pub nutrient_drip: f32,
@@ -384,11 +393,9 @@ const PG_MAX_STEMS: usize = 4;
 const PG_SEGMENT_LEN: usize = 5;
 const PG_BASE_THICKNESS: usize = 6;
 const PG_BUD_INTERVAL: usize = 7;
-const PG_BUD_ENERGY: usize = 8;
 const PG_BUD_ENERGY_MIN: usize = 16;
 const PG_BUD_ENERGY_MAX: usize = 17;
 const PG_BUD_GROWTH_RATE: usize = 18;
-const PG_ATTRACTION: usize = 9;
 const PG_BRANCH_SPREAD: usize = 10;
 const PG_COLOR: usize = 11; // 3 bytes
 const PG_NUTRIENT_DRIP: usize = 14;
@@ -412,39 +419,17 @@ impl PlantGenome {
             segment_length: map_byte(self.bytes[PG_SEGMENT_LEN], 20.0, 60.0),
             base_thickness: map_byte(self.bytes[PG_BASE_THICKNESS], 2.0, 12.0),
             bud_interval: map_byte(self.bytes[PG_BUD_INTERVAL], 1.0, 10.0),
-            bud_energy: map_byte(self.bytes[PG_BUD_ENERGY], 5.0, 40.0),
             bud_energy_min: map_byte(self.bytes[PG_BUD_ENERGY_MIN], 2.0, 20.0),
             bud_energy_max: map_byte(self.bytes[PG_BUD_ENERGY_MAX], 10.0, 80.0),
             bud_growth_rate: map_byte(self.bytes[PG_BUD_GROWTH_RATE], 0.05, 0.5),
-            attraction_radius: map_byte(self.bytes[PG_ATTRACTION], 20.0, 80.0),
             branch_spread: map_byte(self.bytes[PG_BRANCH_SPREAD], 0.3, 2.0),
             color: [
                 self.bytes[PG_COLOR] as f32 / 255.0,
                 self.bytes[PG_COLOR + 1] as f32 / 255.0,
                 self.bytes[PG_COLOR + 2] as f32 / 255.0,
             ],
-            nutrient_drip: map_byte(self.bytes[PG_NUTRIENT_DRIP], 0.01, 0.05),
+            nutrient_drip: map_byte(self.bytes[PG_NUTRIENT_DRIP], 0.02, 0.15),
         }
-    }
-
-    #[allow(dead_code)]
-    pub fn mutate(&self, rng: &mut StdRng) -> PlantGenome {
-        let mut child = self.clone();
-        // 1-3 bit flips
-        for _ in 0..rng.random_range(1..=3u32) {
-            let bit = rng.random_range(8u32..256) as usize;
-            child.bytes[bit / 8] ^= 1 << (bit % 8);
-        }
-        // Gaussian perturbation on trait bytes
-        for &off in &[PG_MAX_AGE, PG_GROWTH_RATE, PG_MAX_DEPTH, PG_MAX_STEMS,
-                      PG_SEGMENT_LEN, PG_BASE_THICKNESS, PG_BUD_INTERVAL, PG_BUD_ENERGY,
-                      PG_BUD_ENERGY_MIN, PG_BUD_ENERGY_MAX, PG_BUD_GROWTH_RATE] {
-            if rng.random_range(0.0..1.0_f32) < 0.3 {
-                let delta = gaussian(rng, 10.0);
-                child.bytes[off] = child.bytes[off].saturating_add_signed(delta);
-            }
-        }
-        child
     }
 }
 
@@ -560,6 +545,54 @@ mod tests {
         for &(offset_x, _) in &bp.segments {
             assert!(offset_x < 0.0);
         }
+    }
+
+    #[test]
+    fn crossover_and_mutate_preserves_version_byte() {
+        let parent_a = Genome::from_rng(&mut StdRng::seed_from_u64(1));
+        let parent_b = Genome::from_rng(&mut StdRng::seed_from_u64(2));
+        let version_a = parent_a.bytes[OFF_VERSION];
+        let child = parent_a.crossover_and_mutate(&parent_b, &mut StdRng::seed_from_u64(99), MutationParams::default());
+        assert_eq!(child.bytes[OFF_VERSION], version_a, "Child should preserve version byte from parent A");
+    }
+
+    #[test]
+    fn crossover_and_mutate_is_deterministic() {
+        let parent_a = Genome::from_rng(&mut StdRng::seed_from_u64(1));
+        let parent_b = Genome::from_rng(&mut StdRng::seed_from_u64(2));
+        let params = MutationParams::default();
+        let child1 = parent_a.crossover_and_mutate(&parent_b, &mut StdRng::seed_from_u64(999), params.clone());
+        let child2 = parent_a.crossover_and_mutate(&parent_b, &mut StdRng::seed_from_u64(999), params);
+        assert_eq!(child1.bytes, child2.bytes);
+    }
+
+    #[test]
+    fn crossover_and_mutate_differs_from_both_parents() {
+        let parent_a = Genome::from_rng(&mut StdRng::seed_from_u64(1));
+        let parent_b = Genome::from_rng(&mut StdRng::seed_from_u64(2));
+        let child = parent_a.crossover_and_mutate(&parent_b, &mut StdRng::seed_from_u64(7), MutationParams::default());
+        let diffs_a = parent_a.bytes.iter().zip(child.bytes.iter()).filter(|(a, b)| a != b).count();
+        let diffs_b = parent_b.bytes.iter().zip(child.bytes.iter()).filter(|(a, b)| a != b).count();
+        assert!(diffs_a > 0, "Child should differ from parent A");
+        assert!(diffs_b > 0, "Child should differ from parent B");
+    }
+
+    #[test]
+    fn oscillator_period_decodes_in_range() {
+        let mut rng = StdRng::seed_from_u64(123);
+        let genome = Genome::from_rng(&mut rng);
+        let pheno = genome.decode();
+        assert!(pheno.oscillator_period >= 2.0 && pheno.oscillator_period <= 20.0,
+            "oscillator_period should be 2..20, got {}", pheno.oscillator_period);
+    }
+
+    #[test]
+    fn attack_power_decodes_in_range() {
+        let mut rng = StdRng::seed_from_u64(123);
+        let genome = Genome::from_rng(&mut rng);
+        let pheno = genome.decode();
+        assert!(pheno.attack_power >= 0.5 && pheno.attack_power <= 3.0,
+            "attack_power should be 0.5..3.0, got {}", pheno.attack_power);
     }
 
     #[test]

@@ -8,6 +8,7 @@ mod charts;
 mod components;
 mod config;
 mod creature_ai;
+mod creature_inspect;
 mod genome;
 mod neural;
 mod plants;
@@ -54,6 +55,7 @@ fn main() {
             ui::UiPlugin,
             save::SavePlugin,
             charts::ChartsPlugin,
+            creature_inspect::CreatureInspectPlugin,
         ))
         .run();
 }
