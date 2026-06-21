@@ -45,6 +45,10 @@ pub struct CreatureBrain(pub Brain);
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Creature;
 
+/// Marker for microbe organisms — simple nutrient-absorbing food sources.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct Microbe;
+
 /// Runtime dietary specialization of a creature.
 /// `specialization` in [0,1] — how locked the creature is toward `dominant_type`.
 /// Max specialization is capped by genome `dietary_flexibility`.
@@ -142,6 +146,12 @@ pub struct FoodBud {
     pub is_meat: bool,
 }
 
+/// Decay timer for meat buds so they auto-despawn if not eaten.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct MeatDecay {
+    pub elapsed: f32,
+}
+
 /// Plant growth state.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct PlantGrowth {
@@ -179,7 +189,7 @@ pub struct CreatureBundle {
 impl CreatureBundle {
     pub fn new(position: Vec2, genome: Genome, rng: &mut StdRng, opt_species_id: Option<crate::genome::SpeciesId>) -> Self {
         let phenotype = genome.decode();
-        let brain = Brain::from_seed(phenotype.neural_seed);
+        let brain = Brain::seed_survival();
         let size = 8.0 * phenotype.size;
         let clamped_size = size.clamp(4.0, 24.0);
         let color = Color::srgb(phenotype.color[0], phenotype.color[1], phenotype.color[2]);

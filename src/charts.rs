@@ -3,8 +3,9 @@ use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use egui_plot::{Line, Plot, PlotPoints};
 
 use crate::analytics::{AnalyticsData, TimeSeries, genome_from_vec};
+use crate::components::{Creature, CreaturePhenotype, Energy, Health, Age};
 use crate::creature_inspect::{NeuralNetData, SelectedCreature};
-use crate::genome::{derive_diet, Diet, BodyPlan, OFF_COLOR};
+use crate::genome::{derive_diet, Diet, BodyPlan, OFF_COLOR, SpeciesId};
 use crate::neural::{N_INPUTS, N_OUTPUTS};
 use crate::state::AppState;
 
@@ -87,6 +88,7 @@ impl Plugin for ChartsPlugin {
                 (
                     charts_window_system.run_if(in_state(AppState::InGame)),
                     neural_network_window_system.run_if(in_state(AppState::InGame)),
+                    creature_info_window_system.run_if(in_state(AppState::InGame)),
                 ),
             )
             .add_systems(
@@ -210,6 +212,9 @@ fn render_population_tab(
 
             let death_points = build_line_points(&analytics.deaths, start_time, end_time);
             plot_ui.line(Line::new("Deaths", PlotPoints::new(death_points)));
+
+            let bio_points = build_line_points(&analytics.biogenesis, start_time, end_time);
+            plot_ui.line(Line::new("Biogenesis", PlotPoints::new(bio_points)));
         });
 
     ui.add_space(8.0);
@@ -871,6 +876,61 @@ const OUTPUT_LABELS: [&str; N_OUTPUTS] = [
     "Seek Nutr", "Seek Temp", "Cohere", "Threat Avoid",
     "Emit Signal", "Attack",
 ];
+
+fn creature_info_window_system(
+    mut contexts: EguiContexts,
+    selected: Res<SelectedCreature>,
+    analytics: Res<AnalyticsData>,
+    creature_query: Query<(&Energy, &Health, &Age, &CreaturePhenotype, &SpeciesId), With<Creature>>,
+    mut charts_open: ResMut<ChartsOpen>,
+    mut chart_tab: ResMut<ChartTab>,
+    mut selected_species: ResMut<SelectedSpecies>,
+) {
+    let Some(entity) = selected.0 else { return; };
+    let Ok((energy, health, age, phenotype, species_id)) = creature_query.get(entity) else { return; };
+
+    let Ok(ctx) = contexts.ctx_mut() else { return; };
+
+    egui::Window::new("Creature")
+        .default_size([250.0, 300.0])
+        .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
+        .resizable(true)
+        .collapsible(true)
+        .show(ctx, |ui| {
+            // Species name as a clickable link to the genealogy tree.
+            let species_name = analytics.genealogy.get(*species_id)
+                .map(|n| n.latin_name.as_str())
+                .unwrap_or("Unknown species");
+            ui.horizontal(|ui| {
+                ui.label("Species:");
+                if ui.link(species_name).clicked() {
+                    selected_species.0 = Some(*species_id);
+                    *chart_tab = ChartTab::Genealogy;
+                    charts_open.0 = true;
+                }
+            });
+            ui.separator();
+
+            ui.label(format!("Diet: {:?}", derive_diet(phenotype.0.food_mask)));
+            ui.label(format!("Age: {:.0}s", age.0));
+            ui.add_space(4.0);
+
+            ui.label("Vitals:");
+            stat_bar(ui, "Energy", energy.current, 0.0, energy.max * 2.0, egui::Color32::from_rgb(50, 180, 80));
+            stat_bar(ui, "Health", health.current, 0.0, health.max, egui::Color32::from_rgb(220, 60, 60));
+            ui.add_space(4.0);
+
+            ui.label("Traits:");
+            stat_bar(ui, "Speed", phenotype.0.speed, 10.0, 120.0, egui::Color32::from_rgb(50, 180, 80));
+            stat_bar(ui, "Size", phenotype.0.size, 0.3, 2.5, egui::Color32::from_rgb(50, 180, 80));
+            stat_bar(ui, "Metabolism", phenotype.0.metabolism, 0.5, 4.0, egui::Color32::from_rgb(50, 180, 80));
+            stat_bar(ui, "Thermal pref", phenotype.0.thermal_pref, -10.0, 60.0, egui::Color32::from_rgb(50, 180, 80));
+
+            ui.add_space(4.0);
+            let pop = analytics.species_population.get(species_id).copied().unwrap_or(0);
+            ui.label(format!("Species population: {}", pop));
+        });
+}
 
 fn neural_network_window_system(
     mut contexts: EguiContexts,

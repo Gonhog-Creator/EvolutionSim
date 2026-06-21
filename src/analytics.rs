@@ -25,15 +25,20 @@ pub struct DataPoint {
     pub value: f32,
 }
 
-/// Time-series metric tracker. Stores every sample; no ring buffer.
+/// Time-series metric tracker. Caps stored points to avoid unbounded memory growth.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TimeSeries {
     pub points: Vec<DataPoint>,
 }
 
+const MAX_TS_POINTS: usize = 3600;
+
 impl TimeSeries {
     pub fn push(&mut self, time: f32, value: f32) {
         self.points.push(DataPoint { time, value });
+        if self.points.len() > MAX_TS_POINTS {
+            self.points.drain(0..(self.points.len() - MAX_TS_POINTS));
+        }
     }
 
     /// Get points within a time window [start, end].
@@ -294,6 +299,7 @@ pub struct AnalyticsData {
     pub starvation_deaths: TimeSeries,
     pub age_deaths: TimeSeries,
     pub combat_deaths: TimeSeries,
+    pub biogenesis: TimeSeries,
     pub genealogy: GenealogyTree,
     /// Map from species ID to its current population count.
     pub species_population: HashMap<SpeciesId, usize>,
@@ -318,6 +324,7 @@ impl AnalyticsData {
         self.starvation_deaths.push(t, stats.starvation_deaths as f32);
         self.age_deaths.push(t, stats.age_deaths as f32);
         self.combat_deaths.push(t, stats.combat_deaths as f32);
+        self.biogenesis.push(t, stats.biogenesis as f32);
     }
 
     /// Register a creature birth and track/speciate it.

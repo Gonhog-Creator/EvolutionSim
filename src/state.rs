@@ -1,4 +1,7 @@
 use bevy::prelude::*;
+use std::collections::VecDeque;
+use std::collections::HashMap;
+use std::time::Duration;
 
 /// Top-level application flow.
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Hash, States)]
@@ -26,19 +29,20 @@ pub struct SimStats {
     pub meat_eaten: f32,
     pub nutrients_eaten: f32,
     pub buds_grown: u64,
+    pub biogenesis: u64,
 }
 
 /// Ring-buffer event log for debug analysis.
 #[derive(Resource)]
 pub struct SimLog {
-    pub entries: Vec<String>,
+    pub entries: VecDeque<String>,
     pub max_entries: usize,
 }
 
 impl Default for SimLog {
     fn default() -> Self {
         Self {
-            entries: Vec::with_capacity(4096),
+            entries: VecDeque::with_capacity(4096),
             max_entries: 4096,
         }
     }
@@ -48,9 +52,9 @@ impl SimLog {
     pub fn push(&mut self, elapsed: f32, msg: &str) {
         let line = format!("[t={:.1}s] {}", elapsed, msg);
         if self.entries.len() >= self.max_entries {
-            self.entries.remove(0);
+            self.entries.pop_front();
         }
-        self.entries.push(line);
+        self.entries.push_back(line);
     }
 }
 
@@ -97,4 +101,14 @@ pub struct SimSpeed(pub f32);
 /// Run condition: simulation systems tick only while in-game and not paused.
 pub fn sim_active(state: Res<State<AppState>>, paused: Res<Paused>) -> bool {
     *state.get() == AppState::InGame && !paused.0
+}
+
+/// Per-system execution times for the debug profiler display.
+#[derive(Resource, Default)]
+pub struct SystemTimings(pub HashMap<String, Duration>);
+
+impl SystemTimings {
+    pub fn record(&mut self, name: &str, duration: Duration) {
+        self.0.insert(name.to_string(), duration);
+    }
 }

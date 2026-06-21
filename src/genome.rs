@@ -67,6 +67,7 @@ pub struct Phenotype {
     pub mark_strength: f32,       // overall marking strength (0..1)
     pub oscillator_period: f32,   // internal clock period in seconds (2..20)
     pub attack_power: f32,        // neural attack damage multiplier (0.5..3.0)
+    pub turn_rate: f32,           // max turn speed in rad/s (derived from size)
 }
 
 /// Decoded body plan — pseudo-segmented visual layout derived from genome bytes.
@@ -227,6 +228,9 @@ impl Genome {
         // Start as simple nutrient-absorbing creatures with no eyes.
         bytes[OFF_FOOD_MASK] = FOOD_NUTRIENT;
         bytes[OFF_EYE_COUNT] = 0;
+        // Neutral buoyancy — creatures start neutrally buoyant and evolve
+        // depth preference through mutation.
+        bytes[OFF_BUOYANCY] = 128;
         // No body plan segments, tail, or fins — evolve those later.
         bytes[OFF_BP_SEGMENT_COUNT] = 0;
         bytes[OFF_BP_TAIL_LEN] = 0;
@@ -235,9 +239,10 @@ impl Genome {
     }
 
     pub fn decode(&self) -> Phenotype {
+        let size = map_byte(self.bytes[OFF_SIZE], 0.3, 2.5);
         Phenotype {
             speed: map_byte(self.bytes[OFF_SPEED], 10.0, 120.0),
-            size: map_byte(self.bytes[OFF_SIZE], 0.3, 2.5),
+            size,
             metabolism: map_byte(self.bytes[OFF_METABOLISM], 0.5, 5.0),
             gill_efficiency: map_byte(self.bytes[OFF_GILL_EFF], 0.5, 3.0),
             buoyancy: map_byte(self.bytes[OFF_BUOYANCY], -1.0, 1.0),
@@ -273,6 +278,7 @@ impl Genome {
             mark_strength: map_byte(self.bytes[OFF_MARK_STRENGTH], 0.0, 1.0),
             oscillator_period: map_byte(self.bytes[OFF_OSC_PERIOD], 2.0, 20.0),
             attack_power: map_byte(self.bytes[OFF_ATTACK_POWER], 0.5, 3.0),
+            turn_rate: 3.0 / size.max(0.1),
         }
     }
 

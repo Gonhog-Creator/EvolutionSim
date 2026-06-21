@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use std::collections::HashMap;
 
 use crate::components::Position;
+use crate::state::SystemTimings;
 
 /// Spatial hash grid for O(1) neighbor queries.
 /// Rebuilt every fixed update (incremental updates can come later if profiling demands).
@@ -55,10 +56,18 @@ impl SpatialHash {
 
 pub fn rebuild_spatial_hash(
     mut spatial: ResMut<SpatialHash>,
+    mut timings: ResMut<SystemTimings>,
     query: Query<(Entity, &Position)>,
 ) {
+    let _start = std::time::Instant::now();
     spatial.clear();
     for (entity, pos) in query.iter() {
         spatial.insert(entity, pos.0);
     }
+    // Periodically remove empty buckets to prevent unbounded HashMap growth.
+    // Only when many empty buckets have accumulated.
+    if spatial.buckets.len() > spatial.buckets.values().filter(|b| !b.is_empty()).count() * 2 {
+        spatial.buckets.retain(|_, b| !b.is_empty());
+    }
+    timings.record("spatial_hash", _start.elapsed());
 }

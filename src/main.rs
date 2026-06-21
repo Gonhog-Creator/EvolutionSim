@@ -46,6 +46,7 @@ fn main() {
         .init_resource::<state::Paused>()
         .init_resource::<state::SimStats>()
         .init_resource::<state::SimLog>()
+        .init_resource::<state::SystemTimings>()
         .init_resource::<analytics::AnalyticsData>()
         .add_plugins((
             camera::CameraPlugin,

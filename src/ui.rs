@@ -3,7 +3,7 @@ use bevy::prelude::*;
 
 use crate::charts::ChartsOpen;
 use crate::config::Settings;
-use crate::state::{AppState, DebugMenuOpen, DebugZones, Paused, SimLog, SimSpeed, SimStats, UpsTracker};
+use crate::state::{AppState, DebugMenuOpen, DebugZones, Paused, SimLog, SimSpeed, SimStats, SystemTimings, UpsTracker};
 use crate::world::{format_time_of_day, SelectedLightBand, SpectralConfig, N_SPECTRAL_BANDS};
 
 const NORMAL_BUTTON: Color = Color::srgb(0.15, 0.17, 0.20);
@@ -48,6 +48,10 @@ struct UpsText;
 /// Marker for UPS history text in the debug info panel.
 #[derive(Component)]
 struct UpsHistoryText;
+
+/// Marker for profiler timings text in the debug info panel.
+#[derive(Component)]
+struct ProfilerText;
 
 /// Marker for checkbox elements.
 #[derive(Component)]
@@ -294,7 +298,7 @@ fn setup_hud(mut commands: Commands) {
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
-            top: px(10),
+            top: px(110),
             left: px(10),
             flex_direction: FlexDirection::Column,
             row_gap: px(8),
@@ -314,6 +318,15 @@ fn setup_hud(mut commands: Commands) {
                 },
                 TextColor(Color::srgb(0.8, 0.8, 0.8)),
                 UpsHistoryText,
+            ),
+            (
+                Text::new(""),
+                TextFont {
+                    font_size: 12.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.7, 0.85, 0.7)),
+                ProfilerText,
             ),
         ],
     ));
@@ -780,8 +793,8 @@ fn save_log_button_interaction(
                     stats.starvation_deaths, stats.age_deaths, stats.combat_deaths
                 ));
                 contents.push_str(&format!(
-                    "Food eaten: {:.1} | Meat eaten: {:.1} | Nutrients eaten: {:.1} | Buds grown: {}\n\n",
-                    stats.food_eaten, stats.meat_eaten, stats.nutrients_eaten, stats.buds_grown
+                    "Food eaten: {:.1} | Meat eaten: {:.1} | Nutrients eaten: {:.1} | Buds grown: {} | Biogenesis: {}\n\n",
+                    stats.food_eaten, stats.meat_eaten, stats.nutrients_eaten, stats.buds_grown, stats.biogenesis
                 ));
                 contents.push_str("--- Events ---\n");
                 for entry in &log.entries {
@@ -888,7 +901,8 @@ fn update_ups_display(
 fn update_debug_info(
     debug_open: Res<DebugMenuOpen>,
     tracker: Res<UpsTracker>,
-    mut history_query: Query<&mut Text, With<UpsHistoryText>>,
+    timings: Res<SystemTimings>,
+    mut text_query: Query<(&mut Text, Option<&ProfilerText>, Option<&UpsHistoryText>)>,
     mut vis_query: Query<&mut Visibility, With<DebugInfo>>,
 ) {
     for mut vis in &mut vis_query {
@@ -903,11 +917,27 @@ fn update_debug_info(
         return;
     }
 
-    for mut text in history_query.iter_mut() {
-        let avg: f32 = tracker.history.iter().sum::<f32>() / tracker.history.len() as f32;
-        let min = tracker.history.iter().cloned().fold(f32::INFINITY, f32::min);
-        let max = tracker.history.iter().cloned().fold(0.0f32, f32::max);
-        text.0 = format!("Avg: {:.1}  Min: {:.1}  Max: {:.1}", avg, min, max);
+    for (mut text, profiler, history) in text_query.iter_mut() {
+        if let Some(_) = history {
+            let avg: f32 = tracker.history.iter().sum::<f32>() / tracker.history.len() as f32;
+            let min = tracker.history.iter().cloned().fold(f32::INFINITY, f32::min);
+            let max = tracker.history.iter().cloned().fold(0.0f32, f32::max);
+            text.0 = format!("Avg: {:.1}  Min: {:.1}  Max: {:.1}", avg, min, max);
+        } else if profiler.is_some() {
+            let mut entries: Vec<(&String, &std::time::Duration)> = timings.0.iter().collect();
+            entries.sort_by(|a, b| b.1.cmp(a.1));
+            let total_us: u128 = entries.iter().map(|(_, d)| d.as_micros()).sum();
+            let mut lines = Vec::with_capacity(entries.len() + 2);
+            lines.push(format!("--- System timings (total: {:.2}ms) ---", total_us as f64 / 1000.0));
+            for (name, dur) in &entries {
+                let us = dur.as_micros();
+                let pct = if total_us > 0 { us as f64 / total_us as f64 * 100.0 } else { 0.0 };
+                let bar_len = (pct / 5.0).round() as usize;
+                let bar: String = "=".repeat(bar_len);
+                lines.push(format!("{:<14} {:>6.2}ms {:>5.1}% {}", name, us as f64 / 1000.0, pct, bar));
+            }
+            text.0 = lines.join("\n");
+        }
     }
 }
 

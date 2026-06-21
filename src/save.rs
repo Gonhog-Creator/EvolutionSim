@@ -172,6 +172,9 @@ fn init_log(mut timer: ResMut<LogTimer>) {
     if let Err(e) = fs::write(LOG_PATH, "elapsed,population,births,deaths\n") {
         error!("log: failed to init {LOG_PATH}: {e}");
     }
+    if let Err(e) = fs::write(COMBINED_LOG_PATH, "=== Simulation Log ===\n\n") {
+        error!("log: failed to init {COMBINED_LOG_PATH}: {e}");
+    }
 }
 
 fn log_system(stats: Res<SimStats>, mut timer: ResMut<LogTimer>) {
@@ -196,8 +199,8 @@ fn log_system(stats: Res<SimStats>, mut timer: ResMut<LogTimer>) {
 
     // Append human-readable stats to the combined log.
     let combined_row = format!(
-        "[t={:.1}s] Population: {} | Births: {} | Deaths: {}\n",
-        stats.elapsed, stats.population, stats.births, stats.deaths
+        "[t={:.1}s] Population: {} | Births: {} | Deaths: {} | Biogenesis: {}\n",
+        stats.elapsed, stats.population, stats.births, stats.deaths, stats.biogenesis
     );
     match fs::OpenOptions::new().append(true).open(COMBINED_LOG_PATH) {
         Ok(mut file) => {

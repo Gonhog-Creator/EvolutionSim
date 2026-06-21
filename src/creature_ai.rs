@@ -5,7 +5,7 @@ use crate::config::Settings;
 use crate::genome::{FoodType, Genome, SpeciesId};
 use crate::neural::{N_INPUTS, N_OUTPUTS};
 use crate::spatial::SpatialHash;
-use crate::state::SimSpeed;
+use crate::state::{SimSpeed, SystemTimings};
 use crate::world::{LightGrid, SignalGrid, WorldGrid};
 
 // ============================================================================
@@ -157,6 +157,7 @@ pub fn sensor_system(
     signal_grid: Res<SignalGrid>,
     spatial: Res<SpatialHash>,
     time: Res<Time>,
+    mut timings: ResMut<SystemTimings>,
     creature_query: Query<(Entity, &Position, &Velocity, &Energy, &Age, &BoundingBox, &CreaturePhenotype, &CreatureGenome, &SpeciesId), With<Creature>>,
     food_query: Query<(Entity, &Position), With<FoodBud>>,
     all_creature_query: Query<(Entity, &Position, &CreaturePhenotype, &CreatureGenome, &SpeciesId), With<Creature>>,
@@ -164,6 +165,7 @@ pub fn sensor_system(
     mut nearby_buf: Local<Vec<Entity>>,
     mut probe_buf: Local<Vec<Entity>>,
 ) {
+    let _start = std::time::Instant::now();
     let w = grid.width;
     let h = grid.height;
     let world_width = settings.simulation.world_width;
@@ -457,6 +459,7 @@ pub fn sensor_system(
         sensor.data[37] = ((sig_fwd_tile - sig_here) / 255.0).clamp(-1.0, 1.0);
         sensor.data[38] = ((sig_lr_tile - sig_here) / 255.0).clamp(-1.0, 1.0);
     }
+    timings.record("sensor", _start.elapsed());
 }
 
 // ============================================================================
@@ -510,14 +513,18 @@ pub fn behavior_mixer_system(
     _settings: Res<Settings>,
     _grid: Res<WorldGrid>,
     sim_speed: Res<SimSpeed>,
-    mut query: Query<(&SensorArray, &BehaviorWeights, &CreaturePhenotype, &Energy, &mut Velocity, &mut SteeringOutput, &mut NeuralActions), With<Creature>>,
+    mut timings: ResMut<SystemTimings>,
+    mut query: Query<(&SensorArray, &BehaviorWeights, &CreaturePhenotype, &CreatureBodyPlan, &Energy, &mut Velocity, &mut SteeringOutput, &mut NeuralActions), With<Creature>>,
 ) {
+    let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
 
-    for (sensor, weights, phenotype, energy, mut vel, mut steering, mut actions) in query.iter_mut() {
+    for (sensor, weights, phenotype, body_plan, energy, mut vel, mut steering, mut actions) in query.iter_mut() {
         let mut total_force = Vec2::ZERO;
         let max_speed = phenotype.0.speed;
         let energy_norm = energy.current / energy.max;
+        // Effective turn rate: base from size, boosted by fins and tail (more maneuverable).
+        let turn_rate = phenotype.0.turn_rate * (1.0 + body_plan.0.fin_size * 0.5 + body_plan.0.tail_len * 0.3);
 
         // Facing direction from current velocity (used for eye-based steering).
         let speed = vel.0.length();
@@ -644,14 +651,31 @@ pub fn behavior_mixer_system(
         actions.emit_signal = weights.weights[behavior::EMIT_SIGNAL].max(0.0);
         actions.attack = weights.weights[behavior::ATTACK].max(0.0);
 
-        // Apply acceleration with max force limit
+        // Apply acceleration with max force limit, then clamp angular change
+        // to respect the creature's turn rate. This prevents instant direction
+        // flips and creates a natural turning radius (radius = speed / turn_rate).
         let max_force = max_speed * 3.0;
         let clamped_force = total_force.clamp_length_max(max_force);
-        vel.0 += clamped_force * dt;
-        vel.0 = vel.0.clamp_length_max(max_speed);
+        let new_vel = vel.0 + clamped_force * dt;
+        let new_speed = new_vel.length().min(max_speed);
+
+        if new_speed > 0.001 && speed > 0.001 {
+            let current_angle = vel.0.y.atan2(vel.0.x);
+            let desired_angle = new_vel.y.atan2(new_vel.x);
+            let angle_diff = (desired_angle - current_angle + std::f32::consts::PI)
+                .rem_euclid(std::f32::consts::TAU)
+                - std::f32::consts::PI;
+            let max_turn = turn_rate * dt;
+            let clamped_diff = angle_diff.clamp(-max_turn, max_turn);
+            let final_angle = current_angle + clamped_diff;
+            vel.0 = Vec2::new(final_angle.cos(), final_angle.sin()) * new_speed;
+        } else {
+            vel.0 = new_vel.clamp_length_max(max_speed);
+        }
 
         steering.force = clamped_force;
     }
+    timings.record("behavior", _start.elapsed());
 }
 
 /// Creatures emit pheromone signals based on their neural EMIT_SIGNAL output.
@@ -659,8 +683,10 @@ pub fn signal_emission_system(
     settings: Res<Settings>,
     mut signal_grid: ResMut<SignalGrid>,
     grid: Res<WorldGrid>,
+    mut timings: ResMut<SystemTimings>,
     mut query: Query<(&Position, &NeuralActions, &mut Energy), With<Creature>>,
 ) {
+    let _start = std::time::Instant::now();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     const SIGNAL_ENERGY_COST: f32 = 0.5;
@@ -672,16 +698,19 @@ pub fn signal_emission_system(
         signal_grid.emit(tx, ty, amount);
         energy.current -= SIGNAL_ENERGY_COST;
     }
+    timings.record("signal", _start.elapsed());
 }
 
 /// Neural-driven attack: creatures with high ATTACK output damage nearby creatures.
 pub fn neural_attack_system(
     spatial: Res<SpatialHash>,
+    mut timings: ResMut<SystemTimings>,
     query: Query<(Entity, &Position, &CreaturePhenotype, &NeuralActions, &SpeciesId), With<Creature>>,
     mut victim_query: Query<&mut Health, With<Creature>>,
     mut attacker_energy: Query<&mut Energy, With<Creature>>,
     mut nearby_buf: Local<Vec<Entity>>,
 ) {
+    let _start = std::time::Instant::now();
     const NEURAL_ATTACK_RANGE: f32 = 25.0;
     const NEURAL_ATTACK_COST: f32 = 5.0;
 
@@ -710,6 +739,7 @@ pub fn neural_attack_system(
             energy.current -= NEURAL_ATTACK_COST;
         }
     }
+    timings.record("neural_attack", _start.elapsed());
 }
 
 // ============================================================================
@@ -717,12 +747,15 @@ pub fn neural_attack_system(
 // ============================================================================
 
 pub fn neural_ai_system(
+    mut timings: ResMut<SystemTimings>,
     mut query: Query<(&SensorArray, &CreatureBrain, &mut BehaviorWeights), With<Creature>>,
 ) {
+    let _start = std::time::Instant::now();
     for (sensor, brain, mut weights) in query.iter_mut() {
         let outputs = brain.0.forward(&sensor.data);
         for i in 0..N_BEHAVIORS.min(outputs.len()) {
             weights.weights[i] = outputs[i];
         }
     }
+    timings.record("neural_ai", _start.elapsed());
 }

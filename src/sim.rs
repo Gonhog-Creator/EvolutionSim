@@ -9,8 +9,9 @@ use crate::components::*;
 use crate::config::Settings;
 use crate::creature_ai::{sensor_system, behavior_mixer_system, neural_ai_system, signal_emission_system, neural_attack_system};
 use crate::genome::{FoodType, Genome, MutationParams, SpeciesId};
+use crate::neural::Brain;
 use crate::spatial::{rebuild_spatial_hash, SpatialHash};
-use crate::state::{sim_active, AppState, SimLog, SimSpeed, SimStats};
+use crate::state::{sim_active, AppState, SimLog, SimSpeed, SimStats, SystemTimings};
 use crate::world::{WorldGrid, do_saturation};
 
 const SPATIAL_CELL_SIZE: f32 = 50.0;
@@ -22,6 +23,40 @@ const NUTRIENT_DRAIN: f32 = 0.05;
 const MAX_AGE: f32 = 210.0;
 /// Movement drag coefficient — larger/faster creatures burn more energy.
 const DRAG_COEFF: f32 = 0.025;
+/// Buoyancy force strength — controls how strongly buoyancy affects vertical drift.
+const BUOYANCY_FORCE: f32 = 15.0;
+/// Neural mutation rate — probability each weight is perturbed during reproduction.
+const NEURAL_MUTATION_RATE: f32 = 0.12;
+/// Neural mutation sigma — standard deviation of Gaussian perturbation.
+const NEURAL_MUTATION_SIGMA: f32 = 0.3;
+/// Metabolic cost per neuron in the brain.
+const NEURAL_COST_PER_NEURON: f32 = 0.008;
+/// Metabolic cost per synaptic connection in the brain.
+const NEURAL_COST_PER_CONNECTION: f32 = 0.0005;
+/// Pressure stress coefficient — extra metabolic cost when outside pressure tolerance.
+const PRESSURE_STRESS_COEFF: f32 = 0.5;
+
+// --- Microbe constants ---
+/// Maximum microbe population.
+const MICROBE_MAX_POPULATION: usize = 500;
+/// Fraction of tile nutrients a microbe absorbs per second.
+const MICROBE_ABSORB_RATE: f32 = 0.03;
+/// Energy at which a microbe will split into two.
+const MICROBE_CLONE_THRESHOLD: f32 = 40.0;
+/// Energy cost of cloning (given to offspring).
+const MICROBE_CLONE_COST: f32 = 20.0;
+/// Maximum microbe energy.
+const MICROBE_MAX_ENERGY: f32 = 60.0;
+/// Visual size of microbes.
+const MICROBE_SIZE: f32 = 3.0;
+/// Brownian motion strength for microbe drift (pixels/sec).
+const MICROBE_DRIFT: f32 = 8.0;
+/// Chance per second for a well-fed microbe to evolve into a creature when population is low.
+const MICROBE_EVOLUTION_RATE: f32 = 0.002;
+/// Population threshold below which microbe evolution can occur (per biome).
+const EVOLUTION_POP_THRESHOLD: usize = 20;
+/// Fraction of nutrient tiles that get new microbes each second when total population is low.
+const MICROBE_RESPAWN_RATE: f32 = 0.5;
 
 /// Seeded RNG resource; sole randomness source for the simulation.
 #[derive(Resource)]
@@ -33,6 +68,7 @@ impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(SpatialHash::new(SPATIAL_CELL_SIZE))
             .add_systems(OnEnter(AppState::InGame), spawn_initial_creatures.after(crate::world::init_world))
+            .add_systems(OnEnter(AppState::InGame), spawn_initial_microbes.after(crate::world::init_world).after(spawn_initial_creatures))
             .add_systems(
                 FixedUpdate,
                 (
@@ -60,7 +96,10 @@ impl Plugin for SimulationPlugin {
                         .after(forage_system)
                         .after(attack_system)
                         .after(neural_attack_system),
+                    microbe_system
+                        .after(forage_system),
                     death_system,
+                    meat_decay_system,
                     stats_system,
                 )
                     .run_if(sim_active),
@@ -155,7 +194,9 @@ fn movement_system(
     grid: Res<WorldGrid>,
     sim_speed: Res<SimSpeed>,
     mut query: Query<(&mut Position, &mut Velocity, &BoundingBox, &mut Energy, &CreaturePhenotype), With<Creature>>,
+    mut timings: ResMut<SystemTimings>,
 ) {
+    let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
@@ -164,6 +205,10 @@ fn movement_system(
 
     for (mut pos, mut vel, bbox, mut energy, phenotype) in query.iter_mut() {
         let cur = pos.0;
+
+        // Buoyancy: positive = floats up, negative = sinks down. Applied as a
+        // gentle vertical acceleration before collision resolution.
+        vel.0.y += phenotype.0.buoyancy * BUOYANCY_FORCE * dt;
 
         // Drag: moving through water costs energy proportional to speed * body size.
         let speed = vel.0.length();
@@ -199,6 +244,7 @@ fn movement_system(
             vel.0.y = 0.0;
         }
     }
+    timings.record("movement", _start.elapsed());
 }
 
 fn forage_system(
@@ -208,10 +254,13 @@ fn forage_system(
     spatial: Res<SpatialHash>,
     sim_speed: Res<SimSpeed>,
     mut stats: ResMut<SimStats>,
+    mut timings: ResMut<SystemTimings>,
     mut creature_query: Query<(&Position, &mut Energy, &CreaturePhenotype, &mut DietaryLock), With<Creature>>,
     mut bud_query: Query<(Entity, &Position, &mut FoodBud)>,
+    mut microbe_query: Query<(Entity, &Position, &mut Energy), (With<Microbe>, Without<Creature>)>,
     mut nearby_buf: Local<Vec<Entity>>,
 ) {
+    let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
@@ -221,6 +270,7 @@ fn forage_system(
         spatial.query_nearby_to_vec(pos.0, eat_radius, &mut nearby_buf);
 
         let starving = energy.current < energy.max * 0.3;
+        let critical_hunger = energy.current < energy.max * 0.1;
         let flex = phenotype.0.dietary_flexibility;
         let max_lock = (1.0 - flex * 0.5).clamp(0.35, 0.95);
         let strongly_locked = lock.specialization > 0.85 && !starving;
@@ -239,7 +289,10 @@ fn forage_system(
                     };
 
                     // Genome-encoded food preference: cannot eat what the food mask lacks.
-                    if phenotype.0.food_mask & food_type.mask() == 0 {
+                    // Critical hunger override: starving creatures can eat outside their
+                    // mask at low efficiency, enabling rare diet expansion.
+                    let outside_mask = phenotype.0.food_mask & food_type.mask() == 0;
+                    if outside_mask && !critical_hunger {
                         continue;
                     }
 
@@ -255,7 +308,10 @@ fn forage_system(
                     bud.consumed = true;
 
                     // Efficiency modifier based on dietary lock.
-                    let efficiency = if let Some(dominant) = lock.dominant_type {
+                    // Eating outside food mask at critical hunger is very inefficient.
+                    let efficiency = if outside_mask {
+                        0.1
+                    } else if let Some(dominant) = lock.dominant_type {
                         if food_type == dominant {
                             1.0 + lock.specialization * 0.4
                         } else {
@@ -294,6 +350,55 @@ fn forage_system(
                     }
                 }
             }
+
+            // Eat microbes (treated as Nutrient food type).
+            if let Ok((_, microbe_pos, mut microbe_energy)) = microbe_query.get_mut(bud_entity) {
+                let dist = pos.0.distance(microbe_pos.0);
+                let microbe_outside_mask = phenotype.0.food_mask & FoodType::Nutrient.mask() == 0;
+                if dist < eat_radius && (!microbe_outside_mask || critical_hunger) {
+                    let food_type = FoodType::Nutrient;
+                    let skip_microbe = strongly_locked
+                        && lock.dominant_type.map_or(false, |d| d != food_type);
+                    if !skip_microbe && microbe_energy.current > 0.0 {
+                        let consumed = (NUTRIENT_DRAIN * dt * phenotype.0.metabolism * 5.0)
+                            .min(microbe_energy.current);
+                        microbe_energy.current -= consumed;
+
+                        let efficiency = if microbe_outside_mask {
+                            0.1
+                        } else if let Some(dominant) = lock.dominant_type {
+                            if food_type == dominant {
+                                1.0 + lock.specialization * 0.4
+                            } else {
+                                (1.0 - lock.specialization * 0.6).max(0.15)
+                            }
+                        } else {
+                            1.0
+                        };
+
+                        let gained = consumed * FORAGE_RATE * efficiency;
+                        energy.current = (energy.current + gained).min(energy.max * 2.0);
+                        stats.nutrients_eaten += gained;
+
+                        // Reinforce dietary lock toward Nutrient.
+                        if let Some(dominant) = lock.dominant_type {
+                            if food_type == dominant {
+                                lock.specialization = (lock.specialization + 0.03 * (1.0 - flex))
+                                    .min(max_lock);
+                            } else {
+                                lock.specialization = (lock.specialization - 0.06).max(0.0);
+                                if lock.specialization < 0.2 {
+                                    lock.dominant_type = Some(food_type);
+                                    lock.specialization = 0.25;
+                                }
+                            }
+                        } else {
+                            lock.dominant_type = Some(food_type);
+                            lock.specialization = (0.1 + 0.03 * (1.0 - flex)).min(max_lock);
+                        }
+                    }
+                }
+            }
         }
 
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
@@ -303,7 +408,9 @@ fn forage_system(
             let nutrient_type = FoodType::Nutrient;
 
             // Cannot eat nutrients if the genome lacks the nutrient bit.
-            if phenotype.0.food_mask & nutrient_type.mask() == 0 {
+            // Critical hunger override allows desperate eating.
+            let nutrient_outside_mask = phenotype.0.food_mask & nutrient_type.mask() == 0;
+            if nutrient_outside_mask && !critical_hunger {
                 continue;
             }
 
@@ -315,7 +422,9 @@ fn forage_system(
                 let consumed = (NUTRIENT_DRAIN * dt * phenotype.0.metabolism).min(tile.nutrients);
                 tile.nutrients -= consumed;
 
-                let efficiency = if let Some(dominant) = lock.dominant_type {
+                let efficiency = if nutrient_outside_mask {
+                    0.1
+                } else if let Some(dominant) = lock.dominant_type {
                     if nutrient_type == dominant {
                         1.0 + lock.specialization * 0.4
                     } else {
@@ -350,6 +459,7 @@ fn forage_system(
             }
         }
     }
+    timings.record("forage", _start.elapsed());
 }
 
 fn metabolism_system(
@@ -358,10 +468,13 @@ fn metabolism_system(
     settings: Res<Settings>,
     sim_speed: Res<SimSpeed>,
     mut query: Query<(&Position, &mut Energy, &mut Age, &CreaturePhenotype, &CreatureBodyPlan), With<Creature>>,
+    mut timings: ResMut<SystemTimings>,
 ) {
+    let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
+    let max_depth = settings.simulation.world_tiles_height as f32 * 0.5;
 
     for (pos, mut energy, mut age, phenotype, body_plan) in query.iter_mut() {
         age.0 += dt;
@@ -379,14 +492,29 @@ fn metabolism_system(
         let o2_frac = (tile.oxygen / sat).clamp(0.0, 1.0);
         let o2_mult = 0.5 + 0.5 * o2_frac;
 
+        // Pressure stress: creatures deeper than their tolerance pay extra metabolic cost.
+        let depth_norm = (tile.depth / max_depth).clamp(0.0, 1.0);
+        let pressure_excess = (depth_norm - phenotype.0.pressure_tolerance).max(0.0);
+        let pressure_mult = 1.0 + pressure_excess * PRESSURE_STRESS_COEFF;
+
         // Visual system cost: each eye plus its field-of-view consumes energy.
         let eye_count = phenotype.0.eye_count as f32;
         let vision_cost = 0.10 * eye_count + 0.05 * phenotype.0.eye_fov * eye_count;
-        let total_metabolism = phenotype.0.metabolism + vision_cost + body_plan.0.segment_metabolic_cost;
 
-        let cost = total_metabolism * thermo_mult * o2_mult * dt * 0.14;
+        // Neural metabolic cost: brain complexity consumes energy.
+        // N_H1 + N_H2 neurons, plus all connections between layers.
+        let n_neurons = crate::neural::N_H1 as f32 + crate::neural::N_H2 as f32;
+        let n_connections = (crate::neural::N_H1 * crate::neural::N_INPUTS
+            + crate::neural::N_H2 * crate::neural::N_H1
+            + crate::neural::N_OUTPUTS * crate::neural::N_H2) as f32;
+        let neural_cost = n_neurons * NEURAL_COST_PER_NEURON + n_connections * NEURAL_COST_PER_CONNECTION;
+
+        let total_metabolism = phenotype.0.metabolism + vision_cost + body_plan.0.segment_metabolic_cost + neural_cost;
+
+        let cost = total_metabolism * thermo_mult * o2_mult * pressure_mult * dt * 0.14;
         energy.current -= cost;
     }
+    timings.record("metabolism", _start.elapsed());
 }
 
 fn reproduction_system(
@@ -396,28 +524,34 @@ fn reproduction_system(
     spatial: Res<SpatialHash>,
     mut stats: ResMut<SimStats>,
     mut analytics: ResMut<AnalyticsData>,
+    mut timings: ResMut<SystemTimings>,
     mut queries: ParamSet<(
-        Query<(Entity, &Position, &mut Energy, &CreatureGenome, &CreaturePhenotype, &SpeciesId), With<Creature>>,
-        Query<(Entity, &Position, &Energy, &CreatureGenome), With<Creature>>,
+        Query<(Entity, &Position, &mut Energy, &CreatureGenome, &CreaturePhenotype, &SpeciesId, &CreatureBrain), With<Creature>>,
+        Query<(Entity, &Position, &Energy, &CreatureGenome, &CreatureBrain), With<Creature>>,
     )>,
     population: Query<&Creature>,
     mut nearby_buf: Local<Vec<Entity>>,
     mut mate_fitness: Local<HashMap<Entity, f32>>,
+    mut mate_brains: Local<HashMap<Entity, Brain>>,
 ) {
+    let _start = std::time::Instant::now();
     let pop = population.iter().count();
     if pop >= settings.simulation.population_cap {
+        timings.record("reproduction", _start.elapsed());
         return;
     }
 
     // Build fitness + position lookup maps (read-only pass).
     // Genomes are queried on-demand to avoid cloning all genomes upfront.
     mate_fitness.clear();
+    mate_brains.clear();
     let mut mate_positions: HashMap<Entity, Vec2> = HashMap::new();
     {
         let mate_query = queries.p1();
-        for (other_entity, other_pos, other_energy, _) in mate_query.iter() {
+        for (other_entity, other_pos, other_energy, _, other_brain) in mate_query.iter() {
             mate_fitness.insert(other_entity, other_energy.current / other_energy.max);
             mate_positions.insert(other_entity, other_pos.0);
+            mate_brains.insert(other_entity, other_brain.0.clone());
         }
     }
 
@@ -427,13 +561,14 @@ fn reproduction_system(
         space: f32,
         parent_genome: Genome,
         parent_species: SpeciesId,
+        parent_brain: Brain,
         mate_entity: Option<Entity>,
     }
     let mut actions: Vec<ReproAction> = Vec::new();
 
     {
         let mut query = queries.p0();
-        for (entity, pos, mut energy, genome, phenotype, parent_species) in query.iter_mut() {
+        for (entity, pos, mut energy, genome, phenotype, parent_species, brain) in query.iter_mut() {
             if energy.current < energy.max * 0.85 {
                 continue;
             }
@@ -477,6 +612,7 @@ fn reproduction_system(
                 space,
                 parent_genome: genome.0.clone(),
                 parent_species: *parent_species,
+                parent_brain: brain.0.clone(),
                 mate_entity: best_mate_entity,
             });
         }
@@ -484,15 +620,23 @@ fn reproduction_system(
 
     // Execute crossover + spawns outside of ParamSet borrow.
     for action in actions.drain(..) {
-        let child_genome = if let Some(mate_entity) = action.mate_entity {
+        let (child_genome, child_brain) = if let Some(mate_entity) = action.mate_entity {
             let mate_query = queries.p1();
-            if let Ok((_, _, _, mate_genome)) = mate_query.get(mate_entity) {
-                action.parent_genome.crossover_and_mutate(&mate_genome.0, &mut rng.0, MutationParams::default())
+            if let Ok((_, _, _, mate_genome, mate_brain)) = mate_query.get(mate_entity) {
+                let cg = action.parent_genome.crossover_and_mutate(&mate_genome.0, &mut rng.0, MutationParams::default());
+                let cb = Brain::crossover_and_mutate(&action.parent_brain, &mate_brain.0, &mut rng.0, NEURAL_MUTATION_RATE, NEURAL_MUTATION_SIGMA);
+                (cg, cb)
             } else {
-                action.parent_genome.mutate(&mut rng.0, MutationParams::default())
+                let cg = action.parent_genome.mutate(&mut rng.0, MutationParams::default());
+                let mut cb = action.parent_brain.clone();
+                cb.mutate(&mut rng.0, NEURAL_MUTATION_RATE, NEURAL_MUTATION_SIGMA);
+                (cg, cb)
             }
         } else {
-            action.parent_genome.mutate(&mut rng.0, MutationParams::default())
+            let cg = action.parent_genome.mutate(&mut rng.0, MutationParams::default());
+            let mut cb = action.parent_brain.clone();
+            cb.mutate(&mut rng.0, NEURAL_MUTATION_RATE, NEURAL_MUTATION_SIGMA);
+            (cg, cb)
         };
 
         let child_phenotype = child_genome.decode();
@@ -509,9 +653,11 @@ fn reproduction_system(
         commands.spawn((
             CreatureBundle::new(action.pos + offset, child_genome, &mut rng.0, Some(child_species)),
             DespawnOnExit(AppState::InGame),
-        ));
+        ))
+        .insert(CreatureBrain(child_brain));
         stats.births += 1;
     }
+    timings.record("reproduction", _start.elapsed());
 }
 
 fn health_regen_system(
@@ -544,7 +690,9 @@ fn attack_system(
     mut attacker_query: Query<(Entity, &Position, &CreaturePhenotype, &mut Energy, &mut AttackState, &SpeciesId), With<Creature>>,
     mut victim_query: Query<(&mut Health, &CreaturePhenotype, &SpeciesId, &Position), With<Creature>>,
     mut nearby_buf: Local<Vec<Entity>>,
+    mut timings: ResMut<SystemTimings>,
 ) {
+    let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
 
     // Advance cooldowns for all creatures.
@@ -633,6 +781,228 @@ fn attack_system(
             state.charge_elapsed = 0.0;
         }
     }
+    timings.record("attack", _start.elapsed());
+}
+
+fn spawn_initial_microbes(
+    mut commands: Commands,
+    settings: Res<Settings>,
+    grid: Res<WorldGrid>,
+    mut stats: ResMut<SimStats>,
+) {
+    let world_width = settings.simulation.world_width;
+    let world_height = settings.simulation.world_height;
+    let w = settings.simulation.world_tiles_width;
+    let h = settings.simulation.world_tiles_height;
+    let tile_w = world_width / w as f32;
+    let tile_h = world_height / h as f32;
+    let half_w = world_width / 2.0;
+    let half_h = world_height / 2.0;
+
+    let mut spawned = 0;
+    for ty in 0..h {
+        for tx in 0..w {
+            let tile = grid.tile(tx, ty);
+            if tile.nutrient_regen > 0.0 && !tile.kind.is_solid() {
+                let pos = Vec2::new(
+                    (tx as f32 + 0.5) * tile_w - half_w,
+                    half_h - (ty as f32 + 0.5) * tile_h,
+                );
+                commands.spawn((
+                    Microbe,
+                    Position(pos),
+                    Velocity(Vec2::ZERO),
+                    Energy { current: 30.0, max: MICROBE_MAX_ENERGY },
+                    Sprite {
+                        color: Color::srgb(0.3, 0.8, 0.2),
+                        custom_size: Some(Vec2::splat(MICROBE_SIZE)),
+                        ..Default::default()
+                    },
+                    Transform::from_translation(pos.extend(0.5)),
+                    BoundingBox {
+                        half_w: MICROBE_SIZE / 2.0,
+                        half_h: MICROBE_SIZE / 2.0,
+                    },
+                    DespawnOnExit(AppState::InGame),
+                ));
+                spawned += 1;
+                stats.biogenesis += 1;
+                if spawned >= MICROBE_MAX_POPULATION {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+fn microbe_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut grid: ResMut<WorldGrid>,
+    settings: Res<Settings>,
+    sim_speed: Res<SimSpeed>,
+    mut rng: ResMut<SimRng>,
+    spatial: Res<SpatialHash>,
+    mut stats: ResMut<SimStats>,
+    mut log: ResMut<SimLog>,
+    mut analytics: ResMut<AnalyticsData>,
+    mut timings: ResMut<SystemTimings>,
+    creature_query: Query<(&Position, &Creature), (With<Creature>, Without<Microbe>)>,
+    mut query: Query<(Entity, &mut Position, &mut Velocity, &mut Energy), (With<Microbe>, Without<Creature>)>,
+    mut nearby_buf: Local<Vec<Entity>>,
+    mut biome_counts: Local<HashMap<Biome, usize>>,
+) {
+    let _start = std::time::Instant::now();
+    let dt = time.delta_secs() * sim_speed.0;
+    let world_width = settings.simulation.world_width;
+    let world_height = settings.simulation.world_height;
+
+    // Count creatures per biome.
+    biome_counts.clear();
+    for (pos, _) in creature_query.iter() {
+        let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
+        let biome = grid.tile(tx, ty).biome;
+        *biome_counts.entry(biome).or_insert(0) += 1;
+    }
+
+    let population = query.iter().count();
+    let mut clone_positions: Vec<Vec2> = Vec::new();
+    let mut evolve_positions: Vec<Vec2> = Vec::new();
+
+    for (entity, mut pos, mut vel, mut energy) in query.iter_mut() {
+        let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
+        let tile = grid.tile_mut(tx, ty);
+
+        // Absorb nutrients from the tile.
+        let absorbed = (tile.nutrients * MICROBE_ABSORB_RATE * dt).min(tile.nutrients);
+        tile.nutrients -= absorbed;
+        energy.current = (energy.current + absorbed * 30.0).min(energy.max);
+
+        // Brownian motion: small random drift.
+        vel.0.x += rng.0.random_range(-1.0..1.0) * MICROBE_DRIFT * dt;
+        vel.0.y += rng.0.random_range(-1.0..1.0) * MICROBE_DRIFT * dt;
+        // Damp velocity to prevent runaway drift.
+        vel.0 *= 0.95;
+        // Apply velocity to position.
+        pos.0 += vel.0 * dt;
+
+        // Clone if energy is high enough and not too crowded.
+        if energy.current >= MICROBE_CLONE_THRESHOLD
+            && population + clone_positions.len() < MICROBE_MAX_POPULATION
+        {
+            spatial.query_nearby_to_vec(pos.0, 20.0, &mut nearby_buf);
+            if nearby_buf.len() < 5 {
+                energy.current -= MICROBE_CLONE_COST;
+                clone_positions.push(pos.0);
+            }
+        }
+
+        // Abiogenesis: well-fed microbes can evolve into creatures when local biome population is low.
+        let biome_pop = biome_counts.get(&tile.biome).copied().unwrap_or(0);
+        if energy.current >= MICROBE_MAX_ENERGY * 0.9 && biome_pop < EVOLUTION_POP_THRESHOLD {
+            if rng.0.random_range(0.0..1.0) < MICROBE_EVOLUTION_RATE * dt {
+                energy.current = 0.0; // Consume the microbe.
+                evolve_positions.push(pos.0);
+            }
+        }
+
+        // Despawn if energy depleted.
+        if energy.current <= 0.0 {
+            commands.entity(entity).despawn();
+        }
+    }
+
+    // Spawn clones at collected positions.
+    let clone_count = clone_positions.len();
+    for parent_pos in clone_positions {
+        let offset = Vec2::new(
+            rng.0.random_range(-5.0..5.0),
+            rng.0.random_range(-5.0..5.0),
+        );
+        let child_pos = parent_pos + offset;
+        commands.spawn((
+            Microbe,
+            Position(child_pos),
+            Velocity(Vec2::ZERO),
+            Energy {
+                current: MICROBE_CLONE_COST,
+                max: MICROBE_MAX_ENERGY,
+            },
+            Sprite {
+                color: Color::srgb(0.3, 0.8, 0.2),
+                custom_size: Some(Vec2::splat(MICROBE_SIZE)),
+                ..Default::default()
+            },
+            Transform::from_translation(child_pos.extend(0.5)),
+            BoundingBox {
+                half_w: MICROBE_SIZE / 2.0,
+                half_h: MICROBE_SIZE / 2.0,
+            },
+            DespawnOnExit(AppState::InGame),
+        ));
+        stats.biogenesis += 1;
+    }
+
+    // Abiogenesis: evolve microbes into creatures.
+    for pos in evolve_positions {
+        let genome = Genome::from_rng(&mut rng.0);
+        let phenotype = genome.decode();
+        let species = analytics.register_birth(stats.elapsed, &genome, &phenotype, None);
+        commands.spawn((
+            CreatureBundle::new(pos, genome, &mut rng.0, Some(species)),
+            DespawnOnExit(AppState::InGame),
+        ));
+        stats.births += 1;
+        log.push(stats.elapsed, &format!(
+            "EVOLUTION: microbe evolved into creature at ({:.0}, {:.0})",
+            pos.x, pos.y
+        ));
+    }
+
+    // Respawn microbes on nutrient-rich tiles when population is low.
+    // This prevents biomes from permanently losing all microbes.
+    let current_pop = population + clone_count;
+    if current_pop < MICROBE_MAX_POPULATION {
+        let w = settings.simulation.world_tiles_width;
+        let h = settings.simulation.world_tiles_height;
+        let tile_w = world_width / w as f32;
+        let tile_h = world_height / h as f32;
+        let half_w = world_width / 2.0;
+        let half_h = world_height / 2.0;
+        let respawn_budget = ((MICROBE_RESPAWN_RATE * dt) as usize)
+            .min(MICROBE_MAX_POPULATION - current_pop);
+        let mut spawned = 0;
+        while spawned < respawn_budget {
+            let tx = rng.0.random_range(0..w);
+            let ty = rng.0.random_range(0..h);
+            let tile = grid.tile(tx, ty);
+            if tile.nutrient_regen > 0.0 && !tile.kind.is_solid() {
+                let pos = Vec2::new(
+                    (tx as f32 + 0.5) * tile_w - half_w,
+                    half_h - (ty as f32 + 0.5) * tile_h,
+                );
+                commands.spawn((
+                    Microbe,
+                    Position(pos),
+                    Velocity(Vec2::ZERO),
+                    Energy { current: 30.0, max: MICROBE_MAX_ENERGY },
+                    Sprite {
+                        color: Color::srgb(0.3, 0.8, 0.2),
+                        custom_size: Some(Vec2::splat(MICROBE_SIZE)),
+                        ..Default::default()
+                    },
+                    Transform::from_translation(pos.extend(0.5)),
+                    BoundingBox {
+                        half_w: MICROBE_SIZE / 2.0,
+                        half_h: MICROBE_SIZE / 2.0,
+                    },
+                    DespawnOnExit(AppState::InGame),
+                ));
+                spawned += 1;
+            }
+        }
+    }
+    timings.record("microbe", _start.elapsed());
 }
 
 fn death_system(
@@ -640,8 +1010,10 @@ fn death_system(
     mut stats: ResMut<SimStats>,
     mut log: ResMut<SimLog>,
     mut analytics: ResMut<AnalyticsData>,
+    mut timings: ResMut<SystemTimings>,
     query: Query<(Entity, &Position, &Energy, &Age, &Health, &CreaturePhenotype, &SpeciesId), With<Creature>>,
 ) {
+    let _start = std::time::Instant::now();
     for (entity, pos, energy, age, health, phenotype, species_id) in query.iter() {
         if energy.current <= 0.0 || age.0 >= MAX_AGE || health.current <= 0.0 {
             let reason = if health.current <= 0.0 {
@@ -671,6 +1043,7 @@ fn death_system(
                         consumed: false,
                         is_meat: true,
                     },
+                    MeatDecay { elapsed: 0.0 },
                     Position(pos.0),
                     Sprite {
                         color: Color::srgb(0.6, 0.2, 0.1),
@@ -678,11 +1051,29 @@ fn death_system(
                         ..Default::default()
                     },
                     Transform::from_translation(pos.0.extend(1.0)),
+                    DespawnOnExit(AppState::InGame),
                 ));
             }
             analytics.register_death(stats.elapsed, *species_id);
             commands.entity(entity).despawn();
             stats.deaths += 1;
+        }
+    }
+    timings.record("death", _start.elapsed());
+}
+
+/// Decay meat buds over time and despawn them after 60 seconds.
+fn meat_decay_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    sim_speed: Res<SimSpeed>,
+    mut query: Query<(Entity, &mut MeatDecay)>,
+) {
+    let dt = time.delta_secs() * sim_speed.0;
+    for (entity, mut decay) in query.iter_mut() {
+        decay.elapsed += dt;
+        if decay.elapsed >= 60.0 {
+            commands.entity(entity).despawn();
         }
     }
 }
@@ -692,11 +1083,14 @@ fn stats_system(
     mut stats: ResMut<SimStats>,
     sim_speed: Res<SimSpeed>,
     mut analytics: ResMut<AnalyticsData>,
+    mut timings: ResMut<SystemTimings>,
     population: Query<&Creature>,
 ) {
+    let _start = std::time::Instant::now();
     stats.population = population.iter().count();
     stats.elapsed += time.delta_secs() * sim_speed.0;
     analytics.sample(&stats);
+    timings.record("stats", _start.elapsed());
 }
 
 /// Copy simulation positions into render transforms.
