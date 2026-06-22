@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use bevy::ecs::schedule::common_conditions::resource_changed;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
+use serde::{Deserialize, Serialize};
 
 use crate::config::Settings;
 use crate::state::{sim_active, AppState, DebugZones, SimSpeed};
@@ -128,7 +129,7 @@ const ALPHA_THERMAL: f32 = 2.1e-4; // 1/°C thermal expansion coefficient for wa
 /// Physics tuning constants — match spec defaults
 const D_TEMP: f32 = 2e-6;  // m²/s thermal diffusivity
 const D_O2: f32 = 1.5e-5;  // m²/s oxygen diffusivity
-const D_NUTRIENTS: f32 = 1e-5;  // m²/s nutrient diffusivity
+const D_NUTRIENTS: f32 = 0.01;  // m²/s nutrient diffusivity (boosted for gameplay)
 const DX: f32 = 1.0;        // tile size in metres
 const GAS_TRANSFER_K: f32 = 0.01; // surface reaeration rate
 const CONVECT_DAMPING: f32 = 0.5; // 1/s vertical velocity damping
@@ -153,7 +154,7 @@ pub mod flags {
 ///
 /// Solids: Stone, Dirt, Sand, Coral, Ice, Basalt, Slime, Salt, Glowstone.
 /// Fluids: Air, Water, Magma, PollutedWater, BrineWater.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TileKind {
     Air,
     Water,
@@ -232,7 +233,7 @@ impl TileKind {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tile {
     pub temperature: f32,          // °C
     pub oxygen: f32,               // mg/L dissolved O₂
@@ -293,6 +294,17 @@ impl WorldGrid {
                 Tile::default_water(depth)
             })
             .collect();
+        let next = tiles.clone();
+        Self { width, height, tiles, next }
+    }
+
+    /// Export tiles for serialization.
+    pub fn export_tiles(&self) -> (usize, usize, &[Tile]) {
+        (self.width, self.height, &self.tiles)
+    }
+
+    /// Reconstruct a WorldGrid from saved tile data.
+    pub fn from_tiles(width: usize, height: usize, tiles: Vec<Tile>) -> Self {
         let next = tiles.clone();
         Self { width, height, tiles, next }
     }

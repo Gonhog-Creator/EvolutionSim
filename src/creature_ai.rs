@@ -155,15 +155,13 @@ pub fn sensor_system(
     grid: Res<WorldGrid>,
     light_grid: Res<LightGrid>,
     signal_grid: Res<SignalGrid>,
-    spatial: Res<SpatialHash>,
+    sensor_spatial: Res<crate::spatial::SensorSpatialHash>,
     time: Res<Time>,
     mut timings: ResMut<SystemTimings>,
     creature_query: Query<(Entity, &Position, &Velocity, &Energy, &Age, &BoundingBox, &CreaturePhenotype, &CreatureGenome, &SpeciesId), With<Creature>>,
-    food_query: Query<(Entity, &Position), With<FoodBud>>,
     all_creature_query: Query<(Entity, &Position, &CreaturePhenotype, &CreatureGenome, &SpeciesId), With<Creature>>,
     mut sensor_query: Query<&mut SensorArray>,
-    mut nearby_buf: Local<Vec<Entity>>,
-    mut probe_buf: Local<Vec<Entity>>,
+    mut nearby_buf: Local<Vec<crate::spatial::SensorEntry>>,
 ) {
     let _start = std::time::Instant::now();
     let w = grid.width;
@@ -223,7 +221,9 @@ pub fn sensor_system(
         let vision_range = phenotype.0.vision_range;
         let my_color = phenotype.0.color;
 
-        spatial.query_nearby_to_vec(pos.0, vision_range, &mut nearby_buf);
+        // Single spatial query covering the full probe range (which is >= vision_range).
+        let probe_range = (vision_range * 2.0).min(300.0);
+        sensor_spatial.query_nearby(pos.0, probe_range, &mut nearby_buf);
 
         // Per-eye tracking: [dist, color_diff, food_dist] for each of 3 eyes
         let mut eye_creature_dist = [f32::INFINITY; 3];
@@ -240,6 +240,7 @@ pub fn sensor_system(
 
         // Population density tracking
         let density_radius = 80.0;
+        let density_radius_sq = density_radius * density_radius;
         let mut pop_count = 0u32;
         let mut pop_fwd = 0u32;  // creatures in forward direction
         let mut pop_lr = 0u32;   // creatures in left-right direction
@@ -247,24 +248,37 @@ pub fn sensor_system(
         let can_eat_meat = phenotype.0.food_mask & FoodType::Meat.mask() != 0;
         let can_eat_plants = phenotype.0.food_mask & FoodType::Plant.mask() != 0;
 
-        for &other in nearby_buf.iter() {
-            if other == entity { continue; }
+        // Probe tracking: nearest creature along the forward ray.
+        let mut nearest_creature_probe = probe_range;
+        let vision_range_sq = vision_range * vision_range;
 
-            // Try to get position
-            let other_pos = if let Ok((_, p, _, _, _)) = all_creature_query.get(other) {
-                Some(p.0)
-            } else if let Ok((_, p)) = food_query.get(other) {
-                Some(p.0)
-            } else {
-                None
-            };
-            let Some(other_pos) = other_pos else { continue; };
+        for &entry in nearby_buf.iter() {
+            if entry.entity == entity { continue; }
 
+            let other_pos = entry.pos;
             let delta = other_pos - pos.0;
-            let dist = delta.length();
-            if dist > vision_range || dist < 0.1 {
+            let dist_sq = delta.length_squared();
+            if dist_sq < 0.01 {
                 continue;
             }
+
+            // Probe ray check: creature is on the forward ray.
+            if entry.is_creature {
+                let proj = delta.dot(facing);
+                if proj > 0.0 && proj <= probe_range {
+                    let perp_sq = (delta - facing * proj).length_squared();
+                    if perp_sq < 64.0 {
+                        nearest_creature_probe = nearest_creature_probe.min(proj);
+                    }
+                }
+            }
+
+            // Vision range check for eye-based sensors (squared distance).
+            if dist_sq > vision_range_sq {
+                continue;
+            }
+
+            let dist = dist_sq.sqrt();
 
             // Compute relative angle and assign to nearest eye
             let angle = delta.y.atan2(delta.x);
@@ -282,47 +296,49 @@ pub fn sensor_system(
                 continue; // outside all eye cones
             }
 
-            // Creature detection
-            if let Ok((_, _, other_pheno, other_genome, _)) = all_creature_query.get(other) {
-                let cdiff = rgb_dist(my_color, other_pheno.0.color);
-                let spectral_match = spectral_overlap(
-                    phenotype.0.sens_peak, phenotype.0.sens_width,
-                    other_pheno.0.mark_peak, other_pheno.0.mark_width,
-                ) * other_pheno.0.mark_strength;
-                if dist < nearest_creature_dist {
-                    nearest_creature_dist = dist;
-                    nearest_creature_color_diff = cdiff;
-                    nearest_creature_spectral_match = spectral_match;
-                    nearest_creature_genome = Some(&other_genome.0);
-                }
-                if dist < eye_creature_dist[best_eye] {
-                    eye_creature_dist[best_eye] = dist;
-                    eye_creature_color[best_eye] = cdiff;
-                }
-                // Population density
-                if dist < density_radius {
-                    pop_count += 1;
-                    let dot_fwd = delta.dot(facing);
-                    let dot_lr = delta.dot(Vec2::new(-facing.y, facing.x));
-                    if dot_fwd > 0.0 { pop_fwd += 1; }
-                    if dot_lr.abs() > dot_fwd.abs() { pop_lr += 1; }
-                }
-                // Meat-eaters: creatures are also food
-                if can_eat_meat {
-                    if dist < nearest_food_dist {
-                        nearest_food_dist = dist;
-                        nearest_food_dir = delta.normalize_or_zero();
+            // Creature detection — single ECS lookup only for creatures in FOV.
+            if entry.is_creature {
+                if let Ok((_, _, other_pheno, other_genome, _)) = all_creature_query.get(entry.entity) {
+                    let cdiff = rgb_dist(my_color, other_pheno.0.color);
+                    let spectral_match = spectral_overlap(
+                        phenotype.0.sens_peak, phenotype.0.sens_width,
+                        other_pheno.0.mark_peak, other_pheno.0.mark_width,
+                    ) * other_pheno.0.mark_strength;
+                    if dist < nearest_creature_dist {
+                        nearest_creature_dist = dist;
+                        nearest_creature_color_diff = cdiff;
+                        nearest_creature_spectral_match = spectral_match;
+                        nearest_creature_genome = Some(&other_genome.0);
                     }
-                    if dist < eye_food_dist[best_eye] {
-                        eye_food_dist[best_eye] = dist;
+                    if dist < eye_creature_dist[best_eye] {
+                        eye_creature_dist[best_eye] = dist;
+                        eye_creature_color[best_eye] = cdiff;
+                    }
+                    // Population density (squared distance check)
+                    if dist_sq < density_radius_sq {
+                        pop_count += 1;
+                        let dot_fwd = delta.dot(facing);
+                        let dot_lr = delta.dot(Vec2::new(-facing.y, facing.x));
+                        if dot_fwd > 0.0 { pop_fwd += 1; }
+                        if dot_lr.abs() > dot_fwd.abs() { pop_lr += 1; }
+                    }
+                    // Meat-eaters: creatures are also food
+                    if can_eat_meat {
+                        if dist < nearest_food_dist {
+                            nearest_food_dist = dist;
+                            nearest_food_dir = delta / dist;
+                        }
+                        if dist < eye_food_dist[best_eye] {
+                            eye_food_dist[best_eye] = dist;
+                        }
                     }
                 }
-            } else if let Ok((_, _)) = food_query.get(other) {
+            } else {
                 // Food bud (plant matter)
                 if can_eat_plants {
                     if dist < nearest_food_dist {
                         nearest_food_dist = dist;
-                        nearest_food_dir = delta.normalize_or_zero();
+                        nearest_food_dir = delta / dist;
                     }
                     if dist < eye_food_dist[best_eye] {
                         eye_food_dist[best_eye] = dist;
@@ -399,40 +415,26 @@ pub fn sensor_system(
         let osc_period = phenotype.0.oscillator_period.max(0.1);
         sensor.data[31] = (time.elapsed_secs() * std::f32::consts::TAU / osc_period).sin();
 
-        // --- Long probe: cast a ray forward, find distance to nearest creature or barrier ---
-        let probe_range = (phenotype.0.vision_range * 2.0).min(300.0);
-        let probe_step = 8.0;
-        let num_steps = (probe_range / probe_step) as usize;
-
-        // Single spatial hash query covering the full probe range.
-        spatial.query_nearby_to_vec(pos.0, probe_range, &mut probe_buf);
-        // Collect creature positions along the ray in one pass.
-        let mut nearest_creature_probe = probe_range;
-        for &pe in probe_buf.iter() {
-            if pe == entity { continue; }
-            if let Ok((_, p, _, _, _)) = all_creature_query.get(pe) {
-                let to_other = p.0 - pos.0;
-                let proj = to_other.dot(facing);
-                if proj <= 0.0 || proj > probe_range { continue; }
-                let perp = (to_other - facing * proj).length();
-                if perp < probe_step {
-                    nearest_creature_probe = nearest_creature_probe.min(proj);
+        // --- Long probe: barrier detection via ray march (creature probe already done above) ---
+        // Skip probe entirely for eyeless creatures — they don't use directional vision.
+        if eye_count > 0 {
+            let probe_step = 8.0;
+            let num_steps = (probe_range / probe_step) as usize;
+            let mut probe_barrier_dist = probe_range;
+            let mut probe_pos = pos.0;
+            for _ in 0..num_steps {
+                probe_pos += facing * probe_step;
+                if grid.is_solid_at(probe_pos, world_width, world_height) {
+                    probe_barrier_dist = (probe_pos - pos.0).length();
+                    break;
                 }
             }
+            sensor.data[32] = (1.0 / (1.0 + nearest_creature_probe / 100.0)).clamp(0.0, 1.0);
+            sensor.data[33] = (1.0 / (1.0 + probe_barrier_dist / 100.0)).clamp(0.0, 1.0);
+        } else {
+            sensor.data[32] = 0.0;
+            sensor.data[33] = 0.0;
         }
-
-        // March the ray for barrier detection only (cheap tile lookups).
-        let mut probe_barrier_dist = probe_range;
-        let mut probe_pos = pos.0;
-        for _ in 0..num_steps {
-            probe_pos += facing * probe_step;
-            if grid.is_solid_at(probe_pos, world_width, world_height) {
-                probe_barrier_dist = (probe_pos - pos.0).length();
-                break;
-            }
-        }
-        sensor.data[32] = (1.0 / (1.0 + nearest_creature_probe / 100.0)).clamp(0.0, 1.0);
-        sensor.data[33] = (1.0 / (1.0 + probe_barrier_dist / 100.0)).clamp(0.0, 1.0);
 
         // --- Last move direction ---
         sensor.data[34] = vel.0.x.clamp(-1.0, 1.0);

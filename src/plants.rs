@@ -35,7 +35,7 @@ fn plant_style(species: PlantSpecies) -> PlantStyle {
 }
 
 /// Stem (and root base block) color for a species.
-fn species_stem_color(species: PlantSpecies, p: &crate::genome::PlantPhenotype) -> Color {
+pub fn species_stem_color(species: PlantSpecies, p: &crate::genome::PlantPhenotype) -> Color {
     let j = |v: f32| (v - 0.5) * 0.06;
     match species {
         PlantSpecies::Kelp => Color::srgb(
@@ -124,7 +124,7 @@ pub struct PlantsPlugin;
 impl Plugin for PlantsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AppState::InGame), spawn_plants.after(crate::world::init_world))
-            .add_systems(FixedUpdate, (grow_stalactites, grow_l_systems, continuous_budding, despawn_consumed_buds).run_if(sim_active))
+            .add_systems(FixedUpdate, (grow_stalactites, grow_l_systems, continuous_budding, despawn_depleted_buds, bud_growth_system).run_if(sim_active))
             .add_systems(Update, sway_stems);
     }
 }
@@ -187,7 +187,7 @@ fn interpret_l_system(
     segments
 }
 
-fn build_fan_l_system(phenotype: &crate::genome::PlantPhenotype, start_pos: Vec2) -> LSystem {
+pub fn build_fan_l_system(phenotype: &crate::genome::PlantPhenotype, start_pos: Vec2) -> LSystem {
     let iterations = phenotype.max_depth.clamp(3, 5);
     let angle_deg = 22.0 + phenotype.branch_spread * 14.0;
     let angle_rad = angle_deg.to_radians();
@@ -211,7 +211,7 @@ fn build_fan_l_system(phenotype: &crate::genome::PlantPhenotype, start_pos: Vec2
 /// For every biome, gathers the tiles flagged `BIOME_PLANT_ZONE` and spawns
 /// up to `MAX_PLANTS_PER_BIOME` plants — picking species randomly from
 /// `biome.plants()` with `biome.plant_density()` probability per zone tile.
-fn spawn_plants(mut commands: Commands, settings: Res<Settings>, grid: Res<WorldGrid>) {
+fn spawn_plants(mut commands: Commands, settings: Res<Settings>, grid: Res<WorldGrid>, food_textures: Res<FoodTextures>) {
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let w = settings.simulation.world_tiles_width;
@@ -263,7 +263,7 @@ fn spawn_plants(mut commands: Commands, settings: Res<Settings>, grid: Res<World
                 (*tx as f32 + 0.5) * tile_w - half_w,
                 half_h - (*ty as f32 + 0.5) * tile_h,
             );
-            spawn_plant(&mut commands, species, pos, tile_w, tile_h, &mut rng);
+            spawn_plant(&mut commands, species, pos, tile_w, tile_h, &mut rng, &food_textures.plant);
         }
     }
 }
@@ -276,9 +276,10 @@ fn spawn_plant(
     tile_w: f32,
     tile_h: f32,
     rng: &mut StdRng,
+    plant_texture: &Handle<Image>,
 ) {
     match plant_style(species) {
-        PlantStyle::Kelp => spawn_kelp_style(commands, species, pos, tile_w, tile_h, rng),
+        PlantStyle::Kelp => spawn_kelp_style(commands, species, pos, tile_w, tile_h, rng, plant_texture),
         PlantStyle::Stalactite => spawn_stalactite_style(commands, pos, tile_w, tile_h, rng),
         PlantStyle::Algae => spawn_algae_style(commands, species, pos, tile_w, tile_h, rng),
     }
@@ -292,6 +293,7 @@ fn spawn_kelp_style(
     tile_w: f32,
     tile_h: f32,
     rng: &mut StdRng,
+    plant_texture: &Handle<Image>,
 ) {
     let genome = PlantGenome::from_rng(rng);
     let phenotype = genome.decode();
@@ -324,6 +326,7 @@ fn spawn_kelp_style(
     let base_size = Vec2::new(tile_w * 0.9, tile_h * 0.9);
     let stem_color = species_stem_color(species, p);
     commands.spawn((
+        PlantBase,
         Sprite { color: stem_color, custom_size: Some(base_size), ..default() },
         Transform::from_translation(pos.extend(0.55)),
         DespawnOnExit(AppState::InGame),
@@ -335,21 +338,28 @@ fn spawn_kelp_style(
 
     // Initial food bud at the root.
     let bud_color = species_bud_color(species, p);
-    commands.spawn((
+    let bud_size = p.base_thickness + 10.0;
+    let bud_entity = commands.spawn((
         FoodBud {
-            energy_value: p.bud_energy_min,
-            consumed: false,
+            remaining: p.bud_energy_min,
+            max_energy: p.bud_energy_max,
+            base_size: bud_size,
             is_meat: false,
+            growth_rate: p.bud_growth_rate,
         },
         Position(pos),
         Sprite {
+            image: plant_texture.clone(),
             color: bud_color,
-            custom_size: Some(Vec2::splat(p.base_thickness + 7.0)),
+            custom_size: Some(Vec2::splat(bud_size)),
             ..default()
         },
         Transform::from_translation(pos.extend(0.6)),
         DespawnOnExit(AppState::InGame),
-    ));
+    )).id();
+    if p.bud_energy_max > FOOD_CLUSTER_THRESHOLD {
+        commands.entity(bud_entity).insert(make_food_cluster(p.bud_energy_max, bud_size));
+    }
 }
 
 /// Spawn a downward-growing stalactite (FossilCave / AbyssalPlain).
@@ -391,6 +401,7 @@ fn spawn_stalactite_style(
     let base_size = Vec2::new(tile_w * 0.9, tile_h * 0.9);
     let stem_color = species_stem_color(PlantSpecies::Stalactite, p);
     commands.spawn((
+        PlantBase,
         Sprite { color: stem_color, custom_size: Some(base_size), ..default() },
         Transform::from_translation(pos.extend(0.55)),
         DespawnOnExit(AppState::InGame),
@@ -454,6 +465,7 @@ fn grow_stalactites(
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
     sim_speed: Res<SimSpeed>,
+    food_textures: Res<FoodTextures>,
     mut plant_query: Query<(Entity, &mut PlantGrowth, &Position, &PlantSpecies, &PlantPhenotype)>,
     stem_query: Query<(Entity, &StemSegment, &Position)>,
 ) {
@@ -528,21 +540,28 @@ fn grow_stalactites(
             ));
 
             // Spawn a small glow food bud at the tip.
-            commands.spawn((
+            let glow_bud_size = thickness + 4.0;
+            let glow_bud_entity = commands.spawn((
                 FoodBud {
-                    energy_value: p.bud_energy_min,
-                    consumed: false,
+                    remaining: p.bud_energy_min,
+                    max_energy: p.bud_energy_max,
+                    base_size: glow_bud_size,
                     is_meat: false,
+                    growth_rate: p.bud_growth_rate,
                 },
                 Position(end_pos),
                 Sprite {
+                    image: food_textures.plant.clone(),
                     color: Color::srgb(0.6, 0.9, 1.0),
-                    custom_size: Some(Vec2::splat(thickness + 2.0)),
+                    custom_size: Some(Vec2::splat(glow_bud_size)),
                     ..default()
                 },
                 Transform::from_translation(end_pos.extend(0.6)),
                 DespawnOnExit(AppState::InGame),
-            ));
+            )).id();
+            if p.bud_energy_max > FOOD_CLUSTER_THRESHOLD {
+                commands.entity(glow_bud_entity).insert(make_food_cluster(p.bud_energy_max, glow_bud_size));
+            }
 
             growth.stem_count += 1;
         }
@@ -610,13 +629,28 @@ fn grow_l_systems(
     }
 }
 
-fn despawn_consumed_buds(
+fn despawn_depleted_buds(
     mut commands: Commands,
     query: Query<(Entity, &FoodBud)>,
 ) {
     for (entity, bud) in query.iter() {
-        if bud.consumed {
-            commands.entity(entity).despawn();
+        if bud.remaining <= 0.0 && bud.growth_rate == 0.0 {
+            commands.entity(entity).try_despawn();
+        }
+    }
+}
+
+/// Grow food buds every frame based on their growth_rate.
+/// This is decoupled from the spawn timer so buds regrow smoothly.
+fn bud_growth_system(
+    time: Res<Time>,
+    sim_speed: Res<SimSpeed>,
+    mut query: Query<&mut FoodBud>,
+) {
+    let dt = time.delta_secs() * sim_speed.0;
+    for mut bud in query.iter_mut() {
+        if bud.growth_rate > 0.0 && bud.remaining < bud.max_energy {
+            bud.remaining = (bud.remaining + bud.growth_rate * dt).min(bud.max_energy);
         }
     }
 }
@@ -628,12 +662,13 @@ fn continuous_budding(
     mut commands: Commands,
     sim_speed: Res<SimSpeed>,
     settings: Res<Settings>,
+    food_textures: Res<FoodTextures>,
     mut grid: ResMut<WorldGrid>,
     mut stats: ResMut<SimStats>,
     mut log: ResMut<SimLog>,
     mut plant_query: Query<(Entity, &mut BudTimer, &PlantSpecies, &PlantPhenotype, &Position), With<Plant>>,
     stem_query: Query<(Entity, &StemSegment, &Position)>,
-    mut bud_query: Query<(Entity, &mut FoodBud, &Position)>,
+    bud_query: Query<(Entity, &FoodBud, &Position)>,
 ) {
     let dt = time.delta_secs() * sim_speed.0;
     let world_width = settings.simulation.world_width;
@@ -725,30 +760,30 @@ fn continuous_budding(
                     let existing = buds.iter().find(|(_, bud_pos)| {
                         bud_pos.distance(*stem_pos) < 10.0
                     });
-                    if let Some((bud_entity, _)) = existing {
-                        // Grow existing bud toward max.
-                        if let Ok((_, mut bud, _)) = bud_query.get_mut(*bud_entity) {
-                            let new_val = (bud.energy_value + p.bud_growth_rate * dt)
-                                .min(p.bud_energy_max);
-                            bud.energy_value = new_val;
-                        }
-                    } else if active_bud_count < timer.max_active_buds {
+                    if existing.is_none() && active_bud_count < timer.max_active_buds {
                         // Spawn new bud at min energy.
-                        commands.spawn((
+                        let kelp_bud_size = p.base_thickness + 5.0;
+                        let kelp_bud_entity = commands.spawn((
                             FoodBud {
-                                energy_value: p.bud_energy_min,
-                                consumed: false,
+                                remaining: p.bud_energy_min,
+                                max_energy: p.bud_energy_max,
+                                base_size: kelp_bud_size,
                                 is_meat: false,
+                                growth_rate: p.bud_growth_rate,
                             },
                             Position(*stem_pos),
                             Sprite {
+                                image: food_textures.plant.clone(),
                                 color: bud_color,
-                                custom_size: Some(Vec2::splat(p.base_thickness + 2.0)),
+                                custom_size: Some(Vec2::splat(kelp_bud_size)),
                                 ..default()
                             },
                             Transform::from_translation(stem_pos.extend(0.6)),
                             DespawnOnExit(AppState::InGame),
-                        ));
+                        )).id();
+                        if p.bud_energy_max > FOOD_CLUSTER_THRESHOLD {
+                            commands.entity(kelp_bud_entity).insert(make_food_cluster(p.bud_energy_max, kelp_bud_size));
+                        }
                         active_bud_count += 1;
                         new_buds += 1;
                     }
@@ -771,33 +806,34 @@ fn continuous_budding(
                         }
                     }
                 }
-                // Spawn or grow glowing buds on stems.
+                // Spawn glowing buds on stems.
                 for stem_pos in &stem_positions {
                     let existing = buds.iter().find(|(_, bud_pos)| {
                         bud_pos.distance(*stem_pos) < 10.0
                     });
-                    if let Some((bud_entity, _)) = existing {
-                        if let Ok((_, mut bud, _)) = bud_query.get_mut(*bud_entity) {
-                            let new_val = (bud.energy_value + p.bud_growth_rate * dt)
-                                .min(p.bud_energy_max);
-                            bud.energy_value = new_val;
-                        }
-                    } else if active_bud_count < timer.max_active_buds {
-                        commands.spawn((
+                    if existing.is_none() && active_bud_count < timer.max_active_buds {
+                        let stal_bud_size = p.base_thickness + 3.0;
+                        let stal_bud_entity = commands.spawn((
                             FoodBud {
-                                energy_value: p.bud_energy_min,
-                                consumed: false,
+                                remaining: p.bud_energy_min,
+                                max_energy: p.bud_energy_max,
+                                base_size: stal_bud_size,
                                 is_meat: false,
+                                growth_rate: p.bud_growth_rate,
                             },
                             Position(*stem_pos),
                             Sprite {
+                                image: food_textures.plant.clone(),
                                 color: Color::srgb(0.6, 0.9, 1.0),
-                                custom_size: Some(Vec2::splat(p.base_thickness)),
+                                custom_size: Some(Vec2::splat(stal_bud_size)),
                                 ..default()
                             },
                             Transform::from_translation(stem_pos.extend(0.6)),
                             DespawnOnExit(AppState::InGame),
-                        ));
+                        )).id();
+                        if p.bud_energy_max > FOOD_CLUSTER_THRESHOLD {
+                            commands.entity(stal_bud_entity).insert(make_food_cluster(p.bud_energy_max, stal_bud_size));
+                        }
                         active_bud_count += 1;
                         new_buds += 1;
                     }
@@ -811,9 +847,9 @@ fn continuous_budding(
                 // Algae-style plants spawn small static buds at their position.
                 let bud_color = species_bud_color(*species, p);
                 let bud_size = match species {
-                    PlantSpecies::CoralPolyp => 6.0,
-                    PlantSpecies::SlimeMold => 6.5,
-                    _ => 5.0,
+                    PlantSpecies::CoralPolyp => 9.0,
+                    PlantSpecies::SlimeMold => 10.0,
+                    _ => 8.0,
                 };
                 for stem_pos in &stem_positions {
                     let existing = buds.iter().find(|(_, bud_pos)| {
@@ -822,12 +858,15 @@ fn continuous_budding(
                     if existing.is_none() && active_bud_count < timer.max_active_buds {
                         commands.spawn((
                             FoodBud {
-                                energy_value: 15.0,
-                                consumed: false,
+                                remaining: 15.0,
+                                max_energy: 15.0,
+                                base_size: bud_size,
                                 is_meat: false,
+                                growth_rate: 0.5,
                             },
                             Position(*stem_pos),
                             Sprite {
+                                image: food_textures.plant.clone(),
                                 color: bud_color,
                                 custom_size: Some(Vec2::splat(bud_size)),
                                 ..default()

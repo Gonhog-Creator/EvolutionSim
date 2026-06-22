@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -8,6 +9,8 @@ use std::time::Duration;
 pub enum AppState {
     #[default]
     Menu,
+    WorldGen,
+    LoadSave,
     InGame,
 }
 
@@ -16,7 +19,7 @@ pub enum AppState {
 pub struct Paused(pub bool);
 
 /// Live simulation statistics, surfaced by the HUD and the save logger.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone, Serialize, Deserialize)]
 pub struct SimStats {
     pub population: usize,
     pub elapsed: f32,

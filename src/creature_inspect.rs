@@ -41,7 +41,7 @@ fn creature_click_system(
     mut egui_ctx: EguiContexts,
     windows: Query<&Window>,
     camera_query: Query<(&Camera, &GlobalTransform)>,
-    creature_query: Query<(Entity, &Position, &BoundingBox), With<Creature>>,
+    creature_query: Query<(Entity, &Position, &BoundingBox), Or<(With<Creature>, With<Microbe>)>>,
     mut selected: ResMut<SelectedCreature>,
 ) {
     // Don't pick when egui is using the pointer.
@@ -85,18 +85,18 @@ fn creature_click_system(
 /// Smoothly move the camera to follow the selected creature.
 fn camera_follow_system(
     selected: Res<SelectedCreature>,
-    creature_query: Query<&Position, With<Creature>>,
+    pos_query: Query<&Position, Or<(With<Creature>, With<Microbe>)>>,
     mut camera_query: Query<&mut Transform, With<Camera2d>>,
     time: Res<Time>,
 ) {
     let Some(entity) = selected.0 else { return; };
-    let Ok(creature_pos) = creature_query.get(entity) else { return; };
+    let Ok(target_pos) = pos_query.get(entity) else { return; };
 
     let lerp_speed = 5.0; // higher = snappier
     let dt = time.delta_secs().min(0.05);
 
     for mut transform in camera_query.iter_mut() {
-        let target = creature_pos.0.extend(transform.translation.z);
+        let target = target_pos.0.extend(transform.translation.z);
         let t = 1.0 - (-lerp_speed * dt).exp();
         transform.translation = transform.translation.lerp(target, t);
     }

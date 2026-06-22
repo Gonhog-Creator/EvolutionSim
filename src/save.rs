@@ -11,15 +11,20 @@ use crate::analytics::{AnalyticsData, SpeciesNode};
 use crate::biomes::Biome;
 use crate::components::*;
 use crate::config::Settings;
-use crate::genome::Genome;
+use crate::genome::{Genome, PlantGenome};
+use crate::plants::{self, BudTimer};
 use crate::state::{sim_active, AppState, SimStats};
-use crate::world::{TileKind, WorldGrid};
+use crate::world::{Tile, TileKind, WorldGrid};
 
 const SAVE_PATH: &str = "saves/save.ron";
 const LOG_PATH: &str = "logs/stats.csv";
 const COMBINED_LOG_PATH: &str = "logs/sim_combined.txt";
 /// Simulated seconds between stat-log rows.
 const LOG_INTERVAL: f32 = 5.0;
+/// Save format version for forward compatibility.
+const SAVE_VERSION: u32 = 2;
+
+// ── Save record structs ─────────────────────────────────────────────────────
 
 #[derive(Serialize, Deserialize)]
 struct CreatureRecord {
@@ -27,13 +32,83 @@ struct CreatureRecord {
     x: f32,
     y: f32,
     energy: f32,
+    energy_max: f32,
     age: f32,
+    health: f32,
+    health_max: f32,
+    diet_spec: f32,
+    diet_dominant: Option<u8>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PlantRecord {
+    species: PlantSpecies,
+    x: f32,
+    y: f32,
+    genome_bytes: [u8; 32],
+    growth_age: f32,
+    growth_max_depth: usize,
+    growth_current_depth: usize,
+    growth_max_stems: usize,
+    growth_stem_count: usize,
+    bud_timer_elapsed: f32,
+    bud_timer_next_interval: f32,
+    bud_timer_min_interval: f32,
+    bud_timer_max_interval: f32,
+    bud_timer_max_active_buds: usize,
+    /// L-system spawned_count (only meaningful for kelp-style plants).
+    lsystem_spawned_count: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StemRecord {
+    plant_index: usize,
+    x: f32,
+    y: f32,
+    length: f32,
+    angle: f32,
+    depth: usize,
+    color: [f32; 3],
+    thickness: f32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FoodBudRecord {
+    x: f32,
+    y: f32,
+    remaining: f32,
+    max_energy: f32,
+    base_size: f32,
+    is_meat: bool,
+    growth_rate: f32,
+    color: [f32; 3],
+    has_cluster: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct MicrobeRecord {
+    x: f32,
+    y: f32,
+    energy: f32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WorldRecord {
+    width: usize,
+    height: usize,
+    tiles: Vec<Tile>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct SaveData {
-    elapsed: f32,
+    version: u32,
+    stats: SimStats,
     creatures: Vec<CreatureRecord>,
+    plants: Vec<PlantRecord>,
+    stems: Vec<StemRecord>,
+    food_buds: Vec<FoodBudRecord>,
+    microbes: Vec<MicrobeRecord>,
+    world: Option<WorldRecord>,
     analytics: AnalyticsData,
 }
 
@@ -43,61 +118,234 @@ struct LogTimer {
     last: f32,
 }
 
+/// Resource for requesting a save from UI buttons (pause menu).
+#[derive(Resource, Default)]
+pub struct SaveRequest {
+    pub requested: bool,
+    pub quit_after: bool,
+    pub name: Option<String>,
+}
+
+/// Resource controlling the save-name dialog overlay.
+#[derive(Resource, Default)]
+pub struct SaveDialogState {
+    pub open: bool,
+    pub quit_after: bool,
+    pub name: String,
+}
+
+/// Resource for requesting a load from the LoadSave screen.
+#[derive(Resource, Default)]
+pub struct PendingLoad {
+    pub path: Option<String>,
+}
+
 pub struct SavePlugin;
 
 impl Plugin for SavePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LogTimer>()
-            .add_systems(OnEnter(AppState::InGame), init_log)
+            .init_resource::<SaveRequest>()
+            .init_resource::<SaveDialogState>()
+            .init_resource::<PendingLoad>()
+            .add_systems(OnEnter(AppState::InGame), (init_log, apply_world_gen_seed))
             .add_systems(
                 Update,
-                (save_system, load_system).run_if(in_state(AppState::InGame)),
+                (load_system, handle_save_request).run_if(in_state(AppState::InGame)),
             )
             .add_systems(Update, log_system.run_if(sim_active));
     }
 }
 
-fn save_system(
+/// When entering InGame from WorldGen, apply the chosen seed to Settings.
+fn apply_world_gen_seed(
+    mut settings: ResMut<Settings>,
+    gen_state: Res<crate::world_gen::WorldGenState>,
+    pending_load: Res<PendingLoad>,
+) {
+    // Only apply seed if we're not loading a save
+    if pending_load.path.is_none() {
+        settings.simulation.seed = gen_state.seed;
+    }
+}
+
+/// Handles save requests from the pause menu and quit-after-save.
+fn handle_save_request(
+    mut save_request: ResMut<SaveRequest>,
     keys: Res<ButtonInput<KeyCode>>,
+    mut next_state: ResMut<NextState<AppState>>,
     stats: Res<SimStats>,
     analytics: Res<AnalyticsData>,
-    query: Query<(&CreatureGenome, &Position, &Energy, &Age), With<Creature>>,
+    grid: Res<WorldGrid>,
+    creature_query: Query<(
+        &CreatureGenome,
+        &Position,
+        &Energy,
+        &Age,
+        &Health,
+        &DietaryLock,
+    ), With<Creature>>,
+    plant_query: Query<(
+        Entity,
+        &PlantSpecies,
+        &Position,
+        &crate::components::PlantGenome,
+        &PlantGrowth,
+        &BudTimer,
+        Option<&LSystem>,
+    ), With<Plant>>,
+    stem_query: Query<(&StemSegment, &Position, &Sprite)>,
+    bud_query: Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
+    microbe_query: Query<(&Position, &Energy), With<Microbe>>,
 ) {
-    if !keys.just_pressed(KeyCode::F5) {
+    let triggered = save_request.requested
+        || keys.just_pressed(KeyCode::F5);
+    if !triggered {
         return;
     }
 
-    let creatures: Vec<CreatureRecord> = query
+    // Perform the save (same logic as save_system)
+    let creatures: Vec<CreatureRecord> = creature_query
         .iter()
-        .map(|(genome, pos, energy, age)| CreatureRecord {
+        .map(|(genome, pos, energy, age, health, diet)| CreatureRecord {
             genome: genome.0.bytes.to_vec(),
             x: pos.0.x,
             y: pos.0.y,
             energy: energy.current,
+            energy_max: energy.max,
             age: age.0,
+            health: health.current,
+            health_max: health.max,
+            diet_spec: diet.specialization,
+            diet_dominant: diet.dominant_type.map(|t| t as u8),
         })
         .collect();
 
-    let count = creatures.len();
+    let plant_entities: Vec<Entity> = plant_query.iter().map(|(e, ..)| e).collect();
+    let plants: Vec<PlantRecord> = plant_query
+        .iter()
+        .map(|(_e, species, pos, pgenome, growth, timer, lsys)| {
+            PlantRecord {
+                species: *species,
+                x: pos.0.x,
+                y: pos.0.y,
+                genome_bytes: pgenome.0.bytes,
+                growth_age: growth.age,
+                growth_max_depth: growth.max_depth,
+                growth_current_depth: growth.current_depth,
+                growth_max_stems: growth.max_stems,
+                growth_stem_count: growth.stem_count,
+                bud_timer_elapsed: timer.elapsed,
+                bud_timer_next_interval: timer.next_interval,
+                bud_timer_min_interval: timer.min_interval,
+                bud_timer_max_interval: timer.max_interval,
+                bud_timer_max_active_buds: timer.max_active_buds,
+                lsystem_spawned_count: lsys.map(|l| l.spawned_count).unwrap_or(0),
+            }
+        })
+        .collect();
+
+    let stems: Vec<StemRecord> = stem_query
+        .iter()
+        .map(|(stem, pos, sprite)| {
+            let plant_index = plant_entities
+                .iter()
+                .position(|&e| e == stem.plant)
+                .unwrap_or(0);
+            let color = sprite.color.to_srgba();
+            StemRecord {
+                plant_index,
+                x: pos.0.x,
+                y: pos.0.y,
+                length: stem.length,
+                angle: stem.angle,
+                depth: stem.depth,
+                color: [color.red, color.green, color.blue],
+                thickness: sprite.custom_size.map(|s| s.x).unwrap_or(4.0),
+            }
+        })
+        .collect();
+
+    let food_buds: Vec<FoodBudRecord> = bud_query
+        .iter()
+        .map(|(bud, pos, sprite, cluster)| {
+            let color = sprite.color.to_srgba();
+            FoodBudRecord {
+                x: pos.0.x,
+                y: pos.0.y,
+                remaining: bud.remaining,
+                max_energy: bud.max_energy,
+                base_size: bud.base_size,
+                is_meat: bud.is_meat,
+                growth_rate: bud.growth_rate,
+                color: [color.red, color.green, color.blue],
+                has_cluster: cluster.is_some(),
+            }
+        })
+        .collect();
+
+    let microbes: Vec<MicrobeRecord> = microbe_query
+        .iter()
+        .map(|(pos, energy)| MicrobeRecord {
+            x: pos.0.x,
+            y: pos.0.y,
+            energy: energy.current,
+        })
+        .collect();
+
+    let (w, h, tiles_slice) = grid.export_tiles();
+    let world = WorldRecord {
+        width: w,
+        height: h,
+        tiles: tiles_slice.to_vec(),
+    };
+
+    let creature_count = creatures.len();
+    let plant_count = plants.len();
     let data = SaveData {
-        elapsed: stats.elapsed,
+        version: SAVE_VERSION,
+        stats: (*stats).clone(),
         creatures,
+        plants,
+        stems,
+        food_buds,
+        microbes,
+        world: Some(world),
         analytics: analytics.clone(),
     };
 
     if let Err(e) = fs::create_dir_all("saves") {
         error!("save: failed to create saves dir: {e}");
+        save_request.requested = false;
         return;
     }
-    match ron::ser::to_string(&data) {
-        Ok(text) => match fs::write(SAVE_PATH, text) {
-            Ok(_) => {
-                info!("save: wrote {count} creatures to {SAVE_PATH}");
-                write_genealogy_log(&data.analytics, stats.elapsed);
+    match ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()) {
+        Ok(text) => {
+            let name = save_request.name.as_deref().filter(|s| !s.is_empty()).unwrap_or("save");
+            let safe_name = name.replace(|c: char| !c.is_alphanumeric() && c != '-' && c != '_', "_");
+            let path = format!("saves/{safe_name}.ron");
+            match fs::write(&path, text) {
+                Ok(_) => {
+                    info!(
+                        "save: wrote {creature_count} creatures, {plant_count} plants, {} stems, {} buds, {} microbes to {path}",
+                        data.stems.len(),
+                        data.food_buds.len(),
+                        data.microbes.len(),
+                    );
+                    write_genealogy_log(&data.analytics, stats.elapsed);
+                }
+                Err(e) => error!("save: write failed: {e}"),
             }
-            Err(e) => error!("save: write failed: {e}"),
-        },
+        }
         Err(e) => error!("save: serialize failed: {e}"),
+    }
+
+    save_request.requested = false;
+    save_request.name = None;
+
+    if save_request.quit_after {
+        save_request.quit_after = false;
+        next_state.set(AppState::Menu);
     }
 }
 
@@ -106,16 +354,30 @@ fn load_system(
     mut commands: Commands,
     mut stats: ResMut<SimStats>,
     mut analytics: ResMut<AnalyticsData>,
-    existing: Query<Entity, With<Creature>>,
+    mut pending_load: ResMut<PendingLoad>,
+    food_textures: Res<FoodTextures>,
+    existing_creatures: Query<Entity, With<Creature>>,
+    existing_plants: Query<Entity, With<Plant>>,
+    existing_stems: Query<Entity, With<StemSegment>>,
+    existing_buds: Query<(Entity, Option<&Children>), With<FoodBud>>,
+    existing_microbes: Query<Entity, With<Microbe>>,
+    existing_plant_bases: Query<Entity, With<PlantBase>>,
+    existing_corpses: Query<Entity, With<Corpse>>,
+    existing_cluster_nodes: Query<Entity, With<ClusterNodesSpawned>>,
 ) {
-    if !keys.just_pressed(KeyCode::F9) {
+    // Trigger on F9 keypress or when a pending load is set from the LoadSave screen.
+    let load_path = if let Some(path) = pending_load.path.take() {
+        path
+    } else if keys.just_pressed(KeyCode::F9) {
+        SAVE_PATH.to_string()
+    } else {
         return;
-    }
+    };
 
-    let text = match fs::read_to_string(SAVE_PATH) {
+    let text = match fs::read_to_string(&load_path) {
         Ok(t) => t,
         Err(e) => {
-            error!("load: cannot read {SAVE_PATH}: {e}");
+            error!("load: cannot read {load_path}: {e}");
             return;
         }
     };
@@ -127,16 +389,49 @@ fn load_system(
         }
     };
 
-    // Clear current population before restoring.
-    for entity in existing.iter() {
+    // ── Clear all existing entities ──
+    for entity in existing_creatures.iter() {
+        commands.entity(entity).despawn();
+    }
+    for entity in existing_plants.iter() {
+        commands.entity(entity).despawn();
+    }
+    for entity in existing_stems.iter() {
+        commands.entity(entity).despawn();
+    }
+    for (entity, children) in existing_buds.iter() {
+        if let Some(children) = children {
+            for child in children.iter() {
+                commands.entity(child).despawn();
+            }
+        }
+        commands.entity(entity).despawn();
+    }
+    for entity in existing_microbes.iter() {
+        commands.entity(entity).despawn();
+    }
+    for entity in existing_plant_bases.iter() {
+        commands.entity(entity).despawn();
+    }
+    for entity in existing_corpses.iter() {
+        commands.entity(entity).despawn();
+    }
+    for entity in existing_cluster_nodes.iter() {
         commands.entity(entity).despawn();
     }
 
-    let count = data.creatures.len();
+    // ── Restore world grid ──
+    if let Some(world_rec) = &data.world {
+        let grid = WorldGrid::from_tiles(world_rec.width, world_rec.height, world_rec.tiles.clone());
+        commands.insert_resource(grid);
+    }
+
+    // ── Restore creatures ──
+    let creature_count = data.creatures.len();
     let mut load_rng = StdRng::seed_from_u64(0);
-    for rec in data.creatures {
+    for rec in &data.creatures {
         if rec.genome.len() != 128 {
-            warn!("load: skipping record with invalid genome length");
+            warn!("load: skipping creature with invalid genome length");
             continue;
         }
         let mut bytes = [0u8; 128];
@@ -152,15 +447,192 @@ fn load_system(
         commands.entity(id).insert((
             Energy {
                 current: rec.energy,
-                max: 100.0,
+                max: rec.energy_max,
             },
             Age(rec.age),
+            Health {
+                current: rec.health,
+                max: rec.health_max,
+            },
+            DietaryLock {
+                specialization: rec.diet_spec,
+                dominant_type: rec.diet_dominant.and_then(|v| {
+                    match v {
+                        0 => Some(crate::genome::FoodType::Plant),
+                        1 => Some(crate::genome::FoodType::Meat),
+                        2 => Some(crate::genome::FoodType::Nutrient),
+                        _ => None,
+                    }
+                }),
+            },
         ));
     }
 
-    stats.elapsed = data.elapsed;
-    *analytics = data.analytics;
-    info!("load: restored {count} creatures from {SAVE_PATH}");
+    // ── Restore plants ──
+    let plant_count = data.plants.len();
+    let mut plant_entities: Vec<Entity> = Vec::with_capacity(plant_count);
+    for rec in &data.plants {
+        let pgenome = PlantGenome {
+            bytes: rec.genome_bytes,
+        };
+        let phenotype = pgenome.decode();
+        let pos = Vec2::new(rec.x, rec.y);
+        let timer = BudTimer {
+            elapsed: rec.bud_timer_elapsed,
+            next_interval: rec.bud_timer_next_interval,
+            min_interval: rec.bud_timer_min_interval,
+            max_interval: rec.bud_timer_max_interval,
+            max_active_buds: rec.bud_timer_max_active_buds,
+        };
+        let growth = PlantGrowth {
+            age: rec.growth_age,
+            max_depth: rec.growth_max_depth,
+            current_depth: rec.growth_current_depth,
+            max_stems: rec.growth_max_stems,
+            stem_count: rec.growth_stem_count,
+        };
+
+        let mut entity_cmd = commands.spawn((
+            Plant,
+            rec.species,
+            Position(pos),
+            growth,
+            crate::components::PlantGenome(pgenome.clone()),
+            PlantPhenotype(phenotype.clone()),
+            timer,
+            DespawnOnExit(AppState::InGame),
+        ));
+
+        // Kelp-style plants get an L-system.
+        let is_kelp_style = matches!(
+            rec.species,
+            PlantSpecies::Kelp | PlantSpecies::Glowfern | PlantSpecies::Tubeworm
+        );
+        if is_kelp_style {
+            let mut lsys = plants::build_fan_l_system(&phenotype, pos);
+            lsys.spawned_count = rec.lsystem_spawned_count;
+            entity_cmd.insert(lsys);
+        }
+
+        // Algae-style plants have their own sprite.
+        if !is_kelp_style && rec.species != PlantSpecies::Stalactite {
+            let stem_color = plants::species_stem_color(rec.species, &phenotype);
+            entity_cmd.insert((
+                Sprite {
+                    color: stem_color,
+                    custom_size: Some(Vec2::new(20.0, 12.0)),
+                    ..default()
+                },
+                Transform::from_translation(pos.extend(0.52)),
+            ));
+        }
+
+        let id = entity_cmd.id();
+        plant_entities.push(id);
+
+        // Spawn base block sprite.
+        let stem_color = plants::species_stem_color(rec.species, &phenotype);
+        commands.spawn((
+            PlantBase,
+            Sprite {
+                color: stem_color,
+                custom_size: Some(Vec2::new(20.0, 20.0)),
+                ..default()
+            },
+            Transform::from_translation(pos.extend(0.55)),
+            DespawnOnExit(AppState::InGame),
+        ));
+    }
+
+    // ── Restore stem segments ──
+    let stem_count = data.stems.len();
+    for rec in &data.stems {
+        let plant_entity = plant_entities.get(rec.plant_index).copied();
+        let pos = Vec2::new(rec.x, rec.y);
+        let mut entity_cmd = commands.spawn((
+            StemSegment {
+                plant: plant_entity.unwrap_or(Entity::PLACEHOLDER),
+                length: rec.length,
+                angle: rec.angle,
+                depth: rec.depth,
+            },
+            Position(pos),
+            Sprite {
+                color: Color::srgb(rec.color[0], rec.color[1], rec.color[2]),
+                custom_size: Some(Vec2::new(rec.thickness, rec.length * 1.4)),
+                ..default()
+            },
+            Transform::from_translation(pos.extend(0.5))
+                .with_rotation(Quat::from_rotation_z(rec.angle - std::f32::consts::FRAC_PI_2)),
+            DespawnOnExit(AppState::InGame),
+        ));
+        let _ = &mut entity_cmd;
+    }
+
+    // ── Restore food buds ──
+    let bud_count = data.food_buds.len();
+    for rec in &data.food_buds {
+        let pos = Vec2::new(rec.x, rec.y);
+        let texture = if rec.is_meat {
+            food_textures.meat.clone()
+        } else {
+            food_textures.plant.clone()
+        };
+        let bud_entity = commands.spawn((
+            FoodBud {
+                remaining: rec.remaining,
+                max_energy: rec.max_energy,
+                base_size: rec.base_size,
+                is_meat: rec.is_meat,
+                growth_rate: rec.growth_rate,
+            },
+            Position(pos),
+            Sprite {
+                image: texture,
+                color: Color::srgb(rec.color[0], rec.color[1], rec.color[2]),
+                custom_size: Some(Vec2::splat(rec.base_size)),
+                ..default()
+            },
+            Transform::from_translation(pos.extend(0.6)),
+            DespawnOnExit(AppState::InGame),
+        )).id();
+        if rec.has_cluster {
+            commands.entity(bud_entity).insert(make_food_cluster(rec.max_energy, rec.base_size));
+        }
+    }
+
+    // ── Restore microbes ──
+    let microbe_count = data.microbes.len();
+    for rec in &data.microbes {
+        let pos = Vec2::new(rec.x, rec.y);
+        commands.spawn((
+            Microbe,
+            Position(pos),
+            Velocity(Vec2::ZERO),
+            Energy {
+                current: rec.energy,
+                max: 60.0,
+            },
+            Sprite {
+                color: Color::srgb(0.3, 0.8, 0.2),
+                custom_size: Some(Vec2::splat(3.0)),
+                ..Default::default()
+            },
+            Transform::from_translation(pos.extend(0.5)),
+            BoundingBox {
+                half_w: 1.5,
+                half_h: 1.5,
+            },
+            DespawnOnExit(AppState::InGame),
+        ));
+    }
+
+    // ── Restore stats and analytics ──
+    *stats = data.stats.clone();
+    *analytics = data.analytics.clone();
+    info!(
+        "load: restored {creature_count} creatures, {plant_count} plants, {stem_count} stems, {bud_count} buds, {microbe_count} microbes from {load_path}"
+    );
 }
 
 fn init_log(mut timer: ResMut<LogTimer>) {

@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use rand::rngs::StdRng;
 use rand::RngExt;
+use serde::{Deserialize, Serialize};
 
 use crate::creature_ai::{BehaviorWeights, SensorArray, SteeringOutput};
 use crate::genome::{derive_diet, BodyPlan, FoodType, Genome, Phenotype};
@@ -82,6 +83,10 @@ pub struct AttackState {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Plant;
 
+/// Marker for plant base block sprites (despawned on load).
+#[derive(Component, Debug, Clone, Copy)]
+pub struct PlantBase;
+
 /// 32-byte plant genome component.
 #[derive(Component, Debug, Clone)]
 #[allow(dead_code)]
@@ -110,7 +115,7 @@ pub struct LSystem {
 
 /// Species of a plant (determines growth pattern and food type).
 /// Each species is associated with one or more biomes.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlantSpecies {
     Kelp,
     Stalactite,
@@ -141,9 +146,83 @@ pub struct StemSegment {
 /// A food bud at the end of a stem.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct FoodBud {
-    pub energy_value: f32,
-    pub consumed: bool,
+    /// Current remaining energy in this bud.
+    pub remaining: f32,
+    /// Initial energy — used for visual size scaling.
+    pub max_energy: f32,
+    /// Base sprite size (pixels) — used for shrink animation.
+    pub base_size: f32,
     pub is_meat: bool,
+    /// Energy per second added back to remaining (0 = no regrowth).
+    pub growth_rate: f32,
+}
+
+impl FoodBud {
+    /// Fraction of food remaining [0, 1].
+    pub fn fraction(&self) -> f32 {
+        if self.max_energy > 0.0 {
+            (self.remaining / self.max_energy).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Marker that a creature is currently eating. Timer tracks eating animation.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct Eating {
+    pub elapsed: f32,
+}
+
+/// Multi-node food cluster for large food items. Renders as a central body
+/// with small peripheral nodes around the edge. Peripheral nodes get eaten
+/// first, then the central body shrinks.
+#[derive(Component, Debug, Clone)]
+pub struct FoodCluster {
+    /// Number of peripheral nodes around the edge.
+    pub node_count: u32,
+    /// Local offsets of each peripheral node relative to the food entity.
+    pub offsets: Vec<Vec2>,
+    /// Peripheral node sprite size in pixels.
+    pub node_size: f32,
+    /// Central body sprite size in pixels.
+    pub central_size: f32,
+}
+
+/// Marker that child node sprites have been spawned for a FoodCluster.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct ClusterNodesSpawned;
+
+/// Loaded texture handles for food bud sprites (white silhouettes tinted by sprite color).
+#[derive(Resource)]
+pub struct FoodTextures {
+    pub plant: Handle<Image>,
+    pub meat: Handle<Image>,
+}
+
+/// Threshold above which food gets multi-node cluster visuals.
+pub const FOOD_CLUSTER_THRESHOLD: f32 = 25.0;
+
+/// Create a FoodCluster component for large food items.
+/// A central body sits at the origin with small nodes around the edge.
+pub fn make_food_cluster(max_energy: f32, base_size: f32) -> FoodCluster {
+    let node_count = ((max_energy / 8.0).round() as u32).clamp(3, 12);
+    let central_size = base_size * 1.3;
+    let node_size = (base_size / 2.5).max(3.0);
+    let radius = base_size * 0.5;
+    let mut offsets = Vec::with_capacity(node_count as usize);
+    let angle_step = std::f32::consts::TAU / node_count as f32;
+    for i in 0..node_count {
+        let angle = angle_step * i as f32;
+        let r = radius * (0.85 + 0.15 * ((angle * 3.0).sin() * 0.5 + 0.5));
+        offsets.push(Vec2::new(angle.cos() * r, angle.sin() * r));
+    }
+    FoodCluster {
+        node_count,
+        offsets,
+        node_size,
+        central_size,
+    }
 }
 
 /// Decay timer for meat buds so they auto-despawn if not eaten.
@@ -151,6 +230,22 @@ pub struct FoodBud {
 pub struct MeatDecay {
     pub elapsed: f32,
 }
+
+/// Marker for a dead creature that is sinking/decaying before becoming meat.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct Corpse {
+    /// Seconds since death.
+    pub elapsed: f32,
+    /// Creature visual size (8.0 * phenotype.size) — determines buoyancy.
+    pub creature_size: f32,
+    /// Meat energy to spawn when decay completes.
+    pub meat_energy: f32,
+}
+
+/// Size threshold below which corpses float instead of sinking.
+pub const CORPSE_FLOAT_THRESHOLD: f32 = 8.0;
+/// Seconds before a corpse decays into meat.
+pub const CORPSE_DECAY_TIME: f32 = 15.0;
 
 /// Plant growth state.
 #[derive(Component, Debug, Clone, Copy)]

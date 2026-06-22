@@ -2,7 +2,6 @@ use bevy::app::AppExit;
 use bevy::prelude::*;
 
 use crate::charts::ChartsOpen;
-use crate::config::Settings;
 use crate::state::{AppState, DebugMenuOpen, DebugZones, Paused, SimLog, SimSpeed, SimStats, SystemTimings, UpsTracker};
 use crate::world::{format_time_of_day, SelectedLightBand, SpectralConfig, N_SPECTRAL_BANDS};
 
@@ -13,7 +12,8 @@ const PRESSED_BUTTON: Color = Color::srgb(0.35, 0.75, 0.45);
 /// Action dispatched when a main-menu button is pressed.
 #[derive(Component, Clone, Copy)]
 enum MenuButtonAction {
-    Play,
+    NewWorld,
+    LoadSave,
     Quit,
 }
 
@@ -21,8 +21,10 @@ enum MenuButtonAction {
 #[derive(Component, Clone, Copy)]
 enum PauseButtonAction {
     Resume,
-    MainMenu,
+    SaveGame,
+    SaveAndQuit,
     Analytics,
+    MainMenu,
 }
 
 /// Marker for the live stats HUD text.
@@ -75,6 +77,26 @@ struct LightBandLabel;
 #[derive(Component)]
 struct SaveLogButton;
 
+/// Marker for the save dialog overlay root.
+#[derive(Component)]
+struct SaveDialogRoot;
+
+/// Marker for the save name display text in the dialog.
+#[derive(Component)]
+struct SaveNameDisplay;
+
+/// Marker for the save dialog cursor.
+#[derive(Component)]
+struct SaveDialogCursor;
+
+/// Action for save dialog buttons.
+#[derive(Component, Clone, Copy)]
+enum SaveDialogAction { Confirm, Cancel }
+
+/// A save file entry button in the save dialog.
+#[derive(Component, Clone)]
+struct SaveEntryButton { name: String }
+
 /// Action for zone checkboxes in debug panel.
 #[derive(Component, Clone, Copy)]
 enum ZoneCheckboxAction {
@@ -98,7 +120,7 @@ impl Plugin for UiPlugin {
                 Update,
                 (
                     menu_interaction.run_if(in_state(AppState::Menu)),
-                    (update_hud, track_frame_time, update_ups_display, update_pause_overlay, update_debug_checkmarks, update_debug_zone_checkbox, update_debug_info, save_log_button_interaction, pause_button_interaction, light_band_button_interaction, update_light_band_label, update_light_band_button_highlights).run_if(in_state(AppState::InGame)),
+                    (update_hud, track_frame_time, update_ups_display, update_pause_overlay, update_debug_checkmarks, update_debug_zone_checkbox, update_debug_info, save_log_button_interaction, pause_button_interaction, light_band_button_interaction, update_light_band_label, update_light_band_button_highlights, save_dialog_system, save_dialog_interaction, save_dialog_input).run_if(in_state(AppState::InGame)),
                     keyboard_controls,
                 ),
             );
@@ -181,7 +203,8 @@ fn setup_menu(mut commands: Commands) {
                 },
                 TextColor(Color::srgb(0.6, 0.65, 0.7)),
             ),
-            menu_button("Play", MenuButtonAction::Play),
+            menu_button("New World", MenuButtonAction::NewWorld),
+            menu_button("Load Save", MenuButtonAction::LoadSave),
             menu_button("Quit", MenuButtonAction::Quit),
         ],
     ));
@@ -194,26 +217,17 @@ fn menu_interaction(
     >,
     mut next_state: ResMut<NextState<AppState>>,
     mut exit: MessageWriter<AppExit>,
-    mut settings: ResMut<Settings>,
-    keys: Res<ButtonInput<KeyCode>>,
 ) {
     for (interaction, mut color, action) in &mut interaction_query {
         match *interaction {
             Interaction::Pressed => {
                 *color = PRESSED_BUTTON.into();
                 match action {
-                    MenuButtonAction::Play => {
-                        // Randomize world seed on every new start
-                        // unless the user holds Shift for a deterministic run.
-                        let shift_held = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-                        if !shift_held {
-                            let time_seed = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .unwrap()
-                                .as_nanos() as u64;
-                            settings.simulation.seed = time_seed;
-                        }
-                        next_state.set(AppState::InGame);
+                    MenuButtonAction::NewWorld => {
+                        next_state.set(AppState::WorldGen);
+                    }
+                    MenuButtonAction::LoadSave => {
+                        next_state.set(AppState::LoadSave);
                     }
                     MenuButtonAction::Quit => {
                         exit.write(AppExit::Success);
@@ -289,7 +303,9 @@ fn setup_hud(mut commands: Commands) {
                 TextColor(Color::srgb(0.95, 0.95, 0.95)),
             ),
             pause_button("Back to Game", PauseButtonAction::Resume),
+            pause_button("Save Game", PauseButtonAction::SaveGame),
             pause_button("Analytics", PauseButtonAction::Analytics),
+            pause_button("Save & Main Menu", PauseButtonAction::SaveAndQuit),
             pause_button("Main Menu", PauseButtonAction::MainMenu),
         ],
     ));
@@ -737,6 +753,8 @@ fn pause_button_interaction(
     mut paused: ResMut<Paused>,
     mut next_state: ResMut<NextState<AppState>>,
     mut charts_open: ResMut<ChartsOpen>,
+    _save_request: ResMut<crate::save::SaveRequest>,
+    mut save_dialog: ResMut<crate::save::SaveDialogState>,
 ) {
     for (interaction, mut color, action) in &mut interaction_query {
         match *interaction {
@@ -745,6 +763,16 @@ fn pause_button_interaction(
                 match action {
                     PauseButtonAction::Resume => {
                         paused.0 = false;
+                    }
+                    PauseButtonAction::SaveGame => {
+                        save_dialog.open = true;
+                        save_dialog.quit_after = false;
+                        save_dialog.name.clear();
+                    }
+                    PauseButtonAction::SaveAndQuit => {
+                        save_dialog.open = true;
+                        save_dialog.quit_after = true;
+                        save_dialog.name.clear();
                     }
                     PauseButtonAction::Analytics => {
                         charts_open.0 = true;
@@ -944,6 +972,7 @@ fn update_debug_info(
 fn keyboard_controls(
     keys: Res<ButtonInput<KeyCode>>,
     state: Res<State<AppState>>,
+    mut next_state: ResMut<NextState<AppState>>,
     mut paused: ResMut<Paused>,
     mut debug_open: ResMut<DebugMenuOpen>,
     mut sim_speed: ResMut<SimSpeed>,
@@ -954,6 +983,11 @@ fn keyboard_controls(
         AppState::Menu => {
             if keys.just_pressed(KeyCode::Escape) {
                 exit.write(AppExit::Success);
+            }
+        }
+        AppState::WorldGen | AppState::LoadSave => {
+            if keys.just_pressed(KeyCode::Escape) {
+                next_state.set(AppState::Menu);
             }
         }
         AppState::InGame => {
@@ -979,4 +1013,277 @@ fn keyboard_controls(
             }
         }
     }
+}
+
+// ── Save Dialog ──────────────────────────────────────────────────────────────
+
+fn save_dialog_system(
+    mut commands: Commands,
+    save_dialog: Res<crate::save::SaveDialogState>,
+    existing: Query<Entity, With<SaveDialogRoot>>,
+) {
+    if save_dialog.open && existing.is_empty() {
+        // Scan existing saves
+        let mut saves: Vec<(String, std::time::SystemTime)> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir("saves") {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|ext| ext == "ron") {
+                    let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown").to_string();
+                    let modified = entry.metadata().and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                    saves.push((name, modified));
+                }
+            }
+        }
+        saves.sort_by(|a, b| b.1.cmp(&a.1));
+
+        let root_id = commands.spawn((
+            Node {
+                width: percent(100), height: percent(100),
+                justify_content: JustifyContent::Center, align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
+            SaveDialogRoot,
+        )).id();
+
+        let panel_id = commands.spawn((
+            Node {
+                width: px(520), max_height: px(560), flex_direction: FlexDirection::Column,
+                padding: UiRect::all(px(20)), row_gap: px(12),
+                border: UiRect::all(px(2)), ..default()
+            },
+            BackgroundColor(Color::srgb(0.08, 0.09, 0.11)),
+            BorderColor::all(Color::srgb(0.20, 0.22, 0.25)),
+        )).id();
+        commands.entity(root_id).add_child(panel_id);
+
+        let title = commands.spawn((
+            Text::new("SAVE GAME"), TextFont { font_size: 24.0, ..default() },
+            TextColor(Color::srgb(0.55, 0.70, 0.45)),
+        )).id();
+        commands.entity(panel_id).add_child(title);
+
+        // Save list (scrollable)
+        let list_id = commands.spawn((
+            Node {
+                flex_direction: FlexDirection::Column, row_gap: px(4),
+                max_height: px(340), overflow: Overflow::scroll_y(), width: percent(100),
+                ..default()
+            },
+        )).id();
+        commands.entity(panel_id).add_child(list_id);
+
+        if saves.is_empty() {
+            let empty = commands.spawn((
+                Text::new("No existing saves. Type a name below and press Save."),
+                TextFont { font_size: 14.0, ..default() }, TextColor(Color::srgb(0.50, 0.53, 0.57)),
+            )).id();
+            commands.entity(list_id).add_child(empty);
+        } else {
+            for (name, modified) in &saves {
+                let datetime = format_save_date(*modified);
+                let entry_btn = commands.spawn((
+                    Button,
+                    Node {
+                        width: percent(100), height: px(40),
+                        justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center,
+                        padding: UiRect::horizontal(px(12)), border: UiRect::all(px(1)), ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.14, 0.16, 0.19)), BorderColor::all(Color::srgb(0.15, 0.17, 0.20)),
+                    SaveEntryButton { name: name.clone() },
+                    children![
+                        (Text::new(name), TextFont { font_size: 16.0, ..default() }, TextColor(Color::srgb(0.92, 0.93, 0.95))),
+                        (Text::new(&datetime), TextFont { font_size: 12.0, ..default() }, TextColor(Color::srgb(0.50, 0.53, 0.57))),
+                    ],
+                )).id();
+                commands.entity(list_id).add_child(entry_btn);
+            }
+        }
+
+        // Name input field at bottom
+        let label = commands.spawn((
+            Text::new("Filename:"), TextFont { font_size: 14.0, ..default() },
+            TextColor(Color::srgb(0.50, 0.53, 0.57)),
+        )).id();
+        commands.entity(panel_id).add_child(label);
+
+        let input_id = commands.spawn((
+            Node {
+                width: percent(100), height: px(36),
+                padding: UiRect::horizontal(px(12)),
+                align_items: AlignItems::Center,
+                border: UiRect::all(px(1)), ..default()
+            },
+            BackgroundColor(Color::srgb(0.08, 0.10, 0.14)),
+            BorderColor::all(Color::srgb(0.35, 0.55, 0.85)),
+            children![
+                (
+                    Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, ..default() },
+                    children![
+                        (Text::new(&save_dialog.name), TextFont { font_size: 18.0, ..default() }, TextColor(Color::srgb(0.92, 0.93, 0.95)), SaveNameDisplay),
+                        (Node { width: px(2), height: px(18), margin: UiRect::left(px(2)), ..default() }, BackgroundColor(Color::srgb(0.92, 0.93, 0.95)), SaveDialogCursor),
+                    ],
+                ),
+            ],
+        )).id();
+        commands.entity(panel_id).add_child(input_id);
+
+        // Button row
+        let btn_row = commands.spawn((
+            Node { flex_direction: FlexDirection::Row, column_gap: px(12), ..default() },
+        )).id();
+        commands.entity(panel_id).add_child(btn_row);
+
+        let cancel_btn = commands.spawn((
+            Button,
+            Node { flex_grow: 1.0, height: px(38), justify_content: JustifyContent::Center, align_items: AlignItems::Center, border: UiRect::all(px(1)), ..default() },
+            BackgroundColor(Color::srgb(0.25, 0.14, 0.14)), BorderColor::all(Color::srgb(0.15, 0.17, 0.20)),
+            SaveDialogAction::Cancel,
+            children![(Text::new("Cancel"), TextFont { font_size: 18.0, ..default() }, TextColor(Color::srgb(0.92, 0.93, 0.95)))],
+        )).id();
+        commands.entity(btn_row).add_child(cancel_btn);
+
+        let confirm_btn = commands.spawn((
+            Button,
+            Node { flex_grow: 1.0, height: px(38), justify_content: JustifyContent::Center, align_items: AlignItems::Center, border: UiRect::all(px(1)), ..default() },
+            BackgroundColor(Color::srgb(0.18, 0.30, 0.18)), BorderColor::all(Color::srgb(0.15, 0.17, 0.20)),
+            SaveDialogAction::Confirm,
+            children![(Text::new("Save"), TextFont { font_size: 18.0, ..default() }, TextColor(Color::srgb(0.92, 0.93, 0.95)))],
+        )).id();
+        commands.entity(btn_row).add_child(confirm_btn);
+    }
+
+    if !save_dialog.open {
+        for entity in existing.iter() {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+fn save_dialog_interaction(
+    mut interaction_query: Query<(&Interaction, &mut BackgroundColor, Option<&SaveDialogAction>, Option<&SaveEntryButton>), (Changed<Interaction>, With<Button>)>,
+    mut save_dialog: ResMut<crate::save::SaveDialogState>,
+    mut save_request: ResMut<crate::save::SaveRequest>,
+    mut name_display: Query<&mut Text, With<SaveNameDisplay>>,
+) {
+    for (interaction, mut color, action, entry) in &mut interaction_query {
+        match *interaction {
+            Interaction::Pressed => {
+                if let Some(action) = action {
+                    *color = Color::srgb(0.30, 0.45, 0.30).into();
+                    match action {
+                        SaveDialogAction::Confirm => {
+                            save_request.requested = true;
+                            save_request.quit_after = save_dialog.quit_after;
+                            save_request.name = if save_dialog.name.is_empty() { None } else { Some(save_dialog.name.clone()) };
+                            save_dialog.open = false;
+                        }
+                        SaveDialogAction::Cancel => {
+                            save_dialog.open = false;
+                        }
+                    }
+                } else if let Some(entry) = entry {
+                    // Clicking a save entry fills the name field
+                    *color = Color::srgb(0.22, 0.26, 0.30).into();
+                    save_dialog.name = entry.name.clone();
+                    for mut text in &mut name_display {
+                        text.0 = save_dialog.name.clone();
+                    }
+                }
+            }
+            Interaction::Hovered => {
+                *color = Color::srgb(0.22, 0.26, 0.30).into();
+            }
+            Interaction::None => {
+                if action.is_some() {
+                    match action {
+                        Some(SaveDialogAction::Confirm) => *color = Color::srgb(0.18, 0.30, 0.18).into(),
+                        Some(SaveDialogAction::Cancel) => *color = Color::srgb(0.25, 0.14, 0.14).into(),
+                        None => {}
+                    }
+                } else {
+                    *color = Color::srgb(0.14, 0.16, 0.19).into();
+                }
+            }
+        }
+    }
+}
+
+fn save_dialog_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut save_dialog: ResMut<crate::save::SaveDialogState>,
+    mut save_request: ResMut<crate::save::SaveRequest>,
+    mut name_display: Query<&mut Text, With<SaveNameDisplay>>,
+) {
+    if !save_dialog.open { return; }
+
+    let mut changed = false;
+    for key in keys.get_just_pressed() {
+        match key {
+            KeyCode::Enter => {
+                save_request.requested = true;
+                save_request.quit_after = save_dialog.quit_after;
+                save_request.name = if save_dialog.name.is_empty() { None } else { Some(save_dialog.name.clone()) };
+                save_dialog.open = false;
+                return;
+            }
+            KeyCode::Escape => {
+                save_dialog.open = false;
+                return;
+            }
+            KeyCode::Backspace => { save_dialog.name.pop(); changed = true; }
+            KeyCode::Space => { save_dialog.name.push(' '); changed = true; }
+            KeyCode::Minus => { save_dialog.name.push('-'); changed = true; }
+            _ => {}
+        }
+    }
+
+    for key in keys.get_just_pressed() {
+        let c = match key {
+            KeyCode::KeyA => 'a', KeyCode::KeyB => 'b', KeyCode::KeyC => 'c',
+            KeyCode::KeyD => 'd', KeyCode::KeyE => 'e', KeyCode::KeyF => 'f',
+            KeyCode::KeyG => 'g', KeyCode::KeyH => 'h', KeyCode::KeyI => 'i',
+            KeyCode::KeyJ => 'j', KeyCode::KeyK => 'k', KeyCode::KeyL => 'l',
+            KeyCode::KeyM => 'm', KeyCode::KeyN => 'n', KeyCode::KeyO => 'o',
+            KeyCode::KeyP => 'p', KeyCode::KeyQ => 'q', KeyCode::KeyR => 'r',
+            KeyCode::KeyS => 's', KeyCode::KeyT => 't', KeyCode::KeyU => 'u',
+            KeyCode::KeyV => 'v', KeyCode::KeyW => 'w', KeyCode::KeyX => 'x',
+            KeyCode::KeyY => 'y', KeyCode::KeyZ => 'z',
+            KeyCode::Digit0 | KeyCode::Numpad0 => '0',
+            KeyCode::Digit1 | KeyCode::Numpad1 => '1',
+            KeyCode::Digit2 | KeyCode::Numpad2 => '2',
+            KeyCode::Digit3 | KeyCode::Numpad3 => '3',
+            KeyCode::Digit4 | KeyCode::Numpad4 => '4',
+            KeyCode::Digit5 | KeyCode::Numpad5 => '5',
+            KeyCode::Digit6 | KeyCode::Numpad6 => '6',
+            KeyCode::Digit7 | KeyCode::Numpad7 => '7',
+            KeyCode::Digit8 | KeyCode::Numpad8 => '8',
+            KeyCode::Digit9 | KeyCode::Numpad9 => '9',
+            _ => continue,
+        };
+        if save_dialog.name.len() < 30 {
+            save_dialog.name.push(c);
+            changed = true;
+        }
+    }
+
+    if changed {
+        for mut text in &mut name_display {
+            text.0 = save_dialog.name.clone();
+        }
+    }
+}
+
+fn format_save_date(time: std::time::SystemTime) -> String {
+    let secs = time.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let days = secs / 86400;
+    let time_of_day = secs % 86400;
+    let hours = time_of_day / 3600;
+    let minutes = (time_of_day % 3600) / 60;
+    let year = 1970 + (days / 365);
+    let day_of_year = days % 365;
+    let month = (day_of_year / 30) + 1;
+    let day = (day_of_year % 30) + 1;
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", year, month, day, hours, minutes)
 }

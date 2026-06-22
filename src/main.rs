@@ -18,6 +18,7 @@ mod spatial;
 mod state;
 mod ui;
 mod world;
+mod world_gen;
 mod world_mesh;
 
 fn main() {
@@ -57,6 +58,7 @@ fn main() {
             save::SavePlugin,
             charts::ChartsPlugin,
             creature_inspect::CreatureInspectPlugin,
+            world_gen::WorldGenPlugin,
         ))
         .run();
 }

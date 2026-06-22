@@ -16,13 +16,14 @@
 use bevy::prelude::*;
 use rand::rngs::StdRng;
 use rand::RngExt;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use crate::components::PlantSpecies;
 use crate::world::{do_saturation, flags, TileKind, WorldGrid};
 
 /// All biome variants in the world.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Biome {
     /// Top of the map: bright, warm water with sandy/coral floor.
     SunlitShallows,

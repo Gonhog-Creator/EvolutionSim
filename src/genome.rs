@@ -2,7 +2,6 @@ use rand::rngs::StdRng;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-
 /// Unique identifier for a species, derived from genome hash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bevy::prelude::Component, Serialize, Deserialize)]
 pub struct SpeciesId(pub u64);
@@ -368,13 +367,13 @@ impl Default for MutationParams {
 // ─── Plant Genome ────────────────────────────────────────────────────────────
 
 /// 32-byte plant genome. Controls growth, shape, color, and food traits.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlantGenome {
     pub bytes: [u8; 32],
 }
 
 /// Decoded plant phenotype — all values in natural units.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlantPhenotype {
     #[allow(dead_code)]
     pub max_age: f32,

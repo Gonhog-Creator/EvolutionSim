@@ -14,11 +14,13 @@ use crate::spatial::{rebuild_spatial_hash, SpatialHash};
 use crate::state::{sim_active, AppState, SimLog, SimSpeed, SimStats, SystemTimings};
 use crate::world::{WorldGrid, do_saturation};
 
-const SPATIAL_CELL_SIZE: f32 = 50.0;
+const SPATIAL_CELL_SIZE: f32 = 100.0;
 /// Energy gained per unit of nutrients consumed.
 const FORAGE_RATE: f32 = 30.0;
 /// Fraction of nutrients removed per forage action per second.
 const NUTRIENT_DRAIN: f32 = 0.05;
+/// Energy per second a creature drains from a food bud while eating.
+const EAT_RATE: f32 = 25.0;
 /// Maximum lifespan in seconds (creature dies of old age).
 const MAX_AGE: f32 = 210.0;
 /// Movement drag coefficient — larger/faster creatures burn more energy.
@@ -57,6 +59,8 @@ const MICROBE_EVOLUTION_RATE: f32 = 0.002;
 const EVOLUTION_POP_THRESHOLD: usize = 20;
 /// Fraction of nutrient tiles that get new microbes each second when total population is low.
 const MICROBE_RESPAWN_RATE: f32 = 0.5;
+/// Nutrient level above which a tile can spawn microbes. The tile is drained when a microbe spawns.
+const MICROBE_SPAWN_NUTRIENT_THRESHOLD: f32 = 0.3;
 
 /// Seeded RNG resource; sole randomness source for the simulation.
 #[derive(Resource)]
@@ -67,8 +71,11 @@ pub struct SimulationPlugin;
 impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(SpatialHash::new(SPATIAL_CELL_SIZE))
-            .add_systems(OnEnter(AppState::InGame), spawn_initial_creatures.after(crate::world::init_world))
-            .add_systems(OnEnter(AppState::InGame), spawn_initial_microbes.after(crate::world::init_world).after(spawn_initial_creatures))
+            .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
+            .add_systems(OnEnter(AppState::InGame), (
+                load_food_textures,
+                spawn_initial_microbes.after(crate::world::init_world),
+            ))
             .add_systems(
                 FixedUpdate,
                 (
@@ -84,7 +91,8 @@ impl Plugin for SimulationPlugin {
                     movement_system
                         .after(behavior_mixer_system),
                     forage_system
-                        .after(rebuild_spatial_hash),
+                        .after(rebuild_spatial_hash)
+                        .before(death_system),
                     metabolism_system,
                     health_regen_system,
                     attack_system
@@ -99,93 +107,79 @@ impl Plugin for SimulationPlugin {
                     microbe_system
                         .after(forage_system),
                     death_system,
+                    corpse_system,
+                    meat_fall_system,
                     meat_decay_system,
                     stats_system,
                 )
                     .run_if(sim_active),
             )
-            .add_systems(Update, (sync_transforms, spawn_body_plan_segments));
+            .add_systems(Update, (sync_transforms, spawn_body_plan_segments, spawn_food_cluster_nodes, food_cluster_render_system, food_shrink_system, eating_animation_system));
     }
 }
 
-fn spawn_initial_creatures(mut commands: Commands, settings: Res<Settings>, grid: Res<WorldGrid>, mut analytics: ResMut<AnalyticsData>) {
-    let mut rng = StdRng::seed_from_u64(settings.simulation.seed);
+fn load_food_textures(mut commands: Commands, asset_server: Res<AssetServer>) {
+    commands.insert_resource(FoodTextures {
+        plant: asset_server.load("foods/plant_food.png"),
+        meat: asset_server.load("foods/meat_food.png"),
+    });
+}
+
+fn spawn_initial_microbes(
+    mut commands: Commands,
+    settings: Res<Settings>,
+    mut grid: ResMut<WorldGrid>,
+    mut stats: ResMut<SimStats>,
+) {
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let w = settings.simulation.world_tiles_width;
     let h = settings.simulation.world_tiles_height;
-    let half_w = world_width / 2.0;
-    let half_h = world_height / 2.0;
     let tile_w = world_width / w as f32;
     let tile_h = world_height / h as f32;
+    let half_w = world_width / 2.0;
+    let half_h = world_height / 2.0;
 
-    // Keep spawns inside the solid-free interior (border thickness <= 5 tiles).
-    let margin = 5usize.min(w.min(h) / 2);
-    let lo_x = margin;
-    let hi_x = (w - margin).max(margin + 1);
-    let lo_y = margin;
-    let hi_y = (h - margin).max(margin + 1);
-
-    // Determine which biomes have non-solid spawn tiles.
-    let mut present_biomes: HashSet<Biome> = HashSet::new();
-    for y in lo_y..hi_y {
-        for x in lo_x..hi_x {
-            if !grid.tile(x, y).kind.is_solid() {
-                present_biomes.insert(grid.tile(x, y).biome);
+    let rng = StdRng::seed_from_u64(settings.simulation.seed);
+    let mut spawned = 0;
+    for ty in 0..h {
+        for tx in 0..w {
+            let tile = grid.tile(tx, ty);
+            if tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD && !tile.kind.is_solid() {
+                grid.tile_mut(tx, ty).nutrients = 0.0;
+                let pos = Vec2::new(
+                    (tx as f32 + 0.5) * tile_w - half_w,
+                    half_h - (ty as f32 + 0.5) * tile_h,
+                );
+                commands.spawn((
+                    Microbe,
+                    Position(pos),
+                    Velocity(Vec2::ZERO),
+                    Energy { current: 30.0, max: MICROBE_MAX_ENERGY },
+                    Sprite {
+                        color: Color::srgb(0.3, 0.8, 0.2),
+                        custom_size: Some(Vec2::splat(MICROBE_SIZE)),
+                        ..Default::default()
+                    },
+                    Transform::from_translation(pos.extend(0.5)),
+                    BoundingBox {
+                        half_w: MICROBE_SIZE / 2.0,
+                        half_h: MICROBE_SIZE / 2.0,
+                    },
+                    DespawnOnExit(AppState::InGame),
+                ));
+                spawned += 1;
+                stats.biogenesis += 1;
+                if spawned >= MICROBE_MAX_POPULATION {
+                    break;
+                }
             }
         }
-    }
-
-    // Create up to 3 species per present biome; each species is bound to one biome.
-    const MAX_SPECIES_PER_BIOME: usize = 3;
-    let mut species_by_biome: HashMap<Biome, Vec<(SpeciesId, Genome)>> = HashMap::new();
-    for &biome in &present_biomes {
-        let count = rng.random_range(1..=MAX_SPECIES_PER_BIOME);
-        for _ in 0..count {
-            let genome = Genome::from_rng(&mut rng);
-            let phenotype = genome.decode();
-            let sid = analytics.register_birth(0.0, &genome, &phenotype, None);
-            species_by_biome.entry(biome).or_default().push((sid, genome));
-        }
-    }
-
-    let mut spawned = 0;
-    let max_attempts = settings.simulation.initial_creatures * 20;
-
-    for _ in 0..max_attempts {
-        if spawned >= settings.simulation.initial_creatures {
+        if spawned >= MICROBE_MAX_POPULATION {
             break;
         }
-
-        let tx = rng.random_range(lo_x..hi_x);
-        let ty = rng.random_range(lo_y..hi_y);
-        let pos = Vec2::new(
-            (tx as f32 + 0.5) * tile_w - half_w,
-            (ty as f32 + 0.5) * tile_h - half_h,
-        );
-
-        // Check if this tile is solid (stone or dirt).
-        if grid.is_solid_at(pos, world_width, world_height) {
-            continue;
-        }
-
-        // Only spawn a species that belongs to this tile's biome.
-        let biome = grid.tile(tx, ty).biome;
-        let pool = match species_by_biome.get(&biome) {
-            Some(p) => p,
-            None => continue,
-        };
-        let (sid, genome) = pool[rng.random_range(0..pool.len())].clone();
-
-        commands.spawn((
-            CreatureBundle::new(pos, genome, &mut rng, Some(sid)),
-            DespawnOnExit(AppState::InGame),
-        ));
-        spawned += 1;
     }
-
     commands.insert_resource(SimRng(rng));
-    commands.insert_resource(SimStats::default());
 }
 
 fn movement_system(
@@ -248,6 +242,7 @@ fn movement_system(
 }
 
 fn forage_system(
+    mut commands: Commands,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
     settings: Res<Settings>,
@@ -255,8 +250,9 @@ fn forage_system(
     sim_speed: Res<SimSpeed>,
     mut stats: ResMut<SimStats>,
     mut timings: ResMut<SystemTimings>,
-    mut creature_query: Query<(&Position, &mut Energy, &CreaturePhenotype, &mut DietaryLock), With<Creature>>,
-    mut bud_query: Query<(Entity, &Position, &mut FoodBud)>,
+    creature_query: Query<(Entity, &Position), With<Creature>>,
+    mut creature_forage: Query<(&Position, &mut Energy, &CreaturePhenotype, &mut DietaryLock, Option<&mut Eating>), With<Creature>>,
+    mut bud_query: Query<(Entity, &Position, &mut FoodBud, Option<&FoodCluster>)>,
     mut microbe_query: Query<(Entity, &Position, &mut Energy), (With<Microbe>, Without<Creature>)>,
     mut nearby_buf: Local<Vec<Entity>>,
 ) {
@@ -265,9 +261,26 @@ fn forage_system(
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
-    for (pos, mut energy, phenotype, mut lock) in creature_query.iter_mut() {
+    // Collect creature entities that are eating this frame for Eating component management.
+    let mut eating_entities: HashSet<Entity> = HashSet::new();
+    let mut all_creatures: Vec<Entity> = Vec::new();
+    let mut already_eating: HashSet<Entity> = HashSet::new();
+
+    for (creature_entity, pos) in creature_query.iter() {
         let eat_radius = 15.0;
         spatial.query_nearby_to_vec(pos.0, eat_radius, &mut nearby_buf);
+
+        // Get mutable access to this creature's forage components.
+        let Ok((_, mut energy, phenotype, mut lock, eating_opt)) = creature_forage.get_mut(creature_entity) else {
+            continue;
+        };
+        all_creatures.push(creature_entity);
+
+        // Update eating timer if already eating.
+        if let Some(mut eating) = eating_opt {
+            eating.elapsed += dt;
+            already_eating.insert(creature_entity);
+        }
 
         let starving = energy.current < energy.max * 0.3;
         let critical_hunger = energy.current < energy.max * 0.1;
@@ -275,9 +288,11 @@ fn forage_system(
         let max_lock = (1.0 - flex * 0.5).clamp(0.35, 0.95);
         let strongly_locked = lock.specialization > 0.85 && !starving;
 
+        let mut ate_this_frame = false;
+
         for &bud_entity in nearby_buf.iter() {
-            if let Ok((_, bud_pos, mut bud)) = bud_query.get_mut(bud_entity) {
-                if bud.consumed {
+            if let Ok((_, bud_pos, mut bud, cluster_opt)) = bud_query.get_mut(bud_entity) {
+                if bud.remaining <= 0.0 {
                     continue;
                 }
                 let dist = pos.0.distance(bud_pos.0);
@@ -289,8 +304,6 @@ fn forage_system(
                     };
 
                     // Genome-encoded food preference: cannot eat what the food mask lacks.
-                    // Critical hunger override: starving creatures can eat outside their
-                    // mask at low efficiency, enabling rare diet expansion.
                     let outside_mask = phenotype.0.food_mask & food_type.mask() == 0;
                     if outside_mask && !critical_hunger {
                         continue;
@@ -305,10 +318,27 @@ fn forage_system(
                         }
                     }
 
-                    bud.consumed = true;
+                    // Central body of food clusters: only creatures at least as large
+                    // as the bud can eat the central body once peripheral nodes are gone.
+                    if let Some(cluster) = cluster_opt {
+                        let frac = bud.fraction();
+                        if frac <= 0.6 {
+                            let creature_visual = 8.0 * phenotype.0.size;
+                            if creature_visual < cluster.central_size {
+                                continue;
+                            }
+                        }
+                    }
+
+                    // Gradual eating: drain rate scales with creature-to-food size ratio.
+                    // Small creatures eat large food slowly; large creatures gulp small food fast.
+                    let creature_visual = 8.0 * phenotype.0.size;
+                    let size_ratio = (creature_visual / bud.base_size).clamp(0.1, 2.0);
+                    let drain = (EAT_RATE * size_ratio * dt).min(bud.remaining);
+                    bud.remaining -= drain;
+                    ate_this_frame = true;
 
                     // Efficiency modifier based on dietary lock.
-                    // Eating outside food mask at critical hunger is very inefficient.
                     let efficiency = if outside_mask {
                         0.1
                     } else if let Some(dominant) = lock.dominant_type {
@@ -321,7 +351,7 @@ fn forage_system(
                         1.0
                     };
 
-                    let gained = bud.energy_value * efficiency;
+                    let gained = drain * efficiency;
                     energy.current = (energy.current + gained).min(energy.max * 2.0);
                     if bud.is_meat {
                         stats.meat_eaten += gained;
@@ -335,16 +365,13 @@ fn forage_system(
                             lock.specialization = (lock.specialization + 0.06 * (1.0 - flex))
                                 .min(max_lock);
                         } else {
-                            // Eating different food erodes specialization rapidly.
                             lock.specialization = (lock.specialization - 0.12).max(0.0);
                             if lock.specialization < 0.2 {
-                                // Lock broken — creature is adapting.
                                 lock.dominant_type = Some(food_type);
                                 lock.specialization = 0.25;
                             }
                         }
                     } else {
-                        // No lock yet — start building one toward this food.
                         lock.dominant_type = Some(food_type);
                         lock.specialization = (0.15 + 0.05 * (1.0 - flex)).min(max_lock);
                     }
@@ -363,6 +390,7 @@ fn forage_system(
                         let consumed = (NUTRIENT_DRAIN * dt * phenotype.0.metabolism * 5.0)
                             .min(microbe_energy.current);
                         microbe_energy.current -= consumed;
+                        ate_this_frame = true;
 
                         let efficiency = if microbe_outside_mask {
                             0.1
@@ -407,58 +435,70 @@ fn forage_system(
         if tile.nutrients > 0.01 {
             let nutrient_type = FoodType::Nutrient;
 
-            // Cannot eat nutrients if the genome lacks the nutrient bit.
-            // Critical hunger override allows desperate eating.
             let nutrient_outside_mask = phenotype.0.food_mask & nutrient_type.mask() == 0;
-            if nutrient_outside_mask && !critical_hunger {
-                continue;
-            }
+            if !nutrient_outside_mask || critical_hunger {
+                let skip_nutrients = strongly_locked
+                    && lock.dominant_type.map_or(false, |d| d != nutrient_type);
 
-            // Same lock logic for nutrients.
-            let skip_nutrients = strongly_locked
-                && lock.dominant_type.map_or(false, |d| d != nutrient_type);
+                if !skip_nutrients {
+                    let consumed = (NUTRIENT_DRAIN * dt * phenotype.0.metabolism).min(tile.nutrients);
+                    tile.nutrients -= consumed;
+                    ate_this_frame = true;
 
-            if !skip_nutrients {
-                let consumed = (NUTRIENT_DRAIN * dt * phenotype.0.metabolism).min(tile.nutrients);
-                tile.nutrients -= consumed;
-
-                let efficiency = if nutrient_outside_mask {
-                    0.1
-                } else if let Some(dominant) = lock.dominant_type {
-                    if nutrient_type == dominant {
-                        1.0 + lock.specialization * 0.4
-                    } else {
-                        (1.0 - lock.specialization * 0.6).max(0.15)
-                    }
-                } else {
-                    1.0
-                };
-
-                let gained = consumed * FORAGE_RATE * efficiency;
-                energy.current = (energy.current + gained).min(energy.max * 2.0);
-                stats.nutrients_eaten += gained;
-
-                // Nutrients also reinforce the lock.
-                let flex = phenotype.0.dietary_flexibility;
-                let max_lock = (1.0 - flex * 0.5).clamp(0.35, 0.95);
-                if let Some(dominant) = lock.dominant_type {
-                    if nutrient_type == dominant {
-                        lock.specialization = (lock.specialization + 0.03 * (1.0 - flex))
-                            .min(max_lock);
-                    } else {
-                        lock.specialization = (lock.specialization - 0.06).max(0.0);
-                        if lock.specialization < 0.2 {
-                            lock.dominant_type = Some(nutrient_type);
-                            lock.specialization = 0.25;
+                    let efficiency = if nutrient_outside_mask {
+                        0.1
+                    } else if let Some(dominant) = lock.dominant_type {
+                        if nutrient_type == dominant {
+                            1.0 + lock.specialization * 0.4
+                        } else {
+                            (1.0 - lock.specialization * 0.6).max(0.15)
                         }
+                    } else {
+                        1.0
+                    };
+
+                    let gained = consumed * FORAGE_RATE * efficiency;
+                    energy.current = (energy.current + gained).min(energy.max * 2.0);
+                    stats.nutrients_eaten += gained;
+
+                    // Nutrients also reinforce the lock.
+                    let flex = phenotype.0.dietary_flexibility;
+                    let max_lock = (1.0 - flex * 0.5).clamp(0.35, 0.95);
+                    if let Some(dominant) = lock.dominant_type {
+                        if nutrient_type == dominant {
+                            lock.specialization = (lock.specialization + 0.03 * (1.0 - flex))
+                                .min(max_lock);
+                        } else {
+                            lock.specialization = (lock.specialization - 0.06).max(0.0);
+                            if lock.specialization < 0.2 {
+                                lock.dominant_type = Some(nutrient_type);
+                                lock.specialization = 0.25;
+                            }
+                        }
+                    } else {
+                        lock.dominant_type = Some(nutrient_type);
+                        lock.specialization = (0.1 + 0.03 * (1.0 - flex)).min(max_lock);
                     }
-                } else {
-                    lock.dominant_type = Some(nutrient_type);
-                    lock.specialization = (0.1 + 0.03 * (1.0 - flex)).min(max_lock);
                 }
             }
         }
+
+        if ate_this_frame {
+            eating_entities.insert(creature_entity);
+        }
     }
+
+    // Manage Eating components: insert on creatures that started eating, remove from those that stopped.
+    for entity in all_creatures {
+        if eating_entities.contains(&entity) {
+            if !already_eating.contains(&entity) {
+                commands.entity(entity).insert(Eating { elapsed: 0.0 });
+            }
+        } else {
+            commands.entity(entity).remove::<Eating>();
+        }
+    }
+
     timings.record("forage", _start.elapsed());
 }
 
@@ -784,57 +824,6 @@ fn attack_system(
     timings.record("attack", _start.elapsed());
 }
 
-fn spawn_initial_microbes(
-    mut commands: Commands,
-    settings: Res<Settings>,
-    grid: Res<WorldGrid>,
-    mut stats: ResMut<SimStats>,
-) {
-    let world_width = settings.simulation.world_width;
-    let world_height = settings.simulation.world_height;
-    let w = settings.simulation.world_tiles_width;
-    let h = settings.simulation.world_tiles_height;
-    let tile_w = world_width / w as f32;
-    let tile_h = world_height / h as f32;
-    let half_w = world_width / 2.0;
-    let half_h = world_height / 2.0;
-
-    let mut spawned = 0;
-    for ty in 0..h {
-        for tx in 0..w {
-            let tile = grid.tile(tx, ty);
-            if tile.nutrient_regen > 0.0 && !tile.kind.is_solid() {
-                let pos = Vec2::new(
-                    (tx as f32 + 0.5) * tile_w - half_w,
-                    half_h - (ty as f32 + 0.5) * tile_h,
-                );
-                commands.spawn((
-                    Microbe,
-                    Position(pos),
-                    Velocity(Vec2::ZERO),
-                    Energy { current: 30.0, max: MICROBE_MAX_ENERGY },
-                    Sprite {
-                        color: Color::srgb(0.3, 0.8, 0.2),
-                        custom_size: Some(Vec2::splat(MICROBE_SIZE)),
-                        ..Default::default()
-                    },
-                    Transform::from_translation(pos.extend(0.5)),
-                    BoundingBox {
-                        half_w: MICROBE_SIZE / 2.0,
-                        half_h: MICROBE_SIZE / 2.0,
-                    },
-                    DespawnOnExit(AppState::InGame),
-                ));
-                spawned += 1;
-                stats.biogenesis += 1;
-                if spawned >= MICROBE_MAX_POPULATION {
-                    return;
-                }
-            }
-        }
-    }
-}
-
 fn microbe_system(
     mut commands: Commands,
     time: Res<Time>,
@@ -851,6 +840,7 @@ fn microbe_system(
     mut query: Query<(Entity, &mut Position, &mut Velocity, &mut Energy), (With<Microbe>, Without<Creature>)>,
     mut nearby_buf: Local<Vec<Entity>>,
     mut biome_counts: Local<HashMap<Biome, usize>>,
+    mut respawn_accum: Local<f32>,
 ) {
     let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
@@ -871,20 +861,41 @@ fn microbe_system(
 
     for (entity, mut pos, mut vel, mut energy) in query.iter_mut() {
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
-        let tile = grid.tile_mut(tx, ty);
-
-        // Absorb nutrients from the tile.
-        let absorbed = (tile.nutrients * MICROBE_ABSORB_RATE * dt).min(tile.nutrients);
-        tile.nutrients -= absorbed;
-        energy.current = (energy.current + absorbed * 30.0).min(energy.max);
+        let tile_biome;
+        {
+            let tile = grid.tile_mut(tx, ty);
+            // Absorb nutrients from the tile.
+            let absorbed = (tile.nutrients * MICROBE_ABSORB_RATE * dt).min(tile.nutrients);
+            tile.nutrients -= absorbed;
+            energy.current = (energy.current + absorbed * 30.0).min(energy.max);
+            tile_biome = tile.biome;
+        }
 
         // Brownian motion: small random drift.
         vel.0.x += rng.0.random_range(-1.0..1.0) * MICROBE_DRIFT * dt;
         vel.0.y += rng.0.random_range(-1.0..1.0) * MICROBE_DRIFT * dt;
         // Damp velocity to prevent runaway drift.
         vel.0 *= 0.95;
-        // Apply velocity to position.
-        pos.0 += vel.0 * dt;
+
+        // Resolve each axis independently so microbes slide along solid walls.
+        let half_w = world_width / 2.0;
+        let half_h = world_height / 2.0;
+        let try_x = Vec2::new(pos.0.x + vel.0.x * dt, pos.0.y);
+        if grid.is_solid_at(try_x, world_width, world_height) {
+            vel.0.x = 0.0;
+        } else {
+            pos.0.x = try_x.x;
+        }
+        let try_y = Vec2::new(pos.0.x, pos.0.y + vel.0.y * dt);
+        if grid.is_solid_at(try_y, world_width, world_height) {
+            vel.0.y = 0.0;
+        } else {
+            pos.0.y = try_y.y;
+        }
+
+        // World-bound safety net.
+        pos.0.x = pos.0.x.clamp(-half_w, half_w);
+        pos.0.y = pos.0.y.clamp(-half_h, half_h);
 
         // Clone if energy is high enough and not too crowded.
         if energy.current >= MICROBE_CLONE_THRESHOLD
@@ -898,7 +909,7 @@ fn microbe_system(
         }
 
         // Abiogenesis: well-fed microbes can evolve into creatures when local biome population is low.
-        let biome_pop = biome_counts.get(&tile.biome).copied().unwrap_or(0);
+        let biome_pop = biome_counts.get(&tile_biome).copied().unwrap_or(0);
         if energy.current >= MICROBE_MAX_ENERGY * 0.9 && biome_pop < EVOLUTION_POP_THRESHOLD {
             if rng.0.random_range(0.0..1.0) < MICROBE_EVOLUTION_RATE * dt {
                 energy.current = 0.0; // Consume the microbe.
@@ -908,7 +919,7 @@ fn microbe_system(
 
         // Despawn if energy depleted.
         if energy.current <= 0.0 {
-            commands.entity(entity).despawn();
+            commands.entity(entity).try_despawn();
         }
     }
 
@@ -960,47 +971,60 @@ fn microbe_system(
     }
 
     // Respawn microbes on nutrient-rich tiles when population is low.
-    // This prevents biomes from permanently losing all microbes.
+    // Uses a fractional accumulator so spawn rate is frame-rate independent.
     let current_pop = population + clone_count;
     if current_pop < MICROBE_MAX_POPULATION {
+        *respawn_accum += MICROBE_RESPAWN_RATE * dt;
         let w = settings.simulation.world_tiles_width;
         let h = settings.simulation.world_tiles_height;
         let tile_w = world_width / w as f32;
         let tile_h = world_height / h as f32;
         let half_w = world_width / 2.0;
         let half_h = world_height / 2.0;
-        let respawn_budget = ((MICROBE_RESPAWN_RATE * dt) as usize)
-            .min(MICROBE_MAX_POPULATION - current_pop);
-        let mut spawned = 0;
-        while spawned < respawn_budget {
-            let tx = rng.0.random_range(0..w);
-            let ty = rng.0.random_range(0..h);
-            let tile = grid.tile(tx, ty);
-            if tile.nutrient_regen > 0.0 && !tile.kind.is_solid() {
-                let pos = Vec2::new(
-                    (tx as f32 + 0.5) * tile_w - half_w,
-                    half_h - (ty as f32 + 0.5) * tile_h,
-                );
-                commands.spawn((
-                    Microbe,
-                    Position(pos),
-                    Velocity(Vec2::ZERO),
-                    Energy { current: 30.0, max: MICROBE_MAX_ENERGY },
-                    Sprite {
-                        color: Color::srgb(0.3, 0.8, 0.2),
-                        custom_size: Some(Vec2::splat(MICROBE_SIZE)),
-                        ..Default::default()
-                    },
-                    Transform::from_translation(pos.extend(0.5)),
-                    BoundingBox {
-                        half_w: MICROBE_SIZE / 2.0,
-                        half_h: MICROBE_SIZE / 2.0,
-                    },
-                    DespawnOnExit(AppState::InGame),
-                ));
-                spawned += 1;
+        while *respawn_accum >= 1.0 && current_pop < MICROBE_MAX_POPULATION {
+            *respawn_accum -= 1.0;
+            // Pick a random nutrient tile. Try several times to find one.
+            let mut spawned_one = false;
+            for _ in 0..16 {
+                let tx = rng.0.random_range(0..w);
+                let ty = rng.0.random_range(0..h);
+                let tile = grid.tile(tx, ty);
+                if tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD && !tile.kind.is_solid() {
+                    grid.tile_mut(tx, ty).nutrients = 0.0;
+                    let pos = Vec2::new(
+                        (tx as f32 + 0.5) * tile_w - half_w,
+                        half_h - (ty as f32 + 0.5) * tile_h,
+                    );
+                    commands.spawn((
+                        Microbe,
+                        Position(pos),
+                        Velocity(Vec2::ZERO),
+                        Energy { current: 30.0, max: MICROBE_MAX_ENERGY },
+                        Sprite {
+                            color: Color::srgb(0.3, 0.8, 0.2),
+                            custom_size: Some(Vec2::splat(MICROBE_SIZE)),
+                            ..Default::default()
+                        },
+                        Transform::from_translation(pos.extend(0.5)),
+                        BoundingBox {
+                            half_w: MICROBE_SIZE / 2.0,
+                            half_h: MICROBE_SIZE / 2.0,
+                        },
+                        DespawnOnExit(AppState::InGame),
+                    ));
+                    stats.biogenesis += 1;
+                    spawned_one = true;
+                    break;
+                }
+            }
+            if !spawned_one {
+                // Couldn't find a nutrient tile this attempt; don't waste the accumulator.
+                *respawn_accum += 1.0;
+                break;
             }
         }
+    } else {
+        *respawn_accum = 0.0;
     }
     timings.record("microbe", _start.elapsed());
 }
@@ -1011,10 +1035,10 @@ fn death_system(
     mut log: ResMut<SimLog>,
     mut analytics: ResMut<AnalyticsData>,
     mut timings: ResMut<SystemTimings>,
-    query: Query<(Entity, &Position, &Energy, &Age, &Health, &CreaturePhenotype, &SpeciesId), With<Creature>>,
+    query: Query<(Entity, &Energy, &Age, &Health, &CreaturePhenotype, &SpeciesId), With<Creature>>,
 ) {
     let _start = std::time::Instant::now();
-    for (entity, pos, energy, age, health, phenotype, species_id) in query.iter() {
+    for (entity, energy, age, health, phenotype, species_id) in query.iter() {
         if energy.current <= 0.0 || age.0 >= MAX_AGE || health.current <= 0.0 {
             let reason = if health.current <= 0.0 {
                 stats.combat_deaths += 1;
@@ -1034,32 +1058,161 @@ fn death_system(
                 ),
             );
 
-            // Drop meat when a creature dies — energy equals what the creature had.
+            // Convert the creature into a corpse. The entity keeps its sprite,
+            // body plan segments, position, and velocity. We remove the Creature
+            // marker so other systems stop processing it, and add a Corpse
+            // component so corpse_system can handle sinking + decay into meat.
             let meat_energy = energy.current.max(5.0);
-            if meat_energy > 5.0 {
-                commands.spawn((
-                    FoodBud {
-                        energy_value: meat_energy,
-                        consumed: false,
-                        is_meat: true,
-                    },
-                    MeatDecay { elapsed: 0.0 },
-                    Position(pos.0),
-                    Sprite {
-                        color: Color::srgb(0.6, 0.2, 0.1),
-                        custom_size: Some(Vec2::splat(6.0)),
-                        ..Default::default()
-                    },
-                    Transform::from_translation(pos.0.extend(1.0)),
-                    DespawnOnExit(AppState::InGame),
-                ));
-            }
+            let creature_visual = 8.0 * phenotype.0.size;
+
+            commands.entity(entity)
+                .remove::<Creature>()
+                .insert(Corpse {
+                    elapsed: 0.0,
+                    creature_size: creature_visual,
+                    meat_energy,
+                });
+
             analytics.register_death(stats.elapsed, *species_id);
-            commands.entity(entity).despawn();
             stats.deaths += 1;
         }
     }
     timings.record("death", _start.elapsed());
+}
+
+/// Gentle gravity for meat chunks — they slowly sink and settle on the ground.
+fn meat_fall_system(
+    time: Res<Time>,
+    settings: Res<Settings>,
+    grid: Res<WorldGrid>,
+    sim_speed: Res<SimSpeed>,
+    mut query: Query<(&mut Position, &mut Velocity), With<MeatDecay>>,
+) {
+    let dt = time.delta_secs() * sim_speed.0;
+    let world_width = settings.simulation.world_width;
+    let world_height = settings.simulation.world_height;
+    const MEAT_GRAVITY: f32 = 8.0;
+    const MEAT_DRAG: f32 = 0.92;
+
+    for (mut pos, mut vel) in query.iter_mut() {
+        vel.0.y -= MEAT_GRAVITY * dt;
+        vel.0 *= MEAT_DRAG;
+
+        let try_x = Vec2::new(pos.0.x + vel.0.x * dt, pos.0.y);
+        if !grid.is_solid_at(try_x, world_width, world_height) {
+            pos.0.x = try_x.x;
+        } else {
+            vel.0.x = 0.0;
+        }
+
+        let try_y = Vec2::new(pos.0.x, pos.0.y + vel.0.y * dt);
+        if !grid.is_solid_at(try_y, world_width, world_height) {
+            pos.0.y = try_y.y;
+        } else {
+            vel.0.y = 0.0;
+        }
+    }
+}
+
+/// Corpses sink slowly if large, float if small. After decay time, convert to meat.
+fn corpse_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    settings: Res<Settings>,
+    grid: Res<WorldGrid>,
+    sim_speed: Res<SimSpeed>,
+    food_textures: Res<FoodTextures>,
+    mut query: Query<(Entity, &mut Position, &mut Velocity, &mut Corpse)>,
+) {
+    let dt = time.delta_secs() * sim_speed.0;
+    let world_width = settings.simulation.world_width;
+    let world_height = settings.simulation.world_height;
+
+    for (entity, mut pos, mut vel, mut corpse) in query.iter_mut() {
+        corpse.elapsed += dt;
+
+        if corpse.creature_size >= CORPSE_FLOAT_THRESHOLD {
+            // Large corpse: sinks slowly with high drag.
+            const CORPSE_GRAVITY: f32 = 1.5;
+            const CORPSE_DRAG: f32 = 0.88;
+            vel.0.y -= CORPSE_GRAVITY * dt;
+            vel.0 *= CORPSE_DRAG;
+        } else {
+            // Small corpse: neutral buoyancy — just drift with existing velocity.
+            const CORPSE_FLOAT_DRAG: f32 = 0.95;
+            vel.0 *= CORPSE_FLOAT_DRAG;
+        }
+
+        // Apply movement with collision.
+        let try_x = Vec2::new(pos.0.x + vel.0.x * dt, pos.0.y);
+        if !grid.is_solid_at(try_x, world_width, world_height) {
+            pos.0.x = try_x.x;
+        } else {
+            vel.0.x = 0.0;
+        }
+        let try_y = Vec2::new(pos.0.x, pos.0.y + vel.0.y * dt);
+        if !grid.is_solid_at(try_y, world_width, world_height) {
+            pos.0.y = try_y.y;
+        } else {
+            vel.0.y = 0.0;
+        }
+
+        // Decay into meat after the timer.
+        if corpse.elapsed >= CORPSE_DECAY_TIME && corpse.meat_energy > 5.0 {
+            let meat_energy = corpse.meat_energy;
+            let meat_size = 6.0 + meat_energy.min(60.0) * 0.25;
+            let pos2 = pos.0;
+
+            if meat_energy > FOOD_CLUSTER_THRESHOLD {
+                commands.spawn((
+                    FoodBud {
+                        remaining: meat_energy,
+                        max_energy: meat_energy,
+                        base_size: meat_size,
+                        is_meat: true,
+                        growth_rate: 0.0,
+                    },
+                    make_food_cluster(meat_energy, meat_size),
+                    MeatDecay { elapsed: 0.0 },
+                    Position(pos2),
+                    Velocity(Vec2::ZERO),
+                    Sprite {
+                        image: food_textures.meat.clone(),
+                        color: Color::srgb(0.6, 0.2, 0.1),
+                        custom_size: Some(Vec2::splat(meat_size)),
+                        ..Default::default()
+                    },
+                    Transform::from_translation(pos2.extend(1.0)),
+                    DespawnOnExit(AppState::InGame),
+                ));
+            } else {
+                commands.spawn((
+                    FoodBud {
+                        remaining: meat_energy,
+                        max_energy: meat_energy,
+                        base_size: meat_size,
+                        is_meat: true,
+                        growth_rate: 0.0,
+                    },
+                    MeatDecay { elapsed: 0.0 },
+                    Position(pos2),
+                    Velocity(Vec2::ZERO),
+                    Sprite {
+                        image: food_textures.meat.clone(),
+                        color: Color::srgb(0.6, 0.2, 0.1),
+                        custom_size: Some(Vec2::splat(meat_size)),
+                        ..Default::default()
+                    },
+                    Transform::from_translation(pos2.extend(1.0)),
+                    DespawnOnExit(AppState::InGame),
+                ));
+            }
+            commands.entity(entity).try_despawn();
+        } else if corpse.elapsed >= CORPSE_DECAY_TIME {
+            // Too little energy to spawn meat — just despawn.
+            commands.entity(entity).try_despawn();
+        }
+    }
 }
 
 /// Decay meat buds over time and despawn them after 60 seconds.
@@ -1073,7 +1226,7 @@ fn meat_decay_system(
     for (entity, mut decay) in query.iter_mut() {
         decay.elapsed += dt;
         if decay.elapsed >= 60.0 {
-            commands.entity(entity).despawn();
+            commands.entity(entity).try_despawn();
         }
     }
 }
@@ -1085,9 +1238,10 @@ fn stats_system(
     mut analytics: ResMut<AnalyticsData>,
     mut timings: ResMut<SystemTimings>,
     population: Query<&Creature>,
+    microbe_pop: Query<&Microbe>,
 ) {
     let _start = std::time::Instant::now();
-    stats.population = population.iter().count();
+    stats.population = population.iter().count() + microbe_pop.iter().count();
     stats.elapsed += time.delta_secs() * sim_speed.0;
     analytics.sample(&stats);
     timings.record("stats", _start.elapsed());
@@ -1105,6 +1259,115 @@ fn sync_transforms(mut query: Query<(&Position, &Velocity, &mut Transform), With
             let angle = vel.0.y.atan2(vel.0.x);
             transform.rotation = Quat::from_rotation_z(angle);
         }
+    }
+}
+
+/// Shrink food bud sprites as they are eaten, scaling with remaining/max_energy.
+/// Skips FoodCluster entities — those use node visibility instead.
+fn food_shrink_system(mut query: Query<(&FoodBud, &mut Sprite), Without<FoodCluster>>) {
+    for (bud, mut sprite) in query.iter_mut() {
+        let frac = bud.fraction();
+        let scale = 0.3 + frac * 0.7;
+        sprite.custom_size = Some(Vec2::splat(bud.base_size * scale));
+    }
+}
+
+/// Spawn child node sprites for FoodCluster entities that haven't been initialized yet.
+/// First child = central body (larger, at origin). Remaining children = peripheral nodes.
+fn spawn_food_cluster_nodes(
+    mut commands: Commands,
+    query: Query<(Entity, &FoodCluster, &Sprite), Without<ClusterNodesSpawned>>,
+) {
+    for (entity, cluster, sprite) in query.iter() {
+        let color = sprite.color;
+        let image = sprite.image.clone();
+        let central_size = cluster.central_size;
+        let node_size = cluster.node_size;
+        let offsets = cluster.offsets.clone();
+        commands.entity(entity).with_children(|parent| {
+            // Central body at origin.
+            parent.spawn((
+                Sprite {
+                    image: image.clone(),
+                    color,
+                    custom_size: Some(Vec2::splat(central_size)),
+                    ..default()
+                },
+                Transform::from_translation(Vec3::new(0.0, 0.0, 0.65)),
+            ));
+            // Peripheral nodes around the edge.
+            for offset in &offsets {
+                parent.spawn((
+                    Sprite {
+                        image: image.clone(),
+                        color,
+                        custom_size: Some(Vec2::splat(node_size)),
+                        ..default()
+                    },
+                    Transform::from_translation(offset.extend(0.65)),
+                ));
+            }
+        });
+        commands.entity(entity)
+            .try_insert(ClusterNodesSpawned)
+            .try_insert(Sprite {
+                image,
+                color: sprite.color,
+                custom_size: Some(Vec2::splat(0.0)),
+                ..default()
+            });
+    }
+}
+
+/// Toggle child node visibility and central body size based on food fraction.
+/// Peripheral nodes disappear first. Once all nodes are gone, the central body shrinks.
+fn food_cluster_render_system(
+    cluster_query: Query<(&FoodBud, &FoodCluster, &Children)>,
+    mut child_query: Query<&mut Sprite>,
+) {
+    for (bud, cluster, children) in cluster_query.iter() {
+        let frac = bud.fraction();
+        let total_peripheral = cluster.node_count as u32;
+        // Fraction of food remaining after all peripheral nodes are consumed.
+        // Peripheral nodes represent the outer ~60% of the food, central body the inner ~40%.
+        let peripheral_frac = (frac / 0.6).clamp(0.0, 1.0);
+        let active_nodes = (peripheral_frac * total_peripheral as f32).ceil() as u32;
+
+        for (i, child) in children.iter().enumerate() {
+            if let Ok(mut sprite) = child_query.get_mut(child) {
+                if i == 0 {
+                    // Central body: stays full size while nodes exist, shrinks after.
+                    let central_scale = if frac > 0.6 {
+                        1.0
+                    } else {
+                        0.3 + (frac / 0.6) * 0.7
+                    };
+                    sprite.custom_size = Some(Vec2::splat(cluster.central_size * central_scale));
+                } else {
+                    // Peripheral node: visible if within active count.
+                    let node_idx = (i - 1) as u32;
+                    if node_idx < active_nodes {
+                        sprite.custom_size = Some(Vec2::splat(cluster.node_size));
+                    } else {
+                        // Hide by setting size to zero.
+                        sprite.custom_size = Some(Vec2::splat(0.0));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Pulse creature sprites while eating for visual feedback.
+fn eating_animation_system(
+    time: Res<Time>,
+    mut query: Query<(&Eating, &BoundingBox, &mut Sprite)>,
+) {
+    let t = time.elapsed_secs();
+    for (_, bbox, mut sprite) in query.iter_mut() {
+        let base = bbox.half_w * 2.0;
+        let pulse = 1.0 + (t * 6.0).sin() * 0.08;
+        sprite.custom_size = Some(Vec2::splat(base * pulse));
     }
 }
 
@@ -1216,6 +1479,7 @@ mod tests {
         app.insert_resource(Settings::default())
             .insert_resource(SimSpeed(1.0))
             .insert_resource(SpatialHash::new(SPATIAL_CELL_SIZE))
+            .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
             .insert_resource(SimStats::default())
             .insert_resource(SimLog::default())
             .insert_resource(AnalyticsData::default())
