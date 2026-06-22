@@ -1,0 +1,8 @@
+=== Genealogy Report ===
+
+Simulation time: 4.4s
+Total species observed: 0
+Living species: 0
+Root species: 0
+
+=== End Genealogy Report ===
