@@ -3,7 +3,7 @@ use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use egui_plot::{Line, Plot, PlotPoints};
 
 use crate::analytics::{AnalyticsData, TimeSeries, genome_from_vec};
-use crate::components::{Creature, CreaturePhenotype, Energy, Health, Age, Microbe, Position};
+use crate::components::{Creature, CreaturePhenotype, Energy, Health, Age, Microbe, MicrobeType, Position};
 use crate::creature_inspect::{NeuralNetData, SelectedCreature};
 use crate::genome::{derive_diet, Diet, BodyPlan, OFF_COLOR, SpeciesId};
 use crate::neural::{N_INPUTS, N_OUTPUTS};
@@ -18,7 +18,53 @@ pub struct ChartsOpen(pub bool);
 pub enum ChartTab {
     #[default]
     Population,
+    BirthsDeaths,
+    DeathCauses,
     Genealogy,
+}
+
+/// Toggleable lines for the Population chart.
+#[derive(Resource, Clone, Copy)]
+pub struct PopulationLines {
+    pub total: bool,
+    pub herbivores: bool,
+    pub omnivores: bool,
+    pub carnivores: bool,
+    pub microbes: bool,
+}
+
+impl Default for PopulationLines {
+    fn default() -> Self {
+        Self { total: true, herbivores: true, omnivores: true, carnivores: true, microbes: true }
+    }
+}
+
+/// Toggleable lines for the Births & Deaths chart.
+#[derive(Resource, Clone, Copy)]
+pub struct BirthsDeathsLines {
+    pub births: bool,
+    pub deaths: bool,
+    pub biogenesis: bool,
+}
+
+impl Default for BirthsDeathsLines {
+    fn default() -> Self {
+        Self { births: true, deaths: true, biogenesis: true }
+    }
+}
+
+/// Toggleable lines for the Death Causes chart.
+#[derive(Resource, Clone, Copy)]
+pub struct DeathCausesLines {
+    pub starvation: bool,
+    pub age: bool,
+    pub combat: bool,
+}
+
+impl Default for DeathCausesLines {
+    fn default() -> Self {
+        Self { starvation: true, age: true, combat: true }
+    }
 }
 
 /// Selected time range for charts.
@@ -83,6 +129,9 @@ impl Plugin for ChartsPlugin {
             .init_resource::<SelectedSpecies>()
             .init_resource::<ShowExtinct>()
             .init_resource::<TreeZoom>()
+            .init_resource::<PopulationLines>()
+            .init_resource::<BirthsDeathsLines>()
+            .init_resource::<DeathCausesLines>()
             .add_systems(
                 EguiPrimaryContextPass,
                 (
@@ -115,6 +164,9 @@ fn charts_window_system(
     mut selected: ResMut<SelectedSpecies>,
     mut show_extinct: ResMut<ShowExtinct>,
     mut tree_zoom: ResMut<TreeZoom>,
+    mut pop_lines: ResMut<PopulationLines>,
+    mut bd_lines: ResMut<BirthsDeathsLines>,
+    mut dc_lines: ResMut<DeathCausesLines>,
     analytics: Res<AnalyticsData>,
     spectral_config: Res<crate::world::SpectralConfig>,
 ) {
@@ -131,6 +183,8 @@ fn charts_window_system(
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut *tab, ChartTab::Population, "Population");
+                ui.selectable_value(&mut *tab, ChartTab::BirthsDeaths, "Births & Deaths");
+                ui.selectable_value(&mut *tab, ChartTab::DeathCauses, "Death Causes");
                 ui.selectable_value(&mut *tab, ChartTab::Genealogy, "Genealogy");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Close").clicked() {
@@ -141,7 +195,9 @@ fn charts_window_system(
             ui.separator();
 
             match *tab {
-                ChartTab::Population => render_population_tab(ui, &analytics, &mut *time_range),
+                ChartTab::Population => render_population_tab(ui, &analytics, &mut *time_range, &mut *pop_lines),
+                ChartTab::BirthsDeaths => render_births_deaths_tab(ui, &analytics, &mut *time_range, &mut *bd_lines),
+                ChartTab::DeathCauses => render_death_causes_tab(ui, &analytics, &mut *time_range, &mut *dc_lines),
                 ChartTab::Genealogy => render_genealogy_tab(
                     ui,
                     &analytics,
@@ -158,6 +214,7 @@ fn render_population_tab(
     ui: &mut egui::Ui,
     analytics: &AnalyticsData,
     time_range: &mut TimeRange,
+    lines: &mut PopulationLines,
 ) {
     ui.horizontal(|ui| {
         ui.label("Time range:");
@@ -184,59 +241,160 @@ fn render_population_tab(
         .map(|d| end_time - d)
         .unwrap_or(0.0);
 
-    // Population plot.
-    ui.label("Population");
     Plot::new("population_plot")
-        .height(180.0)
-        .show_x(false)
+        .height(300.0)
+        .legend(egui_plot::Legend::default())
         .include_x(start_time)
         .include_x(end_time)
         .show(ui, |plot_ui| {
-            let points = build_line_points(&analytics.population, start_time, end_time);
-            plot_ui.line(Line::new("Population", PlotPoints::new(points)));
+            if lines.total {
+                let points = build_line_points(&analytics.population, start_time, end_time);
+                plot_ui.line(Line::new("Total", PlotPoints::new(points)));
+            }
+            if lines.herbivores {
+                let herb = build_line_points(&analytics.herbivore_pop, start_time, end_time);
+                plot_ui.line(Line::new("Herbivores", PlotPoints::new(herb)));
+            }
+            if lines.omnivores {
+                let omni = build_line_points(&analytics.omnivore_pop, start_time, end_time);
+                plot_ui.line(Line::new("Omnivores", PlotPoints::new(omni)));
+            }
+            if lines.carnivores {
+                let carn = build_line_points(&analytics.carnivore_pop, start_time, end_time);
+                plot_ui.line(Line::new("Carnivores", PlotPoints::new(carn)));
+            }
+            if lines.microbes {
+                let microbe = build_line_points(&analytics.microbe_pop, start_time, end_time);
+                plot_ui.line(Line::new("Microbes", PlotPoints::new(microbe)));
+            }
         });
 
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut lines.total, "Total");
+        ui.checkbox(&mut lines.herbivores, "Herbivores");
+        ui.checkbox(&mut lines.omnivores, "Omnivores");
+        ui.checkbox(&mut lines.carnivores, "Carnivores");
+        ui.checkbox(&mut lines.microbes, "Microbes");
+    });
+}
+
+fn render_births_deaths_tab(
+    ui: &mut egui::Ui,
+    analytics: &AnalyticsData,
+    time_range: &mut TimeRange,
+    lines: &mut BirthsDeathsLines,
+) {
+    ui.horizontal(|ui| {
+        ui.label("Time range:");
+        for range in [
+            TimeRange::OneMinute,
+            TimeRange::FiveMinutes,
+            TimeRange::TenMinutes,
+            TimeRange::OneHour,
+            TimeRange::All,
+        ] {
+            ui.selectable_value(time_range, range, range.label());
+        }
+    });
     ui.add_space(8.0);
 
-    // Births & Deaths plot.
-    ui.label("Births & Deaths");
+    let end_time = analytics
+        .population
+        .points
+        .last()
+        .map(|p| p.time)
+        .unwrap_or(0.0);
+    let start_time = time_range
+        .duration_secs()
+        .map(|d| end_time - d)
+        .unwrap_or(0.0);
+
     Plot::new("births_deaths_plot")
-        .height(180.0)
-        .show_x(false)
+        .height(300.0)
         .legend(egui_plot::Legend::default())
         .include_x(start_time)
         .include_x(end_time)
         .show(ui, |plot_ui| {
-            let birth_points = build_line_points(&analytics.births, start_time, end_time);
-            plot_ui.line(Line::new("Births", PlotPoints::new(birth_points)));
-
-            let death_points = build_line_points(&analytics.deaths, start_time, end_time);
-            plot_ui.line(Line::new("Deaths", PlotPoints::new(death_points)));
-
-            let bio_points = build_line_points(&analytics.biogenesis, start_time, end_time);
-            plot_ui.line(Line::new("Biogenesis", PlotPoints::new(bio_points)));
+            if lines.births {
+                let birth_points = build_line_points(&analytics.births, start_time, end_time);
+                plot_ui.line(Line::new("Births", PlotPoints::new(birth_points)));
+            }
+            if lines.deaths {
+                let death_points = build_line_points(&analytics.deaths, start_time, end_time);
+                plot_ui.line(Line::new("Deaths", PlotPoints::new(death_points)));
+            }
+            if lines.biogenesis {
+                let bio_points = build_line_points(&analytics.biogenesis, start_time, end_time);
+                plot_ui.line(Line::new("Biogenesis", PlotPoints::new(bio_points)));
+            }
         });
 
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut lines.births, "Births");
+        ui.checkbox(&mut lines.deaths, "Deaths");
+        ui.checkbox(&mut lines.biogenesis, "Biogenesis");
+    });
+}
+
+fn render_death_causes_tab(
+    ui: &mut egui::Ui,
+    analytics: &AnalyticsData,
+    time_range: &mut TimeRange,
+    lines: &mut DeathCausesLines,
+) {
+    ui.horizontal(|ui| {
+        ui.label("Time range:");
+        for range in [
+            TimeRange::OneMinute,
+            TimeRange::FiveMinutes,
+            TimeRange::TenMinutes,
+            TimeRange::OneHour,
+            TimeRange::All,
+        ] {
+            ui.selectable_value(time_range, range, range.label());
+        }
+    });
     ui.add_space(8.0);
 
-    // Death causes plot.
-    ui.label("Death Causes");
+    let end_time = analytics
+        .population
+        .points
+        .last()
+        .map(|p| p.time)
+        .unwrap_or(0.0);
+    let start_time = time_range
+        .duration_secs()
+        .map(|d| end_time - d)
+        .unwrap_or(0.0);
+
     Plot::new("death_causes_plot")
-        .height(150.0)
-        .show_x(false)
+        .height(300.0)
         .legend(egui_plot::Legend::default())
         .include_x(start_time)
         .include_x(end_time)
         .show(ui, |plot_ui| {
-            let starve = build_line_points(&analytics.starvation_deaths, start_time, end_time);
-            plot_ui.line(Line::new("Starvation", PlotPoints::new(starve)));
-
-            let age = build_line_points(&analytics.age_deaths, start_time, end_time);
-            plot_ui.line(Line::new("Age", PlotPoints::new(age)));
-
-            let combat = build_line_points(&analytics.combat_deaths, start_time, end_time);
-            plot_ui.line(Line::new("Combat", PlotPoints::new(combat)));
+            if lines.starvation {
+                let starve = build_line_points(&analytics.starvation_deaths, start_time, end_time);
+                plot_ui.line(Line::new("Starvation", PlotPoints::new(starve)));
+            }
+            if lines.age {
+                let age = build_line_points(&analytics.age_deaths, start_time, end_time);
+                plot_ui.line(Line::new("Age", PlotPoints::new(age)));
+            }
+            if lines.combat {
+                let combat = build_line_points(&analytics.combat_deaths, start_time, end_time);
+                plot_ui.line(Line::new("Combat", PlotPoints::new(combat)));
+            }
         });
+
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut lines.starvation, "Starvation");
+        ui.checkbox(&mut lines.age, "Age");
+        ui.checkbox(&mut lines.combat, "Combat");
+    });
 }
 
 /// Build plot points for a time series over [start_time, end_time].
@@ -882,7 +1040,7 @@ fn creature_info_window_system(
     selected: Res<SelectedCreature>,
     analytics: Res<AnalyticsData>,
     creature_query: Query<(&Energy, &Health, &Age, &CreaturePhenotype, &SpeciesId), With<Creature>>,
-    microbe_query: Query<(&Energy, &Position), With<Microbe>>,
+    microbe_query: Query<(&Energy, &Position, &MicrobeType), With<Microbe>>,
     mut charts_open: ResMut<ChartsOpen>,
     mut chart_tab: ResMut<ChartTab>,
     mut selected_species: ResMut<SelectedSpecies>,
@@ -932,14 +1090,19 @@ fn creature_info_window_system(
                 let pop = analytics.species_population.get(species_id).copied().unwrap_or(0);
                 ui.label(format!("Species population: {}", pop));
             });
-    } else if let Ok((energy, pos)) = microbe_query.get(entity) {
+    } else if let Ok((energy, pos, microbe_type)) = microbe_query.get(entity) {
+        let (type_name, type_desc) = match microbe_type {
+            MicrobeType::Nutrient => ("Nutrient (Chemotroph)", "Absorbs dissolved nutrients from the tile"),
+            MicrobeType::Photosynthetic => ("Photosynthetic (Phototroph)", "Gains energy from light via photosynthesis"),
+        };
         egui::Window::new("Microbe")
-            .default_size([250.0, 150.0])
+            .default_size([250.0, 180.0])
             .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
             .resizable(true)
             .collapsible(true)
             .show(ctx, |ui| {
-                ui.label("Microbe");
+                ui.label(type_name);
+                ui.label(type_desc);
                 ui.separator();
                 ui.label(format!("Position: ({:.0}, {:.0})", pos.0.x, pos.0.y));
                 ui.add_space(4.0);

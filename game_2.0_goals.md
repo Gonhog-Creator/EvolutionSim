@@ -355,6 +355,18 @@ Currently all creatures are the same "type" with different genomes. Add distinct
 - **Golden snapshot tests**: run simulation for N steps, compare species composition to known-good state
 - **Scientific validation**: O2 solubility vs. literature, temperature diffusion vs. analytical solution
 
+### 11. Chemical Building Blocks System
+
+A parallel to the existing nutrient system, but with distinct chemical compounds that serve as building blocks for specialised microbial life. Creates spatially varying chemical niches that drive the origin of life and shape early creature evolution.
+
+**How to implement**:
+- **Chemical fields**: Add per-tile chemical concentrations (similar to `nutrients` in `WorldGrid`). Candidate chemicals: sulfides (hydrothermal vents), methane (seeps), iron (vent plumes), silicates (weathering), nitrogen (surface runoff). Each chemical diffuses and regenerates like nutrients, but with biome-specific source rates (e.g., sulfides high near vents, methane high in sediment/slime biomes).
+- **Chemically-specific biogenesis**: Microbes spawn in areas where chemical concentrations exceed a threshold (analogous to `MICROBE_SPAWN_NUTRIENT_THRESHOLD`). The dominant chemical at the spawn tile determines the microbe's chemical affinity — a microbe spawned in a sulfide-rich tile becomes a sulfide-specialist microbe.
+- **Chemical energy metabolism**: Microbes convert their affiliated chemical building blocks into energy (analogous to nutrient absorption in `microbe_system`). Different chemical affinities have different conversion efficiencies, regen rates, and biome distributions, creating distinct metabolic niches.
+- **Direction of first creature life**: When microbes undergo abiogenesis (evolve into creatures), the child creature inherits chemical affinity from the parent microbe. This affinity becomes a genome-encoded trait that influences dietary preferences, metabolic efficiency in biomes with matching chemistry, and potentially sensory capabilities (detecting chemical gradients). This creates a chemically-directed origin of life where the first creatures are shaped by the chemical environment they emerged from.
+- **Chemical sensors**: Add neural sensor inputs for nearby chemical gradients (like the existing nutrient gradient sensors). Creatures can evolve to seek or avoid specific chemicals.
+- **Visualisation**: Debug overlay showing chemical concentration heatmaps per chemical type. Microbe colour tinted by chemical affinity (e.g., sulfide microbes reddish, methane microbes bluish).
+
 ---
 
 ## Inspiration from Other Simulators
@@ -604,35 +616,36 @@ Multiple academic and hobby projects demonstrate competitive co-evolution:
 12. **Juvenile development** (newborns develop over childhood, not tiny adults)
 13. **Map builder** (paint biomes, features, save/load maps)
 14. **Replay system** (deterministic playback from snapshots)
+15. **Chemical building blocks system** (per-tile chemical fields, chemically-specific biogenesis, chemical energy metabolism, directs first creature life through inherited chemical affinity)
 
 ### Tier 3: Depth & Polish
 
-15. **Lifetime learning** (Hebbian plasticity with food/pain reinforcement, or STDP + neuromodulation)
-16. **Flocking dynamics** (proper Boids + kin recognition for same-species groups)
-17. **Scavenging vs hunting** (two distinct meat-eating strategies, evolutionary pathway from scavenger to predator)
-18. **Trophic levels and food web visualization**
-19. **Trait distribution histograms** in analytics
-20. **Era system** (narrative engine tracking world epochs: Genesis, Expansion, Decline)
-21. **Environmental intervention tools** (trigger disasters, manipulate food, god-hand mechanic)
-22. **Creature editor/engineering mode** (design creatures, challenge mode)
-23. **Currents and horizontal advection** in world physics
-24. **Salinity field** and osmoregulation
+16. **Lifetime learning** (Hebbian plasticity with food/pain reinforcement, or STDP + neuromodulation)
+17. **Flocking dynamics** (proper Boids + kin recognition for same-species groups)
+18. **Scavenging vs hunting** (two distinct meat-eating strategies, evolutionary pathway from scavenger to predator)
+19. **Trophic levels and food web visualization**
+20. **Trait distribution histograms** in analytics
+21. **Era system** (narrative engine tracking world epochs: Genesis, Expansion, Decline)
+22. **Environmental intervention tools** (trigger disasters, manipulate food, god-hand mechanic)
+23. **Creature editor/engineering mode** (design creatures, challenge mode)
+24. **Currents and horizontal advection** in world physics
+25. **Salinity field** and osmoregulation
 
 ### Tier 4: Advanced / Future
 
-25. **rtNEAT** (real-time evolution replacing generational reproduction)
-26. **HyperNEAT / CPPN indirect encoding** (compact genomes for complex neural architectures)
-27. **Simulated hormones** (cortisol/stress, dopamine/boredom, sleep/dream cycle)
-28. **Motor pattern self-discovery** (repeated beneficial actions become heritable compound actions)
-29. **Sensory channel evolution** (new senses discovered through evolution, gain upregulation)
-30. **Diploid genetics** (chromosome pairs, crossover during gamete formation, sex chromosomes)
-31. **Multiplayer lockstep**
-32. **Mod support**
-33. **Sound system**
-34. **3D genealogy viewer**
-35. **Gene regulation and epigenetics**
-36. **Co-evolution tracking and visualization** (arms race metrics, Red Queen detection)
-37. **Collective/lineage memory** (shared memory across ancestry, influences neural bias)
+26. **rtNEAT** (real-time evolution replacing generational reproduction)
+27. **HyperNEAT / CPPN indirect encoding** (compact genomes for complex neural architectures)
+28. **Simulated hormones** (cortisol/stress, dopamine/boredom, sleep/dream cycle)
+29. **Motor pattern self-discovery** (repeated beneficial actions become heritable compound actions)
+30. **Sensory channel evolution** (new senses discovered through evolution, gain upregulation)
+31. **Diploid genetics** (chromosome pairs, crossover during gamete formation, sex chromosomes)
+32. **Multiplayer lockstep**
+33. **Mod support**
+34. **Sound system**
+35. **3D genealogy viewer**
+36. **Gene regulation and epigenetics**
+37. **Co-evolution tracking and visualization** (arms race metrics, Red Queen detection)
+38. **Collective/lineage memory** (shared memory across ancestry, influences neural bias)
 
 ---
 

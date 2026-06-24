@@ -1,8 +1,0 @@
-=== Simulation Log ===
-
-[t=5.2s] Population: 0 | Births: 0 | Deaths: 0 | Biogenesis: 0
-[t=10.2s] Population: 0 | Births: 0 | Deaths: 0 | Biogenesis: 0
-[t=15.2s] Population: 0 | Births: 0 | Deaths: 0 | Biogenesis: 0
-[t=20.3s] Population: 1 | Births: 0 | Deaths: 0 | Biogenesis: 1
-[t=25.5s] Population: 1 | Births: 0 | Deaths: 0 | Biogenesis: 1
-[t=30.7s] Population: 2 | Births: 0 | Deaths: 0 | Biogenesis: 3

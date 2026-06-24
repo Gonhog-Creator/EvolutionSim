@@ -458,7 +458,7 @@ fn place_insulation_borders(grid: &mut WorldGrid, _rng: &mut StdRng) {
             }
             if is_border {
                 let tile = grid.tile_mut(x as usize, y as usize);
-                if !tile.kind.is_solid() {
+                if !tile.kind.is_solid() && tile.kind != TileKind::Air {
                     tile.kind = TileKind::Stone;
                     tile.terrain_flags |= flags::OBSTACLE;
                     tile.nutrients = 0.0;
@@ -486,12 +486,14 @@ fn apply_biome_ambient(grid: &mut WorldGrid) {
             let oxygen_baseline = (do_saturation(temp).max(0.0)) * biome.oxygen_factor();
 
             let tile = grid.tile_mut(x, y);
-            // Don't overwrite solid tiles (e.g. Insulation borders, map border stone).
-            if !tile.kind.is_solid() {
+            // Don't overwrite solid tiles or air tiles.
+            if !tile.kind.is_solid() && tile.kind != TileKind::Air {
                 tile.kind = fluid;
             }
-            tile.temperature = temp;
-            tile.oxygen = oxygen_baseline;
+            if tile.kind != TileKind::Air {
+                tile.temperature = temp;
+                tile.oxygen = oxygen_baseline;
+            }
         }
     }
 }
@@ -541,7 +543,7 @@ fn place_biome_solids(grid: &mut WorldGrid, rng: &mut StdRng) {
                     continue;
                 }
                 let tile = grid.tile_mut(fx as usize, fy as usize);
-                if tile.kind.is_solid() {
+                if tile.kind.is_solid() || tile.kind == TileKind::Air {
                     continue;
                 }
                 // Only fill tiles that belong to this biome (keeps blobs coherent).
@@ -644,7 +646,7 @@ fn place_biome_features(grid: &mut WorldGrid, rng: &mut StdRng) {
                         continue;
                     }
                     let tile = grid.tile_mut(nx as usize, ny as usize);
-                    if !tile.kind.is_solid() {
+                    if !tile.kind.is_solid() && tile.kind != TileKind::Air {
                         tile.kind = TileKind::Magma;
                         tile.temperature = 100.0;
                         tile.heat_source = 0.5;
@@ -717,7 +719,7 @@ fn place_biome_features(grid: &mut WorldGrid, rng: &mut StdRng) {
     for y in 0..surface_band {
         for x in 0..w {
             let t = grid.tile(x, y);
-            if t.biome == Biome::SunlitShallows && !t.kind.is_solid() {
+            if t.biome == Biome::SunlitShallows && !t.kind.is_solid() && t.kind != TileKind::Air {
                 let tile = grid.tile_mut(x, y);
                 tile.heat_source = (tile.heat_source + 0.01).max(0.005);
                 tile.terrain_flags |= flags::SURFACE;
@@ -748,7 +750,7 @@ fn mark_biome_plant_zones(grid: &mut WorldGrid) {
     for y in 0..h {
         for x in 0..w {
             let t = grid.tile(x, y);
-            if t.kind.is_solid() {
+            if t.kind.is_solid() || t.kind == TileKind::Air {
                 continue;
             }
             let mut has_solid_neighbor = false;

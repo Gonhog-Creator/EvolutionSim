@@ -131,7 +131,7 @@ impl Brain {
 
     /// Perturb weights with Gaussian noise. `rate` is the probability each weight
     /// is mutated; `sigma` is the standard deviation of the perturbation.
-    pub fn mutate(&mut self, rng: &mut StdRng, rate: f32, sigma: f32) {
+    pub fn mutate(&mut self, rng: &mut impl RngExt, rate: f32, sigma: f32) {
         for w in self.w1.iter_mut() {
             if rng.random_range(0.0..1.0_f32) < rate {
                 *w = (*w + gaussian_f32(rng, sigma)).clamp(-3.0, 3.0);
@@ -169,7 +169,7 @@ impl Brain {
     pub fn crossover_and_mutate(
         a: &Brain,
         b: &Brain,
-        rng: &mut StdRng,
+        rng: &mut impl RngExt,
         rate: f32,
         sigma: f32,
     ) -> Brain {
@@ -219,7 +219,7 @@ fn tanh(x: f32) -> f32 {
 }
 
 #[allow(dead_code)]
-fn random_weights<const N: usize>(rng: &mut StdRng) -> [f32; N] {
+fn random_weights<const N: usize>(rng: &mut impl RngExt) -> [f32; N] {
     let mut arr = [0.0f32; N];
     for v in arr.iter_mut() {
         *v = rng.random_range(-1.0..1.0_f32);
@@ -227,7 +227,7 @@ fn random_weights<const N: usize>(rng: &mut StdRng) -> [f32; N] {
     arr
 }
 
-fn gaussian_f32(rng: &mut StdRng, sigma: f32) -> f32 {
+fn gaussian_f32(rng: &mut impl RngExt, sigma: f32) -> f32 {
     let u1 = rng.random_range(0.0001..1.0_f32);
     let u2 = rng.random_range(0.0001..1.0_f32);
     let z = (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos();

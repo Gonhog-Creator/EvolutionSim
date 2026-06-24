@@ -6,7 +6,8 @@ edition = "2024"
 [dependencies]
 bevy = "0.18.1"
 rand = "0.10.1"
-ron = "0.12.1"
+rand_chacha = { version = "0.10", features = ["serde"] }
+ron = { version = "0.12.1", features = ["integer128"] }
 rayon = "1.10"
 serde = { version = "1.0.228", features = ["derive"] }
 sha2 = "0.11.0"

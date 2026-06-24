@@ -1,12 +1,14 @@
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use bevy_egui::EguiContexts;
+use crate::config::Settings;
 
 const PAN_SPEED: f32 = 500.0; // world units per second at scale 1.0
 const ZOOM_STEP: f32 = 0.03;  // lowered for trackpad smoothness
 const KEY_ZOOM_STEP: f32 = 0.1;
-const MIN_SCALE: f32 = 0.1;
 const MAX_SCALE: f32 = 10.0;
+/// How many tiles of margin beyond the world border the camera can show.
+const VIEWPORT_MARGIN_TILES: f32 = 10.0;
 
 pub struct CameraPlugin;
 
@@ -56,6 +58,8 @@ fn pan_camera(
 fn zoom_camera(
     scroll: Res<AccumulatedMouseScroll>,
     keys: Res<ButtonInput<KeyCode>>,
+    settings: Res<Settings>,
+    windows: Query<&Window>,
     mut egui_ctx: EguiContexts,
     mut query: Query<&mut Projection, With<Camera2d>>,
 ) {
@@ -79,6 +83,21 @@ fn zoom_camera(
         return;
     }
 
+    // Compute min scale so the viewport can show at most VIEWPORT_MARGIN_TILES beyond the world border.
+    let world_w = settings.simulation.world_width;
+    let world_h = settings.simulation.world_height;
+    let tile_w = world_w / settings.simulation.world_tiles_width as f32;
+    let tile_h = world_h / settings.simulation.world_tiles_height as f32;
+    let margin = VIEWPORT_MARGIN_TILES * tile_w.max(tile_h);
+    let max_view_w = world_w + margin * 2.0;
+    let max_view_h = world_h + margin * 2.0;
+
+    let viewport_w = windows.single().map(|w| w.width()).unwrap_or(1280.0);
+    let viewport_h = windows.single().map(|w| w.height()).unwrap_or(720.0);
+
+    // min_scale = smallest scale where the viewport still fits within max_view bounds.
+    let min_scale = (viewport_w / max_view_w).max(viewport_h / max_view_h).max(0.05);
+
     for mut projection in query.iter_mut() {
         if let Projection::Orthographic(ortho) = &mut *projection {
             let scroll_factor = if scroll_delta != 0.0 {
@@ -91,7 +110,7 @@ fn zoom_camera(
             } else {
                 1.0
             };
-            ortho.scale = (ortho.scale * scroll_factor * key_factor).clamp(MIN_SCALE, MAX_SCALE);
+            ortho.scale = (ortho.scale * scroll_factor * key_factor).clamp(min_scale, MAX_SCALE);
         }
     }
 }

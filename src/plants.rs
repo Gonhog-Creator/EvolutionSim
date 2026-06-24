@@ -6,7 +6,7 @@ use crate::components::*;
 use crate::config::Settings;
 use crate::genome::PlantGenome;
 use crate::state::{sim_active, AppState, SimLog, SimSpeed, SimStats};
-use crate::world::WorldGrid;
+use crate::world::{TileKind, WorldGrid};
 
 /// Cap of plants per biome to bound entity count.
 const MAX_PLANTS_PER_BIOME: usize = 7777755;
@@ -597,9 +597,10 @@ fn grow_l_systems(
         let mut i = lsys.spawned_count;
         while i < end {
             let seg = &lsys.segments[i];
-            // Stop growth if the next segment would enter solid ground.
+            // Stop growth if the next segment would enter solid ground or air.
             let (tx, ty) = grid.world_to_tile(seg.end, world_width, world_height);
-            if grid.tile(tx, ty).kind.is_solid() {
+            let kind = grid.tile(tx, ty).kind;
+            if kind.is_solid() || kind == TileKind::Air {
                 i += 1;
                 continue;
             }

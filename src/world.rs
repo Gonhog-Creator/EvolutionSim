@@ -11,6 +11,8 @@ use crate::state::{sim_active, AppState, DebugZones, SimSpeed};
 const MAX_BORDER_THICKNESS: usize = 5;
 /// Maximum difference in thickness between adjacent border cells (smoothness).
 const BORDER_SMOOTHNESS: usize = 1;
+/// Number of air rows at the top of the map (above the water surface).
+pub const AIR_ROWS: usize = 10;
 
 // ============================================================================
 // LIGHT SYSTEM
@@ -107,16 +109,6 @@ impl LightGrid {
 
     pub fn light(&self, x: usize, y: usize) -> &LightLevel {
         &self.levels[self.idx(x, y)]
-    }
-
-    /// Fill the entire grid with uniform full-spectrum light.
-    pub fn fill_full_spectrum(&mut self, intensity: f32) {
-        let level = LightLevel {
-            spectrum: LightSpectrum::full(intensity),
-        };
-        for l in self.levels.iter_mut() {
-            *l = level;
-        }
     }
 }
 
@@ -251,6 +243,23 @@ pub struct Tile {
 }
 
 impl Tile {
+    fn default_air() -> Self {
+        Self {
+            temperature: 20.0,
+            oxygen: 0.0,
+            pressure: P_ATM,
+            depth: 0.0,
+            nutrients: 0.0,
+            terrain_flags: 0,
+            heat_source: 0.0,
+            nutrient_regen: 0.0,
+            kind: TileKind::Air,
+            vertical_velocity: 0.0,
+            dynamic_pressure: 0.0,
+            biome: crate::biomes::Biome::OpenOcean,
+        }
+    }
+
     fn default_water(depth: f32) -> Self {
         Self {
             temperature: 4.0,
@@ -290,8 +299,14 @@ impl WorldGrid {
         let tiles: Vec<Tile> = (0..n)
             .map(|i| {
                 let row = i / width;
-                let depth = row as f32 * 0.5;
-                Tile::default_water(depth)
+                if row < AIR_ROWS {
+                    Tile::default_air()
+                } else {
+                    // Depth starts at 0 at the water surface (row AIR_ROWS)
+                    // and increases by 0.5 m per row.
+                    let depth = (row - AIR_ROWS) as f32 * 0.5;
+                    Tile::default_water(depth)
+                }
             })
             .collect();
         let next = tiles.clone();
@@ -341,6 +356,15 @@ impl WorldGrid {
         self.tile(tx, ty).kind.is_solid()
     }
 
+    /// Whether the tile at a world-space position is impassable for swimming
+    /// creatures/microbes (solid tiles OR air tiles — air is too low density
+    /// for aquatic organisms to move through).
+    pub fn is_blocked_at(&self, pos: Vec2, world_width: f32, world_height: f32) -> bool {
+        let (tx, ty) = self.world_to_tile(pos, world_width, world_height);
+        let kind = self.tile(tx, ty).kind;
+        kind.is_solid() || kind == TileKind::Air
+    }
+
     /// Whether an axis-aligned bounding box overlaps any solid tiles.
     /// Checks the four corners of the box against the tile grid.
     pub fn is_solid_aabb(&self, center: Vec2, half_w: f32, half_h: f32, world_width: f32, world_height: f32) -> bool {
@@ -353,16 +377,29 @@ impl WorldGrid {
         corners.iter().any(|corner| self.is_solid_at(*corner, world_width, world_height))
     }
 
+    /// Whether an AABB overlaps any impassable tile (solid or air).
+    pub fn is_blocked_aabb(&self, center: Vec2, half_w: f32, half_h: f32, world_width: f32, world_height: f32) -> bool {
+        let corners = [
+            Vec2::new(center.x - half_w, center.y - half_h),
+            Vec2::new(center.x + half_w, center.y - half_h),
+            Vec2::new(center.x - half_w, center.y + half_h),
+            Vec2::new(center.x + half_w, center.y + half_h),
+        ];
+        corners.iter().any(|corner| self.is_blocked_at(*corner, world_width, world_height))
+    }
+
     /// Generate a stone border of random per-cell thickness (up to
-    /// `MAX_BORDER_THICKNESS`) on all four edges, with smoothed
+    /// `MAX_BORDER_THICKNESS`) on the bottom and side edges, with smoothed
     /// transitions (max difference `BORDER_SMOOTHNESS` between adjacent cells).
+    /// The top edge is left open because the air rows above already act as a
+    /// boundary; placing stone at the water surface would block the surface.
     pub fn generate_stone_border(&mut self, rng: &mut StdRng) {
         let w = self.width;
         let h = self.height;
         let max_t = MAX_BORDER_THICKNESS.min(w.min(h) / 2).max(1);
 
         // Generate random thicknesses, then smooth.
-        let mut top: Vec<usize> = (0..w).map(|_| rng.random_range(1..max_t + 1)).collect();
+        // No top border: the water surface must stay open to the air above.
         let mut bottom: Vec<usize> = (0..w).map(|_| rng.random_range(1..max_t + 1)).collect();
         let mut left: Vec<usize> = (0..h).map(|_| rng.random_range(1..max_t + 1)).collect();
         let mut right: Vec<usize> = (0..h).map(|_| rng.random_range(1..max_t + 1)).collect();
@@ -387,7 +424,7 @@ impl WorldGrid {
                 }
             }
         }
-        for arr in [&mut top, &mut bottom].iter_mut() {
+        for arr in [&mut bottom].iter_mut() {
             smooth_edge(arr, BORDER_SMOOTHNESS as isize);
         }
         for arr in [&mut left, &mut right].iter_mut() {
@@ -396,8 +433,11 @@ impl WorldGrid {
 
         for y in 0..h {
             for x in 0..w {
-                let is_border = y < top[x]
-                    || y >= h - bottom[x]
+                // Don't overwrite air tiles — they should stay as sky.
+                if self.tile(x, y).kind == TileKind::Air {
+                    continue;
+                }
+                let is_border = y >= h - bottom[x]
                     || x < left[y]
                     || x >= w - right[y];
                 if is_border {
@@ -744,8 +784,10 @@ impl Plugin for WorldPlugin {
             .init_resource::<SpectralConfig>()
             .add_systems(OnEnter(AppState::InGame), init_world)
             .add_systems(OnEnter(AppState::InGame), crate::world_mesh::spawn_terrain_meshes.after(init_world))
+            .add_systems(OnEnter(AppState::InGame), spawn_sky_and_border.after(init_world))
             .add_systems(FixedUpdate, (step_world_physics, update_light_grid, step_signals).run_if(sim_active))
             .add_systems(Update, shimmer_water_tiles.run_if(in_state(AppState::InGame)))
+            .add_systems(Update, update_sky.run_if(in_state(AppState::InGame)))
             .add_systems(Update, update_zone_overlays.run_if(in_state(AppState::InGame)).run_if(resource_changed::<DebugZones>.or(resource_changed::<SelectedLightBand>)))
             .add_systems(Update, update_light_overlay_colors.run_if(in_state(AppState::InGame)));
     }
@@ -763,33 +805,235 @@ pub fn format_time_of_day(elapsed: f32) -> String {
     format!("Day {}, {:02}:{:02}", day, hour, minute)
 }
 
-/// Basic day/night cycle: uniform light intensity varies sinusoidally
-/// with simulation time across all spectral bands. Blue/UV bands fade
-/// more at night; red bands retain a base glow. This is a development
-/// stepping stone toward per-tile ray-casting with depth attenuation.
-fn update_light_grid(
+/// Angular sun light system: sun moves across the sky throughout the day.
+/// Light rays are cast from the sun direction, blocked by solid tiles,
+/// and attenuated by water depth using Beer-Lambert per spectral band.
+///
+/// Sun angle: 0 = sunrise (east, left), PI/2 = noon (overhead), PI = sunset (west, right).
+/// At night (sun below horizon), only faint moonlight/starlight remains.
+pub(crate) fn update_light_grid(
     mut light_grid: ResMut<LightGrid>,
+    grid: Res<WorldGrid>,
     stats: Res<crate::state::SimStats>,
 ) {
     if light_grid.levels.is_empty() {
         return;
     }
 
-    let day_phase = (stats.elapsed / DAY_LENGTH) * std::f32::consts::TAU;
-    // Sun arc: 0.0 at midnight, 1.0 at noon, smooth sinusoid.
-    let sun_arc = day_phase.sin().max(0.0);
+    let w = light_grid.width;
+    let h = grid.height;
 
-    let mut spectrum = LightSpectrum::default();
-    for (i, band) in spectrum.bands.iter_mut().enumerate() {
-        // Band 0 is UV/shortest wavelength; band N-1 is longest/red.
-        // Short wavelengths fade to zero at night; long wavelengths keep a base glow.
+    // Offset so sunrise is at ~8am: day_phase=0 corresponds to 8:00.
+    // At elapsed=0 (0:00), day_phase = -TAU/3, sun_height ≈ -0.87 (deep night).
+    let day_phase = (stats.elapsed / DAY_LENGTH) * std::f32::consts::TAU - std::f32::consts::TAU / 3.0;
+    let sun_height = day_phase.sin();
+    let sun_arc = sun_height.max(0.0);
+    let sun_angle = day_phase.rem_euclid(std::f32::consts::TAU).min(std::f32::consts::PI);
+
+    // Light travel direction: sunrise (0) → right, noon (PI/2) → down, sunset (PI) → left.
+    let light_dx = sun_angle.cos();
+    let light_dy = sun_angle.sin();
+
+    let mut surface_spectrum = LightSpectrum::default();
+    for (i, band) in surface_spectrum.bands.iter_mut().enumerate() {
         let shortwave_factor = 1.0 - (i as f32 / (N_SPECTRAL_BANDS - 1) as f32);
-        let base = 0.2 + 0.15 * (1.0 - shortwave_factor);
+        let night_base = 0.02 * shortwave_factor;
+        let day_base = 0.2 + 0.15 * (1.0 - shortwave_factor);
+        let base = night_base + (day_base - night_base) * sun_arc;
         *band = base + (1.0 - base) * sun_arc;
     }
 
+    const EXTINCTION: [f32; N_SPECTRAL_BANDS] = [
+        0.25, 0.20, 0.15, 0.10, 0.12, 0.18, 0.25, 0.35,
+    ];
+
     for level in light_grid.levels.iter_mut() {
-        level.spectrum = spectrum;
+        *level = LightLevel::default();
+    }
+
+    if sun_height <= 0.0 {
+        for y in 0..h {
+            for x in 0..w {
+                light_grid.levels[y * w + x].spectrum = surface_spectrum;
+            }
+        }
+        return;
+    }
+
+    // March rays from the top edge downward at the sun angle.
+    let dx_per_row = light_dx / light_dy;
+
+    for x_start in 0..w {
+        let mut water_depth_traveled: f32 = 0.0;
+        let mut blocked = false;
+        let mut cur_x = x_start as f32;
+
+        for y in 0..h {
+            if blocked {
+                break;
+            }
+
+            let xi = cur_x.round() as i32;
+            if xi < 0 || xi >= w as i32 {
+                break;
+            }
+            let xi = xi as usize;
+
+            let tile = grid.tile(xi, y);
+            let level = &mut light_grid.levels[y * w + xi];
+
+            if tile.kind.is_solid() {
+                blocked = true;
+                break;
+            }
+
+            if tile.kind == TileKind::Air {
+                level.spectrum = surface_spectrum;
+            } else {
+                for (i, band) in level.spectrum.bands.iter_mut().enumerate() {
+                    *band = surface_spectrum.bands[i] * (-EXTINCTION[i] * water_depth_traveled).exp();
+                }
+                water_depth_traveled += 0.5;
+            }
+
+            cur_x += dx_per_row;
+        }
+    }
+}
+
+// ── Sky background: day/night color + stars ──
+
+/// Marker for star sprites that fade in at night.
+#[derive(Component)]
+struct Star {
+    base_brightness: f32,
+    twinkle_phase: f32,
+    twinkle_speed: f32,
+}
+
+/// Spawn stars in the air region and a dark border around the map.
+pub fn spawn_sky_and_border(
+    mut commands: Commands,
+    grid: Res<WorldGrid>,
+    settings: Res<Settings>,
+) {
+    let w = grid.width;
+    let h = grid.height;
+    let world_width = settings.simulation.world_width;
+    let world_height = settings.simulation.world_height;
+    let tile_w = world_width / w as f32;
+    let tile_h = world_height / h as f32;
+    let half_w = world_width / 2.0;
+    let half_h = world_height / 2.0;
+
+    // ── Stars: scatter small white dots across the air rows ──
+    let mut rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0x57A8_0001);
+    let air_rows = AIR_ROWS;
+    let star_count = (w * air_rows / 3).max(50);
+    for _ in 0..star_count {
+        let tx = rng.random_range(0..w);
+        let ty = rng.random_range(0..air_rows);
+        let wx = (tx as f32 + 0.5) * tile_w - half_w;
+        let wy = half_h - (ty as f32 + 0.5) * tile_h;
+        let size = rng.random_range(1.0..3.0);
+        let brightness = rng.random_range(0.4..1.0);
+        let twinkle_phase = rng.random::<f32>() * std::f32::consts::TAU;
+        let twinkle_speed = rng.random_range(1.0..4.0);
+        commands.spawn((
+            Star { base_brightness: brightness, twinkle_phase, twinkle_speed },
+            Sprite {
+                color: Color::srgba(brightness, brightness, brightness * 0.95, 0.0),
+                custom_size: Some(Vec2::splat(size)),
+                ..default()
+            },
+            Transform::from_xyz(wx, wy, 0.001),
+            DespawnOnExit(AppState::InGame),
+        ));
+    }
+
+    // ── Dark border around the map perimeter ──
+    // Thick enough to cover the visible area when zoomed out up to 10 tiles beyond the map.
+    let border_thickness = tile_w.max(tile_h) * 12.0;
+    let border_color = Color::srgb(0.01, 0.01, 0.02);
+
+    // Top
+    commands.spawn((
+        Sprite {
+            color: border_color,
+            custom_size: Some(Vec2::new(world_width + border_thickness * 2.0, border_thickness)),
+            ..default()
+        },
+        Transform::from_xyz(0.0, half_h + border_thickness * 0.5, 0.002),
+        DespawnOnExit(AppState::InGame),
+    ));
+    // Bottom
+    commands.spawn((
+        Sprite {
+            color: border_color,
+            custom_size: Some(Vec2::new(world_width + border_thickness * 2.0, border_thickness)),
+            ..default()
+        },
+        Transform::from_xyz(0.0, -half_h - border_thickness * 0.5, 0.002),
+        DespawnOnExit(AppState::InGame),
+    ));
+    // Left
+    commands.spawn((
+        Sprite {
+            color: border_color,
+            custom_size: Some(Vec2::new(border_thickness, world_height + border_thickness * 2.0)),
+            ..default()
+        },
+        Transform::from_xyz(-half_w - border_thickness * 0.5, 0.0, 0.002),
+        DespawnOnExit(AppState::InGame),
+    ));
+    // Right
+    commands.spawn((
+        Sprite {
+            color: border_color,
+            custom_size: Some(Vec2::new(border_thickness, world_height + border_thickness * 2.0)),
+            ..default()
+        },
+        Transform::from_xyz(half_w + border_thickness * 0.5, 0.0, 0.002),
+        DespawnOnExit(AppState::InGame),
+    ));
+}
+
+/// Update the camera clear color (sky) and star visibility based on the day/night cycle.
+fn update_sky(
+    time: Res<Time>,
+    stats: Res<crate::state::SimStats>,
+    mut clear_color: ResMut<ClearColor>,
+    mut star_query: Query<(&Star, &mut Sprite)>,
+) {
+    let day_phase = (stats.elapsed / DAY_LENGTH) * std::f32::consts::TAU - std::f32::consts::TAU / 3.0;
+    let sun_height = day_phase.sin();
+    let sun_arc = sun_height.max(0.0);
+
+    let lerp_color = |a: Color, b: Color, t: f32| {
+        let la = a.to_linear();
+        let lb = b.to_linear();
+        Color::linear_rgb(
+            la.red + (lb.red - la.red) * t,
+            la.green + (lb.green - la.green) * t,
+            la.blue + (lb.blue - la.blue) * t,
+        )
+    };
+
+    let night = Color::srgb(0.02, 0.03, 0.06);
+    let twilight = Color::srgb(0.45, 0.25, 0.15);
+    let day = Color::srgb(0.45, 0.65, 0.85);
+
+    let horizon_blend = sun_arc.min(1.0);
+    let sky = lerp_color(twilight, day, horizon_blend);
+    let sun_factor = (sun_height * 3.0).clamp(0.0, 1.0);
+    clear_color.0 = lerp_color(night, sky, sun_factor);
+
+    let star_alpha = (1.0 - sun_height * 4.0).clamp(0.0, 1.0);
+    let t = time.elapsed_secs();
+    for (star, mut sprite) in star_query.iter_mut() {
+        let twinkle = 0.7 + 0.3 * ((t * star.twinkle_speed + star.twinkle_phase).sin());
+        let b = star.base_brightness * twinkle;
+        sprite.color = Color::srgba(b, b, b * 0.95, star_alpha);
     }
 }
 
@@ -801,11 +1045,7 @@ pub fn init_world(
     let w = settings.simulation.world_tiles_width;
     let h = settings.simulation.world_tiles_height;
     let mut grid = WorldGrid::new(w, h);
-    let mut light_grid = LightGrid::new(w, h);
-
-    // Full-spectrum light everywhere for development/testing.
-    // Later replaced by a day/night ray-casting system with depth attenuation.
-    light_grid.fill_full_spectrum(1.0);
+    let light_grid = LightGrid::new(w, h);
 
     // ── Multi-biome generation: assigns biomes (Voronoi-style),
     // applies ambient (fluid + temperature + oxygen), scatters

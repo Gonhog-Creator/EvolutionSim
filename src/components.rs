@@ -1,5 +1,4 @@
 use bevy::prelude::*;
-use rand::rngs::StdRng;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
@@ -46,9 +45,19 @@ pub struct CreatureBrain(pub Brain);
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Creature;
 
-/// Marker for microbe organisms — simple nutrient-absorbing food sources.
+/// Marker for microbe organisms — simple single-celled food sources.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Microbe;
+
+/// Metabolic strategy of a microbe, determining how it gains energy.
+/// Influences the diet of creatures that emerge from it via abiogenesis.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MicrobeType {
+    /// Chemotroph — absorbs dissolved nutrients from the tile (like early Earth chemotrophs).
+    Nutrient,
+    /// Phototroph — gains energy from light via photosynthesis (like early cyanobacteria).
+    Photosynthetic,
+}
 
 /// Runtime dietary specialization of a creature.
 /// `specialization` in [0,1] — how locked the creature is toward `dominant_type`.
@@ -246,6 +255,10 @@ pub struct Corpse {
 pub const CORPSE_FLOAT_THRESHOLD: f32 = 8.0;
 /// Seconds before a corpse decays into meat.
 pub const CORPSE_DECAY_TIME: f32 = 15.0;
+/// Seconds before uneaten meat despawns.
+pub const MEAT_DECAY_TIME: f32 = 30.0;
+/// Maximum number of meat entities allowed at once.
+pub const MEAT_MAX_COUNT: usize = 200;
 
 /// Plant growth state.
 #[derive(Component, Debug, Clone, Copy)]
@@ -282,7 +295,7 @@ pub struct CreatureBundle {
 }
 
 impl CreatureBundle {
-    pub fn new(position: Vec2, genome: Genome, rng: &mut StdRng, opt_species_id: Option<crate::genome::SpeciesId>) -> Self {
+    pub fn new(position: Vec2, genome: Genome, rng: &mut impl RngExt, opt_species_id: Option<crate::genome::SpeciesId>) -> Self {
         let phenotype = genome.decode();
         let brain = Brain::seed_survival();
         let size = 8.0 * phenotype.size;

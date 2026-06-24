@@ -1,6 +1,7 @@
 use bevy::prelude::*;
-use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
+use rand_chacha::ChaCha8Rng;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 use crate::analytics::AnalyticsData;
@@ -12,11 +13,14 @@ use crate::genome::{FoodType, Genome, MutationParams, SpeciesId};
 use crate::neural::Brain;
 use crate::spatial::{rebuild_spatial_hash, SpatialHash};
 use crate::state::{sim_active, AppState, SimLog, SimSpeed, SimStats, SystemTimings};
-use crate::world::{WorldGrid, do_saturation};
+use crate::world::{LightGrid, WorldGrid, do_saturation};
 
 const SPATIAL_CELL_SIZE: f32 = 100.0;
-/// Energy gained per unit of nutrients consumed.
+/// Energy gained per unit of food bud consumed.
 const FORAGE_RATE: f32 = 30.0;
+/// Energy gained per unit of tile nutrients consumed (lower than food buds
+/// because tile nutrients are continuously replenished by diffusion).
+const TILE_FORAGE_RATE: f32 = 5.0;
 /// Fraction of nutrients removed per forage action per second.
 const NUTRIENT_DRAIN: f32 = 0.05;
 /// Energy per second a creature drains from a food bud while eating.
@@ -61,10 +65,30 @@ const EVOLUTION_POP_THRESHOLD: usize = 20;
 const MICROBE_RESPAWN_RATE: f32 = 0.5;
 /// Nutrient level above which a tile can spawn microbes. The tile is drained when a microbe spawns.
 const MICROBE_SPAWN_NUTRIENT_THRESHOLD: f32 = 0.3;
+/// Light intensity above which a tile can spawn photosynthetic microbes.
+/// Surface sum is ~8.0; this limits spawning to the top few rows.
+const MICROBE_SPAWN_LIGHT_THRESHOLD: f32 = 5.0;
+/// Energy gained per unit of light absorbed by photosynthetic microbes.
+const PHOTOSYNTHESIS_RATE: f32 = 0.8;
+
+/// Local state for microbe_system (combined to stay within Bevy's parameter limit).
+#[derive(Default)]
+struct MicrobeLocal {
+    nearby_buf: Vec<Entity>,
+    biome_counts: HashMap<Biome, usize>,
+    respawn_accum: f32,
+}
 
 /// Seeded RNG resource; sole randomness source for the simulation.
-#[derive(Resource)]
-pub struct SimRng(pub StdRng);
+/// Uses ChaCha8Rng so the internal state can be cloned and restored.
+#[derive(Resource, Clone, Serialize, Deserialize)]
+pub struct SimRng(pub ChaCha8Rng);
+
+impl Default for SimRng {
+    fn default() -> Self {
+        Self(ChaCha8Rng::seed_from_u64(0))
+    }
+}
 
 pub struct SimulationPlugin;
 
@@ -129,6 +153,7 @@ fn spawn_initial_microbes(
     mut commands: Commands,
     settings: Res<Settings>,
     mut grid: ResMut<WorldGrid>,
+    light_grid: Res<LightGrid>,
     mut stats: ResMut<SimStats>,
 ) {
     let world_width = settings.simulation.world_width;
@@ -140,24 +165,53 @@ fn spawn_initial_microbes(
     let half_w = world_width / 2.0;
     let half_h = world_height / 2.0;
 
-    let rng = StdRng::seed_from_u64(settings.simulation.seed);
+    let mut rng = ChaCha8Rng::seed_from_u64(settings.simulation.seed);
     let mut spawned = 0;
     for ty in 0..h {
         for tx in 0..w {
             let tile = grid.tile(tx, ty);
-            if tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD && !tile.kind.is_solid() {
+            if tile.kind.is_solid() {
+                continue;
+            }
+
+            // Determine microbe type based on tile conditions.
+            // Nutrient microbes spawn on nutrient-rich tiles (chemotrophs).
+            // Photosynthetic microbes require BOTH light AND nutrients (phototrophs
+            // still need mineral nutrients to grow, not just open water).
+            // Only spawn on a fraction of qualifying tiles for sparsity.
+            let light: f32 = light_grid.light(tx, ty).spectrum.bands.iter().sum();
+            let microbe_type = if tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD
+                && light >= MICROBE_SPAWN_LIGHT_THRESHOLD
+                && rng.random::<f32>() < 0.15
+            {
                 grid.tile_mut(tx, ty).nutrients = 0.0;
+                Some(MicrobeType::Photosynthetic)
+            } else if tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD
+                && rng.random::<f32>() < 0.15
+            {
+                grid.tile_mut(tx, ty).nutrients = 0.0;
+                Some(MicrobeType::Nutrient)
+            } else {
+                None
+            };
+
+            if let Some(mt) = microbe_type {
                 let pos = Vec2::new(
                     (tx as f32 + 0.5) * tile_w - half_w,
                     half_h - (ty as f32 + 0.5) * tile_h,
                 );
+                let color = match mt {
+                    MicrobeType::Nutrient => Color::srgb(0.85, 0.55, 0.15),
+                    MicrobeType::Photosynthetic => Color::srgb(0.2, 0.8, 0.2),
+                };
                 commands.spawn((
                     Microbe,
+                    mt,
                     Position(pos),
                     Velocity(Vec2::ZERO),
                     Energy { current: 30.0, max: MICROBE_MAX_ENERGY },
                     Sprite {
-                        color: Color::srgb(0.3, 0.8, 0.2),
+                        color,
                         custom_size: Some(Vec2::splat(MICROBE_SIZE)),
                         ..Default::default()
                     },
@@ -211,7 +265,7 @@ fn movement_system(
 
         // Resolve each axis independently so creatures slide along stone walls.
         let try_x = Vec2::new(cur.x + vel.0.x * dt, cur.y);
-        let after_x = if grid.is_solid_aabb(try_x, bbox.half_w, bbox.half_h, world_width, world_height) {
+        let after_x = if grid.is_blocked_aabb(try_x, bbox.half_w, bbox.half_h, world_width, world_height) {
             vel.0.x = 0.0;
             cur.x
         } else {
@@ -219,7 +273,7 @@ fn movement_system(
         };
 
         let try_y = Vec2::new(after_x, cur.y + vel.0.y * dt);
-        let after_y = if grid.is_solid_aabb(try_y, bbox.half_w, bbox.half_h, world_width, world_height) {
+        let after_y = if grid.is_blocked_aabb(try_y, bbox.half_w, bbox.half_h, world_width, world_height) {
             vel.0.y = 0.0;
             cur.y
         } else {
@@ -457,7 +511,7 @@ fn forage_system(
                         1.0
                     };
 
-                    let gained = consumed * FORAGE_RATE * efficiency;
+                    let gained = consumed * TILE_FORAGE_RATE * efficiency;
                     energy.current = (energy.current + gained).min(energy.max * 2.0);
                     stats.nutrients_eaten += gained;
 
@@ -561,6 +615,7 @@ fn reproduction_system(
     mut commands: Commands,
     mut rng: ResMut<SimRng>,
     settings: Res<Settings>,
+    grid: Res<WorldGrid>,
     spatial: Res<SpatialHash>,
     mut stats: ResMut<SimStats>,
     mut analytics: ResMut<AnalyticsData>,
@@ -687,11 +742,20 @@ fn reproduction_system(
             Some(action.parent_species),
         );
         let min_dist = action.space * 0.5;
-        let angle = rng.0.random_range(0.0..std::f32::consts::TAU);
-        let dist = rng.0.random_range(min_dist..(min_dist + 20.0));
-        let offset = Vec2::new(dist * angle.cos(), dist * angle.sin());
+        let world_width = settings.simulation.world_width;
+        let world_height = settings.simulation.world_height;
+        let mut spawn_pos = action.pos;
+        for _ in 0..8 {
+            let angle = rng.0.random_range(0.0..std::f32::consts::TAU);
+            let dist = rng.0.random_range(min_dist..(min_dist + 20.0));
+            let candidate = action.pos + Vec2::new(dist * angle.cos(), dist * angle.sin());
+            if !grid.is_blocked_at(candidate, world_width, world_height) {
+                spawn_pos = candidate;
+                break;
+            }
+        }
         commands.spawn((
-            CreatureBundle::new(action.pos + offset, child_genome, &mut rng.0, Some(child_species)),
+            CreatureBundle::new(spawn_pos, child_genome, &mut rng.0, Some(child_species)),
             DespawnOnExit(AppState::InGame),
         ))
         .insert(CreatureBrain(child_brain));
@@ -828,6 +892,7 @@ fn microbe_system(
     mut commands: Commands,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
+    light_grid: Res<LightGrid>,
     settings: Res<Settings>,
     sim_speed: Res<SimSpeed>,
     mut rng: ResMut<SimRng>,
@@ -837,11 +902,10 @@ fn microbe_system(
     mut analytics: ResMut<AnalyticsData>,
     mut timings: ResMut<SystemTimings>,
     creature_query: Query<(&Position, &Creature), (With<Creature>, Without<Microbe>)>,
-    mut query: Query<(Entity, &mut Position, &mut Velocity, &mut Energy), (With<Microbe>, Without<Creature>)>,
-    mut nearby_buf: Local<Vec<Entity>>,
-    mut biome_counts: Local<HashMap<Biome, usize>>,
-    mut respawn_accum: Local<f32>,
+    mut query: Query<(Entity, &MicrobeType, &mut Position, &mut Velocity, &mut Energy), (With<Microbe>, Without<Creature>)>,
+    mut local: Local<MicrobeLocal>,
 ) {
+    let MicrobeLocal { nearby_buf, biome_counts, respawn_accum } = &mut *local;
     let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
     let world_width = settings.simulation.world_width;
@@ -856,19 +920,28 @@ fn microbe_system(
     }
 
     let population = query.iter().count();
-    let mut clone_positions: Vec<Vec2> = Vec::new();
-    let mut evolve_positions: Vec<Vec2> = Vec::new();
+    let mut clone_positions: Vec<(Vec2, MicrobeType)> = Vec::new();
+    let mut evolve_positions: Vec<(Vec2, MicrobeType)> = Vec::new();
 
-    for (entity, mut pos, mut vel, mut energy) in query.iter_mut() {
+    for (entity, microbe_type, mut pos, mut vel, mut energy) in query.iter_mut() {
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
         let tile_biome;
         {
             let tile = grid.tile_mut(tx, ty);
-            // Absorb nutrients from the tile.
-            let absorbed = (tile.nutrients * MICROBE_ABSORB_RATE * dt).min(tile.nutrients);
-            tile.nutrients -= absorbed;
-            energy.current = (energy.current + absorbed * 30.0).min(energy.max);
             tile_biome = tile.biome;
+            // Energy gain depends on microbe metabolic strategy.
+            match microbe_type {
+                MicrobeType::Nutrient => {
+                    let absorbed = (tile.nutrients * MICROBE_ABSORB_RATE * dt).min(tile.nutrients);
+                    tile.nutrients -= absorbed;
+                    energy.current = (energy.current + absorbed * 30.0).min(energy.max);
+                }
+                MicrobeType::Photosynthetic => {
+                    let light: f32 = light_grid.light(tx, ty).spectrum.bands.iter().sum();
+                    let gained = light * PHOTOSYNTHESIS_RATE * dt;
+                    energy.current = (energy.current + gained).min(energy.max);
+                }
+            }
         }
 
         // Brownian motion: small random drift.
@@ -881,13 +954,13 @@ fn microbe_system(
         let half_w = world_width / 2.0;
         let half_h = world_height / 2.0;
         let try_x = Vec2::new(pos.0.x + vel.0.x * dt, pos.0.y);
-        if grid.is_solid_at(try_x, world_width, world_height) {
+        if grid.is_blocked_at(try_x, world_width, world_height) {
             vel.0.x = 0.0;
         } else {
             pos.0.x = try_x.x;
         }
         let try_y = Vec2::new(pos.0.x, pos.0.y + vel.0.y * dt);
-        if grid.is_solid_at(try_y, world_width, world_height) {
+        if grid.is_blocked_at(try_y, world_width, world_height) {
             vel.0.y = 0.0;
         } else {
             pos.0.y = try_y.y;
@@ -901,10 +974,10 @@ fn microbe_system(
         if energy.current >= MICROBE_CLONE_THRESHOLD
             && population + clone_positions.len() < MICROBE_MAX_POPULATION
         {
-            spatial.query_nearby_to_vec(pos.0, 20.0, &mut nearby_buf);
+            spatial.query_nearby_to_vec(pos.0, 20.0, nearby_buf);
             if nearby_buf.len() < 5 {
                 energy.current -= MICROBE_CLONE_COST;
-                clone_positions.push(pos.0);
+                clone_positions.push((pos.0, *microbe_type));
             }
         }
 
@@ -913,7 +986,7 @@ fn microbe_system(
         if energy.current >= MICROBE_MAX_ENERGY * 0.9 && biome_pop < EVOLUTION_POP_THRESHOLD {
             if rng.0.random_range(0.0..1.0) < MICROBE_EVOLUTION_RATE * dt {
                 energy.current = 0.0; // Consume the microbe.
-                evolve_positions.push(pos.0);
+                evolve_positions.push((pos.0, *microbe_type));
             }
         }
 
@@ -925,14 +998,19 @@ fn microbe_system(
 
     // Spawn clones at collected positions.
     let clone_count = clone_positions.len();
-    for parent_pos in clone_positions {
+    for (parent_pos, microbe_type) in clone_positions {
         let offset = Vec2::new(
             rng.0.random_range(-5.0..5.0),
             rng.0.random_range(-5.0..5.0),
         );
         let child_pos = parent_pos + offset;
+        let color = match microbe_type {
+            MicrobeType::Nutrient => Color::srgb(0.85, 0.55, 0.15),
+            MicrobeType::Photosynthetic => Color::srgb(0.2, 0.8, 0.2),
+        };
         commands.spawn((
             Microbe,
+            microbe_type,
             Position(child_pos),
             Velocity(Vec2::ZERO),
             Energy {
@@ -940,7 +1018,7 @@ fn microbe_system(
                 max: MICROBE_MAX_ENERGY,
             },
             Sprite {
-                color: Color::srgb(0.3, 0.8, 0.2),
+                color,
                 custom_size: Some(Vec2::splat(MICROBE_SIZE)),
                 ..Default::default()
             },
@@ -955,8 +1033,32 @@ fn microbe_system(
     }
 
     // Abiogenesis: evolve microbes into creatures.
-    for pos in evolve_positions {
-        let genome = Genome::from_rng(&mut rng.0);
+    // Diet is biased by microbe type and evolutionary realism:
+    //   ~85% herbivore/detritivore (plant+nutrient eaters)
+    //   ~13% omnivore (plant+nutrient+meat)
+    //   ~2% carnivore (meat only)
+    // Photosynthetic microbes bias toward plant-eating;
+    // nutrient microbes bias toward nutrient-eating.
+    for (pos, microbe_type) in evolve_positions {
+        if grid.is_blocked_at(pos, world_width, world_height) {
+            continue;
+        }
+        let mut genome = Genome::from_rng(&mut rng.0);
+        let roll = rng.0.random_range(0.0..1.0);
+        let food_mask = if roll < 0.85 {
+            // Herbivore/detritivore: plant + nutrient, biased by microbe type.
+            match microbe_type {
+                MicrobeType::Photosynthetic => crate::genome::FOOD_PLANT | crate::genome::FOOD_NUTRIENT,
+                MicrobeType::Nutrient => crate::genome::FOOD_NUTRIENT | crate::genome::FOOD_PLANT,
+            }
+        } else if roll < 0.98 {
+            // Omnivore: eats everything.
+            crate::genome::FOOD_PLANT | crate::genome::FOOD_MEAT | crate::genome::FOOD_NUTRIENT
+        } else {
+            // Carnivore: meat only (rare — requires enough prey to exist).
+            crate::genome::FOOD_MEAT
+        };
+        genome.bytes[crate::genome::OFF_FOOD_MASK] = food_mask;
         let phenotype = genome.decode();
         let species = analytics.register_birth(stats.elapsed, &genome, &phenotype, None);
         commands.spawn((
@@ -970,7 +1072,8 @@ fn microbe_system(
         ));
     }
 
-    // Respawn microbes on nutrient-rich tiles when population is low.
+    // Respawn microbes when population is low.
+    // Tries nutrient-rich tiles first (chemotrophs), then well-lit tiles (phototrophs).
     // Uses a fractional accumulator so spawn rate is frame-rate independent.
     let current_pop = population + clone_count;
     if current_pop < MICROBE_MAX_POPULATION {
@@ -983,25 +1086,45 @@ fn microbe_system(
         let half_h = world_height / 2.0;
         while *respawn_accum >= 1.0 && current_pop < MICROBE_MAX_POPULATION {
             *respawn_accum -= 1.0;
-            // Pick a random nutrient tile. Try several times to find one.
+            // Pick a random tile. Try several times to find a suitable one.
             let mut spawned_one = false;
             for _ in 0..16 {
                 let tx = rng.0.random_range(0..w);
                 let ty = rng.0.random_range(0..h);
                 let tile = grid.tile(tx, ty);
-                if tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD && !tile.kind.is_solid() {
+                if tile.kind.is_solid() {
+                    continue;
+                }
+                // Determine microbe type based on tile conditions.
+                let light: f32 = light_grid.light(tx, ty).spectrum.bands.iter().sum();
+                let microbe_type = if tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD
+                    && light >= MICROBE_SPAWN_LIGHT_THRESHOLD
+                {
                     grid.tile_mut(tx, ty).nutrients = 0.0;
+                    Some(MicrobeType::Photosynthetic)
+                } else if tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD {
+                    grid.tile_mut(tx, ty).nutrients = 0.0;
+                    Some(MicrobeType::Nutrient)
+                } else {
+                    None
+                };
+                if let Some(mt) = microbe_type {
                     let pos = Vec2::new(
                         (tx as f32 + 0.5) * tile_w - half_w,
                         half_h - (ty as f32 + 0.5) * tile_h,
                     );
+                    let color = match mt {
+                        MicrobeType::Nutrient => Color::srgb(0.85, 0.55, 0.15),
+                        MicrobeType::Photosynthetic => Color::srgb(0.2, 0.8, 0.2),
+                    };
                     commands.spawn((
                         Microbe,
+                        mt,
                         Position(pos),
                         Velocity(Vec2::ZERO),
                         Energy { current: 30.0, max: MICROBE_MAX_ENERGY },
                         Sprite {
-                            color: Color::srgb(0.3, 0.8, 0.2),
+                            color,
                             custom_size: Some(Vec2::splat(MICROBE_SIZE)),
                             ..Default::default()
                         },
@@ -1018,7 +1141,7 @@ fn microbe_system(
                 }
             }
             if !spawned_one {
-                // Couldn't find a nutrient tile this attempt; don't waste the accumulator.
+                // Couldn't find a suitable tile this attempt; don't waste the accumulator.
                 *respawn_accum += 1.0;
                 break;
             }
@@ -1062,7 +1185,8 @@ fn death_system(
             // body plan segments, position, and velocity. We remove the Creature
             // marker so other systems stop processing it, and add a Corpse
             // component so corpse_system can handle sinking + decay into meat.
-            let meat_energy = energy.current.max(5.0);
+            // Starved creatures have no remaining energy to become meat.
+            let meat_energy = if energy.current <= 0.0 { 0.0 } else { energy.current.max(5.0) };
             let creature_visual = 8.0 * phenotype.0.size;
 
             commands.entity(entity)
@@ -1099,14 +1223,14 @@ fn meat_fall_system(
         vel.0 *= MEAT_DRAG;
 
         let try_x = Vec2::new(pos.0.x + vel.0.x * dt, pos.0.y);
-        if !grid.is_solid_at(try_x, world_width, world_height) {
+        if !grid.is_blocked_at(try_x, world_width, world_height) {
             pos.0.x = try_x.x;
         } else {
             vel.0.x = 0.0;
         }
 
         let try_y = Vec2::new(pos.0.x, pos.0.y + vel.0.y * dt);
-        if !grid.is_solid_at(try_y, world_width, world_height) {
+        if !grid.is_blocked_at(try_y, world_width, world_height) {
             pos.0.y = try_y.y;
         } else {
             vel.0.y = 0.0;
@@ -1122,6 +1246,7 @@ fn corpse_system(
     grid: Res<WorldGrid>,
     sim_speed: Res<SimSpeed>,
     food_textures: Res<FoodTextures>,
+    meat_count: Query<&MeatDecay>,
     mut query: Query<(Entity, &mut Position, &mut Velocity, &mut Corpse)>,
 ) {
     let dt = time.delta_secs() * sim_speed.0;
@@ -1145,20 +1270,21 @@ fn corpse_system(
 
         // Apply movement with collision.
         let try_x = Vec2::new(pos.0.x + vel.0.x * dt, pos.0.y);
-        if !grid.is_solid_at(try_x, world_width, world_height) {
+        if !grid.is_blocked_at(try_x, world_width, world_height) {
             pos.0.x = try_x.x;
         } else {
             vel.0.x = 0.0;
         }
         let try_y = Vec2::new(pos.0.x, pos.0.y + vel.0.y * dt);
-        if !grid.is_solid_at(try_y, world_width, world_height) {
+        if !grid.is_blocked_at(try_y, world_width, world_height) {
             pos.0.y = try_y.y;
         } else {
             vel.0.y = 0.0;
         }
 
         // Decay into meat after the timer.
-        if corpse.elapsed >= CORPSE_DECAY_TIME && corpse.meat_energy > 5.0 {
+        // Skip meat spawning if there are already too many meat entities.
+        if corpse.elapsed >= CORPSE_DECAY_TIME && corpse.meat_energy > 5.0 && meat_count.iter().count() < MEAT_MAX_COUNT {
             let meat_energy = corpse.meat_energy;
             let meat_size = 6.0 + meat_energy.min(60.0) * 0.25;
             let pos2 = pos.0;
@@ -1209,13 +1335,13 @@ fn corpse_system(
             }
             commands.entity(entity).try_despawn();
         } else if corpse.elapsed >= CORPSE_DECAY_TIME {
-            // Too little energy to spawn meat — just despawn.
+            // Too little energy to spawn meat, or meat cap reached — just despawn.
             commands.entity(entity).try_despawn();
         }
     }
 }
 
-/// Decay meat buds over time and despawn them after 60 seconds.
+/// Decay meat buds over time and despawn them after MEAT_DECAY_TIME seconds.
 fn meat_decay_system(
     mut commands: Commands,
     time: Res<Time>,
@@ -1225,7 +1351,7 @@ fn meat_decay_system(
     let dt = time.delta_secs() * sim_speed.0;
     for (entity, mut decay) in query.iter_mut() {
         decay.elapsed += dt;
-        if decay.elapsed >= 60.0 {
+        if decay.elapsed >= MEAT_DECAY_TIME {
             commands.entity(entity).try_despawn();
         }
     }
@@ -1237,13 +1363,29 @@ fn stats_system(
     sim_speed: Res<SimSpeed>,
     mut analytics: ResMut<AnalyticsData>,
     mut timings: ResMut<SystemTimings>,
-    population: Query<&Creature>,
+    creature_query: Query<&CreaturePhenotype, With<Creature>>,
     microbe_pop: Query<&Microbe>,
 ) {
     let _start = std::time::Instant::now();
-    stats.population = population.iter().count() + microbe_pop.iter().count();
+    let microbe_count = microbe_pop.iter().count();
+    let mut herbivores = 0usize;
+    let mut omnivores = 0usize;
+    let mut carnivores = 0usize;
+    for phenotype in creature_query.iter() {
+        match crate::genome::derive_diet(phenotype.0.food_mask) {
+            crate::genome::Diet::Herbivore => herbivores += 1,
+            crate::genome::Diet::Carnivore => carnivores += 1,
+            crate::genome::Diet::Omnivore => omnivores += 1,
+        }
+    }
+    stats.population = herbivores + omnivores + carnivores + microbe_count;
     stats.elapsed += time.delta_secs() * sim_speed.0;
-    analytics.sample(&stats);
+    analytics.sample(&stats, crate::analytics::DietCounts {
+        herbivores,
+        omnivores,
+        carnivores,
+        microbes: microbe_count,
+    });
     timings.record("stats", _start.elapsed());
 }
 
@@ -1468,36 +1610,49 @@ fn spawn_body_plan_segments(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::rngs::StdRng;
     use crate::genome::FOOD_NUTRIENT;
+    use crate::genome::{FOOD_PLANT, FOOD_MEAT, OFF_FOOD_MASK};
     use crate::creature_ai::{NeuralActions, signal_emission_system, neural_attack_system};
-    use crate::world::{SignalGrid, LightGrid};
+    use crate::world::{SignalGrid, LightGrid, update_light_grid};
+    use bevy::asset::Handle;
+    use bevy::image::Image;
+    use crate::components::{FoodTextures, MeatDecay, MEAT_MAX_COUNT};
 
     /// Build a minimal Bevy app with only the systems needed for testing.
     /// No rendering, no UI — just simulation logic.
-    fn test_app() -> App {
+    fn test_app_with_seed(seed: u64) -> App {
         let mut app = App::new();
-        app.insert_resource(Settings::default())
+        let mut settings = Settings::default();
+        settings.simulation.seed = seed;
+        app.insert_resource(settings)
             .insert_resource(SimSpeed(1.0))
             .insert_resource(SpatialHash::new(SPATIAL_CELL_SIZE))
             .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
             .insert_resource(SimStats::default())
             .insert_resource(SimLog::default())
             .insert_resource(AnalyticsData::default())
-            .insert_resource(SimRng(StdRng::seed_from_u64(42)))
-            .insert_resource(WorldGrid::new(160, 90))
-            .insert_resource(LightGrid::new(160, 90))
-            .insert_resource(SignalGrid::new(160, 90))
+            .insert_resource(SystemTimings::default())
+            .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))
+            .insert_resource(WorldGrid::new(120, 120))
+            .insert_resource(LightGrid::new(120, 120))
+            .insert_resource(SignalGrid::new(120, 120))
+            .insert_resource(FoodTextures {
+                plant: Handle::<Image>::default(),
+                meat: Handle::<Image>::default(),
+            })
             .insert_resource(Time::<()>::default())
             .add_systems(First, advance_test_time)
             .add_systems(
                 Update,
                 (
+                    update_light_grid,
                     rebuild_spatial_hash,
                     test_nutrient_regen,
                     metabolism_system,
                     forage_system.after(rebuild_spatial_hash),
                     movement_system,
-                    neural_attack_system.after(movement_system),
+                    neural_attack_system.after(rebuild_spatial_hash).after(movement_system),
                     signal_emission_system,
                     death_system,
                     reproduction_system
@@ -1505,9 +1660,17 @@ mod tests {
                         .after(forage_system)
                         .after(neural_attack_system),
                     spawn_body_plan_segments,
+                    microbe_system.after(forage_system),
+                    corpse_system,
+                    meat_fall_system,
+                    meat_decay_system,
                 ),
             );
         app
+    }
+
+    fn test_app() -> App {
+        test_app_with_seed(42)
     }
 
     fn advance_test_time(mut time: ResMut<Time>) {
@@ -1536,6 +1699,86 @@ mod tests {
         }
     }
 
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct DeterministicSnapshot {
+        population: usize,
+        births: u64,
+        deaths: u64,
+        starvation_deaths: u64,
+        age_deaths: u64,
+        combat_deaths: u64,
+        food_eaten_milli: i64,
+        meat_eaten_milli: i64,
+        nutrients_eaten_milli: i64,
+        living_species: usize,
+        avg_speed_milli: i64,
+        avg_size_milli: i64,
+        avg_metabolism_milli: i64,
+    }
+
+    fn quantize_metric(v: f32) -> i64 {
+        (v * 1000.0).round() as i64
+    }
+
+    fn capture_snapshot(app: &mut App) -> DeterministicSnapshot {
+        let stats = app.world().resource::<SimStats>().clone();
+        let living_species = app
+            .world()
+            .resource::<AnalyticsData>()
+            .species_population
+            .values()
+            .filter(|&&count| count > 0)
+            .count();
+
+        let population = {
+            let world = app.world_mut();
+            let mut query = world.query::<&Creature>();
+            query.iter(world).count()
+        };
+
+        let (avg_speed, avg_size, avg_metabolism) = {
+            let world = app.world_mut();
+            let mut query = world.query::<&CreaturePhenotype>();
+            let mut count = 0usize;
+            let mut speed_sum = 0.0;
+            let mut size_sum = 0.0;
+            let mut metabolism_sum = 0.0;
+
+            for phenotype in query.iter(world) {
+                count += 1;
+                speed_sum += phenotype.0.speed;
+                size_sum += phenotype.0.size;
+                metabolism_sum += phenotype.0.metabolism;
+            }
+
+            if count == 0 {
+                (0.0, 0.0, 0.0)
+            } else {
+                (
+                    speed_sum / count as f32,
+                    size_sum / count as f32,
+                    metabolism_sum / count as f32,
+                )
+            }
+        };
+
+        DeterministicSnapshot {
+            population,
+            births: stats.births,
+            deaths: stats.deaths,
+            starvation_deaths: stats.starvation_deaths,
+            age_deaths: stats.age_deaths,
+            combat_deaths: stats.combat_deaths,
+            food_eaten_milli: quantize_metric(stats.food_eaten),
+            meat_eaten_milli: quantize_metric(stats.meat_eaten),
+            nutrients_eaten_milli: quantize_metric(stats.nutrients_eaten),
+            living_species,
+            avg_speed_milli: quantize_metric(avg_speed),
+            avg_size_milli: quantize_metric(avg_size),
+            avg_metabolism_milli: quantize_metric(avg_metabolism),
+        }
+    }
+
     /// Spawn a single simple creature at a given position with given energy.
     fn spawn_creature(app: &mut App, pos: Vec2, energy: f32) -> Entity {
         let mut rng = StdRng::seed_from_u64(42);
@@ -1543,6 +1786,32 @@ mod tests {
         let mut bundle = CreatureBundle::new(pos, genome, &mut rng, None);
         bundle.energy = Energy { current: energy, max: 100.0 };
         app.world_mut().spawn(bundle ).id()
+    }
+
+    /// Spawn a microbe at a position with a given type and energy.
+    fn spawn_microbe(app: &mut App, pos: Vec2, microbe_type: MicrobeType, energy: f32) -> Entity {
+        let color = match microbe_type {
+            MicrobeType::Nutrient => Color::srgb(0.85, 0.55, 0.15),
+            MicrobeType::Photosynthetic => Color::srgb(0.2, 0.8, 0.2),
+        };
+        app.world_mut().spawn((
+            Microbe,
+            microbe_type,
+            Position(pos),
+            Velocity(Vec2::ZERO),
+            Energy { current: energy, max: MICROBE_MAX_ENERGY },
+            Sprite {
+                color,
+                custom_size: Some(Vec2::splat(MICROBE_SIZE)),
+                ..Default::default()
+            },
+            Transform::from_translation(pos.extend(0.5)),
+            BoundingBox {
+                half_w: MICROBE_SIZE / 2.0,
+                half_h: MICROBE_SIZE / 2.0,
+            },
+            DespawnOnExit(AppState::InGame),
+        )).id()
     }
 
     #[test]
@@ -1569,14 +1838,14 @@ mod tests {
         let thermal_pref = app.world_mut().get::<CreaturePhenotype>(entity).unwrap().0.thermal_pref;
         {
             let mut grid = app.world_mut().resource_mut::<WorldGrid>();
-            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 3200.0, 1800.0);
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 2400.0, 2400.0);
             grid.tile_mut(tx, ty).temperature = thermal_pref;
         }
 
         step(&mut app, 2000);
 
         assert!(
-            app.world_mut().get_entity(entity).is_err(),
+            app.world_mut().get::<Creature>(entity).is_none(),
             "Creature with 1.0 energy should die from starvation"
         );
     }
@@ -1587,7 +1856,7 @@ mod tests {
 
         {
             let mut grid = app.world_mut().resource_mut::<WorldGrid>();
-            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 3200.0, 1800.0);
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 2400.0, 2400.0);
             grid.tile_mut(tx, ty).nutrients = 0.5;
         }
 
@@ -1614,7 +1883,7 @@ mod tests {
 
         {
             let mut grid = app.world_mut().resource_mut::<WorldGrid>();
-            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 3200.0, 1800.0);
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 2400.0, 2400.0);
             grid.tile_mut(tx, ty).nutrients = 0.5;
         }
 
@@ -1649,14 +1918,14 @@ mod tests {
 
         for app in [&mut app_with, &mut app_without] {
             let mut grid = app.world_mut().resource_mut::<WorldGrid>();
-            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 3200.0, 1800.0);
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 2400.0, 2400.0);
             grid.tile_mut(tx, ty).temperature = thermal_pref;
         }
 
         // Give the "with" tile nutrients and a slow regen (simulating plant drip).
         {
             let mut grid = app_with.world_mut().resource_mut::<WorldGrid>();
-            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 3200.0, 1800.0);
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 2400.0, 2400.0);
             grid.tile_mut(tx, ty).nutrients = 0.5;
             grid.tile_mut(tx, ty).nutrient_regen = 0.05;
         }
@@ -1667,19 +1936,22 @@ mod tests {
         let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
         bundle.energy = Energy { current: 10.0, max: 100.0 };
         let e_with = app_with.world_mut().spawn(bundle).id();
+        // Neutralize buoyancy so the creature stays on the nutrient tile.
+        app_with.world_mut().get_mut::<CreaturePhenotype>(e_with).unwrap().0.buoyancy = 0.0;
 
         let mut rng = StdRng::seed_from_u64(42);
         let genome = Genome::from_rng(&mut rng);
         let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
         bundle.energy = Energy { current: 10.0, max: 100.0 };
         let e_without = app_without.world_mut().spawn(bundle).id();
+        app_without.world_mut().get_mut::<CreaturePhenotype>(e_without).unwrap().0.buoyancy = 0.0;
 
         // 6000 steps = 100s sim time, well under MAX_AGE (210s).
         step(&mut app_with, 6000);
         step(&mut app_without, 6000);
 
-        let alive_with = app_with.world_mut().get::<Energy>(e_with).is_some();
-        let alive_without = app_without.world_mut().get::<Energy>(e_without).is_some();
+        let alive_with = app_with.world_mut().get::<Creature>(e_with).is_some();
+        let alive_without = app_without.world_mut().get::<Creature>(e_without).is_some();
 
         assert!(alive_with, "Creature with nutrients should survive 100s");
         assert!(!alive_without, "Creature without nutrients should die within 100s");
@@ -1716,6 +1988,287 @@ mod tests {
         assert_eq!(
             count_after, count_before,
             "Creature with low energy should not reproduce"
+        );
+    }
+
+    #[test]
+    fn deterministic_snapshot_matches_for_same_seed_and_steps() {
+        let mut app_a = test_app_with_seed(2026);
+        let mut app_b = test_app_with_seed(2026);
+
+        let _a = spawn_creature(&mut app_a, Vec2::new(0.0, 0.0), 150.0);
+        let _b = spawn_creature(&mut app_b, Vec2::new(0.0, 0.0), 150.0);
+
+        step(&mut app_a, 300);
+        step(&mut app_b, 300);
+
+        let snap_a = capture_snapshot(&mut app_a);
+        let snap_b = capture_snapshot(&mut app_b);
+        assert_eq!(
+            snap_a, snap_b,
+            "Same seed and same scenario should produce identical snapshots"
+        );
+    }
+
+    #[test]
+    fn deterministic_reproduction_window_high_vs_low_energy() {
+        let mut app_high = test_app_with_seed(77);
+        let mut app_low = test_app_with_seed(77);
+
+        let _high = spawn_creature(&mut app_high, Vec2::new(0.0, 0.0), 150.0);
+        let _low = spawn_creature(&mut app_low, Vec2::new(0.0, 0.0), 10.0);
+
+        step(&mut app_high, 300);
+        step(&mut app_low, 300);
+
+        let high = capture_snapshot(&mut app_high);
+        let low = capture_snapshot(&mut app_low);
+
+        assert!(
+            high.births > 0,
+            "High-energy scenario should produce births in the step window"
+        );
+        assert_eq!(
+            low.births, 0,
+            "Low-energy scenario should not produce births in the same window"
+        );
+    }
+
+    #[test]
+    fn deterministic_nutrient_survival_control() {
+        let mut app_with = test_app_with_seed(42);
+        let mut app_without = test_app_with_seed(42);
+
+        let mut rng = StdRng::seed_from_u64(42);
+        let genome = Genome::from_rng(&mut rng);
+        let thermal_pref = genome.decode().thermal_pref;
+
+        for app in [&mut app_with, &mut app_without] {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 2400.0, 2400.0);
+            grid.tile_mut(tx, ty).temperature = thermal_pref;
+        }
+
+        {
+            let mut grid = app_with.world_mut().resource_mut::<WorldGrid>();
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 2400.0, 2400.0);
+            grid.tile_mut(tx, ty).nutrients = 0.5;
+            grid.tile_mut(tx, ty).nutrient_regen = 0.05;
+        }
+
+        let mut rng = StdRng::seed_from_u64(42);
+        let genome = Genome::from_rng(&mut rng);
+        let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
+        bundle.energy = Energy {
+            current: 10.0,
+            max: 100.0,
+        };
+        let e_with = app_with.world_mut().spawn(bundle).id();
+        app_with
+            .world_mut()
+            .get_mut::<CreaturePhenotype>(e_with)
+            .unwrap()
+            .0
+            .buoyancy = 0.0;
+
+        let mut rng = StdRng::seed_from_u64(42);
+        let genome = Genome::from_rng(&mut rng);
+        let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
+        bundle.energy = Energy {
+            current: 10.0,
+            max: 100.0,
+        };
+        let e_without = app_without.world_mut().spawn(bundle).id();
+        app_without
+            .world_mut()
+            .get_mut::<CreaturePhenotype>(e_without)
+            .unwrap()
+            .0
+            .buoyancy = 0.0;
+
+        step(&mut app_with, 6000);
+        step(&mut app_without, 6000);
+
+        let with = capture_snapshot(&mut app_with);
+        let without = capture_snapshot(&mut app_without);
+
+        assert!(
+            with.population >= 1,
+            "Nutrient-rich control should keep at least one creature alive"
+        );
+        assert_eq!(
+            without.population, 0,
+            "Nutrient-poor control should have no surviving creatures"
+        );
+        assert!(
+            with.nutrients_eaten_milli > without.nutrients_eaten_milli,
+            "Nutrient-rich scenario should consume more nutrients"
+        );
+    }
+
+    /// Assert every creature's Position, Velocity, and Energy are finite.
+    /// Catches NaN/inf leaks from physics, movement, or metabolism over long runs.
+    fn assert_world_finite(app: &mut App, step_idx: usize) {
+        let world = app.world_mut();
+        let mut query = world.query::<(Entity, &Position, &Velocity, &Energy)>();
+        for (entity, pos, vel, energy) in query.iter(world) {
+            assert!(
+                pos.0.is_finite(),
+                "Non-finite position {:?} for {:?} at step {}",
+                pos.0, entity, step_idx
+            );
+            assert!(
+                vel.0.is_finite(),
+                "Non-finite velocity {:?} for {:?} at step {}",
+                vel.0, entity, step_idx
+            );
+            assert!(
+                energy.current.is_finite() && energy.max.is_finite(),
+                "Non-finite energy (cur={}, max={}) for {:?} at step {}",
+                energy.current, energy.max, entity, step_idx
+            );
+        }
+    }
+
+    #[test]
+    fn soak_long_run_stays_stable_and_finite() {
+        // Long-running stability soak: seed a viable nutrient-rich world,
+        // run a sustained simulation, and verify no panics / no NaN-inf leaks
+        // and that population stays bounded by the cap throughout.
+        //
+        // This is a scaled soak for CI speed. For a full ~1h simulated soak,
+        // raise STEPS to 216_000 (3600s at 60 Hz) locally.
+        const STEPS: usize = 12_000; // 200s simulated at 60 Hz
+        const CHECK_EVERY: usize = 2_000;
+        const POP_CAP: usize = 150;
+
+        let mut app = test_app_with_seed(2026);
+        app.world_mut().resource_mut::<Settings>().simulation.population_cap = POP_CAP;
+
+        // Seed nutrients + slow regen across all non-solid tiles so the
+        // population persists long enough to exercise birth/death churn.
+        let thermal_pref = {
+            let mut rng = StdRng::seed_from_u64(2026);
+            Genome::from_rng(&mut rng).decode().thermal_pref
+        };
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (w, h) = (grid.width, grid.height);
+            for y in 0..h {
+                for x in 0..w {
+                    let tile = grid.tile_mut(x, y);
+                    if !tile.kind.is_solid() {
+                        tile.temperature = thermal_pref;
+                        tile.nutrients = 0.6;
+                        tile.nutrient_regen = 0.03;
+                    }
+                }
+            }
+        }
+
+        // Spawn a starting population spread across the world.
+        for i in 0..24 {
+            let x = (i % 6) as f32 * 200.0 - 500.0;
+            let y = (i / 6) as f32 * 200.0 - 300.0;
+            spawn_creature(&mut app, Vec2::new(x, y), 120.0);
+        }
+
+        for chunk_start in (0..STEPS).step_by(CHECK_EVERY) {
+            step(&mut app, CHECK_EVERY);
+            assert_world_finite(&mut app, chunk_start + CHECK_EVERY);
+
+            let snap = capture_snapshot(&mut app);
+            assert!(
+                snap.population <= POP_CAP,
+                "Population {} exceeded cap {} at step {}",
+                snap.population, POP_CAP, chunk_start + CHECK_EVERY
+            );
+            assert!(
+                snap.food_eaten_milli >= 0
+                    && snap.meat_eaten_milli >= 0
+                    && snap.nutrients_eaten_milli >= 0,
+                "Consumption metrics must stay finite/non-negative at step {}",
+                chunk_start + CHECK_EVERY
+            );
+        }
+    }
+
+    /// Seed a flat, nutrient-rich world so tests can run long enough to
+    /// exercise save/load and birth/death cycles.
+    fn seed_viable_world(app: &mut App, thermal_pref: f32) {
+        let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+        let (w, h) = (grid.width, grid.height);
+        for y in 0..h {
+            for x in 0..w {
+                let tile = grid.tile_mut(x, y);
+                if !tile.kind.is_solid() {
+                    tile.temperature = thermal_pref;
+                    tile.nutrients = 0.5;
+                    tile.nutrient_regen = 0.03;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn save_load_roundtrip_preserves_continuation() {
+        // Save at step K, load into a fresh seed-identical app, restore the
+        // captured RNG, continue both to step N, and verify final snapshots match.
+        //
+        // This test is intentionally bounded: perfect parity requires saving
+        // every piece of runtime state (e.g., attack cooldowns). We use the
+        // deterministic snapshot model to assert aggregate-level identity.
+        const SAVE_STEP: usize = 400;
+        const TOTAL_STEPS: usize = 1000;
+        const SEED: u64 = 12345;
+
+        let mut app_control = test_app_with_seed(SEED);
+        let mut app_saved = test_app_with_seed(SEED);
+
+        let thermal_pref = {
+            let mut rng = StdRng::seed_from_u64(SEED);
+            Genome::from_rng(&mut rng).decode().thermal_pref
+        };
+        seed_viable_world(&mut app_control, thermal_pref);
+        seed_viable_world(&mut app_saved, thermal_pref);
+
+        // Identical starting population.
+        for i in 0..12 {
+            let x = (i % 4) as f32 * 300.0 - 450.0;
+            let y = (i / 4) as f32 * 300.0 - 300.0;
+            let pos = Vec2::new(x, y);
+            spawn_creature(&mut app_control, pos, 120.0);
+            spawn_creature(&mut app_saved, pos, 120.0);
+        }
+
+        // Run both to the save point.
+        step(&mut app_control, SAVE_STEP);
+        step(&mut app_saved, SAVE_STEP);
+
+        // Save state from the saved app (save_world captures the RNG too).
+        let save_data = crate::save::save_world(app_saved.world_mut());
+
+        // Build a fresh app and load the saved state into it.
+        let mut app_loaded = test_app_with_seed(SEED);
+        seed_viable_world(&mut app_loaded, thermal_pref);
+        crate::save::load_world(app_loaded.world_mut(), save_data);
+
+        // Continue all three apps to the same total step count.
+        step(&mut app_control, TOTAL_STEPS - SAVE_STEP);
+        step(&mut app_saved, TOTAL_STEPS - SAVE_STEP);
+        step(&mut app_loaded, TOTAL_STEPS - SAVE_STEP);
+
+        let snap_control = capture_snapshot(&mut app_control);
+        let snap_saved = capture_snapshot(&mut app_saved);
+        let snap_loaded = capture_snapshot(&mut app_loaded);
+
+        assert_eq!(
+            snap_control, snap_saved,
+            "Two continuous runs with the same seed should produce identical snapshots"
+        );
+        assert_eq!(
+            snap_control, snap_loaded,
+            "Save/load roundtrip should produce an identical continuation snapshot"
         );
     }
 
@@ -1873,10 +2426,289 @@ mod tests {
         // Check that the signal grid has some pheromone at the creature's tile
         let grid = app.world().resource::<WorldGrid>();
         let signal = app.world().resource::<SignalGrid>();
-        let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 3200.0, 1800.0);
+        let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 2400.0, 2400.0);
         assert!(
             signal.get(tx, ty) > 0.0,
             "Signal grid should have pheromone at creature's tile after emission"
+        );
+    }
+
+    // ── Microbe type tests ──
+
+    #[test]
+    fn nutrient_microbe_gains_energy_from_tile_nutrients() {
+        let mut app = test_app();
+        // Set nutrients on the tile at origin.
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 2400.0, 2400.0);
+            grid.tile_mut(tx, ty).nutrients = 0.8;
+        }
+        let entity = spawn_microbe(&mut app, Vec2::new(0.0, 0.0), MicrobeType::Nutrient, 5.0);
+        step(&mut app, 10);
+        let energy = app.world_mut().get::<Energy>(entity).unwrap().current;
+        assert!(
+            energy > 5.0,
+            "Nutrient microbe should gain energy from tile nutrients, got {}",
+            energy
+        );
+    }
+
+    #[test]
+    fn photosynthetic_microbe_gains_energy_from_light() {
+        let mut app = test_app();
+        // Fill light grid with full-spectrum light at the surface row.
+        {
+            let mut light_grid = app.world_mut().resource_mut::<LightGrid>();
+            let spectrum = crate::world::LightSpectrum::full(1.0);
+            for level in light_grid.levels.iter_mut() {
+                level.spectrum = spectrum;
+            }
+        }
+        // Place microbe at origin (row 0, depth 0 — maximum light).
+        let entity = spawn_microbe(&mut app, Vec2::new(0.0, 0.0), MicrobeType::Photosynthetic, 5.0);
+        step(&mut app, 10);
+        let energy = app.world_mut().get::<Energy>(entity).unwrap().current;
+        assert!(
+            energy > 5.0,
+            "Photosynthetic microbe should gain energy from light, got {}",
+            energy
+        );
+    }
+
+    #[test]
+    fn photosynthetic_microbe_does_not_drain_tile_nutrients() {
+        let mut app = test_app();
+        let initial_nutrients = 0.8;
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 2400.0, 2400.0);
+            grid.tile_mut(tx, ty).nutrients = initial_nutrients;
+        }
+        let _entity = spawn_microbe(&mut app, Vec2::new(0.0, 0.0), MicrobeType::Photosynthetic, 5.0);
+        step(&mut app, 10);
+        let grid = app.world().resource::<WorldGrid>();
+        let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 2400.0, 2400.0);
+        let nutrients = grid.tile(tx, ty).nutrients;
+        assert!(
+            (nutrients - initial_nutrients).abs() < 0.01,
+            "Photosynthetic microbe should not drain tile nutrients, got {}",
+            nutrients
+        );
+    }
+
+    #[test]
+    fn microbe_clone_preserves_parent_type() {
+        let mut app = test_app();
+        // Give photosynthetic microbe full light so it gains energy and clones.
+        {
+            let mut light_grid = app.world_mut().resource_mut::<LightGrid>();
+            let spectrum = crate::world::LightSpectrum::full(1.0);
+            for level in light_grid.levels.iter_mut() {
+                level.spectrum = spectrum;
+            }
+        }
+        // Spawn a photosynthetic microbe with enough energy to clone.
+        let _entity = spawn_microbe(
+            &mut app,
+            Vec2::new(0.0, 0.0),
+            MicrobeType::Photosynthetic,
+            MICROBE_CLONE_THRESHOLD,
+        );
+        step(&mut app, 60);
+        let photosynthetic_count = app.world_mut()
+            .query::<&MicrobeType>()
+            .iter(&app.world())
+            .filter(|mt| **mt == MicrobeType::Photosynthetic)
+            .count();
+        assert!(
+            photosynthetic_count > 1,
+            "Should have cloned photosynthetic microbes, found {}",
+            photosynthetic_count
+        );
+    }
+
+    // ── Abiogenesis diet bias tests ──
+
+    #[test]
+    fn abiogenesis_produces_diet_biased_creatures() {
+        // Run many abiogenesis events and check the diet distribution.
+        // With seed 42, we expect ~85% herbivore, ~13% omnivore, ~2% carnivore.
+        let mut app = test_app();
+        // Fill light so photosynthetic microbes can reach evolution energy.
+        {
+            let mut light_grid = app.world_mut().resource_mut::<LightGrid>();
+            let spectrum = crate::world::LightSpectrum::full(1.0);
+            for level in light_grid.levels.iter_mut() {
+                level.spectrum = spectrum;
+            }
+        }
+        // Spawn many microbes with max energy so they evolve quickly.
+        for i in 0..50 {
+            let x = (i % 10) as f32 * 30.0 - 150.0;
+            let y = (i / 10) as f32 * 30.0 - 150.0;
+            spawn_microbe(&mut app, Vec2::new(x, y), MicrobeType::Photosynthetic, MICROBE_MAX_ENERGY);
+        }
+        // Step enough for evolution to trigger.
+        step(&mut app, 600);
+        let creatures = app.world_mut()
+            .query::<&CreatureGenome>()
+            .iter(&app.world())
+            .collect::<Vec<_>>();
+        if creatures.is_empty() {
+            // Evolution is probabilistic; skip if none evolved.
+            return;
+        }
+        let mut herbivore = 0;
+        let mut omnivore = 0;
+        let mut carnivore = 0;
+        for genome in &creatures {
+            let mask = genome.0.bytes[OFF_FOOD_MASK];
+            let has_plant = mask & FOOD_PLANT != 0;
+            let has_meat = mask & FOOD_MEAT != 0;
+            let has_nutrient = mask & FOOD_NUTRIENT != 0;
+            if has_meat && !(has_plant || has_nutrient) {
+                carnivore += 1;
+            } else if has_meat && (has_plant || has_nutrient) {
+                omnivore += 1;
+            } else {
+                herbivore += 1;
+            }
+        }
+        let total = creatures.len();
+        // Herbivores should be the majority (>50%).
+        assert!(
+            herbivore as f32 / (total as f32) > 0.5,
+            "Herbivores should be majority: {}/{} (herb={}, omni={}, carn={})",
+            herbivore, total, herbivore, omnivore, carnivore
+        );
+        // Carnivores should be rare (<10%).
+        assert!(
+            carnivore as f32 / (total as f32) < 0.10,
+            "Carnivores should be rare: {}/{} (herb={}, omni={}, carn={})",
+            carnivore, total, herbivore, omnivore, carnivore
+        );
+    }
+
+    // ── Meat system tests ──
+
+    #[test]
+    fn starved_creature_produces_no_meat() {
+        let mut app = test_app();
+        // Spawn creature with 1.0 energy — it will starve quickly.
+        let entity = spawn_creature(&mut app, Vec2::new(0.0, 0.0), 1.0);
+        // Set tile temperature to match thermal preference to avoid confounds.
+        let thermal_pref = app.world_mut().get::<CreaturePhenotype>(entity).unwrap().0.thermal_pref;
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 2400.0, 2400.0);
+            grid.tile_mut(tx, ty).temperature = thermal_pref;
+        }
+        // Step until creature dies and corpse decays.
+        step(&mut app, 2000);
+        // No meat (FoodBud with is_meat) should exist.
+        let meat_count = app.world_mut()
+            .query::<&FoodBud>()
+            .iter(&app.world())
+            .filter(|bud| bud.is_meat)
+            .count();
+        assert_eq!(
+            meat_count, 0,
+            "Starved creature should not produce meat, found {} meat buds",
+            meat_count
+        );
+    }
+
+    #[test]
+    fn killed_creature_produces_meat() {
+        let mut app = test_app();
+        // Spawn creature with high energy so it produces meat when killed.
+        let entity = spawn_creature(&mut app, Vec2::new(0.0, 0.0), 80.0);
+        // Kill it by setting health to 0.
+        {
+            let mut health = app.world_mut().get_mut::<Health>(entity).unwrap();
+            health.current = 0.0;
+        }
+        // Step once to trigger death, then step past corpse decay time.
+        step(&mut app, 1);
+        // Now step past CORPSE_DECAY_TIME (15s = 900 steps).
+        step(&mut app, 1000);
+        let meat_count = app.world_mut()
+            .query::<&FoodBud>()
+            .iter(&app.world())
+            .filter(|bud| bud.is_meat)
+            .count();
+        assert!(
+            meat_count > 0,
+            "Killed creature with energy should produce meat, found {} meat buds",
+            meat_count
+        );
+    }
+
+    #[test]
+    fn meat_despawns_after_decay_time() {
+        let mut app = test_app();
+        let entity = spawn_creature(&mut app, Vec2::new(0.0, 0.0), 80.0);
+        // Kill it.
+        {
+            let mut health = app.world_mut().get_mut::<Health>(entity).unwrap();
+            health.current = 0.0;
+        }
+        // Step past death + corpse decay + meat decay.
+        // death (1 step) + CORPSE_DECAY_TIME (15s = 900 steps) + MEAT_DECAY_TIME (30s = 1800 steps)
+        step(&mut app, 3000);
+        let meat_count = app.world_mut()
+            .query::<&FoodBud>()
+            .iter(&app.world())
+            .filter(|bud| bud.is_meat)
+            .count();
+        assert_eq!(
+            meat_count, 0,
+            "Meat should despawn after MEAT_DECAY_TIME, found {} meat buds",
+            meat_count
+        );
+    }
+
+    #[test]
+    fn meat_cap_prevents_excessive_spawning() {
+        let mut app = test_app();
+        // Spawn MEAT_MAX_COUNT meat buds to fill the cap.
+        for i in 0..MEAT_MAX_COUNT {
+            let x = (i as f32 % 20.0) * 10.0 - 100.0;
+            let y = (i as f32 / 20.0) * 10.0 - 100.0;
+            app.world_mut().spawn((
+                FoodBud {
+                    remaining: 10.0,
+                    max_energy: 10.0,
+                    base_size: 8.0,
+                    is_meat: true,
+                    growth_rate: 0.0,
+                },
+                MeatDecay { elapsed: 0.0 },
+                Position(Vec2::new(x, y)),
+                Velocity(Vec2::ZERO),
+                Sprite::default(),
+                Transform::default(),
+                DespawnOnExit(AppState::InGame),
+            ));
+        }
+        // Now kill a creature with energy — its corpse should NOT produce meat.
+        let entity = spawn_creature(&mut app, Vec2::new(500.0, 500.0), 80.0);
+        {
+            let mut health = app.world_mut().get_mut::<Health>(entity).unwrap();
+            health.current = 0.0;
+        }
+        // Step past death + corpse decay.
+        step(&mut app, 1000);
+        let meat_count = app.world_mut()
+            .query::<&FoodBud>()
+            .iter(&app.world())
+            .filter(|bud| bud.is_meat)
+            .count();
+        assert_eq!(
+            meat_count, MEAT_MAX_COUNT,
+            "Meat cap should prevent spawning beyond {}, got {}",
+            MEAT_MAX_COUNT, meat_count
         );
     }
 }

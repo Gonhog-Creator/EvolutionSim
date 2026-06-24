@@ -1,4 +1,3 @@
-use rand::rngs::StdRng;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -218,7 +217,7 @@ fn read_u32(bytes: &[u8; 128], off: usize) -> u32 {
 }
 
 impl Genome {
-    pub fn from_rng(rng: &mut StdRng) -> Self {
+    pub fn from_rng(rng: &mut impl RngExt) -> Self {
         let mut bytes = [0u8; 128];
         for b in bytes.iter_mut() {
             *b = rng.random::<u8>();
@@ -282,7 +281,7 @@ impl Genome {
     }
 
     /// Mutate a copy of the genome; does not modify self.
-    pub fn mutate(&self, rng: &mut StdRng, params: MutationParams) -> Genome {
+    pub fn mutate(&self, rng: &mut impl RngExt, params: MutationParams) -> Genome {
         let mut child = self.clone();
 
         // Bit-flip mutations
@@ -322,7 +321,7 @@ impl Genome {
     }
 
     /// Sexual reproduction: uniform crossover with another parent, then mutate.
-    pub fn crossover_and_mutate(&self, other: &Genome, rng: &mut StdRng, params: MutationParams) -> Genome {
+    pub fn crossover_and_mutate(&self, other: &Genome, rng: &mut impl RngExt, params: MutationParams) -> Genome {
         let mut child = self.clone();
         // Uniform crossover: for each byte, randomly pick from either parent.
         // Preserve version byte from self.
@@ -336,7 +335,7 @@ impl Genome {
     }
 }
 
-fn gaussian(rng: &mut StdRng, sigma: f32) -> i8 {
+fn gaussian(rng: &mut impl RngExt, sigma: f32) -> i8 {
     // Box-Muller approximation
     let u1 = rng.random_range(0.0001..1.0_f32);
     let u2 = rng.random_range(0.0001..1.0_f32);
@@ -407,7 +406,7 @@ const PG_COLOR: usize = 11; // 3 bytes
 const PG_NUTRIENT_DRIP: usize = 14;
 
 impl PlantGenome {
-    pub fn from_rng(rng: &mut StdRng) -> Self {
+    pub fn from_rng(rng: &mut impl RngExt) -> Self {
         let mut bytes = [0u8; 32];
         for b in bytes.iter_mut() {
             *b = rng.random::<u8>();
@@ -442,6 +441,7 @@ impl PlantGenome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::rngs::StdRng;
     use rand::SeedableRng;
 
     #[test]

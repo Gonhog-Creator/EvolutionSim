@@ -5,6 +5,14 @@ use std::collections::HashMap;
 use crate::genome::{derive_diet, Genome, Phenotype, SpeciesId};
 use crate::state::SimStats;
 
+/// Population counts by diet category, sampled each interval.
+pub struct DietCounts {
+    pub herbivores: usize,
+    pub omnivores: usize,
+    pub carnivores: usize,
+    pub microbes: usize,
+}
+
 /// Reconstruct a Genome from a stored representative_genome Vec.
 pub(crate) fn genome_from_vec(v: &[u8]) -> Genome {
     let mut bytes = [0u8; 128];
@@ -300,6 +308,10 @@ pub struct AnalyticsData {
     pub age_deaths: TimeSeries,
     pub combat_deaths: TimeSeries,
     pub biogenesis: TimeSeries,
+    pub herbivore_pop: TimeSeries,
+    pub omnivore_pop: TimeSeries,
+    pub carnivore_pop: TimeSeries,
+    pub microbe_pop: TimeSeries,
     pub genealogy: GenealogyTree,
     /// Map from species ID to its current population count.
     pub species_population: HashMap<SpeciesId, usize>,
@@ -311,7 +323,7 @@ pub struct AnalyticsData {
 
 impl AnalyticsData {
     /// Sample current simulation stats into time series.
-    pub fn sample(&mut self, stats: &SimStats) {
+    pub fn sample(&mut self, stats: &SimStats, diet_counts: DietCounts) {
         let t = stats.elapsed;
         if t - self.last_sample_time < SAMPLE_INTERVAL {
             return;
@@ -325,6 +337,10 @@ impl AnalyticsData {
         self.age_deaths.push(t, stats.age_deaths as f32);
         self.combat_deaths.push(t, stats.combat_deaths as f32);
         self.biogenesis.push(t, stats.biogenesis as f32);
+        self.herbivore_pop.push(t, diet_counts.herbivores as f32);
+        self.omnivore_pop.push(t, diet_counts.omnivores as f32);
+        self.carnivore_pop.push(t, diet_counts.carnivores as f32);
+        self.microbe_pop.push(t, diet_counts.microbes as f32);
     }
 
     /// Register a creature birth and track/speciate it.
