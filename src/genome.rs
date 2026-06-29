@@ -66,6 +66,13 @@ pub struct Phenotype {
     pub oscillator_period: f32,   // internal clock period in seconds (2..20)
     pub attack_power: f32,        // neural attack damage multiplier (0.5..3.0)
     pub turn_rate: f32,           // max turn speed in rad/s (derived from size)
+    /// Maximum shell integrity (hp absorbed by armor before body takes damage).
+    pub shell_strength: f32,      // 0..60
+    /// Shell repair rate (hp/s) when well fed. Energy cost scales with rate.
+    pub shell_repair: f32,        // 0..1.5
+    /// Seconds from birth to full maturity. Juveniles deal less damage and
+    /// take more damage until they finish maturing. (5..60)
+    pub maturation_period: f32,
 }
 
 /// Decoded body plan — pseudo-segmented visual layout derived from genome bytes.
@@ -207,6 +214,9 @@ const OFF_BP_FIN_SIZE: usize = 39;     // lateral fin/wing size
 const OFF_BP_GRADIENT: usize = 40;     // color gradient direction (0=head bright, 255=tail bright)
 const OFF_OSC_PERIOD: usize = 41;      // oscillator period (2..20 seconds)
 const OFF_ATTACK_POWER: usize = 42;    // neural attack power multiplier (0.5..3.0)
+const OFF_SHELL_STRENGTH: usize = 43;  // max shell integrity (0..60 hp)
+const OFF_SHELL_REPAIR: usize = 44;    // shell repair rate (0..1.5 hp/s)
+const OFF_MATURATION: usize = 45;      // seconds from birth to maturity (5..60)
 
 fn map_byte(b: u8, lo: f32, hi: f32) -> f32 {
     lo + (b as f32 / 255.0) * (hi - lo)
@@ -277,6 +287,9 @@ impl Genome {
             oscillator_period: map_byte(self.bytes[OFF_OSC_PERIOD], 2.0, 20.0),
             attack_power: map_byte(self.bytes[OFF_ATTACK_POWER], 0.5, 3.0),
             turn_rate: 3.0 / size.max(0.1),
+            shell_strength: map_byte(self.bytes[OFF_SHELL_STRENGTH], 0.0, 60.0),
+            shell_repair: map_byte(self.bytes[OFF_SHELL_REPAIR], 0.0, 1.5),
+            maturation_period: map_byte(self.bytes[OFF_MATURATION], 5.0, 60.0),
         }
     }
 
@@ -291,7 +304,7 @@ impl Genome {
         }
 
         // Gaussian field perturbations on key trait bytes (diet is handled separately).
-        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF, OFF_PERSONAL_SPACE, OFF_FORAGE_THRESHOLD, OFF_MAX_HEALTH, OFF_REGENERATION, OFF_ATTACK_SPEED, OFF_DIETARY_FLEX, OFF_EYE_COUNT, OFF_EYE_ANGLE_1, OFF_EYE_ANGLE_2, OFF_EYE_ANGLE_3, OFF_EYE_FOV, OFF_VISION_RANGE, OFF_COLOR_SENS, OFF_SENS_PEAK, OFF_SENS_WIDTH, OFF_SENS_STRENGTH, OFF_MARK_PEAK, OFF_MARK_WIDTH, OFF_MARK_STRENGTH, OFF_BP_SEGMENT_COUNT, OFF_BP_FUSION, OFF_BP_TAPER, OFF_BP_TAIL_LEN, OFF_BP_FIN_SIZE, OFF_BP_GRADIENT, OFF_OSC_PERIOD, OFF_ATTACK_POWER] {
+        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF, OFF_PERSONAL_SPACE, OFF_FORAGE_THRESHOLD, OFF_MAX_HEALTH, OFF_REGENERATION, OFF_ATTACK_SPEED, OFF_DIETARY_FLEX, OFF_EYE_COUNT, OFF_EYE_ANGLE_1, OFF_EYE_ANGLE_2, OFF_EYE_ANGLE_3, OFF_EYE_FOV, OFF_VISION_RANGE, OFF_COLOR_SENS, OFF_SENS_PEAK, OFF_SENS_WIDTH, OFF_SENS_STRENGTH, OFF_MARK_PEAK, OFF_MARK_WIDTH, OFF_MARK_STRENGTH, OFF_BP_SEGMENT_COUNT, OFF_BP_FUSION, OFF_BP_TAPER, OFF_BP_TAIL_LEN, OFF_BP_FIN_SIZE, OFF_BP_GRADIENT, OFF_OSC_PERIOD, OFF_ATTACK_POWER, OFF_SHELL_STRENGTH, OFF_SHELL_REPAIR, OFF_MATURATION] {
             if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
                 let delta = gaussian(rng, params.field_sigma);
                 child.bytes[off] = child.bytes[off].saturating_add_signed(delta);
@@ -358,7 +371,7 @@ impl Default for MutationParams {
             bit_flips: 2,
             field_gauss_prob: 0.3,
             field_sigma: 10.0,
-            diet_mutation_prob: 0.1,
+            diet_mutation_prob: 0.15,
         }
     }
 }
@@ -413,6 +426,20 @@ impl PlantGenome {
         }
         bytes[PG_VERSION] = 1;
         Self { bytes }
+    }
+
+    /// Produce a mutated copy of this plant genome (Gaussian byte perturbation
+    /// across every trait byte except the version). Used by spore reproduction
+    /// so plant populations can co-evolve with the creatures that eat them.
+    pub fn mutate(&self, rng: &mut impl RngExt, sigma: f32, rate: f32) -> PlantGenome {
+        let mut child = self.clone();
+        for i in 1..child.bytes.len() {
+            if rng.random_range(0.0..1.0_f32) < rate {
+                let delta = gaussian(rng, sigma);
+                child.bytes[i] = child.bytes[i].saturating_add_signed(delta);
+            }
+        }
+        child
     }
 
     pub fn decode(&self) -> PlantPhenotype {
@@ -600,6 +627,25 @@ mod tests {
         let pheno = genome.decode();
         assert!(pheno.attack_power >= 0.5 && pheno.attack_power <= 3.0,
             "attack_power should be 0.5..3.0, got {}", pheno.attack_power);
+    }
+
+    #[test]
+    fn shell_and_maturation_decode_in_range() {
+        let g = Genome::from_rng(&mut StdRng::seed_from_u64(7));
+        let p = g.decode();
+        assert!(p.shell_strength >= 0.0 && p.shell_strength <= 60.0);
+        assert!(p.shell_repair >= 0.0 && p.shell_repair <= 1.5);
+        assert!(p.maturation_period >= 5.0 && p.maturation_period <= 60.0);
+    }
+
+    #[test]
+    fn plant_genome_mutation_is_deterministic_and_changes_bytes() {
+        let parent = PlantGenome::from_rng(&mut StdRng::seed_from_u64(11));
+        let a = parent.mutate(&mut StdRng::seed_from_u64(99), 10.0, 0.5);
+        let b = parent.mutate(&mut StdRng::seed_from_u64(99), 10.0, 0.5);
+        assert_eq!(a.bytes, b.bytes, "plant mutation must be deterministic");
+        assert_ne!(parent.bytes, a.bytes, "plant mutation must change something");
+        assert_eq!(a.bytes[0], parent.bytes[0], "version byte preserved");
     }
 
     #[test]

@@ -10,8 +10,8 @@ This checklist turns `game_2.0_goals.md` into a practical execution plan focused
 - [x] Neural metabolic cost added.
 - [x] Depth/angle light attenuation implemented.
 - [ ] Spatial hash incremental updates (still full rebuild each tick).
-- [ ] CI quality gates (`fmt`, `clippy`, `test`).
-- [ ] Benchmark/property-test tooling (`criterion`, `proptest`).
+- [x] CI quality gates (`fmt`, `clippy`, `test`) -> `.github/workflows/ci.yml`.
+- [x] Benchmark/property-test tooling (`criterion`, `proptest`) wired as dev-deps; first bench `benches/spatial_hash.rs`.
 - [ ] Replay/snapshot system.
 
 ---
@@ -62,12 +62,14 @@ Goal: reproducible, seed-based simulation checks for long-term stability and kno
 
 Goal: prevent regressions while feature work continues.
 
-- [ ] Add CI workflow:
-  - `cargo fmt -- --check`
+- [x] Add CI workflow (`.github/workflows/ci.yml`):
+  - `cargo fmt --all -- --check`
   - `cargo clippy --all-targets --all-features -- -D warnings`
-  - `cargo test`
-- [ ] Add `dev-dependencies` for `proptest` and `criterion`.
-- [ ] Add a small benchmark target for hot systems (start with spatial hash rebuild and sensor loop).
+  - `cargo test --lib --tests`
+- [x] Add `dev-dependencies` for `proptest` and `criterion`.
+- [x] Add a small benchmark target for hot systems (spatial hash rebuild + query: `cargo bench --bench spatial_hash`).
+- [x] Library facade (`src/lib.rs`) exposes modules so benches/integration tests can link without code duplication.
+- [x] Swap spatial hash backing store to `bevy::platform::collections::HashMap` (foldhash) for faster cell lookups; all deterministic tests still pass.
 - [ ] Add deterministic test command(s) documented in repo.
 
 ---

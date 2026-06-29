@@ -227,16 +227,14 @@ pub fn sensor_system(
 
         // Per-eye tracking: [dist, color_diff, food_dist] for each of 3 eyes
         let mut eye_creature_dist = [f32::INFINITY; 3];
-        let mut eye_creature_color = [1.0f32; 3];
+        let mut eye_creature_entity: [Option<Entity>; 3] = [None; 3];
         let mut eye_food_dist = [f32::INFINITY; 3];
 
         let mut nearest_food_dir = Vec2::ZERO;
         let mut nearest_food_dist = f32::INFINITY;
 
         let mut nearest_creature_dist = f32::INFINITY;
-        let mut nearest_creature_color_diff = 1.0f32;
-        let mut nearest_creature_spectral_match = 0.0f32;
-        let mut nearest_creature_genome: Option<&Genome> = None;
+        let mut nearest_creature_entity: Option<Entity> = None;
 
         // Population density tracking
         let density_radius = 80.0;
@@ -296,41 +294,32 @@ pub fn sensor_system(
                 continue; // outside all eye cones
             }
 
-            // Creature detection — single ECS lookup only for creatures in FOV.
             if entry.is_creature {
-                if let Ok((_, _, other_pheno, other_genome, _)) = all_creature_query.get(entry.entity) {
-                    let cdiff = rgb_dist(my_color, other_pheno.0.color);
-                    let spectral_match = spectral_overlap(
-                        phenotype.0.sens_peak, phenotype.0.sens_width,
-                        other_pheno.0.mark_peak, other_pheno.0.mark_width,
-                    ) * other_pheno.0.mark_strength;
-                    if dist < nearest_creature_dist {
-                        nearest_creature_dist = dist;
-                        nearest_creature_color_diff = cdiff;
-                        nearest_creature_spectral_match = spectral_match;
-                        nearest_creature_genome = Some(&other_genome.0);
+                // Population density (squared distance check) — only needs position.
+                if dist_sq < density_radius_sq {
+                    pop_count += 1;
+                    let dot_fwd = delta.dot(facing);
+                    let dot_lr = delta.dot(Vec2::new(-facing.y, facing.x));
+                    if dot_fwd > 0.0 { pop_fwd += 1; }
+                    if dot_lr.abs() > dot_fwd.abs() { pop_lr += 1; }
+                }
+                // Track nearest creature without an ECS lookup; resolve phenotype/genome once below.
+                if dist < nearest_creature_dist {
+                    nearest_creature_dist = dist;
+                    nearest_creature_entity = Some(entry.entity);
+                }
+                if dist < eye_creature_dist[best_eye] {
+                    eye_creature_dist[best_eye] = dist;
+                    eye_creature_entity[best_eye] = Some(entry.entity);
+                }
+                // Meat-eaters: creatures are also food
+                if can_eat_meat {
+                    if dist < nearest_food_dist {
+                        nearest_food_dist = dist;
+                        nearest_food_dir = delta / dist;
                     }
-                    if dist < eye_creature_dist[best_eye] {
-                        eye_creature_dist[best_eye] = dist;
-                        eye_creature_color[best_eye] = cdiff;
-                    }
-                    // Population density (squared distance check)
-                    if dist_sq < density_radius_sq {
-                        pop_count += 1;
-                        let dot_fwd = delta.dot(facing);
-                        let dot_lr = delta.dot(Vec2::new(-facing.y, facing.x));
-                        if dot_fwd > 0.0 { pop_fwd += 1; }
-                        if dot_lr.abs() > dot_fwd.abs() { pop_lr += 1; }
-                    }
-                    // Meat-eaters: creatures are also food
-                    if can_eat_meat {
-                        if dist < nearest_food_dist {
-                            nearest_food_dist = dist;
-                            nearest_food_dir = delta / dist;
-                        }
-                        if dist < eye_food_dist[best_eye] {
-                            eye_food_dist[best_eye] = dist;
-                        }
+                    if dist < eye_food_dist[best_eye] {
+                        eye_food_dist[best_eye] = dist;
                     }
                 }
             } else {
@@ -343,6 +332,31 @@ pub fn sensor_system(
                     if dist < eye_food_dist[best_eye] {
                         eye_food_dist[best_eye] = dist;
                     }
+                }
+            }
+        }
+
+        // Resolve nearest creature color / spectral / genetic data with a single ECS lookup.
+        let mut nearest_creature_color_diff = 1.0f32;
+        let mut nearest_creature_spectral_match = 0.0f32;
+        let mut nearest_creature_genome: Option<&Genome> = None;
+        if let Some(other_entity) = nearest_creature_entity {
+            if let Ok((_, _, other_pheno, other_genome, _)) = all_creature_query.get(other_entity) {
+                nearest_creature_color_diff = rgb_dist(my_color, other_pheno.0.color);
+                nearest_creature_spectral_match = spectral_overlap(
+                    phenotype.0.sens_peak, phenotype.0.sens_width,
+                    other_pheno.0.mark_peak, other_pheno.0.mark_width,
+                ) * other_pheno.0.mark_strength;
+                nearest_creature_genome = Some(&other_genome.0);
+            }
+        }
+
+        // Resolve per-eye creature colors.
+        let mut eye_creature_color = [1.0f32; 3];
+        for i in 0..3 {
+            if let Some(other_entity) = eye_creature_entity[i] {
+                if let Ok((_, _, other_pheno, _, _)) = all_creature_query.get(other_entity) {
+                    eye_creature_color[i] = rgb_dist(my_color, other_pheno.0.color);
                 }
             }
         }
@@ -707,8 +721,8 @@ pub fn signal_emission_system(
 pub fn neural_attack_system(
     spatial: Res<SpatialHash>,
     mut timings: ResMut<SystemTimings>,
-    query: Query<(Entity, &Position, &CreaturePhenotype, &NeuralActions, &SpeciesId), With<Creature>>,
-    mut victim_query: Query<&mut Health, With<Creature>>,
+    query: Query<(Entity, &Position, &CreaturePhenotype, &NeuralActions, &SpeciesId, &JuvenileState), With<Creature>>,
+    mut victim_query: Query<(&mut Health, &mut Shell, &JuvenileState), With<Creature>>,
     mut attacker_energy: Query<&mut Energy, With<Creature>>,
     mut nearby_buf: Local<Vec<Entity>>,
 ) {
@@ -716,7 +730,7 @@ pub fn neural_attack_system(
     const NEURAL_ATTACK_RANGE: f32 = 25.0;
     const NEURAL_ATTACK_COST: f32 = 5.0;
 
-    for (entity, pos, phenotype, actions, _species_id) in query.iter() {
+    for (entity, pos, phenotype, actions, _species_id, juv) in query.iter() {
         if actions.attack < 0.3 { continue; }
 
         let Ok(mut energy) = attacker_energy.get_mut(entity) else { continue; };
@@ -727,12 +741,19 @@ pub fn neural_attack_system(
         let mut attacked = false;
         for &other in nearby_buf.iter() {
             if other == entity { continue; }
-            let Ok(mut victim_health) = victim_query.get_mut(other) else { continue; };
+            let Ok((mut victim_health, mut victim_shell, victim_juv)) = victim_query.get_mut(other) else { continue; };
             if victim_health.current <= 0.0 { continue; }
 
-            // Attack: damage scales with attack_power and neural output
-            let damage = phenotype.0.attack_power * actions.attack * 3.0;
-            victim_health.current -= damage;
+            // Raw damage scales with attack_power and neural output, then
+            // juvenile/shell modifiers reduce what actually reaches the body.
+            let raw = phenotype.0.attack_power * actions.attack * 3.0;
+            let body = apply_attack_modifiers(
+                raw,
+                juv.mature_factor(),
+                &mut victim_shell,
+                victim_juv.mature_factor(),
+            );
+            victim_health.current -= body;
             attacked = true;
             break; // One target per tick
         }

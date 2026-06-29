@@ -167,10 +167,10 @@ impl Biome {
     /// Plant species native to this biome (sampled with replacement when spawning).
     pub fn plants(self) -> &'static [PlantSpecies] {
         match self {
-            Biome::SunlitShallows => &[PlantSpecies::Algae, PlantSpecies::Algae, PlantSpecies::Kelp],
-            Biome::OpenOcean => &[PlantSpecies::Algae, PlantSpecies::Kelp],
-            Biome::KelpForest => &[PlantSpecies::Kelp, PlantSpecies::Kelp, PlantSpecies::Algae],
-            Biome::CoralReef => &[PlantSpecies::CoralPolyp, PlantSpecies::CoralPolyp, PlantSpecies::Algae, PlantSpecies::Kelp],
+            Biome::SunlitShallows => &[PlantSpecies::Kelp, PlantSpecies::Kelp, PlantSpecies::CoralPolyp],
+            Biome::OpenOcean => &[PlantSpecies::Kelp, PlantSpecies::Kelp],
+            Biome::KelpForest => &[PlantSpecies::Kelp, PlantSpecies::Kelp, PlantSpecies::Glowfern],
+            Biome::CoralReef => &[PlantSpecies::CoralPolyp, PlantSpecies::CoralPolyp, PlantSpecies::Kelp, PlantSpecies::Glowfern],
             Biome::HydrothermalVent => &[PlantSpecies::Tubeworm, PlantSpecies::Tubeworm, PlantSpecies::Kelp],
             Biome::AbyssalPlain => &[PlantSpecies::Glowfern, PlantSpecies::Stalactite, PlantSpecies::Kelp],
             Biome::FrozenSea => &[PlantSpecies::IcePlant, PlantSpecies::Kelp],
@@ -678,7 +678,9 @@ fn place_biome_features(grid: &mut WorldGrid, rng: &mut StdRng) {
                     let tile = grid.tile_mut(x, y);
                     tile.terrain_flags |= flags::HOT_VENT | flags::VENT;
                     tile.heat_source = 0.08;
-                    tile.nutrient_regen = 0.008;
+                    if tile.kind.is_water() {
+                        tile.nutrient_regen = 0.008;
+                    }
                 }
             }
         }
@@ -703,7 +705,7 @@ fn place_biome_features(grid: &mut WorldGrid, rng: &mut StdRng) {
     for y in 0..h {
         for x in 0..w {
             let t = grid.tile(x, y);
-            if t.biome != Biome::FossilCave || t.kind.is_solid() {
+            if t.biome != Biome::FossilCave || !t.kind.is_water() {
                 continue;
             }
             if rng.random_range(0..120) == 0 {
@@ -731,7 +733,7 @@ fn place_biome_features(grid: &mut WorldGrid, rng: &mut StdRng) {
     for y in 0..h {
         for x in 0..w {
             let t = grid.tile(x, y);
-            if t.biome != Biome::SlimeBiome || t.kind.is_solid() {
+            if t.biome != Biome::SlimeBiome || !t.kind.is_water() {
                 continue;
             }
             if rng.random_range(0..40) == 0 {

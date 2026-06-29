@@ -119,7 +119,7 @@ const G: f32 = 9.806_65; // m/s²
 const ALPHA_THERMAL: f32 = 2.1e-4; // 1/°C thermal expansion coefficient for water
 
 /// Physics tuning constants — match spec defaults
-const D_TEMP: f32 = 2e-6;  // m²/s thermal diffusivity
+const D_TEMP: f32 = 0.5;  // m²/s thermal diffusivity (boosted for gameplay so hot/cold tiles equalize visibly)
 const D_O2: f32 = 1.5e-5;  // m²/s oxygen diffusivity
 const D_NUTRIENTS: f32 = 0.01;  // m²/s nutrient diffusivity (boosted for gameplay)
 const DX: f32 = 1.0;        // tile size in metres
@@ -133,9 +133,8 @@ pub mod flags {
     pub const SURFACE: u16 = 1 << 2;
     pub const PLANT_ZONE: u16 = 1 << 3;
     pub const STALACTITE_ZONE: u16 = 1 << 4;
-    pub const ALGAE_ZONE: u16 = 1 << 5;
     /// Biome-specific plant slot (filled in `mark_biome_plant_zones`).
-    pub const BIOME_PLANT_ZONE: u16 = 1 << 6;
+    pub const BIOME_PLANT_ZONE: u16 = 1 << 5;
     /// Hot vent (hydrothermal): bigger heat source than VENT.
     pub const HOT_VENT: u16 = 1 << 7;
     /// Cold vent (frozen sea): negative heat source.
@@ -201,6 +200,12 @@ impl TileKind {
             TileKind::Air | TileKind::Water | TileKind::Magma
                 | TileKind::PollutedWater | TileKind::BrineWater
         )
+    }
+
+    /// Whether this kind is a water-column fluid (Water, PollutedWater, BrineWater).
+    /// Microbes and nutrients only exist in these tiles; air and magma are excluded.
+    pub fn is_water(self) -> bool {
+        matches!(self, TileKind::Water | TileKind::PollutedWater | TileKind::BrineWater)
     }
 
     /// Base render colour for this kind.
@@ -561,22 +566,6 @@ impl WorldGrid {
         }
     }
 
-    /// Detect algae zones: water tiles in the bottom third of the map.
-    pub fn detect_algae_zones(&mut self) {
-        let w = self.width;
-        let h = self.height;
-        let bottom_third = (h / 3).max(2);
-
-        for y in 1..bottom_third {
-            for x in 0..w {
-                if self.tile(x, y).kind == TileKind::Water {
-                    let tile = self.tile_mut(x, y);
-                    tile.terrain_flags |= flags::ALGAE_ZONE;
-                }
-            }
-        }
-    }
-
     /// Step all tile physics by `dt` seconds.
     /// Includes diffusion, convection (buoyancy-driven vertical flow), and advection.
     /// Parallelized with rayon for multi-core tile processing.
@@ -678,10 +667,17 @@ impl WorldGrid {
                     let n = next.add(i);
                     (*n).temperature = new_temp;
                     (*n).oxygen = new_o2;
-                    (*n).nutrients = new_nutrients;
                     (*n).vertical_velocity = new_w;
                     (*n).pressure = p_hydro + p_dyn;
                     (*n).dynamic_pressure = p_dyn;
+                    // Nutrients only exist in the water column; clamp them to zero on
+                    // air, solid, and magma tiles so the surface never shows nutrients.
+                    if tiles[i].kind.is_water() {
+                        (*n).nutrients = new_nutrients;
+                    } else {
+                        (*n).nutrients = 0.0;
+                        (*n).nutrient_regen = 0.0;
+                    }
                 }
             }
         });
@@ -865,14 +861,9 @@ pub(crate) fn update_light_grid(
 
     for x_start in 0..w {
         let mut water_depth_traveled: f32 = 0.0;
-        let mut blocked = false;
         let mut cur_x = x_start as f32;
 
         for y in 0..h {
-            if blocked {
-                break;
-            }
-
             let xi = cur_x.round() as i32;
             if xi < 0 || xi >= w as i32 {
                 break;
@@ -883,7 +874,6 @@ pub(crate) fn update_light_grid(
             let level = &mut light_grid.levels[y * w + xi];
 
             if tile.kind.is_solid() {
-                blocked = true;
                 break;
             }
 
@@ -1058,10 +1048,9 @@ pub fn init_world(
     let mut rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0x5701_4E20);
     grid.generate_stone_border(&mut rng);
 
-    // Legacy zone flags for debug overlays and the existing kelp/stalactite/algae logic.
+    // Legacy zone flags for debug overlays and the existing kelp/stalactite logic.
     grid.detect_plant_zones();
     grid.detect_stalactite_zones();
-    grid.detect_algae_zones();
 
     commands.insert_resource(grid);
     commands.insert_resource(light_grid);
@@ -1379,5 +1368,31 @@ mod tests {
         // The neighbor may have gained or lost signal depending on diffusion vs decay,
         // but it should still be positive.
         assert!(after > 0.0, "Diffusion should spread signal to neighbors, got {}", after);
+    }
+
+    #[test]
+    fn temperature_diffusion_spreads_to_neighbors() {
+        let mut grid = WorldGrid::new(10, 10);
+        // Work in the water body (below any air rows).
+        let center = (5, grid.height / 2 + 2);
+        let neighbor = (center.0 + 1, center.1);
+        let center_temp = 40.0;
+        let neighbor_temp = grid.tile(neighbor.0, neighbor.1).temperature;
+
+        // Set a hot water tile.
+        let center_idx = grid.idx(center.0, center.1);
+        grid.tiles[center_idx].temperature = center_temp;
+        // Step long enough for diffusion to act (dt chosen to be stable with D_TEMP=0.5).
+        let dt = 0.1;
+        for _ in 0..20 {
+            grid.physics_step(dt);
+        }
+
+        let t_after = grid.tile(neighbor.0, neighbor.1).temperature;
+        assert!(
+            t_after > neighbor_temp + 0.5,
+            "Temperature should diffuse to neighbors: neighbor temp rose from {} to {}",
+            neighbor_temp, t_after
+        );
     }
 }

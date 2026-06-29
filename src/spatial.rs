@@ -1,5 +1,5 @@
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use std::collections::HashMap;
 
 use crate::components::{Position, Creature, FoodBud};
 use crate::state::SystemTimings;

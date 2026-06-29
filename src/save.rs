@@ -892,7 +892,7 @@ fn load_system(
             entity_cmd.insert(lsys);
         }
 
-        // Algae-style plants have their own sprite.
+        // Static-style plants have their own sprite.
         if !is_kelp_style && rec.species != PlantSpecies::Stalactite {
             let stem_color = plants::species_stem_color(rec.species, &phenotype);
             entity_cmd.insert((

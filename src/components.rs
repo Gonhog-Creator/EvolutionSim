@@ -88,6 +88,71 @@ pub struct AttackState {
     pub cooldown_elapsed: f32,
 }
 
+/// Damageable armor that absorbs incoming attacks before any body damage is
+/// dealt. Slowly repairs while the creature is well-fed (see `shell_repair`
+/// system in `sim.rs`). A `max == 0` creature has effectively no shell.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct Shell {
+    pub current: f32,
+    pub max: f32,
+}
+
+/// Tracks a creature's juvenile development. `elapsed` ticks up each fixed
+/// step; the mature factor `elapsed / period` is clamped to 1.0. Juveniles
+/// deal less damage and take more damage until they finish maturing.
+/// The component is preserved for the creature's lifetime so saves/replays
+/// can reproduce growth curves exactly.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct JuvenileState {
+    pub elapsed: f32,
+    pub period: f32,
+}
+
+impl JuvenileState {
+    /// Mature factor in [`JUVENILE_FLOOR`, 1.0]. 1.0 means fully adult.
+    pub fn mature_factor(&self) -> f32 {
+        if self.period <= 0.0 {
+            return 1.0;
+        }
+        let raw = (self.elapsed / self.period).clamp(0.0, 1.0);
+        JUVENILE_FLOOR + (1.0 - JUVENILE_FLOOR) * raw
+    }
+}
+
+/// Newborns start at this fraction of their adult capability. Predation
+/// pressure during early life is the main evolutionary lever this exposes.
+pub const JUVENILE_FLOOR: f32 = 0.35;
+
+/// Fraction of incoming damage absorbed by the shell before reaching the body.
+/// The remaining `1.0 - SHELL_ABSORB_FRACTION` always leaks to body damage so
+/// shells are damage mitigation rather than a hard wall.
+pub const SHELL_ABSORB_FRACTION: f32 = 0.7;
+
+/// Apply juvenile and shell modifiers to a raw `damage` value and return the
+/// body damage that should be subtracted from the victim's `Health.current`.
+/// Mutates the victim's `Shell` in place when armor absorbs part of the hit.
+pub fn apply_attack_modifiers(
+    raw_damage: f32,
+    attacker_mature: f32,
+    victim_shell: &mut Shell,
+    victim_mature: f32,
+) -> f32 {
+    // Juvenile attacker hits softer.
+    let mut outgoing = raw_damage * attacker_mature;
+    // Shell absorbs up to its remaining integrity, capped at the absorb fraction.
+    if victim_shell.current > 0.0 && outgoing > 0.0 {
+        let absorbable = (outgoing * SHELL_ABSORB_FRACTION).min(victim_shell.current);
+        victim_shell.current -= absorbable;
+        outgoing -= absorbable;
+    }
+    // Juvenile victims take more damage (inverse of their mature factor).
+    if victim_mature > 0.0 {
+        outgoing / victim_mature
+    } else {
+        outgoing
+    }
+}
+
 /// Plant entity marker.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Plant;
@@ -128,7 +193,6 @@ pub struct LSystem {
 pub enum PlantSpecies {
     Kelp,
     Stalactite,
-    Algae,
     /// Coral polyp clusters that grow in coral reef biomes.
     CoralPolyp,
     /// Tubeworms that thrive at hydrothermal vents.
@@ -212,12 +276,69 @@ pub struct FoodTextures {
 /// Threshold above which food gets multi-node cluster visuals.
 pub const FOOD_CLUSTER_THRESHOLD: f32 = 25.0;
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn juvenile_mature_factor_grows_from_floor_to_one() {
+        let mut j = JuvenileState { elapsed: 0.0, period: 10.0 };
+        assert!((j.mature_factor() - JUVENILE_FLOOR).abs() < 1e-5);
+        j.elapsed = 10.0;
+        assert!((j.mature_factor() - 1.0).abs() < 1e-5);
+        j.elapsed = 100.0;
+        assert!((j.mature_factor() - 1.0).abs() < 1e-5, "mature factor must clamp to 1.0");
+    }
+
+    #[test]
+    fn juvenile_zero_period_skips_growth() {
+        let j = JuvenileState { elapsed: 0.0, period: 0.0 };
+        assert_eq!(j.mature_factor(), 1.0);
+    }
+
+    #[test]
+    fn shell_absorbs_damage_before_body() {
+        let mut shell = Shell { current: 20.0, max: 20.0 };
+        // Adult attacker hitting adult victim for 10 damage.
+        let body = apply_attack_modifiers(10.0, 1.0, &mut shell, 1.0);
+        // 70% (7.0) absorbed by shell, 30% (3.0) reaches body.
+        assert!((shell.current - 13.0).abs() < 1e-5);
+        assert!((body - 3.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn juvenile_attacker_does_less_damage() {
+        let mut adult_shell = Shell { current: 0.0, max: 0.0 };
+        let baseline = apply_attack_modifiers(10.0, 1.0, &mut adult_shell, 1.0);
+        let mut adult_shell2 = Shell { current: 0.0, max: 0.0 };
+        let juvenile = apply_attack_modifiers(10.0, JUVENILE_FLOOR, &mut adult_shell2, 1.0);
+        assert!(juvenile < baseline);
+    }
+
+    #[test]
+    fn juvenile_victim_takes_more_damage() {
+        let mut s = Shell { current: 0.0, max: 0.0 };
+        let baseline = apply_attack_modifiers(10.0, 1.0, &mut s, 1.0);
+        let mut s2 = Shell { current: 0.0, max: 0.0 };
+        let to_juvenile = apply_attack_modifiers(10.0, 1.0, &mut s2, JUVENILE_FLOOR);
+        assert!(to_juvenile > baseline);
+    }
+
+    #[test]
+    fn depleted_shell_lets_full_damage_through() {
+        let mut shell = Shell { current: 0.0, max: 20.0 };
+        let body = apply_attack_modifiers(10.0, 1.0, &mut shell, 1.0);
+        assert!((body - 10.0).abs() < 1e-5);
+    }
+}
+
 /// Create a FoodCluster component for large food items.
 /// A central body sits at the origin with small nodes around the edge.
 pub fn make_food_cluster(max_energy: f32, base_size: f32) -> FoodCluster {
     let node_count = ((max_energy / 8.0).round() as u32).clamp(3, 12);
-    let central_size = base_size * 1.3;
-    let node_size = (base_size / 2.5).max(3.0);
+    // Keep the cluster no larger than the base food size (which is the source creature's size).
+    let central_size = (base_size * 1.3).min(base_size);
+    let node_size = (base_size / 2.5).max(3.0).min(base_size * 0.4);
     let radius = base_size * 0.5;
     let mut offsets = Vec::with_capacity(node_count as usize);
     let angle_step = std::f32::consts::TAU / node_count as f32;
@@ -292,6 +413,8 @@ pub struct CreatureBundle {
     pub attack_state: AttackState,
     pub species_id: crate::genome::SpeciesId,
     pub body_plan: CreatureBodyPlan,
+    pub shell: Shell,
+    pub juvenile: JuvenileState,
 }
 
 impl CreatureBundle {
@@ -338,7 +461,7 @@ impl CreatureBundle {
                 custom_size: Some(Vec2::splat(clamped_size)),
                 ..Default::default()
             },
-            transform: Transform::from_translation(position.extend(1.0)),
+            transform: Transform::from_translation(position.extend(1.5)),
             health: Health {
                 current: phenotype.max_health,
                 max: phenotype.max_health,
@@ -349,6 +472,14 @@ impl CreatureBundle {
                 cooldown_elapsed: 1.0,
             },
             species_id,
+            shell: Shell {
+                current: phenotype.shell_strength,
+                max: phenotype.shell_strength,
+            },
+            juvenile: JuvenileState {
+                elapsed: 0.0,
+                period: phenotype.maturation_period,
+            },
         }
     }
 }

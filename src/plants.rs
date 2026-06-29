@@ -18,19 +18,18 @@ enum PlantStyle {
     Kelp,
     /// Downward-growing stalactite.
     Stalactite,
-    /// Static rooted plant with no stems (Algae, CoralPolyp, IcePlant, etc.).
-    Algae,
+    /// Static rooted plant with no stems (CoralPolyp, IcePlant, SlimeMold, etc.).
+    Static,
 }
 
 fn plant_style(species: PlantSpecies) -> PlantStyle {
     match species {
         PlantSpecies::Kelp | PlantSpecies::Glowfern | PlantSpecies::Tubeworm => PlantStyle::Kelp,
         PlantSpecies::Stalactite => PlantStyle::Stalactite,
-        PlantSpecies::Algae
-        | PlantSpecies::SlimeMold
+        PlantSpecies::SlimeMold
         | PlantSpecies::IcePlant
         | PlantSpecies::Saltbush
-        | PlantSpecies::CoralPolyp => PlantStyle::Algae,
+        | PlantSpecies::CoralPolyp => PlantStyle::Static,
     }
 }
 
@@ -58,7 +57,6 @@ pub fn species_stem_color(species: PlantSpecies, p: &crate::genome::PlantPhenoty
             (0.42 + j(p.color[1])).clamp(0.0, 1.0),
             (0.37 + j(p.color[2])).clamp(0.0, 1.0),
         ),
-        PlantSpecies::Algae => Color::srgb(0.15, 0.55, 0.20),
         PlantSpecies::SlimeMold => Color::srgb(0.55, 0.62, 0.20),
         PlantSpecies::IcePlant => Color::srgb(0.78, 0.92, 0.96),
         PlantSpecies::Saltbush => Color::srgb(0.85, 0.85, 0.78),
@@ -78,7 +76,6 @@ fn species_bud_color(species: PlantSpecies, p: &crate::genome::PlantPhenotype) -
         PlantSpecies::Glowfern => Color::srgb(0.82, 0.95, 1.00),
         PlantSpecies::Tubeworm => Color::srgb(1.00, 0.55, 0.35),
         PlantSpecies::Stalactite => Color::srgb(0.6, 0.9, 1.0),
-        PlantSpecies::Algae => Color::srgb(0.25, 0.70, 0.30),
         PlantSpecies::SlimeMold => Color::srgb(0.70, 0.85, 0.30),
         PlantSpecies::IcePlant => Color::srgb(0.90, 0.96, 1.00),
         PlantSpecies::Saltbush => Color::srgb(0.95, 0.95, 0.90),
@@ -124,7 +121,7 @@ pub struct PlantsPlugin;
 impl Plugin for PlantsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AppState::InGame), spawn_plants.after(crate::world::init_world))
-            .add_systems(FixedUpdate, (grow_stalactites, grow_l_systems, continuous_budding, despawn_depleted_buds, bud_growth_system).run_if(sim_active))
+            .add_systems(FixedUpdate, (grow_stalactites, grow_l_systems, continuous_budding, despawn_depleted_buds, bud_growth_system, plant_spore_reproduction).run_if(sim_active))
             .add_systems(Update, sway_stems);
     }
 }
@@ -281,7 +278,7 @@ fn spawn_plant(
     match plant_style(species) {
         PlantStyle::Kelp => spawn_kelp_style(commands, species, pos, tile_w, tile_h, rng, plant_texture),
         PlantStyle::Stalactite => spawn_stalactite_style(commands, pos, tile_w, tile_h, rng),
-        PlantStyle::Algae => spawn_algae_style(commands, species, pos, tile_w, tile_h, rng),
+        PlantStyle::Static => spawn_static_style(commands, species, pos, tile_w, tile_h, rng),
     }
 }
 
@@ -408,8 +405,8 @@ fn spawn_stalactite_style(
     ));
 }
 
-/// Spawn a small static plant (Algae, CoralPolyp, IcePlant, SlimeMold, Saltbush).
-fn spawn_algae_style(
+/// Spawn a small static plant (CoralPolyp, IcePlant, SlimeMold, Saltbush).
+fn spawn_static_style(
     commands: &mut Commands,
     species: PlantSpecies,
     pos: Vec2,
@@ -681,7 +678,7 @@ fn continuous_budding(
         .map(|(e, _, pos)| (e, pos.0))
         .collect();
 
-    for (plant_entity, mut timer, species, phenotype, plant_pos) in plant_query.iter_mut() {
+    for (plant_entity, mut timer, species, phenotype, _plant_pos) in plant_query.iter_mut() {
         timer.elapsed += dt;
         if timer.elapsed < timer.next_interval {
             continue;
@@ -696,10 +693,8 @@ fn continuous_budding(
             .map(|(_, _, pos)| pos.0)
             .collect();
 
-        // Algae has no stems — buds spawn directly at the plant position.
-        let stem_positions = if *species == PlantSpecies::Algae {
-            vec![plant_pos.0]
-        } else if plant_stems.is_empty() {
+        // Static-style plants have no stems — buds spawn directly at the plant position.
+        let stem_positions = if plant_stems.is_empty() {
             timer.roll_next(&mut rand::rngs::StdRng::seed_from_u64(
                 plant_entity.to_bits().wrapping_add(time.elapsed_secs() as u64)
             ));
@@ -749,7 +744,7 @@ fn continuous_budding(
                             let ny = (ty as i32 + dy).max(0) as usize;
                             if nx < grid.width && ny < grid.height {
                                 let tile = grid.tile_mut(nx, ny);
-                                if tile.kind == crate::world::TileKind::Water {
+                                if tile.kind.is_water() {
                                     tile.nutrients = (tile.nutrients + p.nutrient_drip * dt).min(1.0);
                                 }
                             }
@@ -800,7 +795,7 @@ fn continuous_budding(
                             let ny = (ty as i32 + dy).max(0) as usize;
                             if nx < grid.width && ny < grid.height {
                                 let tile = grid.tile_mut(nx, ny);
-                                if tile.kind == crate::world::TileKind::Water {
+                                if tile.kind.is_water() {
                                     tile.nutrients = (tile.nutrients + p.nutrient_drip * dt).min(1.0);
                                 }
                             }
@@ -840,12 +835,11 @@ fn continuous_budding(
                     }
                 }
             }
-            PlantSpecies::Algae
-            | PlantSpecies::CoralPolyp
+            PlantSpecies::CoralPolyp
             | PlantSpecies::IcePlant
             | PlantSpecies::SlimeMold
             | PlantSpecies::Saltbush => {
-                // Algae-style plants spawn small static buds at their position.
+                // Static-style plants spawn small static buds at their position.
                 let bud_color = species_bud_color(*species, p);
                 let bud_size = match species {
                     PlantSpecies::CoralPolyp => 9.0,
@@ -889,7 +883,6 @@ fn continuous_budding(
                 &format!("BUDS: grew {} buds ({})", new_buds, match species {
                     PlantSpecies::Kelp => "kelp",
                     PlantSpecies::Stalactite => "stalactite",
-                    PlantSpecies::Algae => "algae",
                     PlantSpecies::CoralPolyp => "coral polyp",
                     PlantSpecies::Tubeworm => "tubeworm",
                     PlantSpecies::IcePlant => "ice plant",
@@ -930,4 +923,284 @@ fn sway_stems(time: Res<Time>, mut query: Query<(&StemSegment, &Position, &mut T
         let base_angle = stem.angle - std::f32::consts::FRAC_PI_2;
         transform.rotation = Quat::from_rotation_z(base_angle + bend * 0.4);
     }
+}
+
+/// Soft cap on simultaneous plant entities to keep spore reproduction bounded.
+/// Above this count, no new offspring spawn until existing plants are removed.
+pub const PLANT_POPULATION_CAP: usize = 600;
+/// Mean expected seconds between spore attempts per plant (at 60 UPS the
+/// per-tick probability is 1/(SPORE_MEAN_INTERVAL * 60)). Mature plants try
+/// roughly every 30s; most attempts fail validity checks so realised spawning
+/// is much rarer.
+pub const SPORE_MEAN_INTERVAL: f32 = 30.0;
+/// Spore offset in tiles from the parent.
+const SPORE_MAX_DIST_TILES: i32 = 4;
+
+/// Plant evolution MVP: each plant occasionally drops a mutated spore into a
+/// nearby plant-zone tile, spawning a new plant of the same species with a
+/// mutated genome. Plant populations co-evolve with creatures over time.
+fn plant_spore_reproduction(
+    mut commands: Commands,
+    settings: Res<Settings>,
+    grid: Res<WorldGrid>,
+    food_textures: Res<FoodTextures>,
+    mut rng: ResMut<crate::sim::SimRng>,
+    plant_query: Query<(&Position, &PlantSpecies, &crate::components::PlantGenome, &PlantGrowth)>,
+    existing_plants: Query<&Plant>,
+) {
+    let total = existing_plants.iter().count();
+    if total >= PLANT_POPULATION_CAP {
+        return;
+    }
+    let world_width = settings.simulation.world_width;
+    let world_height = settings.simulation.world_height;
+    let w = settings.simulation.world_tiles_width;
+    let h = settings.simulation.world_tiles_height;
+    let half_w = world_width / 2.0;
+    let half_h = world_height / 2.0;
+    let tile_w = world_width / w as f32;
+    let tile_h = world_height / h as f32;
+
+    // Per-tick spore probability per plant. Assumes 60 UPS.
+    let per_tick_prob = 1.0 / (SPORE_MEAN_INTERVAL * 60.0);
+    let mut budget = (PLANT_POPULATION_CAP - total).min(8);
+
+    for (pos, species, parent_genome, growth) in plant_query.iter() {
+        if budget == 0 {
+            break;
+        }
+        // Only mature plants (some stem growth) reproduce. Static-style plants
+        // have max_depth==0 and reproduce as soon as they exist.
+        if growth.max_depth > 0 && growth.current_depth < 1 {
+            continue;
+        }
+        if rng.0.random_range(0.0..1.0_f32) > per_tick_prob {
+            continue;
+        }
+
+        // Pick a tile offset within +/- SPORE_MAX_DIST_TILES of the parent.
+        let (px, py) = grid.world_to_tile(pos.0, world_width, world_height);
+        let dx = rng.0.random_range(-SPORE_MAX_DIST_TILES..=SPORE_MAX_DIST_TILES);
+        let dy = rng.0.random_range(-SPORE_MAX_DIST_TILES..=SPORE_MAX_DIST_TILES);
+        let nx = px as i32 + dx;
+        let ny = py as i32 + dy;
+        if nx < 1 || ny < 1 || nx >= w as i32 - 1 || ny >= h as i32 - 1 {
+            continue;
+        }
+        let (nxu, nyu) = (nx as usize, ny as usize);
+        let tile = grid.tile(nxu, nyu);
+        if tile.terrain_flags & crate::world::flags::BIOME_PLANT_ZONE == 0 {
+            continue;
+        }
+        // Only allow the spore to take if the destination biome's plant pool
+        // includes the parent species.
+        if !tile.biome.plants().contains(species) {
+            continue;
+        }
+
+        let child_pos = Vec2::new(
+            (nxu as f32 + 0.5) * tile_w - half_w,
+            half_h - (nyu as f32 + 0.5) * tile_h,
+        );
+
+        // Mutate the parent genome and respawn the same plant style at the child position.
+        let child_genome = parent_genome.0.mutate(&mut rng.0, 8.0, 0.35);
+        // Reuse the existing spawn pathway by constructing a temporary StdRng
+        // seeded from the SimRng's stream so all spawn-time randomness stays
+        // deterministic and isolated.
+        let mut child_rng = StdRng::seed_from_u64(rng.0.random::<u64>());
+        spawn_plant_with_genome(
+            &mut commands,
+            *species,
+            child_pos,
+            tile_w,
+            tile_h,
+            &mut child_rng,
+            &food_textures.plant,
+            child_genome,
+        );
+        budget -= 1;
+    }
+}
+
+/// Like `spawn_plant` but uses an externally supplied (mutated) genome rather
+/// than rolling a fresh one. Used by `plant_spore_reproduction`.
+fn spawn_plant_with_genome(
+    commands: &mut Commands,
+    species: PlantSpecies,
+    pos: Vec2,
+    tile_w: f32,
+    tile_h: f32,
+    rng: &mut StdRng,
+    plant_texture: &Handle<Image>,
+    genome: PlantGenome,
+) {
+    match plant_style(species) {
+        PlantStyle::Kelp => spawn_kelp_style_with_genome(commands, species, pos, tile_w, tile_h, rng, plant_texture, genome),
+        PlantStyle::Stalactite => spawn_stalactite_style_with_genome(commands, pos, tile_w, tile_h, rng, genome),
+        PlantStyle::Static => spawn_static_style_with_genome(commands, species, pos, tile_w, tile_h, rng, genome),
+    }
+}
+
+fn spawn_kelp_style_with_genome(
+    commands: &mut Commands,
+    species: PlantSpecies,
+    pos: Vec2,
+    tile_w: f32,
+    tile_h: f32,
+    rng: &mut StdRng,
+    plant_texture: &Handle<Image>,
+    genome: PlantGenome,
+) {
+    let phenotype = genome.decode();
+    let p = &phenotype;
+    let interval = p.bud_interval;
+    let max_buds = (p.max_stems / 4).max(3).min(15);
+    let mut timer = BudTimer::new(interval * 0.5, interval, max_buds);
+    timer.next_interval = rng.random_range(interval * 0.5..=interval);
+    timer.elapsed = rng.random_range(0.0..timer.next_interval);
+
+    let root = commands.spawn((
+        Plant,
+        species,
+        Position(pos),
+        PlantGrowth {
+            age: 0.0,
+            max_depth: p.max_depth,
+            current_depth: 0,
+            max_stems: p.max_stems,
+            stem_count: 1,
+        },
+        crate::components::PlantGenome(genome.clone()),
+        crate::components::PlantPhenotype(phenotype.clone()),
+        timer,
+        DespawnOnExit(AppState::InGame),
+    )).id();
+
+    let base_size = Vec2::new(tile_w * 0.9, tile_h * 0.9);
+    let stem_color = species_stem_color(species, p);
+    commands.spawn((
+        PlantBase,
+        Sprite { color: stem_color, custom_size: Some(base_size), ..default() },
+        Transform::from_translation(pos.extend(0.55)),
+        DespawnOnExit(AppState::InGame),
+    ));
+
+    let lsys = build_fan_l_system(p, pos);
+    commands.entity(root).insert(lsys);
+
+    let bud_color = species_bud_color(species, p);
+    let bud_size = p.base_thickness + 10.0;
+    let bud_entity = commands.spawn((
+        FoodBud {
+            remaining: p.bud_energy_min,
+            max_energy: p.bud_energy_max,
+            base_size: bud_size,
+            is_meat: false,
+            growth_rate: p.bud_growth_rate,
+        },
+        Position(pos),
+        Sprite {
+            image: plant_texture.clone(),
+            color: bud_color,
+            custom_size: Some(Vec2::splat(bud_size)),
+            ..default()
+        },
+        Transform::from_translation(pos.extend(0.6)),
+        DespawnOnExit(AppState::InGame),
+    )).id();
+    if p.bud_energy_max > FOOD_CLUSTER_THRESHOLD {
+        commands.entity(bud_entity).insert(make_food_cluster(p.bud_energy_max, bud_size));
+    }
+}
+
+fn spawn_stalactite_style_with_genome(
+    commands: &mut Commands,
+    pos: Vec2,
+    tile_w: f32,
+    tile_h: f32,
+    rng: &mut StdRng,
+    genome: PlantGenome,
+) {
+    let phenotype = genome.decode();
+    let p = &phenotype;
+    let interval = p.bud_interval * 1.5;
+    let max_buds = (p.max_stems / 2).max(2).min(8);
+    let mut timer = BudTimer::new(interval * 0.6, interval, max_buds);
+    timer.next_interval = rng.random_range(interval * 0.6..=interval);
+    timer.elapsed = rng.random_range(0.0..timer.next_interval);
+
+    commands.spawn((
+        Plant,
+        PlantSpecies::Stalactite,
+        Position(pos),
+        PlantGrowth {
+            age: 0.0,
+            max_depth: p.max_depth,
+            current_depth: 0,
+            max_stems: p.max_stems.min(12),
+            stem_count: 0,
+        },
+        crate::components::PlantGenome(genome.clone()),
+        crate::components::PlantPhenotype(phenotype.clone()),
+        timer,
+        DespawnOnExit(AppState::InGame),
+    ));
+
+    let base_size = Vec2::new(tile_w * 0.9, tile_h * 0.9);
+    let stem_color = species_stem_color(PlantSpecies::Stalactite, p);
+    commands.spawn((
+        PlantBase,
+        Sprite { color: stem_color, custom_size: Some(base_size), ..default() },
+        Transform::from_translation(pos.extend(0.55)),
+        DespawnOnExit(AppState::InGame),
+    ));
+}
+
+fn spawn_static_style_with_genome(
+    commands: &mut Commands,
+    species: PlantSpecies,
+    pos: Vec2,
+    tile_w: f32,
+    tile_h: f32,
+    rng: &mut StdRng,
+    genome: PlantGenome,
+) {
+    let phenotype = genome.decode();
+    let p = &phenotype;
+    let mut timer = BudTimer::new(2.0, 5.0, 5);
+    timer.next_interval = rng.random_range(2.0..=5.0);
+    timer.elapsed = rng.random_range(0.0..timer.next_interval);
+
+    let stem_color = species_stem_color(species, p);
+    let (size_w, size_h) = match species {
+        PlantSpecies::CoralPolyp => (tile_w * 0.85, tile_h * 0.55),
+        PlantSpecies::SlimeMold => (tile_w * 0.95, tile_h * 0.40),
+        PlantSpecies::IcePlant => (tile_w * 0.70, tile_h * 0.55),
+        PlantSpecies::Saltbush => (tile_w * 0.65, tile_h * 0.45),
+        _ => (tile_w * 0.95, tile_h * 0.45),
+    };
+
+    commands.spawn((
+        Plant,
+        species,
+        Position(pos),
+        PlantGrowth {
+            age: 0.0,
+            max_depth: 0,
+            current_depth: 0,
+            max_stems: 0,
+            stem_count: 0,
+        },
+        crate::components::PlantGenome(genome.clone()),
+        crate::components::PlantPhenotype(phenotype.clone()),
+        timer,
+        Sprite {
+            color: stem_color,
+            custom_size: Some(Vec2::new(size_w, size_h)),
+            ..default()
+        },
+        Transform::from_translation(pos.extend(0.52)),
+        DespawnOnExit(AppState::InGame),
+    ));
 }
