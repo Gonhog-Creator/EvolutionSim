@@ -18,6 +18,11 @@ pub enum AppState {
 #[derive(Resource, Default)]
 pub struct Paused(pub bool);
 
+/// Whether the full pause menu overlay is open. Separate from `Paused` so the
+/// game can be paused (e.g. with Space) without showing the menu.
+#[derive(Resource, Default)]
+pub struct PauseMenuOpen(pub bool);
+
 /// Live simulation statistics, surfaced by the HUD and the save logger.
 #[derive(Resource, Default, Clone, Serialize, Deserialize)]
 pub struct SimStats {

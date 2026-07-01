@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use rand::rngs::StdRng;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::components::PlantSpecies;
 use crate::world::{do_saturation, flags, TileKind, WorldGrid};
@@ -145,6 +145,35 @@ impl Biome {
             Biome::SlimeBiome => &[TileKind::Slime, TileKind::Slime, TileKind::Dirt],
             Biome::SaltFlats => &[TileKind::Salt, TileKind::Salt, TileKind::Stone],
             Biome::FossilCave => &[TileKind::Stone, TileKind::Stone, TileKind::Dirt],
+        }
+    }
+
+    /// Solid materials used for the geode rim and interior clumps, excluding
+    /// Stone. Stone is reserved for the insulation/abyssalite borders.
+    pub fn wall_tiles(self) -> Vec<TileKind> {
+        self.floor_tiles()
+            .iter()
+            .copied()
+            .filter(|k| *k != TileKind::Stone)
+            .collect()
+    }
+
+    /// Geode wall thickness: (min, max) tiles of solid material that should
+    /// cling to the biome boundary. The actual thickness is varied smoothly
+    /// with noise so the rim is organic but still contiguous. Most biomes now
+    /// produce 4-7 tile thick sections (roughly the original target).
+    pub fn geode_thickness(self) -> (i32, i32) {
+        match self {
+            Biome::SunlitShallows => (3, 5),
+            Biome::OpenOcean => (2, 3),
+            Biome::KelpForest => (4, 6),
+            Biome::CoralReef => (5, 7),
+            Biome::HydrothermalVent => (5, 7),
+            Biome::AbyssalPlain => (4, 6),
+            Biome::FrozenSea => (5, 7),
+            Biome::SlimeBiome => (4, 6),
+            Biome::SaltFlats => (5, 7),
+            Biome::FossilCave => (4, 6),
         }
     }
 
@@ -337,7 +366,8 @@ pub fn generate_world_biomes(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) 
     smooth_biome_boundaries(grid);
     place_insulation_borders(grid, rng);
     apply_biome_ambient(grid);
-    place_biome_solids(grid, rng);
+    place_biome_solids(grid, rng, seed);
+    place_oval_blobs(grid, rng);
     place_biome_features(grid, rng);
     mark_biome_plant_zones(grid);
 
@@ -498,44 +528,141 @@ fn apply_biome_ambient(grid: &mut WorldGrid) {
     }
 }
 
-/// Scatter solid clumps of biome-appropriate floor tiles.
-/// Clumps are large organic blobs (random-walk) rather than small circles.
-fn place_biome_solids(grid: &mut WorldGrid, rng: &mut StdRng) {
+/// Place solid floor tiles in each biome as a geode-like rim + interior clumps.
+///
+/// 1. Compute every tile's distance from the nearest biome boundary.
+/// 2. Build a contiguous geode rim: a solid band of biome-specific material whose
+///    thickness varies smoothly with noise along the wall. Combined with the
+///    stone insulation border, this produces 4-7 tile thick sections.
+/// 3. Scatter a few very large interior clumps biased to seed near walls.
+fn place_biome_solids(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) {
     let w = grid.width as i32;
     let h = grid.height as i32;
 
-    // Collect tiles per biome for clump placement.
+    // 1. Manhattan distance from the nearest biome boundary.
+    let mut boundary_dist: Vec<i32> = vec![-1; (w * h) as usize];
+    let mut queue: VecDeque<(i32, i32)> = VecDeque::new();
+    for y in 0..h {
+        for x in 0..w {
+            let biome = grid.tile(x as usize, y as usize).biome;
+            let mut is_border = false;
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let nx = x + dx;
+                let ny = y + dy;
+                if nx >= 0 && nx < w && ny >= 0 && ny < h {
+                    if grid.tile(nx as usize, ny as usize).biome != biome {
+                        is_border = true;
+                        break;
+                    }
+                }
+            }
+            if is_border {
+                boundary_dist[(y * w + x) as usize] = 0;
+                queue.push_back((x, y));
+            }
+        }
+    }
+    while let Some((x, y)) = queue.pop_front() {
+        let d = boundary_dist[(y * w + x) as usize];
+        for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            let nx = x + dx;
+            let ny = y + dy;
+            if nx >= 0 && nx < w && ny >= 0 && ny < h {
+                let idx = (ny * w + nx) as usize;
+                if boundary_dist[idx] == -1 {
+                    boundary_dist[idx] = d + 1;
+                    queue.push_back((nx, ny));
+                }
+            }
+        }
+    }
+
+    // 2. Contiguous geode rim: fill every tile inside a noise-varying thickness.
+    // Distance 0 is the stone insulation border; distance 1+ is the biome's
+    // own material against the wall. The thickness is low-frequency noise so
+    // the rim width varies organically while staying solid.
+    for y in 0..h {
+        for x in 0..w {
+            let idx = (y * w + x) as usize;
+            let d = boundary_dist[idx];
+            if d < 1 {
+                continue;
+            }
+            let tile = grid.tile(x as usize, y as usize);
+            if tile.kind.is_solid() || tile.kind == TileKind::Air {
+                continue;
+            }
+            let biome = tile.biome;
+            let wall_options = biome.wall_tiles();
+            if wall_options.is_empty() {
+                continue;
+            }
+            let (min_thickness, max_thickness) = biome.geode_thickness();
+            if min_thickness <= 0 {
+                continue;
+            }
+            let noise = hash_noise(x / 4, y / 4, seed.wrapping_add(biome as u64 * 7919));
+            let thickness = min_thickness + (noise * (max_thickness - min_thickness) as f32) as i32;
+
+            if d <= thickness {
+                let kind = wall_options[rng.random_range(0..wall_options.len())];
+                let tile = grid.tile_mut(x as usize, y as usize);
+                tile.kind = kind;
+                tile.terrain_flags |= flags::OBSTACLE;
+                tile.nutrients = 0.0;
+                tile.nutrient_regen = 0.0;
+            }
+        }
+    }
+
+    // 3. Interior clumps: very large, very few, and biased toward walls.
+    // These add pillars/masses inside the biome without making the rim spotty.
     let mut biome_tiles: HashMap<Biome, Vec<(usize, usize)>> = HashMap::new();
     for y in 0..h {
         for x in 0..w {
-            let b = grid.tile(x as usize, y as usize).biome;
-            biome_tiles.entry(b).or_default().push((x as usize, y as usize));
+            let tile = grid.tile(x as usize, y as usize);
+            if tile.kind.is_solid() || tile.kind == TileKind::Air {
+                continue;
+            }
+            biome_tiles.entry(tile.biome).or_default().push((x as usize, y as usize));
         }
     }
 
     for (&biome, tiles) in &biome_tiles {
-        let floor_options = biome.floor_tiles();
-        if floor_options.is_empty() || tiles.is_empty() {
+        let wall_options = biome.wall_tiles();
+        if wall_options.is_empty() || tiles.is_empty() {
             continue;
         }
-        let target_solids = (tiles.len() as f32 * biome.solid_density()) as usize;
-        // Average ~30 tiles per blob → fewer, larger clumps.
-        let blob_size = rng.random_range(20_usize..=50);
-        let target_clumps = (target_solids / blob_size).max(1);
+        // The rim already provides the bulk of solids; add only a couple of
+        // large internal clumps.
+        let target_solids = (tiles.len() as f32 * biome.solid_density() * 0.12) as usize;
+        let blob_size = rng.random_range(20_usize..=40);
+        let target_clumps = (target_solids / blob_size).max(1).min(2);
 
         for _ in 0..target_clumps {
-            let (cx, cy) = tiles[rng.random_range(0..tiles.len())];
-            let kind = floor_options[rng.random_range(0..floor_options.len())];
-            let size = rng.random_range(20_usize..=55);
+            let (cx, cy) = if rng.random::<f32>() < 0.75 {
+                let near_wall: Vec<&(usize, usize)> = tiles
+                    .iter()
+                    .filter(|&&(x, y)| boundary_dist[(y as i32 * w + x as i32) as usize] <= 4)
+                    .collect();
+                if near_wall.is_empty() {
+                    tiles[rng.random_range(0..tiles.len())]
+                } else {
+                    *near_wall[rng.random_range(0..near_wall.len())]
+                }
+            } else {
+                tiles[rng.random_range(0..tiles.len())]
+            };
+            let kind = wall_options[rng.random_range(0..wall_options.len())];
+            let size = rng.random_range(20_usize..=40);
 
-            // Random-walk blob: start at centre, repeatedly step to a random
-            // neighbour and mark it solid.  This creates jagged, polygon-like
-            // clumps instead of perfect circles.
-            let mut filled = Vec::new();
+            let mut filled = 0_usize;
+            let mut visited = HashSet::new();
             let mut frontier = Vec::new();
             frontier.push((cx as i32, cy as i32));
+            visited.insert((cx as i32, cy as i32));
 
-            while !frontier.is_empty() && filled.len() < size {
+            while !frontier.is_empty() && filled < size {
                 let idx = rng.random_range(0..frontier.len());
                 let (fx, fy) = frontier.swap_remove(idx);
 
@@ -543,11 +670,7 @@ fn place_biome_solids(grid: &mut WorldGrid, rng: &mut StdRng) {
                     continue;
                 }
                 let tile = grid.tile_mut(fx as usize, fy as usize);
-                if tile.kind.is_solid() || tile.kind == TileKind::Air {
-                    continue;
-                }
-                // Only fill tiles that belong to this biome (keeps blobs coherent).
-                if tile.biome != biome {
+                if tile.kind.is_solid() || tile.kind == TileKind::Air || tile.biome != biome {
                     continue;
                 }
 
@@ -555,62 +678,88 @@ fn place_biome_solids(grid: &mut WorldGrid, rng: &mut StdRng) {
                 tile.terrain_flags |= flags::OBSTACLE;
                 tile.nutrients = 0.0;
                 tile.nutrient_regen = 0.0;
-                filled.push((fx, fy));
+                filled += 1;
 
-                // Add neighbours as candidates (8-way for organic blobs).
-                for (dx, dy) in [(-1,0),(1,0),(0,-1),(0,1),(-1,-1),(1,-1),(-1,1),(1,1)] {
+                for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
                     let nx = fx + dx;
                     let ny = fy + dy;
-                    if nx >= 0 && nx < w && ny >= 0 && ny < h {
+                    if nx >= 0 && nx < w && ny >= 0 && ny < h && visited.insert((nx, ny)) {
                         frontier.push((nx, ny));
                     }
                 }
             }
         }
     }
+}
 
-    // ── Floor pass: thicken solids near the bottom and biome boundaries ──
+/// Place large oval-shaped solid blobs inside each biome. These mimic geode
+/// crystal chambers or subsurface rock masses and are distinct from the wall
+/// clinging rim.
+fn place_oval_blobs(grid: &mut WorldGrid, rng: &mut StdRng) {
+    let w = grid.width as i32;
+    let h = grid.height as i32;
+
+    let mut biome_tiles: HashMap<Biome, Vec<(usize, usize)>> = HashMap::new();
     for y in 0..h {
         for x in 0..w {
             let tile = grid.tile(x as usize, y as usize);
-            if tile.kind.is_solid() {
+            if tile.kind.is_solid() || tile.kind == TileKind::Air {
                 continue;
             }
-            let biome = tile.biome;
-            let floor_options = biome.floor_tiles();
-            if floor_options.is_empty() {
-                continue;
-            }
-            let bottom_chance: f32 = 0.0;
+            biome_tiles.entry(tile.biome).or_default().push((x as usize, y as usize));
+        }
+    }
 
-            let mut neighbor_diff = false;
-            for (dx, dy) in [(-1i32, 0), (1, 0), (0, -1), (0, 1)] {
-                let nx = x as i32 + dx;
-                let ny = y as i32 + dy;
-                if nx >= 0 && nx < w && ny >= 0 && ny < h {
-                    if grid.tile(nx as usize, ny as usize).biome != biome {
-                        neighbor_diff = true;
-                        break;
-                    }
-                }
-            }
-            // Skip if this tile is already a stone border.
-            if tile.kind == TileKind::Stone {
-                continue;
-            }
-            let wall_chance: f32 = if neighbor_diff {
-                0.08_f32 * biome.solid_density().sqrt()
+    for (&biome, tiles) in &biome_tiles {
+        let wall_options = biome.wall_tiles();
+        if wall_options.is_empty() || tiles.is_empty() {
+            continue;
+        }
+        // 1-2 smaller oval blobs per biome.
+        let blob_count = rng.random_range(1_usize..=2);
+        for _ in 0..blob_count {
+            let (cx, cy) = tiles[rng.random_range(0..tiles.len())];
+            let kind = wall_options[rng.random_range(0..wall_options.len())];
+            let radius_x = rng.random_range(4_usize..=10) as f32;
+            let radius_y = rng.random_range(4_usize..=10) as f32;
+            let aspect = rng.random_range(0.5_f32..=2.0);
+            let (rx, ry) = if rng.random::<f32>() < 0.5 {
+                (radius_x * aspect, radius_y)
             } else {
-                0.0
+                (radius_x, radius_y * aspect)
             };
-            let chance = bottom_chance.max(wall_chance);
-            if chance > 0.0 && rng.random::<f32>() < chance {
-                let kind = floor_options[rng.random_range(0..floor_options.len())];
-                let tile = grid.tile_mut(x as usize, y as usize);
-                tile.kind = kind;
-                tile.terrain_flags |= flags::OBSTACLE;
-                tile.nutrients = 0.0;
-                tile.nutrient_regen = 0.0;
+            let angle = rng.random::<f32>() * std::f32::consts::TAU;
+            let cos_a = angle.cos();
+            let sin_a = angle.sin();
+
+            let cx_f = cx as f32;
+            let cy_f = cy as f32;
+            let bbox_x = (rx + ry).ceil() as i32;
+            let bbox_y = (rx + ry).ceil() as i32;
+
+            for dy in -bbox_y..=bbox_y {
+                for dx in -bbox_x..=bbox_x {
+                    let x_f = cx_f + dx as f32;
+                    let y_f = cy_f + dy as f32;
+                    let lx = cos_a * (x_f - cx_f) + sin_a * (y_f - cy_f);
+                    let ly = -sin_a * (x_f - cx_f) + cos_a * (y_f - cy_f);
+                    if (lx / rx).powi(2) + (ly / ry).powi(2) > 1.0 {
+                        continue;
+                    }
+                    let nx = x_f as i32;
+                    let ny = y_f as i32;
+                    if nx < 0 || nx >= w || ny < 0 || ny >= h {
+                        continue;
+                    }
+                    let tile = grid.tile_mut(nx as usize, ny as usize);
+                    if tile.kind.is_solid() || tile.kind == TileKind::Air || tile.biome != biome {
+                        continue;
+                    }
+                    tile.kind = kind;
+                    tile.terrain_flags |= flags::OBSTACLE;
+                    tile.nutrients = 0.0;
+                    tile.nutrient_regen = 0.0;
+                }
             }
         }
     }

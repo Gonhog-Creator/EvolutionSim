@@ -97,7 +97,7 @@ impl Plugin for SimulationPlugin {
         app.insert_resource(SpatialHash::new(SPATIAL_CELL_SIZE))
             .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
             .add_systems(OnEnter(AppState::InGame), (
-                load_food_textures,
+                load_food_textures.before(crate::save::load_on_enter),
                 spawn_initial_microbes.after(crate::world::init_world),
             ))
             .add_systems(
@@ -156,7 +156,11 @@ fn spawn_initial_microbes(
     mut grid: ResMut<WorldGrid>,
     light_grid: Res<LightGrid>,
     mut stats: ResMut<SimStats>,
+    loaded: Res<crate::save::LoadedFromSave>,
 ) {
+    if loaded.0 {
+        return;
+    }
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let w = settings.simulation.world_tiles_width;
@@ -2602,16 +2606,9 @@ mod tests {
     #[test]
     fn photosynthetic_microbe_gains_energy_from_light() {
         let mut app = test_app();
-        // Fill light grid with full-spectrum light at the surface row.
-        {
-            let mut light_grid = app.world_mut().resource_mut::<LightGrid>();
-            let spectrum = crate::world::LightSpectrum::full(1.0);
-            for level in light_grid.levels.iter_mut() {
-                level.spectrum = spectrum;
-            }
-        }
-        // Place microbe at origin (row 0, depth 0 — maximum light).
-        let entity = spawn_microbe(&mut app, Vec2::new(0.0, 0.0), MicrobeType::Photosynthetic, 5.0);
+        // Place microbe at the surface (top of world) where morning light is strongest.
+        let world_height = app.world().resource::<Settings>().simulation.world_height;
+        let entity = spawn_microbe(&mut app, Vec2::new(0.0, world_height / 2.0), MicrobeType::Photosynthetic, 5.0);
         step(&mut app, 10);
         let energy = app.world_mut().get::<Energy>(entity).unwrap().current;
         assert!(

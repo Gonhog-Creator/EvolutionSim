@@ -2,7 +2,8 @@ use bevy::app::AppExit;
 use bevy::prelude::*;
 
 use crate::charts::ChartsOpen;
-use crate::state::{AppState, DebugMenuOpen, DebugZones, Paused, SimLog, SimSpeed, SimStats, SystemTimings, UpsTracker};
+use crate::save::LoadedFromSave;
+use crate::state::{AppState, DebugMenuOpen, DebugZones, Paused, PauseMenuOpen, SimLog, SimSpeed, SimStats, SystemTimings, UpsTracker};
 use crate::world::{format_time_of_day, SelectedLightBand, SpectralConfig, N_SPECTRAL_BANDS};
 
 const NORMAL_BUTTON: Color = Color::srgb(0.15, 0.17, 0.20);
@@ -114,8 +115,9 @@ impl Plugin for UiPlugin {
             .init_resource::<DebugMenuOpen>()
             .init_resource::<UpsTracker>()
             .init_resource::<SimSpeed>()
+            .init_resource::<PauseMenuOpen>()
             .add_systems(OnEnter(AppState::Menu), setup_menu)
-            .add_systems(OnEnter(AppState::InGame), setup_hud)
+            .add_systems(OnEnter(AppState::InGame), (setup_hud, start_paused))
             .add_systems(
                 Update,
                 (
@@ -654,12 +656,28 @@ fn update_hud(
     }
 }
 
+/// New games start paused at 1x so the player can inspect the world before
+/// anything moves. Loaded games keep their saved speed/pause state. The pause
+/// menu overlay is always closed on entry.
+fn start_paused(
+    loaded: Res<LoadedFromSave>,
+    mut paused: ResMut<Paused>,
+    mut menu_open: ResMut<PauseMenuOpen>,
+    mut sim_speed: ResMut<SimSpeed>,
+) {
+    menu_open.0 = false;
+    if !loaded.0 {
+        paused.0 = true;
+        sim_speed.0 = 1.0;
+    }
+}
+
 fn update_pause_overlay(
-    paused: Res<Paused>,
+    menu_open: Res<PauseMenuOpen>,
     mut query: Query<&mut Visibility, With<PauseOverlay>>,
 ) {
     for mut vis in &mut query {
-        *vis = if paused.0 {
+        *vis = if menu_open.0 {
             Visibility::Visible
         } else {
             Visibility::Hidden
@@ -751,6 +769,7 @@ fn pause_button_interaction(
         (Changed<Interaction>, With<Button>),
     >,
     mut paused: ResMut<Paused>,
+    mut menu_open: ResMut<PauseMenuOpen>,
     mut next_state: ResMut<NextState<AppState>>,
     mut charts_open: ResMut<ChartsOpen>,
     _save_request: ResMut<crate::save::SaveRequest>,
@@ -763,6 +782,7 @@ fn pause_button_interaction(
                 match action {
                     PauseButtonAction::Resume => {
                         paused.0 = false;
+                        menu_open.0 = false;
                     }
                     PauseButtonAction::SaveGame => {
                         save_dialog.open = true;
@@ -777,9 +797,11 @@ fn pause_button_interaction(
                     PauseButtonAction::Analytics => {
                         charts_open.0 = true;
                         paused.0 = false;
+                        menu_open.0 = false;
                     }
                     PauseButtonAction::MainMenu => {
                         paused.0 = false;
+                        menu_open.0 = false;
                         next_state.set(AppState::Menu);
                     }
                 }
@@ -974,6 +996,7 @@ fn keyboard_controls(
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
     mut paused: ResMut<Paused>,
+    mut menu_open: ResMut<PauseMenuOpen>,
     mut debug_open: ResMut<DebugMenuOpen>,
     mut sim_speed: ResMut<SimSpeed>,
     mut exit: MessageWriter<AppExit>,
@@ -997,19 +1020,35 @@ fn keyboard_controls(
                 } else if debug_open.0 {
                     debug_open.0 = false;
                 } else {
-                    paused.0 = !paused.0;
+                    let menu_open = &mut menu_open.0;
+                    *menu_open = !*menu_open;
+                    paused.0 = *menu_open;
                 }
             }
-            if !paused.0 && keys.just_pressed(KeyCode::KeyM) {
+            if keys.just_pressed(KeyCode::Space) {
+                paused.0 = !paused.0;
+                menu_open.0 = false;
+            }
+            if keys.just_pressed(KeyCode::KeyM) {
                 debug_open.0 = !debug_open.0;
             }
-            if !paused.0 && keys.just_pressed(KeyCode::Tab) {
-                // Cycle: Normal (1x) -> Fast (3x) -> Ultrafast (10x) -> Normal
-                sim_speed.0 = match sim_speed.0 {
-                    1.0 => 3.0,
-                    3.0 => 10.0,
-                    _ => 1.0,
-                };
+            if keys.just_pressed(KeyCode::Tab) {
+                let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+                if shift {
+                    // Shift+Tab: slow down (10x -> 3x -> 1x -> 10x)
+                    sim_speed.0 = match sim_speed.0 {
+                        1.0 => 10.0,
+                        3.0 => 1.0,
+                        _ => 3.0,
+                    };
+                } else {
+                    // Tab: speed up (1x -> 3x -> 10x -> 1x)
+                    sim_speed.0 = match sim_speed.0 {
+                        1.0 => 3.0,
+                        3.0 => 10.0,
+                        _ => 1.0,
+                    };
+                }
             }
         }
     }

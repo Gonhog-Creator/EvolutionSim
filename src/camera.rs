@@ -9,18 +9,94 @@ const KEY_ZOOM_STEP: f32 = 0.1;
 const MAX_SCALE: f32 = 10.0;
 /// How many tiles of margin beyond the world border the camera can show.
 const VIEWPORT_MARGIN_TILES: f32 = 10.0;
+/// Screen-space pixel distance the mouse must travel while held down before
+/// a left-click is treated as a drag instead of a click (Factorio-style).
+const DRAG_THRESHOLD_PX: f32 = 6.0;
+
+/// Tracks whether the left mouse button is currently panning the camera.
+/// Other systems (e.g. creature/food selection) read `dragging` on the
+/// frame the button is released to decide whether to treat it as a click.
+#[derive(Resource, Default)]
+pub struct CameraDragState {
+    press_pos: Option<Vec2>,
+    last_pos: Option<Vec2>,
+    pub dragging: bool,
+}
 
 pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_camera)
-            .add_systems(Update, (pan_camera, zoom_camera));
+        app.init_resource::<CameraDragState>()
+            .add_systems(Startup, spawn_camera)
+            .add_systems(Update, (pan_camera, zoom_camera, drag_camera));
     }
 }
 
 fn spawn_camera(mut commands: Commands) {
     commands.spawn(Camera2d);
+}
+
+/// Left-click-and-drag panning. Tracks cursor movement since the button was
+/// pressed; only starts panning once it exceeds `DRAG_THRESHOLD_PX`, so a
+/// simple click-and-release still passes through to selection systems.
+pub fn drag_camera(
+    mouse_input: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window>,
+    mut egui_ctx: EguiContexts,
+    mut drag_state: ResMut<CameraDragState>,
+    mut query: Query<(&mut Transform, &Projection), With<Camera2d>>,
+) {
+    let Ok(window) = windows.single() else { return; };
+
+    if mouse_input.just_pressed(MouseButton::Left) {
+        let over_egui = egui_ctx.ctx_mut().map(|ctx| ctx.is_pointer_over_area()).unwrap_or(false);
+        drag_state.dragging = false;
+        if over_egui {
+            drag_state.press_pos = None;
+            drag_state.last_pos = None;
+            return;
+        }
+        drag_state.press_pos = window.cursor_position();
+        drag_state.last_pos = drag_state.press_pos;
+        return;
+    }
+
+    if mouse_input.pressed(MouseButton::Left) {
+        let (Some(press_pos), Some(last_pos)) = (drag_state.press_pos, drag_state.last_pos) else {
+            return;
+        };
+        let Some(cursor_pos) = window.cursor_position() else { return; };
+
+        if !drag_state.dragging {
+            if (cursor_pos - press_pos).length() < DRAG_THRESHOLD_PX {
+                return;
+            }
+            drag_state.dragging = true;
+        }
+
+        let delta_screen = cursor_pos - last_pos;
+        drag_state.last_pos = Some(cursor_pos);
+
+        for (mut transform, projection) in query.iter_mut() {
+            let scale = match projection {
+                Projection::Orthographic(ortho) => ortho.scale,
+                _ => 1.0,
+            };
+            // Screen space is y-down; world space is y-up.
+            transform.translation.x -= delta_screen.x * scale;
+            transform.translation.y += delta_screen.y * scale;
+        }
+        return;
+    }
+
+    if mouse_input.just_released(MouseButton::Left) {
+        drag_state.press_pos = None;
+        drag_state.last_pos = None;
+        // `dragging` is intentionally left as-is here: selection systems check
+        // it on this same release frame to know whether to treat the release
+        // as a click. It gets reset on the next `just_pressed`.
+    }
 }
 
 fn pan_camera(
@@ -61,7 +137,7 @@ fn zoom_camera(
     settings: Res<Settings>,
     windows: Query<&Window>,
     mut egui_ctx: EguiContexts,
-    mut query: Query<&mut Projection, With<Camera2d>>,
+    mut query: Query<(&mut Transform, &mut Projection), With<Camera2d>>,
 ) {
     // Don't zoom the game map when the pointer is over an egui window (e.g. charts).
     if let Ok(ctx) = egui_ctx.ctx_mut() {
@@ -92,14 +168,17 @@ fn zoom_camera(
     let max_view_w = world_w + margin * 2.0;
     let max_view_h = world_h + margin * 2.0;
 
-    let viewport_w = windows.single().map(|w| w.width()).unwrap_or(1280.0);
-    let viewport_h = windows.single().map(|w| w.height()).unwrap_or(720.0);
+    let Ok(window) = windows.single() else { return; };
+    let viewport_w = window.width();
+    let viewport_h = window.height();
+    let cursor_pos = window.cursor_position();
 
     // min_scale = smallest scale where the viewport still fits within max_view bounds.
     let min_scale = (viewport_w / max_view_w).max(viewport_h / max_view_h).max(0.05);
 
-    for mut projection in query.iter_mut() {
+    for (mut transform, mut projection) in query.iter_mut() {
         if let Projection::Orthographic(ortho) = &mut *projection {
+            let old_scale = ortho.scale;
             let scroll_factor = if scroll_delta != 0.0 {
                 1.0 - scroll_delta * ZOOM_STEP
             } else {
@@ -110,7 +189,21 @@ fn zoom_camera(
             } else {
                 1.0
             };
-            ortho.scale = (ortho.scale * scroll_factor * key_factor).clamp(min_scale, MAX_SCALE);
+            let new_scale = (old_scale * scroll_factor * key_factor).clamp(min_scale, MAX_SCALE);
+
+            // Shift the camera so the world point under the cursor stays fixed
+            // as the scale changes, instead of zooming into the screen center.
+            if let Some(cursor) = cursor_pos {
+                let offset = Vec2::new(
+                    cursor.x - viewport_w / 2.0,
+                    viewport_h / 2.0 - cursor.y,
+                );
+                let shift = offset * (old_scale - new_scale);
+                transform.translation.x += shift.x;
+                transform.translation.y += shift.y;
+            }
+
+            ortho.scale = new_scale;
         }
     }
 }

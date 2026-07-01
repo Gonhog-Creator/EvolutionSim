@@ -116,6 +116,7 @@ pub(crate) struct SaveData {
 
 /// Capture the full simulation state into a `SaveData` without writing to disk.
 /// Useful for tests and replay systems.
+#[allow(dead_code)]
 pub(crate) fn save_world(world: &mut World) -> SaveData {
     let rng = (*world.resource::<crate::sim::SimRng>()).clone();
     let stats = (*world.resource::<SimStats>()).clone();
@@ -515,6 +516,10 @@ pub struct PendingLoad {
     pub path: Option<String>,
 }
 
+/// Set to true during an OnEnter load so world-generation systems can skip.
+#[derive(Resource, Default, Debug)]
+pub struct LoadedFromSave(pub bool);
+
 pub struct SavePlugin;
 
 impl Plugin for SavePlugin {
@@ -523,10 +528,15 @@ impl Plugin for SavePlugin {
             .init_resource::<SaveRequest>()
             .init_resource::<SaveDialogState>()
             .init_resource::<PendingLoad>()
-            .add_systems(OnEnter(AppState::InGame), (init_log, apply_world_gen_seed))
+            .init_resource::<LoadedFromSave>()
+            .add_systems(OnEnter(AppState::InGame), (
+                load_on_enter.before(crate::world::init_world),
+                init_log,
+                apply_world_gen_seed,
+            ))
             .add_systems(
                 Update,
-                (load_system, handle_save_request).run_if(in_state(AppState::InGame)),
+                (load_system, handle_save_request, clear_loaded_from_save.after(load_system)).run_if(in_state(AppState::InGame)),
             )
             .add_systems(Update, log_system.run_if(sim_active));
     }
@@ -726,6 +736,36 @@ fn handle_save_request(
     }
 }
 
+/// Load a pending save before any OnEnter world-generation systems run.
+/// This prevents `init_world` and initial spawners from overwriting the saved state.
+pub(crate) fn load_on_enter(world: &mut World) {
+    let path = {
+        let mut pending = world.resource_mut::<PendingLoad>();
+        match pending.path.take() {
+            Some(p) => p,
+            None => return,
+        }
+    };
+
+    let text = match fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) => {
+            error!("load_on_enter: cannot read {path}: {e}");
+            return;
+        }
+    };
+    let data: SaveData = match ron::from_str(&text) {
+        Ok(d) => d,
+        Err(e) => {
+            error!("load_on_enter: parse failed: {e}");
+            return;
+        }
+    };
+
+    load_world(world, data);
+    world.resource_mut::<LoadedFromSave>().0 = true;
+}
+
 fn load_system(
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
@@ -733,6 +773,7 @@ fn load_system(
     mut analytics: ResMut<AnalyticsData>,
     mut rng: ResMut<crate::sim::SimRng>,
     mut pending_load: ResMut<PendingLoad>,
+    mut loaded: ResMut<LoadedFromSave>,
     food_textures: Res<FoodTextures>,
     existing_creatures: Query<Entity, With<Creature>>,
     existing_plants: Query<Entity, With<Plant>>,
@@ -1009,9 +1050,14 @@ fn load_system(
     *stats = data.stats.clone();
     *analytics = data.analytics.clone();
     *rng = data.rng.clone();
+    loaded.0 = true;
     info!(
         "load: restored {creature_count} creatures, {plant_count} plants, {stem_count} stems, {bud_count} buds, {microbe_count} microbes from {load_path}"
     );
+}
+
+fn clear_loaded_from_save(mut loaded: ResMut<LoadedFromSave>) {
+    loaded.0 = false;
 }
 
 fn init_log(mut timer: ResMut<LogTimer>) {

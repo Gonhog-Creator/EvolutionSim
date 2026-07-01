@@ -12,6 +12,7 @@ pub struct Settings {
 pub struct SimulationSettings {
     pub target_ups: f64,
     pub seed: u64,
+    #[allow(dead_code)]
     pub initial_creatures: u32,
     pub world_width: f32,
     pub world_height: f32,

@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 
+use crate::camera::{drag_camera, CameraDragState};
 use crate::components::*;
 use crate::creature_ai::SensorArray;
 use crate::neural::BrainActivations;
@@ -38,6 +39,7 @@ impl Plugin for CreatureInspectPlugin {
                     collect_nn_data,
                     food_info_window_system,
                 )
+                    .after(drag_camera)
                     .run_if(in_state(AppState::InGame)),
             );
     }
@@ -46,6 +48,7 @@ impl Plugin for CreatureInspectPlugin {
 /// Handle mouse clicks on creatures. Left-click selects, right-click deselects.
 fn creature_click_system(
     mouse_input: Res<ButtonInput<MouseButton>>,
+    drag_state: Res<CameraDragState>,
     mut egui_ctx: EguiContexts,
     windows: Query<&Window>,
     camera_query: Query<(&Camera, &GlobalTransform)>,
@@ -62,8 +65,8 @@ fn creature_click_system(
     let Ok(window) = windows.single() else { return; };
     let Some(cursor_pos) = window.cursor_position() else { return; };
 
-    // Left-click: select; right-click: deselect.
-    if mouse_input.just_pressed(MouseButton::Left) {
+    // Left-click (release without a drag): select; right-click: deselect.
+    if mouse_input.just_released(MouseButton::Left) && !drag_state.dragging {
         let Ok((camera, cam_transform)) = camera_query.single() else { return; };
 
         // Convert screen cursor to world position.
@@ -135,6 +138,7 @@ fn collect_nn_data(
 /// directly over a food sprite so small buds are selectable.
 fn food_click_system(
     mouse_input: Res<ButtonInput<MouseButton>>,
+    drag_state: Res<CameraDragState>,
     mut egui_ctx: EguiContexts,
     windows: Query<&Window>,
     camera_query: Query<(&Camera, &GlobalTransform)>,
@@ -150,7 +154,7 @@ fn food_click_system(
     let Ok(window) = windows.single() else { return; };
     let Some(cursor_pos) = window.cursor_position() else { return; };
 
-    if mouse_input.just_pressed(MouseButton::Left) {
+    if mouse_input.just_released(MouseButton::Left) && !drag_state.dragging {
         let Ok((camera, cam_transform)) = camera_query.single() else { return; };
         let Ok(world_pos) = camera.viewport_to_world_2d(cam_transform, cursor_pos) else { return; };
 

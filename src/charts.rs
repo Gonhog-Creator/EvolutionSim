@@ -3,9 +3,9 @@ use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use egui_plot::{Line, Plot, PlotPoints};
 
 use crate::analytics::{AnalyticsData, TimeSeries, genome_from_vec};
-use crate::components::{Creature, CreaturePhenotype, Energy, Health, Age, Microbe, MicrobeType, Position};
+use crate::components::{Creature, CreatureBodyPlan, CreaturePhenotype, Energy, Health, Age, Microbe, MicrobeType, Position};
 use crate::creature_inspect::{NeuralNetData, SelectedCreature};
-use crate::genome::{derive_diet, Diet, BodyPlan, OFF_COLOR, SpeciesId};
+use crate::genome::{derive_diet, genetic_complexity, Diet, BodyPlan, OFF_COLOR, SpeciesId};
 use crate::neural::{N_INPUTS, N_OUTPUTS};
 use crate::state::AppState;
 
@@ -716,7 +716,8 @@ fn render_genealogy_tab(
                                 let color = species_color(&node.representative_genome);
                                 let genome = genome_from_vec(&node.representative_genome);
                                 let bp = genome.build_body_plan();
-                                draw_creature_preview(ui, rect, color, &bp);
+                                let ph = genome.decode();
+                                draw_creature_preview(ui, rect, color, &bp, ph.eye_count);
 
                                 ui.add_space(8.0);
                                 // Decode representative genome to show full phenotype.
@@ -762,10 +763,16 @@ fn render_genealogy_tab(
                                 // --- Senses ---
                                 ui.add_space(4.0);
                                 ui.label("Senses:");
-                                ui.label(format!("  Eyes: {}", ph.eye_count));
-                                ui.label(format!("  Eye angles: {:.2}, {:.2}, {:.2}", ph.eye_angles[0], ph.eye_angles[1], ph.eye_angles[2]));
-                                stat_bar(ui, "Eye FOV", ph.eye_fov, 0.2, 2.0, green);
-                                stat_bar(ui, "Vision range", ph.vision_range, 50.0, 200.0, green);
+                                if ph.eye_count > 0 {
+                                    ui.label(format!("  Eyes: {}", ph.eye_count));
+                                    ui.label(format!("  Eye angles: {:.2}, {:.2}, {:.2}", ph.eye_angles[0], ph.eye_angles[1], ph.eye_angles[2]));
+                                    stat_bar(ui, "Eye FOV", ph.eye_fov, 0.2, 2.0, green);
+                                    stat_bar(ui, "Vision range", ph.vision_range, 50.0, 200.0, green);
+                                    let vision_cost = 0.10 * ph.eye_count as f32 + 0.05 * ph.eye_fov * ph.eye_count as f32;
+                                    ui.label(format!("  Vision cost: +{:.2}", vision_cost));
+                                } else {
+                                    ui.label("  Eyes: none");
+                                }
                                 stat_bar(ui, "Color sensitivity", ph.color_sensitivity, 0.1, 0.5, green);
                                 stat_bar(ui, "Sens peak", ph.sens_peak, 0.0, crate::world::N_SPECTRAL_BANDS as f32, green);
                                 let sens_band = ph.sens_peak as usize % crate::world::N_SPECTRAL_BANDS;
@@ -781,8 +788,6 @@ fn render_genealogy_tab(
                                     crate::world::LightSpectrum::band_center_nm(mark_band) as u32));
                                 stat_bar(ui, "Mark width", ph.mark_width, 0.5, crate::world::N_SPECTRAL_BANDS as f32, green);
                                 stat_bar(ui, "Mark strength", ph.mark_strength, 0.0, 1.0, green);
-                                let vision_cost = 0.10 * ph.eye_count as f32 + 0.05 * ph.eye_fov * ph.eye_count as f32;
-                                ui.label(format!("  Vision cost: +{:.2}", vision_cost));
 
                                 // --- Environment ---
                                 ui.add_space(4.0);
@@ -848,7 +853,7 @@ fn stat_bar(ui: &mut egui::Ui, label: &str, value: f32, min: f32, max: f32, colo
 /// Draw a creature preview using its body plan: main body, segments, tail, and fins.
 /// Autoscales to fill the preview rect. Draws an organic creature silhouette
 /// (elliptical body, head bump, eye, triangular tail/fins) rather than flat rectangles.
-fn draw_creature_preview(ui: &mut egui::Ui, rect: egui::Rect, color: egui::Color32, bp: &BodyPlan) {
+fn draw_creature_preview(ui: &mut egui::Ui, rect: egui::Rect, color: egui::Color32, bp: &BodyPlan, eye_count: usize) {
     let painter = ui.painter();
 
     let n_segs = bp.segments.len();
@@ -975,19 +980,21 @@ fn draw_creature_preview(ui: &mut egui::Ui, rect: egui::Rect, color: egui::Color
     );
 
     // --- Eye: small dark dot on the head ---
-    let eye_r = head_r * 0.35;
-    let eye_x = head_x + head_r * 0.4;
-    painter.circle_filled(
-        egui::pos2(eye_x, cy - head_r * 0.2),
-        eye_r,
-        egui::Color32::from_rgb(20, 20, 30),
-    );
-    // Eye highlight
-    painter.circle_filled(
-        egui::pos2(eye_x + eye_r * 0.3, cy - head_r * 0.35),
-        eye_r * 0.35,
-        egui::Color32::from_rgb(200, 200, 220),
-    );
+    if eye_count > 0 {
+        let eye_r = head_r * 0.35;
+        let eye_x = head_x + head_r * 0.4;
+        painter.circle_filled(
+            egui::pos2(eye_x, cy - head_r * 0.2),
+            eye_r,
+            egui::Color32::from_rgb(20, 20, 30),
+        );
+        // Eye highlight
+        painter.circle_filled(
+            egui::pos2(eye_x + eye_r * 0.3, cy - head_r * 0.35),
+            eye_r * 0.35,
+            egui::Color32::from_rgb(200, 200, 220),
+        );
+    }
 }
 
 /// Draw a filled ellipse using a convex polygon approximation.
@@ -1039,7 +1046,7 @@ fn creature_info_window_system(
     mut contexts: EguiContexts,
     selected: Res<SelectedCreature>,
     analytics: Res<AnalyticsData>,
-    creature_query: Query<(&Energy, &Health, &Age, &CreaturePhenotype, &SpeciesId), With<Creature>>,
+    creature_query: Query<(&Energy, &Health, &Age, &CreaturePhenotype, &CreatureBodyPlan, &SpeciesId), With<Creature>>,
     microbe_query: Query<(&Energy, &Position, &MicrobeType), With<Microbe>>,
     mut charts_open: ResMut<ChartsOpen>,
     mut chart_tab: ResMut<ChartTab>,
@@ -1050,7 +1057,7 @@ fn creature_info_window_system(
     let Ok(ctx) = contexts.ctx_mut() else { return; };
 
     // Try creature first, then microbe.
-    if let Ok((energy, health, age, phenotype, species_id)) = creature_query.get(entity) {
+    if let Ok((energy, health, age, phenotype, body_plan, species_id)) = creature_query.get(entity) {
         egui::Window::new("Creature")
             .default_size([250.0, 300.0])
             .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
@@ -1073,6 +1080,7 @@ fn creature_info_window_system(
 
                 ui.label(format!("Diet: {:?}", derive_diet(phenotype.0.food_mask)));
                 ui.label(format!("Age: {:.0}s", age.0));
+                ui.label(format!("Genetic complexity: {:.1}", genetic_complexity(&phenotype.0, &body_plan.0)));
                 ui.add_space(4.0);
 
                 ui.label("Vitals:");

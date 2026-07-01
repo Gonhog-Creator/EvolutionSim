@@ -53,6 +53,7 @@ impl Activation {
         }
     }
 
+    #[allow(dead_code)]
     pub fn from_byte(b: u8) -> Self {
         Self::ALL[(b as usize) % Self::ALL.len()]
     }

@@ -35,6 +35,7 @@ pub struct LightSpectrum {
 
 impl LightSpectrum {
     /// Full-spectrum light at a given intensity (used for development/testing).
+    #[allow(dead_code)]
     pub fn full(intensity: f32) -> Self {
         Self {
             bands: [intensity; N_SPECTRAL_BANDS],
@@ -372,6 +373,7 @@ impl WorldGrid {
 
     /// Whether an axis-aligned bounding box overlaps any solid tiles.
     /// Checks the four corners of the box against the tile grid.
+    #[allow(dead_code)]
     pub fn is_solid_aabb(&self, center: Vec2, half_w: f32, half_h: f32, world_width: f32, world_height: f32) -> bool {
         let corners = [
             Vec2::new(center.x - half_w, center.y - half_h),
@@ -819,9 +821,9 @@ pub(crate) fn update_light_grid(
     let w = light_grid.width;
     let h = grid.height;
 
-    // Offset so sunrise is at ~8am: day_phase=0 corresponds to 8:00.
-    // At elapsed=0 (0:00), day_phase = -TAU/3, sun_height ≈ -0.87 (deep night).
-    let day_phase = (stats.elapsed / DAY_LENGTH) * std::f32::consts::TAU - std::f32::consts::TAU / 3.0;
+    // Offset so the first day starts in the morning (~8am). At elapsed=0,
+    // day_phase = TAU/12, sun_height ≈ 0.5 (well after sunrise).
+    let day_phase = (stats.elapsed / DAY_LENGTH) * std::f32::consts::TAU + std::f32::consts::TAU / 12.0;
     let sun_height = day_phase.sin();
     let sun_arc = sun_height.max(0.0);
     let sun_angle = day_phase.rem_euclid(std::f32::consts::TAU).min(std::f32::consts::PI);
@@ -995,7 +997,7 @@ fn update_sky(
     mut clear_color: ResMut<ClearColor>,
     mut star_query: Query<(&Star, &mut Sprite)>,
 ) {
-    let day_phase = (stats.elapsed / DAY_LENGTH) * std::f32::consts::TAU - std::f32::consts::TAU / 3.0;
+    let day_phase = (stats.elapsed / DAY_LENGTH) * std::f32::consts::TAU + std::f32::consts::TAU / 12.0;
     let sun_height = day_phase.sin();
     let sun_arc = sun_height.max(0.0);
 
@@ -1031,29 +1033,35 @@ pub fn init_world(
     mut commands: Commands,
     settings: Res<Settings>,
     _asset_server: Res<AssetServer>,
+    loaded: Res<crate::save::LoadedFromSave>,
 ) {
     let w = settings.simulation.world_tiles_width;
     let h = settings.simulation.world_tiles_height;
-    let mut grid = WorldGrid::new(w, h);
-    let light_grid = LightGrid::new(w, h);
 
-    // ── Multi-biome generation: assigns biomes (Voronoi-style),
-    // applies ambient (fluid + temperature + oxygen), scatters
-    // biome-specific solids, places features (vents, magma pockets,
-    // nutrient seeps), and marks BIOME_PLANT_ZONE flags. ──
-    let mut biome_rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0xB10E_5EED);
-    crate::biomes::generate_world_biomes(&mut grid, &mut biome_rng, settings.simulation.seed);
+    // When loading a save, the WorldGrid is restored from the save file before
+    // this system runs. Skip procedural generation so we don't overwrite it.
+    if !loaded.0 {
+        let mut grid = WorldGrid::new(w, h);
 
-    // Hard stone border around the map for confinement (overlays biomes at edges).
-    let mut rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0x5701_4E20);
-    grid.generate_stone_border(&mut rng);
+        // ── Multi-biome generation: assigns biomes (Voronoi-style),
+        // applies ambient (fluid + temperature + oxygen), scatters
+        // biome-specific solids, places features (vents, magma pockets,
+        // nutrient seeps), and marks BIOME_PLANT_ZONE flags. ──
+        let mut biome_rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0xB10E_5EED);
+        crate::biomes::generate_world_biomes(&mut grid, &mut biome_rng, settings.simulation.seed);
 
-    // Legacy zone flags for debug overlays and the existing kelp/stalactite logic.
-    grid.detect_plant_zones();
-    grid.detect_stalactite_zones();
+        // Hard stone border around the map for confinement (overlays biomes at edges).
+        let mut rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0x5701_4E20);
+        grid.generate_stone_border(&mut rng);
 
-    commands.insert_resource(grid);
-    commands.insert_resource(light_grid);
+        // Legacy zone flags for debug overlays and the existing kelp/stalactite logic.
+        grid.detect_plant_zones();
+        grid.detect_stalactite_zones();
+
+        commands.insert_resource(grid);
+    }
+
+    commands.insert_resource(LightGrid::new(w, h));
     commands.insert_resource(SignalGrid::new(w, h));
     commands.insert_resource(SpectralConfig::default());
     commands.insert_resource(SelectedLightBand::default());

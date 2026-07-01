@@ -174,6 +174,24 @@ pub fn derive_diet(food_mask: FoodMask) -> Diet {
     }
 }
 
+/// Heuristic genetic complexity score: a simple additive measure of how much
+/// phenotype machinery the creature is running. Body segments, tail, fins, eyes,
+/// active sensory/mark systems, and diet versatility all add points. This is not
+/// a neural-network size metric (that architecture is fixed), but rather an
+/// estimate of expressed genomic complexity.
+pub fn genetic_complexity(ph: &Phenotype, bp: &BodyPlan) -> f32 {
+    let base = 1.0;
+    let body = bp.segments.len() as f32 * 2.0
+        + if bp.tail_len > 0.05 { 2.0 } else { 0.0 }
+        + if bp.fin_size > 0.05 { 2.0 } else { 0.0 };
+    let senses = ph.eye_count as f32 * 3.0
+        + if ph.color_sensitivity > 0.15 { 1.0 } else { 0.0 }
+        + if ph.sens_strength > 0.1 { 2.0 } else { 0.0 }
+        + if ph.mark_strength > 0.1 { 1.0 } else { 0.0 };
+    let diet = ph.food_mask.count_ones() as f32 * 1.5;
+    base + body + senses + diet
+}
+
 // Genome byte offsets (per spec)
 const OFF_VERSION: usize = 0;
 const OFF_SPEED: usize = 1;

@@ -208,7 +208,16 @@ pub fn build_fan_l_system(phenotype: &crate::genome::PlantPhenotype, start_pos: 
 /// For every biome, gathers the tiles flagged `BIOME_PLANT_ZONE` and spawns
 /// up to `MAX_PLANTS_PER_BIOME` plants — picking species randomly from
 /// `biome.plants()` with `biome.plant_density()` probability per zone tile.
-fn spawn_plants(mut commands: Commands, settings: Res<Settings>, grid: Res<WorldGrid>, food_textures: Res<FoodTextures>) {
+fn spawn_plants(
+    mut commands: Commands,
+    settings: Res<Settings>,
+    grid: Res<WorldGrid>,
+    food_textures: Res<FoodTextures>,
+    loaded: Res<crate::save::LoadedFromSave>,
+) {
+    if loaded.0 {
+        return;
+    }
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let w = settings.simulation.world_tiles_width;
