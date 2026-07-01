@@ -4,7 +4,7 @@ use bevy_egui::{egui, EguiContexts};
 use crate::camera::{drag_camera, CameraDragState};
 use crate::components::*;
 use crate::creature_ai::SensorArray;
-use crate::neural::BrainActivations;
+use crate::neural::{Brain, BrainActivations};
 use crate::state::AppState;
 
 /// Currently selected creature entity (if any).
@@ -19,6 +19,11 @@ pub struct SelectedFood(pub Option<Entity>);
 #[derive(Resource, Default)]
 pub struct NeuralNetData {
     pub activations: BrainActivations,
+    /// Snapshot of the selected creature's brain (weights + per-neuron
+    /// activation types), used by the visualizer to draw connection
+    /// strength and highlight `Latch` neurons. `None` when nothing valid is
+    /// selected.
+    pub brain: Option<Brain>,
     pub valid: bool,
 }
 
@@ -130,6 +135,7 @@ fn collect_nn_data(
     };
 
     nn_data.activations = brain.0.forward_with_activations(&sensor.data);
+    nn_data.brain = Some(brain.0.clone());
     nn_data.valid = true;
 }
 

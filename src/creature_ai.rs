@@ -771,10 +771,10 @@ pub fn neural_attack_system(
 
 pub fn neural_ai_system(
     mut timings: ResMut<SystemTimings>,
-    mut query: Query<(&SensorArray, &CreatureBrain, &mut BehaviorWeights), With<Creature>>,
+    mut query: Query<(&SensorArray, &mut CreatureBrain, &mut BehaviorWeights), With<Creature>>,
 ) {
     let _start = std::time::Instant::now();
-    for (sensor, brain, mut weights) in query.iter_mut() {
+    for (sensor, mut brain, mut weights) in query.iter_mut() {
         let outputs = brain.0.forward(&sensor.data);
         for i in 0..N_BEHAVIORS.min(outputs.len()) {
             weights.weights[i] = outputs[i];

@@ -736,12 +736,14 @@ fn reproduction_system(
                 let cg = parent_genome.0.mutate(&mut rng.0, MutationParams::default());
                 let mut cb = parent_brain.0.clone();
                 cb.mutate(&mut rng.0, NEURAL_MUTATION_RATE, NEURAL_MUTATION_SIGMA);
+                cb.reset_latch_state();
                 (cg, cb)
             }
         } else {
             let cg = parent_genome.0.mutate(&mut rng.0, MutationParams::default());
             let mut cb = parent_brain.0.clone();
             cb.mutate(&mut rng.0, NEURAL_MUTATION_RATE, NEURAL_MUTATION_SIGMA);
+            cb.reset_latch_state();
             (cg, cb)
         };
 

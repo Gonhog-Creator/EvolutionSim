@@ -6,7 +6,7 @@ use crate::analytics::{AnalyticsData, TimeSeries, genome_from_vec};
 use crate::components::{Creature, CreatureBodyPlan, CreaturePhenotype, Energy, Health, Age, Microbe, MicrobeType, Position};
 use crate::creature_inspect::{NeuralNetData, SelectedCreature};
 use crate::genome::{derive_diet, genetic_complexity, Diet, BodyPlan, OFF_COLOR, SpeciesId};
-use crate::neural::{N_INPUTS, N_OUTPUTS};
+use crate::neural::{Activation, Brain, N_H1, N_H2, N_INPUTS, N_OUTPUTS};
 use crate::state::AppState;
 
 /// Whether the analytics charts window is open.
@@ -1144,11 +1144,11 @@ fn neural_network_window_system(
                 ui.label("No data (creature may have died)");
                 return;
             }
-            draw_neural_network(ui, &nn_data.activations);
+            draw_neural_network(ui, &nn_data.activations, nn_data.brain.as_ref());
         });
 }
 
-fn draw_neural_network(ui: &mut egui::Ui, activations: &crate::neural::BrainActivations) {
+fn draw_neural_network(ui: &mut egui::Ui, activations: &crate::neural::BrainActivations, brain: Option<&Brain>) {
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), ui.available_height().min(350.0)),
         egui::Sense::hover(),
@@ -1209,6 +1209,15 @@ fn draw_neural_network(ui: &mut egui::Ui, activations: &crate::neural::BrainActi
             _ => 2,
         };
 
+        // Real weight matrix for this layer pair, if a brain snapshot is
+        // available, used to scale line width by connection strength.
+        let weights: Option<&[f32]> = brain.map(|b| match li {
+            0 => b.w1(),
+            1 => b.w2(),
+            _ => b.w3(),
+        });
+        let n_in = from_layer.len();
+
         for (ti, &t_val) in to_layer.iter().enumerate() {
             // Find top source nodes by |activation|
             let mut indices: Vec<usize> = (0..from_layer.len()).collect();
@@ -1224,9 +1233,15 @@ fn draw_neural_network(ui: &mut egui::Ui, activations: &crate::neural::BrainActi
                 } else {
                     egui::Color32::from_rgba_unmultiplied(255, 80, 80, alpha) // inhibitory: red
                 };
+                let line_width = if let Some(w) = weights {
+                    let weight_mag = w[ti * n_in + si].abs();
+                    0.5 + weight_mag.min(3.0) / 3.0 * 3.0
+                } else {
+                    0.8
+                };
                 painter.line_segment(
                     [from_pos[si], to_pos[ti]],
-                    egui::Stroke::new(0.8, color),
+                    egui::Stroke::new(line_width, color),
                 );
             }
         }
@@ -1253,8 +1268,21 @@ fn draw_neural_network(ui: &mut egui::Ui, activations: &crate::neural::BrainActi
                 )
             };
             painter.circle_filled(pos, node_radius, color);
-            // Outline
-            painter.circle_stroke(pos, node_radius, egui::Stroke::new(0.5, egui::Color32::from_gray(60)));
+            // Outline: orange for Latch neurons (only hidden layers have an
+            // activation type; inputs/outputs fall back to the default gray).
+            let is_latch = brain
+                .map(|b| match li {
+                    1 => b.act_h1[i] == Activation::Latch,
+                    2 => b.act_h2[i] == Activation::Latch,
+                    _ => false,
+                })
+                .unwrap_or(false);
+            let outline = if is_latch {
+                egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 165, 0))
+            } else {
+                egui::Stroke::new(0.5, egui::Color32::from_gray(60))
+            };
+            painter.circle_stroke(pos, node_radius, outline);
         }
     }
 
@@ -1296,5 +1324,21 @@ fn draw_neural_network(ui: &mut egui::Ui, activations: &crate::neural::BrainActi
             label_font.clone(),
             egui::Color32::from_gray(200),
         );
+    }
+
+    // Brain complexity summary: at a glance, how many hidden neurons use a
+    // plain activation vs. a Latch (memory) activation. As NEAT topologies
+    // arrive this is the natural place to add node/connection counts too.
+    if let Some(b) = brain {
+        let latch_count = b.act_h1.iter().filter(|a| **a == Activation::Latch).count()
+            + b.act_h2.iter().filter(|a| **a == Activation::Latch).count();
+        let total_hidden = N_H1 + N_H2;
+        ui.add_space(4.0);
+        ui.label(format!(
+            "Brain complexity: {} hidden neurons ({} normal, {} latch)",
+            total_hidden,
+            total_hidden - latch_count,
+            latch_count
+        ));
     }
 }

@@ -11,8 +11,11 @@ pub const N_OUTPUTS: usize = 10;
 /// Per-neuron activation function. Hidden layers pick one of these per neuron
 /// based on the genome's `neural_seed`; outputs always use Tanh for stability.
 /// Inspired by The Bibites' 12-activation palette (Sigmoid/Linear/TanH/Sine/
-/// ReLU/Gaussian/...). All choices are stateless to keep the forward pass pure
-/// and the simulation deterministic.
+/// ReLU/Gaussian/...). Every variant except `Latch` is stateless so the
+/// forward pass stays pure and deterministic; `Latch` is a leaky integrator
+/// that gives a neuron short-term memory (Tier 1 of the neural complexity
+/// roadmap — memory emerging from a dedicated recurrent primitive rather than
+/// from network size alone).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Activation {
@@ -24,10 +27,16 @@ pub enum Activation {
     Gaussian = 5,
     Absolute = 6,
     SoftSign = 7,
+    Latch = 8,
 }
 
+/// Retention factor for `Activation::Latch`'s leaky integration:
+/// `new = RETENTION * old + (1 - RETENTION) * tanh(x)`. Higher = slower to
+/// forget, closer to a true latch; lower = closer to a plain Tanh neuron.
+const LATCH_RETENTION: f32 = 0.9;
+
 impl Activation {
-    pub const ALL: [Activation; 8] = [
+    pub const ALL: [Activation; 9] = [
         Activation::Tanh,
         Activation::Sigmoid,
         Activation::Linear,
@@ -36,10 +45,14 @@ impl Activation {
         Activation::Gaussian,
         Activation::Absolute,
         Activation::SoftSign,
+        Activation::Latch,
     ];
 
+    /// Apply the activation to a weighted input sum. `state` is this neuron's
+    /// persisted value from the previous tick; only `Latch` reads and updates
+    /// it, every other variant ignores it and stays a pure function of `x`.
     #[inline]
-    pub fn apply(self, x: f32) -> f32 {
+    pub fn apply(self, x: f32, state: &mut f32) -> f32 {
         match self {
             Activation::Tanh => x.tanh(),
             Activation::Sigmoid => 1.0 / (1.0 + (-x).exp()),
@@ -50,6 +63,11 @@ impl Activation {
             Activation::Gaussian => (-x * x * 0.5).exp(),
             Activation::Absolute => x.abs().min(3.0),
             Activation::SoftSign => x / (1.0 + x.abs()),
+            Activation::Latch => {
+                let new_state = LATCH_RETENTION * *state + (1.0 - LATCH_RETENTION) * x.tanh();
+                *state = new_state;
+                new_state
+            }
         }
     }
 
@@ -72,6 +90,11 @@ pub struct Brain {
     /// always Tanh so action logits stay bounded in [-1, 1].
     pub act_h1: [Activation; N_H1],
     pub act_h2: [Activation; N_H2],
+    /// Persisted state for any neuron using `Activation::Latch`. Ignored (but
+    /// still stored) for neurons using a stateless activation. Reset to zero
+    /// at birth — this is transient runtime memory, not a heritable trait.
+    latch_h1: [f32; N_H1],
+    latch_h2: [f32; N_H2],
 }
 
 /// Snapshot of all layer activations for a single forward pass.
@@ -108,20 +131,27 @@ impl Brain {
         let b3 = random_weights(&mut rng);
         let act_h1 = random_activations::<N_H1>(&mut rng);
         let act_h2 = random_activations::<N_H2>(&mut rng);
-        Brain { w1, b1, w2, b2, w3, b3, act_h1, act_h2 }
+        Brain { w1, b1, w2, b2, w3, b3, act_h1, act_h2, latch_h1: [0.0; N_H1], latch_h2: [0.0; N_H2] }
     }
 
     /// Forward pass. Returns action logits (tanh-activated outputs).
-    pub fn forward(&self, inputs: &[f32; N_INPUTS]) -> [f32; N_OUTPUTS] {
-        let h1 = layer_forward_per_neuron::<N_INPUTS, N_H1>(&self.w1, &self.b1, inputs, &self.act_h1);
-        let h2 = layer_forward_per_neuron::<N_H1, N_H2>(&self.w2, &self.b2, &h1, &self.act_h2);
+    /// Takes `&mut self` because `Activation::Latch` neurons persist state
+    /// across ticks — this is the simulation's authoritative forward pass.
+    pub fn forward(&mut self, inputs: &[f32; N_INPUTS]) -> [f32; N_OUTPUTS] {
+        let h1 = layer_forward_per_neuron::<N_INPUTS, N_H1>(&self.w1, &self.b1, inputs, &self.act_h1, &mut self.latch_h1);
+        let h2 = layer_forward_per_neuron::<N_H1, N_H2>(&self.w2, &self.b2, &h1, &self.act_h2, &mut self.latch_h2);
         layer_forward::<N_H2, N_OUTPUTS>(&self.w3, &self.b3, &h2, tanh)
     }
 
-    /// Forward pass that also returns intermediate activations for visualization.
+    /// Forward pass that also returns intermediate activations for
+    /// visualization. Takes `&self` and previews `Latch` neurons against a
+    /// scratch copy of their state so inspecting a creature never advances
+    /// its real memory (observing it would otherwise change its behavior).
     pub fn forward_with_activations(&self, inputs: &[f32; N_INPUTS]) -> BrainActivations {
-        let h1 = layer_forward_per_neuron::<N_INPUTS, N_H1>(&self.w1, &self.b1, inputs, &self.act_h1);
-        let h2 = layer_forward_per_neuron::<N_H1, N_H2>(&self.w2, &self.b2, &h1, &self.act_h2);
+        let mut latch1_scratch = self.latch_h1;
+        let mut latch2_scratch = self.latch_h2;
+        let h1 = layer_forward_per_neuron::<N_INPUTS, N_H1>(&self.w1, &self.b1, inputs, &self.act_h1, &mut latch1_scratch);
+        let h2 = layer_forward_per_neuron::<N_H1, N_H2>(&self.w2, &self.b2, &h1, &self.act_h2, &mut latch2_scratch);
         let out = layer_forward::<N_H2, N_OUTPUTS>(&self.w3, &self.b3, &h2, tanh);
         BrainActivations {
             inputs: *inputs,
@@ -130,6 +160,20 @@ impl Brain {
             outputs: out,
         }
     }
+
+    /// Clear all `Latch` neuron memory. Called at birth so a child starts
+    /// with a blank slate rather than inheriting a parent's transient state.
+    pub fn reset_latch_state(&mut self) {
+        self.latch_h1 = [0.0; N_H1];
+        self.latch_h2 = [0.0; N_H2];
+    }
+
+    /// Raw weight matrices, exposed read-only for UI/inspection (e.g. drawing
+    /// connection strength in the neural network visualizer). Row-major:
+    /// `w[out * n_in + in]`.
+    pub fn w1(&self) -> &[f32] { &self.w1 }
+    pub fn w2(&self) -> &[f32] { &self.w2 }
+    pub fn w3(&self) -> &[f32] { &self.w3 }
 
     /// Build a brain with minimal survival wiring. Creatures can seek food,
     /// follow nutrient gradients, avoid walls, and wander. All other behaviors
@@ -149,6 +193,8 @@ impl Brain {
             // Mutation introduces activation diversity over generations.
             act_h1: [Activation::Tanh; N_H1],
             act_h2: [Activation::Tanh; N_H2],
+            latch_h1: [0.0; N_H1],
+            latch_h2: [0.0; N_H2],
         };
 
         // H1[0] = food_dir_x, H1[1] = food_dir_y
@@ -274,6 +320,7 @@ impl Brain {
             if rng.random_range(0.0..1.0_f32) < 0.5 { *ca = *ba; }
         }
         child.mutate(rng, rate, sigma);
+        child.reset_latch_state();
         child
     }
 }
@@ -295,12 +342,15 @@ fn layer_forward<const N_IN: usize, const N_OUT: usize>(
     out
 }
 
-/// Layer with per-output-neuron activation functions.
+/// Layer with per-output-neuron activation functions. `latch_state` holds
+/// each neuron's persisted value across ticks (only read/written by neurons
+/// using `Activation::Latch`; harmless no-op for every other activation).
 fn layer_forward_per_neuron<const N_IN: usize, const N_OUT: usize>(
     w: &[f32],
     b: &[f32],
     x: &[f32; N_IN],
     acts: &[Activation; N_OUT],
+    latch_state: &mut [f32; N_OUT],
 ) -> [f32; N_OUT] {
     let mut out = [0.0f32; N_OUT];
     for i in 0..N_OUT {
@@ -308,7 +358,7 @@ fn layer_forward_per_neuron<const N_IN: usize, const N_OUT: usize>(
         for j in 0..N_IN {
             sum += w[i * N_IN + j] * x[j];
         }
-        out[i] = acts[i].apply(sum);
+        out[i] = acts[i].apply(sum, &mut latch_state[i]);
     }
     out
 }
@@ -349,10 +399,73 @@ mod tests {
     fn all_activations_are_finite_for_typical_inputs() {
         for act in Activation::ALL.iter() {
             for &x in &[-10.0_f32, -1.0, -0.1, 0.0, 0.1, 1.0, 10.0] {
-                let y = act.apply(x);
+                let mut state = 0.0_f32;
+                let y = act.apply(x, &mut state);
                 assert!(y.is_finite(), "activation {:?} produced non-finite for x={}", act, x);
+                assert!(state.is_finite());
             }
         }
+    }
+
+    #[test]
+    fn latch_activation_persists_state_across_calls() {
+        // A fixed positive input should pull the latch state up gradually
+        // rather than snapping straight to tanh(x) like a stateless neuron.
+        let mut state = 0.0_f32;
+        let first = Activation::Latch.apply(5.0, &mut state);
+        let second = Activation::Latch.apply(5.0, &mut state);
+        assert!(first > 0.0 && first < 1.0, "expected partial move toward tanh(5), got {}", first);
+        assert!(second > first, "latch should keep integrating toward tanh(x) over repeated calls");
+        assert!(second < 1.0);
+    }
+
+    #[test]
+    fn latch_activation_holds_value_when_input_returns_to_zero() {
+        // Push the latch up, then feed zero input — it should decay slowly,
+        // not reset immediately, which is what makes it useful as memory.
+        let mut state = 0.0_f32;
+        for _ in 0..20 {
+            Activation::Latch.apply(5.0, &mut state);
+        }
+        let charged = state;
+        assert!(charged > 0.5, "latch should have charged up, got {}", charged);
+        let after_one_zero_input = Activation::Latch.apply(0.0, &mut state);
+        assert!(
+            after_one_zero_input > charged * 0.5,
+            "latch should decay slowly, not collapse in one tick: {} -> {}",
+            charged,
+            after_one_zero_input
+        );
+    }
+
+    #[test]
+    fn forward_with_activations_does_not_mutate_latch_state() {
+        // The inspector's preview call must be side-effect free so watching a
+        // creature never changes its actual behavior.
+        let mut brain = Brain::from_seed(7);
+        for a in brain.act_h1.iter_mut() {
+            *a = Activation::Latch;
+        }
+        let inputs = [0.7_f32; N_INPUTS];
+        let before = brain.latch_h1;
+        let _ = brain.forward_with_activations(&inputs);
+        assert_eq!(brain.latch_h1, before, "preview forward pass must not persist latch state");
+        let _ = brain.forward(&inputs);
+        assert_ne!(brain.latch_h1, before, "the real forward pass must advance latch state");
+    }
+
+    #[test]
+    fn reset_latch_state_clears_memory() {
+        let mut brain = Brain::from_seed(7);
+        for a in brain.act_h1.iter_mut() {
+            *a = Activation::Latch;
+        }
+        let inputs = [0.7_f32; N_INPUTS];
+        let _ = brain.forward(&inputs);
+        assert_ne!(brain.latch_h1, [0.0; N_H1]);
+        brain.reset_latch_state();
+        assert_eq!(brain.latch_h1, [0.0; N_H1]);
+        assert_eq!(brain.latch_h2, [0.0; N_H2]);
     }
 
     #[test]
@@ -370,7 +483,7 @@ mod tests {
     #[test]
     fn forward_pass_outputs_stay_bounded() {
         // Output layer is always Tanh so outputs must remain within [-1, 1].
-        let brain = Brain::from_seed(123);
+        let mut brain = Brain::from_seed(123);
         let inputs = [0.5_f32; N_INPUTS];
         let out = brain.forward(&inputs);
         for &v in out.iter() {
