@@ -9,7 +9,7 @@
 //! Entity counts roughly mirror the 2.0 performance milestones (3k -> 5k -> 8k).
 
 use bevy::prelude::{Entity, Vec2};
-use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
+use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
 use evolution_sim::spatial::SpatialHash;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;

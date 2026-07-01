@@ -1,10 +1,10 @@
+use crate::config::Settings;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use bevy_egui::EguiContexts;
-use crate::config::Settings;
 
 const PAN_SPEED: f32 = 500.0; // world units per second at scale 1.0
-const ZOOM_STEP: f32 = 0.03;  // lowered for trackpad smoothness
+const ZOOM_STEP: f32 = 0.03; // lowered for trackpad smoothness
 const KEY_ZOOM_STEP: f32 = 0.1;
 const MAX_SCALE: f32 = 10.0;
 /// How many tiles of margin beyond the world border the camera can show.
@@ -47,10 +47,15 @@ pub fn drag_camera(
     mut drag_state: ResMut<CameraDragState>,
     mut query: Query<(&mut Transform, &Projection), With<Camera2d>>,
 ) {
-    let Ok(window) = windows.single() else { return; };
+    let Ok(window) = windows.single() else {
+        return;
+    };
 
     if mouse_input.just_pressed(MouseButton::Left) {
-        let over_egui = egui_ctx.ctx_mut().map(|ctx| ctx.is_pointer_over_area()).unwrap_or(false);
+        let over_egui = egui_ctx
+            .ctx_mut()
+            .map(|ctx| ctx.is_pointer_over_area())
+            .unwrap_or(false);
         drag_state.dragging = false;
         if over_egui {
             drag_state.press_pos = None;
@@ -66,7 +71,9 @@ pub fn drag_camera(
         let (Some(press_pos), Some(last_pos)) = (drag_state.press_pos, drag_state.last_pos) else {
             return;
         };
-        let Some(cursor_pos) = window.cursor_position() else { return; };
+        let Some(cursor_pos) = window.cursor_position() else {
+            return;
+        };
 
         if !drag_state.dragging {
             if (cursor_pos - press_pos).length() < DRAG_THRESHOLD_PX {
@@ -140,10 +147,10 @@ fn zoom_camera(
     mut query: Query<(&mut Transform, &mut Projection), With<Camera2d>>,
 ) {
     // Don't zoom the game map when the pointer is over an egui window (e.g. charts).
-    if let Ok(ctx) = egui_ctx.ctx_mut() {
-        if ctx.is_pointer_over_area() {
-            return;
-        }
+    if let Ok(ctx) = egui_ctx.ctx_mut()
+        && ctx.is_pointer_over_area()
+    {
+        return;
     }
 
     let scroll_delta = scroll.delta.y;
@@ -168,13 +175,17 @@ fn zoom_camera(
     let max_view_w = world_w + margin * 2.0;
     let max_view_h = world_h + margin * 2.0;
 
-    let Ok(window) = windows.single() else { return; };
+    let Ok(window) = windows.single() else {
+        return;
+    };
     let viewport_w = window.width();
     let viewport_h = window.height();
     let cursor_pos = window.cursor_position();
 
     // min_scale = smallest scale where the viewport still fits within max_view bounds.
-    let min_scale = (viewport_w / max_view_w).max(viewport_h / max_view_h).max(0.05);
+    let min_scale = (viewport_w / max_view_w)
+        .max(viewport_h / max_view_h)
+        .max(0.05);
 
     for (mut transform, mut projection) in query.iter_mut() {
         if let Projection::Orthographic(ortho) = &mut *projection {
@@ -194,10 +205,7 @@ fn zoom_camera(
             // Shift the camera so the world point under the cursor stays fixed
             // as the scale changes, instead of zooming into the screen center.
             if let Some(cursor) = cursor_pos {
-                let offset = Vec2::new(
-                    cursor.x - viewport_w / 2.0,
-                    viewport_h / 2.0 - cursor.y,
-                );
+                let offset = Vec2::new(cursor.x - viewport_w / 2.0, viewport_h / 2.0 - cursor.y);
                 let shift = offset * (old_scale - new_scale);
                 transform.translation.x += shift.x;
                 transform.translation.y += shift.y;

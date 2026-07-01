@@ -13,6 +13,7 @@ pub mod config;
 pub mod creature_ai;
 pub mod creature_inspect;
 pub mod genome;
+pub mod neat;
 pub mod neural;
 pub mod plants;
 pub mod save;

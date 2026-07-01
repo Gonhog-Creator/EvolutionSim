@@ -1,7 +1,7 @@
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{EguiContexts, egui};
 
-use crate::camera::{drag_camera, CameraDragState};
+use crate::camera::{CameraDragState, drag_camera};
 use crate::components::*;
 use crate::creature_ai::SensorArray;
 use crate::neural::{Brain, BrainActivations};
@@ -22,8 +22,14 @@ pub struct NeuralNetData {
     /// Snapshot of the selected creature's brain (weights + per-neuron
     /// activation types), used by the visualizer to draw connection
     /// strength and highlight `Latch` neurons. `None` when nothing valid is
-    /// selected.
+    /// selected, or the selected creature has a NEAT brain (see
+    /// `neat_summary`) instead of a Fixed one.
     pub brain: Option<Brain>,
+    /// Set when the selected creature has a NEAT brain instead of a Fixed
+    /// one: (hidden_nodes, connections, enabled_connections). The fixed
+    /// 4-layer visualizer can't render an arbitrary NEAT topology yet, so
+    /// the UI falls back to this summary.
+    pub neat_summary: Option<(usize, usize, usize)>,
     pub valid: bool,
 }
 
@@ -51,6 +57,7 @@ impl Plugin for CreatureInspectPlugin {
 }
 
 /// Handle mouse clicks on creatures. Left-click selects, right-click deselects.
+#[allow(clippy::type_complexity)]
 fn creature_click_system(
     mouse_input: Res<ButtonInput<MouseButton>>,
     drag_state: Res<CameraDragState>,
@@ -61,18 +68,24 @@ fn creature_click_system(
     mut selected: ResMut<SelectedCreature>,
 ) {
     // Don't pick when egui is using the pointer.
-    if let Ok(ctx) = egui_ctx.ctx_mut() {
-        if ctx.is_pointer_over_area() {
-            return;
-        }
+    if let Ok(ctx) = egui_ctx.ctx_mut()
+        && ctx.is_pointer_over_area()
+    {
+        return;
     }
 
-    let Ok(window) = windows.single() else { return; };
-    let Some(cursor_pos) = window.cursor_position() else { return; };
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let Some(cursor_pos) = window.cursor_position() else {
+        return;
+    };
 
     // Left-click (release without a drag): select; right-click: deselect.
     if mouse_input.just_released(MouseButton::Left) && !drag_state.dragging {
-        let Ok((camera, cam_transform)) = camera_query.single() else { return; };
+        let Ok((camera, cam_transform)) = camera_query.single() else {
+            return;
+        };
 
         // Convert screen cursor to world position.
         let Ok(world_pos) = camera.viewport_to_world_2d(cam_transform, cursor_pos) else {
@@ -86,7 +99,7 @@ fn creature_click_system(
             let dy = (world_pos.y - pos.0.y).abs();
             if dx <= bbox.half_w + 4.0 && dy <= bbox.half_h + 4.0 {
                 let dist = dx * dx + dy * dy;
-                if best.map_or(true, |(_, d)| dist < d) {
+                if best.is_none_or(|(_, d)| dist < d) {
                     best = Some((entity, dist));
                 }
             }
@@ -99,14 +112,19 @@ fn creature_click_system(
 }
 
 /// Smoothly move the camera to follow the selected creature.
+#[allow(clippy::type_complexity)]
 fn camera_follow_system(
     selected: Res<SelectedCreature>,
     pos_query: Query<&Position, Or<(With<Creature>, With<Microbe>)>>,
     mut camera_query: Query<&mut Transform, With<Camera2d>>,
     time: Res<Time>,
 ) {
-    let Some(entity) = selected.0 else { return; };
-    let Ok(target_pos) = pos_query.get(entity) else { return; };
+    let Some(entity) = selected.0 else {
+        return;
+    };
+    let Ok(target_pos) = pos_query.get(entity) else {
+        return;
+    };
 
     let lerp_speed = 5.0; // higher = snappier
     let dt = time.delta_secs().min(0.05);
@@ -134,8 +152,21 @@ fn collect_nn_data(
         return;
     };
 
-    nn_data.activations = brain.0.forward_with_activations(&sensor.data);
-    nn_data.brain = Some(brain.0.clone());
+    match brain {
+        CreatureBrain::Fixed(b) => {
+            nn_data.activations = b.forward_with_activations(&sensor.data);
+            nn_data.brain = Some(b.as_ref().clone());
+            nn_data.neat_summary = None;
+        }
+        CreatureBrain::Neat(g) => {
+            nn_data.brain = None;
+            nn_data.neat_summary = Some((
+                g.hidden_node_count(),
+                g.connection_count(),
+                g.enabled_connection_count(),
+            ));
+        }
+    }
     nn_data.valid = true;
 }
 
@@ -151,18 +182,26 @@ fn food_click_system(
     food_query: Query<(Entity, &Position, &FoodBud), With<FoodBud>>,
     mut selected: ResMut<SelectedFood>,
 ) {
-    if let Ok(ctx) = egui_ctx.ctx_mut() {
-        if ctx.is_pointer_over_area() {
-            return;
-        }
+    if let Ok(ctx) = egui_ctx.ctx_mut()
+        && ctx.is_pointer_over_area()
+    {
+        return;
     }
 
-    let Ok(window) = windows.single() else { return; };
-    let Some(cursor_pos) = window.cursor_position() else { return; };
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let Some(cursor_pos) = window.cursor_position() else {
+        return;
+    };
 
     if mouse_input.just_released(MouseButton::Left) && !drag_state.dragging {
-        let Ok((camera, cam_transform)) = camera_query.single() else { return; };
-        let Ok(world_pos) = camera.viewport_to_world_2d(cam_transform, cursor_pos) else { return; };
+        let Ok((camera, cam_transform)) = camera_query.single() else {
+            return;
+        };
+        let Ok(world_pos) = camera.viewport_to_world_2d(cam_transform, cursor_pos) else {
+            return;
+        };
 
         let mut best: Option<(Entity, f32)> = None;
         for (entity, pos, bud) in food_query.iter() {
@@ -171,7 +210,7 @@ fn food_click_system(
             let dy = (world_pos.y - pos.0.y).abs();
             if dx <= half + 4.0 && dy <= half + 4.0 {
                 let dist = dx * dx + dy * dy;
-                if best.map_or(true, |(_, d)| dist < d) {
+                if best.is_none_or(|(_, d)| dist < d) {
                     best = Some((entity, dist));
                 }
             }
@@ -189,11 +228,21 @@ fn food_hover_system(
     camera_query: Query<(&Camera, &GlobalTransform)>,
     food_query: Query<(Entity, &Position, &FoodBud), With<FoodBud>>,
 ) {
-    let Ok(ctx) = egui_ctx.ctx_mut() else { return; };
-    let Ok(window) = windows.single() else { return; };
-    let Some(cursor_pos) = window.cursor_position() else { return; };
-    let Ok((camera, cam_transform)) = camera_query.single() else { return; };
-    let Ok(world_pos) = camera.viewport_to_world_2d(cam_transform, cursor_pos) else { return; };
+    let Ok(ctx) = egui_ctx.ctx_mut() else {
+        return;
+    };
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let Some(cursor_pos) = window.cursor_position() else {
+        return;
+    };
+    let Ok((camera, cam_transform)) = camera_query.single() else {
+        return;
+    };
+    let Ok(world_pos) = camera.viewport_to_world_2d(cam_transform, cursor_pos) else {
+        return;
+    };
 
     let mut hovered: Option<(Entity, f32)> = None;
     for (entity, pos, bud) in food_query.iter() {
@@ -202,14 +251,18 @@ fn food_hover_system(
         let dy = (world_pos.y - pos.0.y).abs();
         if dx <= half + 4.0 && dy <= half + 4.0 {
             let dist = dx * dx + dy * dy;
-            if hovered.map_or(true, |(_, d)| dist < d) {
+            if hovered.is_none_or(|(_, d)| dist < d) {
                 hovered = Some((entity, dist));
             }
         }
     }
 
-    let Some((entity, _)) = hovered else { return; };
-    let Ok((_, _, bud)) = food_query.get(entity) else { return; };
+    let Some((entity, _)) = hovered else {
+        return;
+    };
+    let Ok((_, _, bud)) = food_query.get(entity) else {
+        return;
+    };
 
     let kind = if bud.is_meat { "Meat" } else { "Plant" };
     let decay_text = if bud.is_meat && bud.growth_rate == 0.0 {
@@ -228,7 +281,10 @@ fn food_hover_system(
         egui::Id::new("food_hover_tip"),
         |ui| {
             ui.label(format!("{} food", kind));
-            ui.label(format!("{:.1} / {:.1} ({:.0}%)", bud.remaining, bud.max_energy, pct));
+            ui.label(format!(
+                "{:.1} / {:.1} ({:.0}%)",
+                bud.remaining, bud.max_energy, pct
+            ));
             ui.label(decay_text);
         },
     );
@@ -240,9 +296,15 @@ fn food_info_window_system(
     selected: Res<SelectedFood>,
     food_query: Query<(&FoodBud, &Position), With<FoodBud>>,
 ) {
-    let Some(entity) = selected.0 else { return; };
-    let Ok((bud, pos)) = food_query.get(entity) else { return; };
-    let Ok(ctx) = contexts.ctx_mut() else { return; };
+    let Some(entity) = selected.0 else {
+        return;
+    };
+    let Ok((bud, pos)) = food_query.get(entity) else {
+        return;
+    };
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
 
     let kind = if bud.is_meat { "Meat" } else { "Plant" };
     let decay_text = if bud.is_meat && bud.growth_rate == 0.0 {
@@ -261,7 +323,10 @@ fn food_info_window_system(
         .show(ctx, |ui| {
             ui.label(format!("Type: {}", kind));
             ui.label(format!("Position: {:.1}, {:.1}", pos.0.x, pos.0.y));
-            ui.label(format!("Remaining: {:.1} / {:.1}", bud.remaining, bud.max_energy));
+            ui.label(format!(
+                "Remaining: {:.1} / {:.1}",
+                bud.remaining, bud.max_energy
+            ));
             ui.label(format!("Saturation: {:.0}%", pct));
             ui.label(format!("State: {}", decay_text));
             ui.label(format!("Base size: {:.1}", bud.base_size));

@@ -1,11 +1,11 @@
-use bevy::prelude::*;
 use bevy::ecs::schedule::common_conditions::resource_changed;
+use bevy::prelude::*;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Settings;
-use crate::state::{sim_active, AppState, DebugZones, SimSpeed};
+use crate::state::{AppState, DebugZones, SimSpeed, sim_active};
 
 /// Maximum thickness (in tiles) of the random stone border.
 const MAX_BORDER_THICKNESS: usize = 5;
@@ -44,14 +44,15 @@ impl LightSpectrum {
 
     /// Start wavelength (nm) for a band (band N maps to SPECTRUM_MAX_NM).
     pub fn band_start_nm(band: usize) -> f32 {
-        SPECTRUM_MIN_NM + (band as f32) * (SPECTRUM_MAX_NM - SPECTRUM_MIN_NM) / N_SPECTRAL_BANDS as f32
+        SPECTRUM_MIN_NM
+            + (band as f32) * (SPECTRUM_MAX_NM - SPECTRUM_MIN_NM) / N_SPECTRAL_BANDS as f32
     }
 
     /// Center wavelength (nm) for a band.
     pub fn band_center_nm(band: usize) -> f32 {
-        SPECTRUM_MIN_NM + (band as f32 + 0.5) * (SPECTRUM_MAX_NM - SPECTRUM_MIN_NM) / N_SPECTRAL_BANDS as f32
+        SPECTRUM_MIN_NM
+            + (band as f32 + 0.5) * (SPECTRUM_MAX_NM - SPECTRUM_MIN_NM) / N_SPECTRAL_BANDS as f32
     }
-
 }
 
 /// Light arriving at a single tile.
@@ -64,7 +65,7 @@ pub struct LightLevel {
 #[derive(Resource, Clone, Debug)]
 pub struct SpectralConfig {
     pub uv_end: usize,      // 1 -> 400 nm
-    pub visible_end: usize,   // 5 -> 700 nm
+    pub visible_end: usize, // 5 -> 700 nm
 }
 
 impl Default for SpectralConfig {
@@ -87,7 +88,6 @@ impl SpectralConfig {
             "IR"
         }
     }
-
 }
 
 /// Per-tile light grid. Mirrors WorldGrid dimensions and indexing.
@@ -120,10 +120,10 @@ const G: f32 = 9.806_65; // m/s²
 const ALPHA_THERMAL: f32 = 2.1e-4; // 1/°C thermal expansion coefficient for water
 
 /// Physics tuning constants — match spec defaults
-const D_TEMP: f32 = 0.5;  // m²/s thermal diffusivity (boosted for gameplay so hot/cold tiles equalize visibly)
-const D_O2: f32 = 1.5e-5;  // m²/s oxygen diffusivity
-const D_NUTRIENTS: f32 = 0.01;  // m²/s nutrient diffusivity (boosted for gameplay)
-const DX: f32 = 1.0;        // tile size in metres
+const D_TEMP: f32 = 0.5; // m²/s thermal diffusivity (boosted for gameplay so hot/cold tiles equalize visibly)
+const D_O2: f32 = 1.5e-5; // m²/s oxygen diffusivity
+const D_NUTRIENTS: f32 = 0.01; // m²/s nutrient diffusivity (boosted for gameplay)
+const DX: f32 = 1.0; // tile size in metres
 const GAS_TRANSFER_K: f32 = 0.01; // surface reaeration rate
 const CONVECT_DAMPING: f32 = 0.5; // 1/s vertical velocity damping
 
@@ -198,15 +198,21 @@ impl TileKind {
     pub fn is_fluid(self) -> bool {
         matches!(
             self,
-            TileKind::Air | TileKind::Water | TileKind::Magma
-                | TileKind::PollutedWater | TileKind::BrineWater
+            TileKind::Air
+                | TileKind::Water
+                | TileKind::Magma
+                | TileKind::PollutedWater
+                | TileKind::BrineWater
         )
     }
 
     /// Whether this kind is a water-column fluid (Water, PollutedWater, BrineWater).
     /// Microbes and nutrients only exist in these tiles; air and magma are excluded.
     pub fn is_water(self) -> bool {
-        matches!(self, TileKind::Water | TileKind::PollutedWater | TileKind::BrineWater)
+        matches!(
+            self,
+            TileKind::Water | TileKind::PollutedWater | TileKind::BrineWater
+        )
     }
 
     /// Base render colour for this kind.
@@ -233,17 +239,17 @@ impl TileKind {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tile {
-    pub temperature: f32,          // °C
-    pub oxygen: f32,               // mg/L dissolved O₂
-    pub pressure: f32,             // Pa (hydrostatic + dynamic)
-    pub depth: f32,                // m
-    pub nutrients: f32,            // arbitrary food energy [0, 1]
+    pub temperature: f32, // °C
+    pub oxygen: f32,      // mg/L dissolved O₂
+    pub pressure: f32,    // Pa (hydrostatic + dynamic)
+    pub depth: f32,       // m
+    pub nutrients: f32,   // arbitrary food energy [0, 1]
     pub terrain_flags: u16,
-    pub heat_source: f32,          // °C/s added (vents, sunlight)
-    pub nutrient_regen: f32,       // nutrients/s regeneration rate
-    pub kind: TileKind,            // material type (collision + rendering)
-    pub vertical_velocity: f32,    // m/s, positive = upward (convection)
-    pub dynamic_pressure: f32,     // Pa, deviation from hydrostatic
+    pub heat_source: f32,       // °C/s added (vents, sunlight)
+    pub nutrient_regen: f32,    // nutrients/s regeneration rate
+    pub kind: TileKind,         // material type (collision + rendering)
+    pub vertical_velocity: f32, // m/s, positive = upward (convection)
+    pub dynamic_pressure: f32,  // Pa, deviation from hydrostatic
     /// Biome this tile belongs to (set by `biomes::generate_world_biomes`).
     pub biome: crate::biomes::Biome,
 }
@@ -316,7 +322,12 @@ impl WorldGrid {
             })
             .collect();
         let next = tiles.clone();
-        Self { width, height, tiles, next }
+        Self {
+            width,
+            height,
+            tiles,
+            next,
+        }
     }
 
     /// Export tiles for serialization.
@@ -327,7 +338,12 @@ impl WorldGrid {
     /// Reconstruct a WorldGrid from saved tile data.
     pub fn from_tiles(width: usize, height: usize, tiles: Vec<Tile>) -> Self {
         let next = tiles.clone();
-        Self { width, height, tiles, next }
+        Self {
+            width,
+            height,
+            tiles,
+            next,
+        }
     }
 
     #[inline]
@@ -374,25 +390,43 @@ impl WorldGrid {
     /// Whether an axis-aligned bounding box overlaps any solid tiles.
     /// Checks the four corners of the box against the tile grid.
     #[allow(dead_code)]
-    pub fn is_solid_aabb(&self, center: Vec2, half_w: f32, half_h: f32, world_width: f32, world_height: f32) -> bool {
+    pub fn is_solid_aabb(
+        &self,
+        center: Vec2,
+        half_w: f32,
+        half_h: f32,
+        world_width: f32,
+        world_height: f32,
+    ) -> bool {
         let corners = [
             Vec2::new(center.x - half_w, center.y - half_h),
             Vec2::new(center.x + half_w, center.y - half_h),
             Vec2::new(center.x - half_w, center.y + half_h),
             Vec2::new(center.x + half_w, center.y + half_h),
         ];
-        corners.iter().any(|corner| self.is_solid_at(*corner, world_width, world_height))
+        corners
+            .iter()
+            .any(|corner| self.is_solid_at(*corner, world_width, world_height))
     }
 
     /// Whether an AABB overlaps any impassable tile (solid or air).
-    pub fn is_blocked_aabb(&self, center: Vec2, half_w: f32, half_h: f32, world_width: f32, world_height: f32) -> bool {
+    pub fn is_blocked_aabb(
+        &self,
+        center: Vec2,
+        half_w: f32,
+        half_h: f32,
+        world_width: f32,
+        world_height: f32,
+    ) -> bool {
         let corners = [
             Vec2::new(center.x - half_w, center.y - half_h),
             Vec2::new(center.x + half_w, center.y - half_h),
             Vec2::new(center.x - half_w, center.y + half_h),
             Vec2::new(center.x + half_w, center.y + half_h),
         ];
-        corners.iter().any(|corner| self.is_blocked_at(*corner, world_width, world_height))
+        corners
+            .iter()
+            .any(|corner| self.is_blocked_at(*corner, world_width, world_height))
     }
 
     /// Generate a stone border of random per-cell thickness (up to
@@ -431,7 +465,8 @@ impl WorldGrid {
                 }
             }
         }
-        for arr in [&mut bottom].iter_mut() {
+        {
+            let arr = &mut (&mut bottom);
             smooth_edge(arr, BORDER_SMOOTHNESS as isize);
         }
         for arr in [&mut left, &mut right].iter_mut() {
@@ -439,14 +474,12 @@ impl WorldGrid {
         }
 
         for y in 0..h {
-            for x in 0..w {
+            for (x, &bottom_val) in bottom.iter().enumerate().take(w) {
                 // Don't overwrite air tiles — they should stay as sky.
                 if self.tile(x, y).kind == TileKind::Air {
                     continue;
                 }
-                let is_border = y >= h - bottom[x]
-                    || x < left[y]
-                    || x >= w - right[y];
+                let is_border = y >= h - bottom_val || x < left[y] || x >= w - right[y];
                 if is_border {
                     let tile = self.tile_mut(x, y);
                     tile.kind = TileKind::Stone;
@@ -496,10 +529,13 @@ impl WorldGrid {
         for (dx, dy) in dirs.iter() {
             let nx = x as i32 + dx;
             let ny = y as i32 + dy;
-            if nx >= 0 && nx < w as i32 && ny >= 0 && ny < h as i32 {
-                if self.tile(nx as usize, ny as usize).kind == TileKind::Dirt {
-                    return true;
-                }
+            if nx >= 0
+                && nx < w as i32
+                && ny >= 0
+                && ny < h as i32
+                && self.tile(nx as usize, ny as usize).kind == TileKind::Dirt
+            {
+                return true;
             }
         }
         false
@@ -602,7 +638,12 @@ impl WorldGrid {
                     let cx = nx.clamp(0, w as i32 - 1) as usize;
                     let cy = ny.clamp(0, h as i32 - 1) as usize;
                     let j = cy * w + cx;
-                    (tiles[j].temperature, tiles[j].oxygen, tiles[j].nutrients, tiles[j].vertical_velocity)
+                    (
+                        tiles[j].temperature,
+                        tiles[j].oxygen,
+                        tiles[j].nutrients,
+                        tiles[j].vertical_velocity,
+                    )
                 };
 
                 let tt = tiles[i].temperature;
@@ -656,7 +697,8 @@ impl WorldGrid {
                 };
                 let new_o2 = (new_o2 + dt * reaeration).clamp(0.0, sat * 1.2);
 
-                let new_nutrients = (tn + dt * (D_NUTRIENTS * lap_n + tiles[i].nutrient_regen - adv_n))
+                let new_nutrients = (tn
+                    + dt * (D_NUTRIENTS * lap_n + tiles[i].nutrient_regen - adv_n))
                     .clamp(0.0, 1.0);
 
                 // ---- Dynamic pressure ----
@@ -686,14 +728,13 @@ impl WorldGrid {
 
         std::mem::swap(&mut self.tiles, &mut self.next);
     }
-
 }
 
 // ============================================================================
 // PHEROMONE / SIGNAL GRID
 // ============================================================================
 
-const SIGNAL_DECAY: f32 = 0.98;   // per-step multiplicative decay
+const SIGNAL_DECAY: f32 = 0.98; // per-step multiplicative decay
 const SIGNAL_DIFFUSE: f32 = 0.12; // diffusion rate
 const SIGNAL_MAX: f32 = 255.0;
 
@@ -733,7 +774,11 @@ impl SignalGrid {
                 }
                 let nx = nx as usize;
                 let ny = ny as usize;
-                let boost = if dx == 0 && dy == 0 { amount } else { amount * 0.5 };
+                let boost = if dx == 0 && dy == 0 {
+                    amount
+                } else {
+                    amount * 0.5
+                };
                 let idx = ny * self.width + nx;
                 self.cells[idx] = (self.cells[idx] + boost).min(SIGNAL_MAX);
             }
@@ -750,25 +795,44 @@ impl SignalGrid {
         let cells = &self.cells;
 
         // Process row-by-row in parallel using par_chunks_mut on the next buffer.
-        self.next.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-            for x in 0..w {
-                let i = y * w + x;
+        self.next
+            .par_chunks_mut(w)
+            .enumerate()
+            .for_each(|(y, row)| {
+                for (x, row_val) in row.iter_mut().enumerate().take(w) {
+                    let i = y * w + x;
 
-                // Don't propagate signals into solid tiles.
-                if solid_mask[i] {
-                    row[x] = 0.0;
-                    continue;
+                    // Don't propagate signals into solid tiles.
+                    if solid_mask[i] {
+                        *row_val = 0.0;
+                        continue;
+                    }
+
+                    let c = cells[i];
+                    let left = if x > 0 && !solid_mask[i - 1] {
+                        cells[i - 1]
+                    } else {
+                        c
+                    };
+                    let right = if x + 1 < w && !solid_mask[i + 1] {
+                        cells[i + 1]
+                    } else {
+                        c
+                    };
+                    let down = if y > 0 && !solid_mask[i - w] {
+                        cells[i - w]
+                    } else {
+                        c
+                    };
+                    let up = if y + 1 < h && !solid_mask[i + w] {
+                        cells[i + w]
+                    } else {
+                        c
+                    };
+                    let lap = (left + right + down + up - 4.0 * c) * SIGNAL_DIFFUSE;
+                    *row_val = ((c + lap) * SIGNAL_DECAY).max(0.0);
                 }
-
-                let c = cells[i];
-                let left = if x > 0 && !solid_mask[i - 1] { cells[i - 1] } else { c };
-                let right = if x + 1 < w && !solid_mask[i + 1] { cells[i + 1] } else { c };
-                let down = if y > 0 && !solid_mask[i - w] { cells[i - w] } else { c };
-                let up = if y + 1 < h && !solid_mask[i + w] { cells[i + w] } else { c };
-                let lap = (left + right + down + up - 4.0 * c) * SIGNAL_DIFFUSE;
-                row[x] = ((c + lap) * SIGNAL_DECAY).max(0.0);
-            }
-        });
+            });
 
         std::mem::swap(&mut self.cells, &mut self.next);
     }
@@ -781,13 +845,35 @@ impl Plugin for WorldPlugin {
         app.init_resource::<SelectedLightBand>()
             .init_resource::<SpectralConfig>()
             .add_systems(OnEnter(AppState::InGame), init_world)
-            .add_systems(OnEnter(AppState::InGame), crate::world_mesh::spawn_terrain_meshes.after(init_world))
-            .add_systems(OnEnter(AppState::InGame), spawn_sky_and_border.after(init_world))
-            .add_systems(FixedUpdate, (step_world_physics, update_light_grid, step_signals).run_if(sim_active))
-            .add_systems(Update, shimmer_water_tiles.run_if(in_state(AppState::InGame)))
+            .add_systems(
+                OnEnter(AppState::InGame),
+                crate::world_mesh::spawn_terrain_meshes.after(init_world),
+            )
+            .add_systems(
+                OnEnter(AppState::InGame),
+                spawn_sky_and_border.after(init_world),
+            )
+            .add_systems(
+                FixedUpdate,
+                (step_world_physics, update_light_grid, step_signals).run_if(sim_active),
+            )
+            .add_systems(
+                Update,
+                shimmer_water_tiles.run_if(in_state(AppState::InGame)),
+            )
             .add_systems(Update, update_sky.run_if(in_state(AppState::InGame)))
-            .add_systems(Update, update_zone_overlays.run_if(in_state(AppState::InGame)).run_if(resource_changed::<DebugZones>.or(resource_changed::<SelectedLightBand>)))
-            .add_systems(Update, update_light_overlay_colors.run_if(in_state(AppState::InGame)));
+            .add_systems(
+                Update,
+                update_zone_overlays
+                    .run_if(in_state(AppState::InGame))
+                    .run_if(
+                        resource_changed::<DebugZones>.or(resource_changed::<SelectedLightBand>),
+                    ),
+            )
+            .add_systems(
+                Update,
+                update_light_overlay_colors.run_if(in_state(AppState::InGame)),
+            );
     }
 }
 
@@ -823,10 +909,13 @@ pub(crate) fn update_light_grid(
 
     // Offset so the first day starts in the morning (~8am). At elapsed=0,
     // day_phase = TAU/12, sun_height ≈ 0.5 (well after sunrise).
-    let day_phase = (stats.elapsed / DAY_LENGTH) * std::f32::consts::TAU + std::f32::consts::TAU / 12.0;
+    let day_phase =
+        (stats.elapsed / DAY_LENGTH) * std::f32::consts::TAU + std::f32::consts::TAU / 12.0;
     let sun_height = day_phase.sin();
     let sun_arc = sun_height.max(0.0);
-    let sun_angle = day_phase.rem_euclid(std::f32::consts::TAU).min(std::f32::consts::PI);
+    let sun_angle = day_phase
+        .rem_euclid(std::f32::consts::TAU)
+        .min(std::f32::consts::PI);
 
     // Light travel direction: sunrise (0) → right, noon (PI/2) → down, sunset (PI) → left.
     let light_dx = sun_angle.cos();
@@ -841,9 +930,7 @@ pub(crate) fn update_light_grid(
         *band = base + (1.0 - base) * sun_arc;
     }
 
-    const EXTINCTION: [f32; N_SPECTRAL_BANDS] = [
-        0.25, 0.20, 0.15, 0.10, 0.12, 0.18, 0.25, 0.35,
-    ];
+    const EXTINCTION: [f32; N_SPECTRAL_BANDS] = [0.25, 0.20, 0.15, 0.10, 0.12, 0.18, 0.25, 0.35];
 
     for level in light_grid.levels.iter_mut() {
         *level = LightLevel::default();
@@ -883,7 +970,8 @@ pub(crate) fn update_light_grid(
                 level.spectrum = surface_spectrum;
             } else {
                 for (i, band) in level.spectrum.bands.iter_mut().enumerate() {
-                    *band = surface_spectrum.bands[i] * (-EXTINCTION[i] * water_depth_traveled).exp();
+                    *band =
+                        surface_spectrum.bands[i] * (-EXTINCTION[i] * water_depth_traveled).exp();
                 }
                 water_depth_traveled += 0.5;
             }
@@ -904,11 +992,7 @@ struct Star {
 }
 
 /// Spawn stars in the air region and a dark border around the map.
-pub fn spawn_sky_and_border(
-    mut commands: Commands,
-    grid: Res<WorldGrid>,
-    settings: Res<Settings>,
-) {
+pub fn spawn_sky_and_border(mut commands: Commands, grid: Res<WorldGrid>, settings: Res<Settings>) {
     let w = grid.width;
     let h = grid.height;
     let world_width = settings.simulation.world_width;
@@ -932,7 +1016,11 @@ pub fn spawn_sky_and_border(
         let twinkle_phase = rng.random::<f32>() * std::f32::consts::TAU;
         let twinkle_speed = rng.random_range(1.0..4.0);
         commands.spawn((
-            Star { base_brightness: brightness, twinkle_phase, twinkle_speed },
+            Star {
+                base_brightness: brightness,
+                twinkle_phase,
+                twinkle_speed,
+            },
             Sprite {
                 color: Color::srgba(brightness, brightness, brightness * 0.95, 0.0),
                 custom_size: Some(Vec2::splat(size)),
@@ -952,7 +1040,10 @@ pub fn spawn_sky_and_border(
     commands.spawn((
         Sprite {
             color: border_color,
-            custom_size: Some(Vec2::new(world_width + border_thickness * 2.0, border_thickness)),
+            custom_size: Some(Vec2::new(
+                world_width + border_thickness * 2.0,
+                border_thickness,
+            )),
             ..default()
         },
         Transform::from_xyz(0.0, half_h + border_thickness * 0.5, 0.002),
@@ -962,7 +1053,10 @@ pub fn spawn_sky_and_border(
     commands.spawn((
         Sprite {
             color: border_color,
-            custom_size: Some(Vec2::new(world_width + border_thickness * 2.0, border_thickness)),
+            custom_size: Some(Vec2::new(
+                world_width + border_thickness * 2.0,
+                border_thickness,
+            )),
             ..default()
         },
         Transform::from_xyz(0.0, -half_h - border_thickness * 0.5, 0.002),
@@ -972,7 +1066,10 @@ pub fn spawn_sky_and_border(
     commands.spawn((
         Sprite {
             color: border_color,
-            custom_size: Some(Vec2::new(border_thickness, world_height + border_thickness * 2.0)),
+            custom_size: Some(Vec2::new(
+                border_thickness,
+                world_height + border_thickness * 2.0,
+            )),
             ..default()
         },
         Transform::from_xyz(-half_w - border_thickness * 0.5, 0.0, 0.002),
@@ -982,7 +1079,10 @@ pub fn spawn_sky_and_border(
     commands.spawn((
         Sprite {
             color: border_color,
-            custom_size: Some(Vec2::new(border_thickness, world_height + border_thickness * 2.0)),
+            custom_size: Some(Vec2::new(
+                border_thickness,
+                world_height + border_thickness * 2.0,
+            )),
             ..default()
         },
         Transform::from_xyz(half_w + border_thickness * 0.5, 0.0, 0.002),
@@ -997,7 +1097,8 @@ fn update_sky(
     mut clear_color: ResMut<ClearColor>,
     mut star_query: Query<(&Star, &mut Sprite)>,
 ) {
-    let day_phase = (stats.elapsed / DAY_LENGTH) * std::f32::consts::TAU + std::f32::consts::TAU / 12.0;
+    let day_phase =
+        (stats.elapsed / DAY_LENGTH) * std::f32::consts::TAU + std::f32::consts::TAU / 12.0;
     let sun_height = day_phase.sin();
     let sun_arc = sun_height.max(0.0);
 
@@ -1068,7 +1169,11 @@ pub fn init_world(
 }
 
 /// Step the pheromone signal grid: diffuse and decay.
-fn step_signals(mut signals: ResMut<SignalGrid>, grid: Res<WorldGrid>, mut solid_mask: Local<Vec<bool>>) {
+fn step_signals(
+    mut signals: ResMut<SignalGrid>,
+    grid: Res<WorldGrid>,
+    mut solid_mask: Local<Vec<bool>>,
+) {
     let w = grid.width;
     let h = grid.height;
     solid_mask.resize(w * h, false);
@@ -1194,7 +1299,11 @@ fn update_zone_overlays(
                     let norm = (t + 2.0) / 32.0;
                     let r = (norm * 2.0).min(1.0);
                     let b = ((1.0 - norm) * 2.0).min(1.0);
-                    let g = if norm < 0.5 { norm * 2.0 } else { (1.0 - norm) * 2.0 };
+                    let g = if norm < 0.5 {
+                        norm * 2.0
+                    } else {
+                        (1.0 - norm) * 2.0
+                    };
                     commands.spawn((
                         Sprite {
                             color: Color::srgba(r, g, b, 0.5),
@@ -1296,10 +1405,7 @@ fn update_light_overlay_colors(
     }
 }
 
-fn shimmer_water_tiles(
-    time: Res<Time>,
-    mut query: Query<(&mut Sprite, &Transform, &WaterTile)>,
-) {
+fn shimmer_water_tiles(time: Res<Time>, mut query: Query<(&mut Sprite, &Transform, &WaterTile)>) {
     let t = time.elapsed_secs();
     for (mut sprite, transform, water) in query.iter_mut() {
         if !water.animated {
@@ -1317,11 +1423,7 @@ fn shimmer_water_tiles(
     }
 }
 
-fn step_world_physics(
-    mut grid: ResMut<WorldGrid>,
-    time: Res<Time>,
-    sim_speed: Res<SimSpeed>,
-) {
+fn step_world_physics(mut grid: ResMut<WorldGrid>, time: Res<Time>, sim_speed: Res<SimSpeed>) {
     grid.physics_step(time.delta_secs() * sim_speed.0);
 }
 
@@ -1333,10 +1435,19 @@ mod tests {
     fn signal_grid_emit_increases_cell() {
         let mut grid = SignalGrid::new(10, 10);
         grid.emit(5, 5, 50.0);
-        assert!(grid.get(5, 5) >= 50.0, "Center cell should have at least the emitted amount");
+        assert!(
+            grid.get(5, 5) >= 50.0,
+            "Center cell should have at least the emitted amount"
+        );
         // Neighbors should also have some signal (0.5 * amount)
-        assert!(grid.get(4, 5) > 0.0, "Neighbor cell should have diffuse signal");
-        assert!(grid.get(5, 4) > 0.0, "Neighbor cell should have diffuse signal");
+        assert!(
+            grid.get(4, 5) > 0.0,
+            "Neighbor cell should have diffuse signal"
+        );
+        assert!(
+            grid.get(5, 4) > 0.0,
+            "Neighbor cell should have diffuse signal"
+        );
     }
 
     #[test]
@@ -1349,8 +1460,17 @@ mod tests {
             grid.step(&solid_mask);
         }
         let final_val = grid.get(5, 5);
-        assert!(final_val < initial, "Signal should decay over time: initial={}, final={}", initial, final_val);
-        assert!(final_val < 1.0, "Signal should decay to near zero after 200 steps, got {}", final_val);
+        assert!(
+            final_val < initial,
+            "Signal should decay over time: initial={}, final={}",
+            initial,
+            final_val
+        );
+        assert!(
+            final_val < 1.0,
+            "Signal should decay to near zero after 200 steps, got {}",
+            final_val
+        );
     }
 
     #[test]
@@ -1375,7 +1495,11 @@ mod tests {
         let after = grid.get(4, 5);
         // The neighbor may have gained or lost signal depending on diffusion vs decay,
         // but it should still be positive.
-        assert!(after > 0.0, "Diffusion should spread signal to neighbors, got {}", after);
+        assert!(
+            after > 0.0,
+            "Diffusion should spread signal to neighbors, got {}",
+            after
+        );
     }
 
     #[test]
@@ -1400,7 +1524,8 @@ mod tests {
         assert!(
             t_after > neighbor_temp + 0.5,
             "Temperature should diffuse to neighbors: neighbor temp rose from {} to {}",
-            neighbor_temp, t_after
+            neighbor_temp,
+            t_after
         );
     }
 }

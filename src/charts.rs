@@ -1,11 +1,15 @@
+#![allow(clippy::type_complexity, clippy::too_many_arguments)]
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 use egui_plot::{Line, Plot, PlotPoints};
 
 use crate::analytics::{AnalyticsData, TimeSeries, genome_from_vec};
-use crate::components::{Creature, CreatureBodyPlan, CreaturePhenotype, Energy, Health, Age, Microbe, MicrobeType, Position};
+use crate::components::{
+    Age, Creature, CreatureBodyPlan, CreaturePhenotype, Energy, Health, Microbe, MicrobeType,
+    Position,
+};
 use crate::creature_inspect::{NeuralNetData, SelectedCreature};
-use crate::genome::{derive_diet, genetic_complexity, Diet, BodyPlan, OFF_COLOR, SpeciesId};
+use crate::genome::{BodyPlan, Diet, OFF_COLOR, SpeciesId, derive_diet, genetic_complexity};
 use crate::neural::{Activation, Brain, N_H1, N_H2, N_INPUTS, N_OUTPUTS};
 use crate::state::AppState;
 
@@ -35,7 +39,13 @@ pub struct PopulationLines {
 
 impl Default for PopulationLines {
     fn default() -> Self {
-        Self { total: true, herbivores: true, omnivores: true, carnivores: true, microbes: true }
+        Self {
+            total: true,
+            herbivores: true,
+            omnivores: true,
+            carnivores: true,
+            microbes: true,
+        }
     }
 }
 
@@ -49,7 +59,11 @@ pub struct BirthsDeathsLines {
 
 impl Default for BirthsDeathsLines {
     fn default() -> Self {
-        Self { births: true, deaths: true, biogenesis: true }
+        Self {
+            births: true,
+            deaths: true,
+            biogenesis: true,
+        }
     }
 }
 
@@ -63,7 +77,11 @@ pub struct DeathCausesLines {
 
 impl Default for DeathCausesLines {
     fn default() -> Self {
-        Self { starvation: true, age: true, combat: true }
+        Self {
+            starvation: true,
+            age: true,
+            combat: true,
+        }
     }
 }
 
@@ -140,17 +158,11 @@ impl Plugin for ChartsPlugin {
                     creature_info_window_system.run_if(in_state(AppState::InGame)),
                 ),
             )
-            .add_systems(
-                Update,
-                charts_key_toggle.run_if(in_state(AppState::InGame)),
-            );
+            .add_systems(Update, charts_key_toggle.run_if(in_state(AppState::InGame)));
     }
 }
 
-fn charts_key_toggle(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut open: ResMut<ChartsOpen>,
-) {
+fn charts_key_toggle(keys: Res<ButtonInput<KeyCode>>, mut open: ResMut<ChartsOpen>) {
     if keys.just_pressed(KeyCode::KeyG) {
         open.0 = !open.0;
     }
@@ -195,15 +207,21 @@ fn charts_window_system(
             ui.separator();
 
             match *tab {
-                ChartTab::Population => render_population_tab(ui, &analytics, &mut *time_range, &mut *pop_lines),
-                ChartTab::BirthsDeaths => render_births_deaths_tab(ui, &analytics, &mut *time_range, &mut *bd_lines),
-                ChartTab::DeathCauses => render_death_causes_tab(ui, &analytics, &mut *time_range, &mut *dc_lines),
+                ChartTab::Population => {
+                    render_population_tab(ui, &analytics, &mut time_range, &mut pop_lines)
+                }
+                ChartTab::BirthsDeaths => {
+                    render_births_deaths_tab(ui, &analytics, &mut time_range, &mut bd_lines)
+                }
+                ChartTab::DeathCauses => {
+                    render_death_causes_tab(ui, &analytics, &mut time_range, &mut dc_lines)
+                }
                 ChartTab::Genealogy => render_genealogy_tab(
                     ui,
                     &analytics,
-                    &mut *selected,
-                    &mut *show_extinct,
-                    &mut *tree_zoom,
+                    &mut selected,
+                    &mut show_extinct,
+                    &mut tree_zoom,
                     &spectral_config,
                 ),
             }
@@ -498,7 +516,10 @@ fn render_genealogy_tab(
                 const MARGIN: f32 = 30.0;
 
                 let max_depth = layout.iter().map(|(_, _, d)| *d).max().unwrap_or(0);
-                let max_x = layout.iter().map(|(_, x, _)| *x).fold(0.0f32, |a, b| a.max(b));
+                let max_x = layout
+                    .iter()
+                    .map(|(_, x, _)| *x)
+                    .fold(0.0f32, |a, b| a.max(b));
                 let canvas_w = (max_x + NODE_W + MARGIN * 2.0) * zoom;
                 let canvas_h = (max_depth as f32 * V_GAP + NODE_H + MARGIN * 2.0) * zoom;
 
@@ -506,10 +527,8 @@ fn render_genealogy_tab(
                     .id_salt("genealogy_tree")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let (response, painter) = ui.allocate_painter(
-                            egui::vec2(canvas_w, canvas_h),
-                            egui::Sense::click(),
-                        );
+                        let (response, painter) = ui
+                            .allocate_painter(egui::vec2(canvas_w, canvas_h), egui::Sense::click());
                         let canvas_min = response.rect.min;
                         let pointer = response.interact_pointer_pos();
 
@@ -534,73 +553,61 @@ fn render_genealogy_tab(
                             .collect();
 
                         // Click detection.
-                        if response.clicked() {
-                            if let Some(p) = pointer {
-                                for (id, rect, _) in &node_rects {
-                                    if rect.contains(p) {
-                                        selected.0 = Some(*id);
-                                        break;
-                                    }
+                        if response.clicked()
+                            && let Some(p) = pointer
+                        {
+                            for (id, rect, _) in &node_rects {
+                                if rect.contains(p) {
+                                    selected.0 = Some(*id);
+                                    break;
                                 }
                             }
                         }
 
                         // Draw connections (parent -> child) only when both are visible.
                         for (id, _, _) in &layout {
-                            if let Some(node) = analytics.genealogy.get(*id) {
-                                if let Some(parent_id) = node.parent_id {
-                                    if !visible.contains(&parent_id) {
-                                        continue;
-                                    }
-                                    if let Some((_, parent_rect, _)) =
-                                        node_rects.iter().find(|(pid, _, _)| *pid == parent_id)
-                                    {
-                                        if let Some((_, child_rect, _)) =
-                                            node_rects.iter().find(|(cid, _, _)| *cid == *id)
-                                        {
-                                            let is_extinct = analytics
-                                                .species_population
-                                                .get(id)
-                                                .copied()
-                                                .unwrap_or(0)
-                                                == 0;
-                                            let line_color = if is_extinct {
-                                                egui::Color32::from_gray(50)
-                                            } else {
-                                                egui::Color32::from_gray(140)
-                                            };
-                                            let top = egui::pos2(
-                                                child_rect.center().x,
-                                                child_rect.min.y,
-                                            );
-                                            let bottom = egui::pos2(
-                                                parent_rect.center().x,
-                                                parent_rect.max.y,
-                                            );
-                                            let mid = (top + bottom.to_vec2()) * 0.5;
-                                            painter.line_segment(
-                                                [bottom, mid],
-                                                egui::Stroke::new(1.5, line_color),
-                                            );
-                                            painter.line_segment(
-                                                [mid, top],
-                                                egui::Stroke::new(1.5, line_color),
-                                            );
-                                        }
-                                    }
+                            if let Some(node) = analytics.genealogy.get(*id)
+                                && let Some(parent_id) = node.parent_id
+                            {
+                                if !visible.contains(&parent_id) {
+                                    continue;
+                                }
+                                if let Some((_, parent_rect, _)) =
+                                    node_rects.iter().find(|(pid, _, _)| *pid == parent_id)
+                                    && let Some((_, child_rect, _)) =
+                                        node_rects.iter().find(|(cid, _, _)| *cid == *id)
+                                {
+                                    let is_extinct =
+                                        analytics.species_population.get(id).copied().unwrap_or(0)
+                                            == 0;
+                                    let line_color = if is_extinct {
+                                        egui::Color32::from_gray(50)
+                                    } else {
+                                        egui::Color32::from_gray(140)
+                                    };
+                                    let top = egui::pos2(child_rect.center().x, child_rect.min.y);
+                                    let bottom =
+                                        egui::pos2(parent_rect.center().x, parent_rect.max.y);
+                                    let mid = (top + bottom.to_vec2()) * 0.5;
+                                    painter.line_segment(
+                                        [bottom, mid],
+                                        egui::Stroke::new(1.5, line_color),
+                                    );
+                                    painter.line_segment(
+                                        [mid, top],
+                                        egui::Stroke::new(1.5, line_color),
+                                    );
                                 }
                             }
                         }
 
                         // Draw nodes.
                         for (id, rect, _depth) in &node_rects {
-                            let Some(node) = analytics.genealogy.get(*id) else { continue };
-                            let is_extinct = analytics
-                                .species_population
-                                .get(id)
-                                .copied()
-                                .unwrap_or(0)
-                                == 0;
+                            let Some(node) = analytics.genealogy.get(*id) else {
+                                continue;
+                            };
+                            let is_extinct =
+                                analytics.species_population.get(id).copied().unwrap_or(0) == 0;
                             let color = species_color(&node.representative_genome);
                             let base_color = if is_extinct {
                                 color.linear_multiply(0.35)
@@ -608,7 +615,7 @@ fn render_genealogy_tab(
                                 color
                             };
                             let is_selected = selected.0 == Some(*id);
-                            let is_hovered = pointer.map_or(false, |p| rect.contains(p));
+                            let is_hovered = pointer.is_some_and(|p| rect.contains(p));
 
                             let bg = if is_selected {
                                 base_color.linear_multiply(1.3)
@@ -635,7 +642,12 @@ fn render_genealogy_tab(
 
                             let corner_radius = 6.0 * zoom;
                             painter.rect_filled(*rect, corner_radius, bg);
-                            painter.rect_stroke(*rect, corner_radius, stroke, egui::StrokeKind::Inside);
+                            painter.rect_stroke(
+                                *rect,
+                                corner_radius,
+                                stroke,
+                                egui::StrokeKind::Inside,
+                            );
 
                             // Name label (truncated if needed).
                             let name = if node.latin_name.len() > 14 {
@@ -661,8 +673,8 @@ fn render_genealogy_tab(
                                 egui::FontId::proportional(badge_font),
                                 egui::Color32::LIGHT_GRAY,
                             );
-                            let badge_pos =
-                                rect.left_bottom() + egui::vec2(4.0 * zoom, -badge_galley.size().y - 2.0 * zoom);
+                            let badge_pos = rect.left_bottom()
+                                + egui::vec2(4.0 * zoom, -badge_galley.size().y - 2.0 * zoom);
                             painter.galley(badge_pos, badge_galley, egui::Color32::LIGHT_GRAY);
                         }
                     });
@@ -685,7 +697,8 @@ fn render_genealogy_tab(
                     .show(ui, |ui| {
                         if let Some(sid) = selected.0 {
                             if let Some(node) = analytics.genealogy.get(sid) {
-                                let pop = analytics.species_population.get(&sid).copied().unwrap_or(0);
+                                let pop =
+                                    analytics.species_population.get(&sid).copied().unwrap_or(0);
                                 let status = if pop > 0 { "Alive" } else { "Extinct" };
 
                                 ui.heading(&node.latin_name);
@@ -711,8 +724,10 @@ fn render_genealogy_tab(
 
                                 ui.add_space(8.0);
                                 ui.label("Creature Preview:");
-                                let (rect, _) =
-                                    ui.allocate_exact_size(egui::vec2(120.0, 80.0), egui::Sense::hover());
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(120.0, 80.0),
+                                    egui::Sense::hover(),
+                                );
                                 let color = species_color(&node.representative_genome);
                                 let genome = genome_from_vec(&node.representative_genome);
                                 let bp = genome.build_body_plan();
@@ -734,7 +749,14 @@ fn render_genealogy_tab(
                                 stat_bar(ui, "Speed", ph.speed, 10.0, 120.0, green);
                                 stat_bar(ui, "Size", ph.size, 0.3, 2.5, green);
                                 stat_bar(ui, "Buoyancy", ph.buoyancy, -1.0, 1.0, green);
-                                stat_bar(ui, "Personal space", ph.personal_space, 10.0, 60.0, green);
+                                stat_bar(
+                                    ui,
+                                    "Personal space",
+                                    ph.personal_space,
+                                    10.0,
+                                    60.0,
+                                    green,
+                                );
 
                                 // --- Combat ---
                                 ui.add_space(4.0);
@@ -751,54 +773,145 @@ fn render_genealogy_tab(
                                 .filter(|(_, mask)| ph.food_mask & *mask != 0)
                                 .map(|(name, _)| *name)
                                 .collect();
-                                ui.label(format!("  Diet: {:?} ({})", derive_diet(ph.food_mask), foods.join(", ")));
+                                ui.label(format!(
+                                    "  Diet: {:?} ({})",
+                                    derive_diet(ph.food_mask),
+                                    foods.join(", ")
+                                ));
 
                                 // --- Metabolism ---
                                 ui.add_space(4.0);
                                 ui.label("Metabolism:");
                                 stat_bar(ui, "Base cost", ph.metabolism, 0.5, 4.0, green);
-                                stat_bar(ui, "Gill efficiency", ph.gill_efficiency, 0.3, 3.0, green);
-                                stat_bar(ui, "Forage threshold", ph.forage_threshold, 0.1, 0.9, green);
+                                stat_bar(
+                                    ui,
+                                    "Gill efficiency",
+                                    ph.gill_efficiency,
+                                    0.3,
+                                    3.0,
+                                    green,
+                                );
+                                stat_bar(
+                                    ui,
+                                    "Forage threshold",
+                                    ph.forage_threshold,
+                                    0.1,
+                                    0.9,
+                                    green,
+                                );
 
                                 // --- Senses ---
                                 ui.add_space(4.0);
                                 ui.label("Senses:");
                                 if ph.eye_count > 0 {
                                     ui.label(format!("  Eyes: {}", ph.eye_count));
-                                    ui.label(format!("  Eye angles: {:.2}, {:.2}, {:.2}", ph.eye_angles[0], ph.eye_angles[1], ph.eye_angles[2]));
+                                    ui.label(format!(
+                                        "  Eye angles: {:.2}, {:.2}, {:.2}",
+                                        ph.eye_angles[0], ph.eye_angles[1], ph.eye_angles[2]
+                                    ));
                                     stat_bar(ui, "Eye FOV", ph.eye_fov, 0.2, 2.0, green);
-                                    stat_bar(ui, "Vision range", ph.vision_range, 50.0, 200.0, green);
-                                    let vision_cost = 0.10 * ph.eye_count as f32 + 0.05 * ph.eye_fov * ph.eye_count as f32;
+                                    stat_bar(
+                                        ui,
+                                        "Vision range",
+                                        ph.vision_range,
+                                        50.0,
+                                        200.0,
+                                        green,
+                                    );
+                                    let vision_cost = 0.10 * ph.eye_count as f32
+                                        + 0.05 * ph.eye_fov * ph.eye_count as f32;
                                     ui.label(format!("  Vision cost: +{:.2}", vision_cost));
                                 } else {
                                     ui.label("  Eyes: none");
                                 }
-                                stat_bar(ui, "Color sensitivity", ph.color_sensitivity, 0.1, 0.5, green);
-                                stat_bar(ui, "Sens peak", ph.sens_peak, 0.0, crate::world::N_SPECTRAL_BANDS as f32, green);
-                                let sens_band = ph.sens_peak as usize % crate::world::N_SPECTRAL_BANDS;
-                                ui.label(format!("  Sens band: {} ({} nm)",
+                                stat_bar(
+                                    ui,
+                                    "Color sensitivity",
+                                    ph.color_sensitivity,
+                                    0.1,
+                                    0.5,
+                                    green,
+                                );
+                                stat_bar(
+                                    ui,
+                                    "Sens peak",
+                                    ph.sens_peak,
+                                    0.0,
+                                    crate::world::N_SPECTRAL_BANDS as f32,
+                                    green,
+                                );
+                                let sens_band =
+                                    ph.sens_peak as usize % crate::world::N_SPECTRAL_BANDS;
+                                ui.label(format!(
+                                    "  Sens band: {} ({} nm)",
                                     spectral_config.label_band(sens_band),
-                                    crate::world::LightSpectrum::band_center_nm(sens_band) as u32));
-                                stat_bar(ui, "Sens width", ph.sens_width, 0.5, crate::world::N_SPECTRAL_BANDS as f32, green);
+                                    crate::world::LightSpectrum::band_center_nm(sens_band) as u32
+                                ));
+                                stat_bar(
+                                    ui,
+                                    "Sens width",
+                                    ph.sens_width,
+                                    0.5,
+                                    crate::world::N_SPECTRAL_BANDS as f32,
+                                    green,
+                                );
                                 stat_bar(ui, "Sens strength", ph.sens_strength, 0.0, 1.0, green);
-                                stat_bar(ui, "Mark peak", ph.mark_peak, 0.0, crate::world::N_SPECTRAL_BANDS as f32, green);
-                                let mark_band = ph.mark_peak as usize % crate::world::N_SPECTRAL_BANDS;
-                                ui.label(format!("  Mark band: {} ({} nm)",
+                                stat_bar(
+                                    ui,
+                                    "Mark peak",
+                                    ph.mark_peak,
+                                    0.0,
+                                    crate::world::N_SPECTRAL_BANDS as f32,
+                                    green,
+                                );
+                                let mark_band =
+                                    ph.mark_peak as usize % crate::world::N_SPECTRAL_BANDS;
+                                ui.label(format!(
+                                    "  Mark band: {} ({} nm)",
                                     spectral_config.label_band(mark_band),
-                                    crate::world::LightSpectrum::band_center_nm(mark_band) as u32));
-                                stat_bar(ui, "Mark width", ph.mark_width, 0.5, crate::world::N_SPECTRAL_BANDS as f32, green);
+                                    crate::world::LightSpectrum::band_center_nm(mark_band) as u32
+                                ));
+                                stat_bar(
+                                    ui,
+                                    "Mark width",
+                                    ph.mark_width,
+                                    0.5,
+                                    crate::world::N_SPECTRAL_BANDS as f32,
+                                    green,
+                                );
                                 stat_bar(ui, "Mark strength", ph.mark_strength, 0.0, 1.0, green);
 
                                 // --- Environment ---
                                 ui.add_space(4.0);
                                 ui.label("Environment:");
-                                stat_bar(ui, "Thermal preference", ph.thermal_pref, -10.0, 60.0, green);
-                                stat_bar(ui, "Pressure tolerance", ph.pressure_tolerance, 500.0, 5000.0, green);
+                                stat_bar(
+                                    ui,
+                                    "Thermal preference",
+                                    ph.thermal_pref,
+                                    -10.0,
+                                    60.0,
+                                    green,
+                                );
+                                stat_bar(
+                                    ui,
+                                    "Pressure tolerance",
+                                    ph.pressure_tolerance,
+                                    500.0,
+                                    5000.0,
+                                    green,
+                                );
 
                                 // --- Traits ---
                                 ui.add_space(4.0);
                                 ui.label("Traits:");
-                                stat_bar(ui, "Dietary flexibility", ph.dietary_flexibility, 0.0, 1.0, green);
+                                stat_bar(
+                                    ui,
+                                    "Dietary flexibility",
+                                    ph.dietary_flexibility,
+                                    0.0,
+                                    1.0,
+                                    green,
+                                );
                                 ui.label(format!("  Neural seed: {}", ph.neural_seed));
 
                                 // --- Population averages (latest snapshot) ---
@@ -809,8 +922,14 @@ fn render_genealogy_tab(
                                     ui.label(format!("  Count: {}", stats.count));
                                     ui.label(format!("  Avg Speed: {:.1}", stats.avg_speed));
                                     ui.label(format!("  Avg Size: {:.1}", stats.avg_size));
-                                    ui.label(format!("  Avg Metabolism: {:.1}", stats.avg_metabolism));
-                                    ui.label(format!("  Avg Thermal Pref: {:.0}C", stats.avg_thermal_pref));
+                                    ui.label(format!(
+                                        "  Avg Metabolism: {:.1}",
+                                        stats.avg_metabolism
+                                    ));
+                                    ui.label(format!(
+                                        "  Avg Thermal Pref: {:.0}C",
+                                        stats.avg_thermal_pref
+                                    ));
                                     ui.label(format!("  Dominant Diet: {}", stats.dominant_diet));
                                 }
                             } else {
@@ -827,11 +946,7 @@ fn render_genealogy_tab(
 
 /// Derive a display color from the same genome bytes as the creature phenotype.
 fn species_color(bytes: &[u8]) -> egui::Color32 {
-    egui::Color32::from_rgb(
-        bytes[OFF_COLOR],
-        bytes[OFF_COLOR + 1],
-        bytes[OFF_COLOR + 2],
-    )
+    egui::Color32::from_rgb(bytes[OFF_COLOR], bytes[OFF_COLOR + 1], bytes[OFF_COLOR + 2])
 }
 
 /// Draw a stat label with a small green progress bar showing the value relative to its min/max range.
@@ -853,7 +968,13 @@ fn stat_bar(ui: &mut egui::Ui, label: &str, value: f32, min: f32, max: f32, colo
 /// Draw a creature preview using its body plan: main body, segments, tail, and fins.
 /// Autoscales to fill the preview rect. Draws an organic creature silhouette
 /// (elliptical body, head bump, eye, triangular tail/fins) rather than flat rectangles.
-fn draw_creature_preview(ui: &mut egui::Ui, rect: egui::Rect, color: egui::Color32, bp: &BodyPlan, eye_count: usize) {
+fn draw_creature_preview(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    color: egui::Color32,
+    bp: &BodyPlan,
+    eye_count: usize,
+) {
     let painter = ui.painter();
 
     let n_segs = bp.segments.len();
@@ -861,7 +982,10 @@ fn draw_creature_preview(ui: &mut egui::Ui, rect: egui::Rect, color: egui::Color
     // --- Compute total extent in body-units (bu) for autoscaling ---
     let right_extent = 0.5; // front of body
     let seg_left = if n_segs > 0 {
-        bp.segments.iter().map(|&(ox, sc)| ox - sc * 0.5).fold(-0.5f32, f32::min)
+        bp.segments
+            .iter()
+            .map(|&(ox, sc)| ox - sc * 0.5)
+            .fold(-0.5f32, f32::min)
     } else {
         -0.5
     };
@@ -877,7 +1001,12 @@ fn draw_creature_preview(ui: &mut egui::Ui, rect: egui::Rect, color: egui::Color
     };
 
     let total_width_bu = (right_extent - tail_left).max(0.1);
-    let total_height_bu = 1.0 + if bp.fin_size > 0.05 { bp.fin_size * 0.8 } else { 0.0 };
+    let total_height_bu = 1.0
+        + if bp.fin_size > 0.05 {
+            bp.fin_size * 0.8
+        } else {
+            0.0
+        };
 
     let avail_w = rect.width() * 0.85;
     let avail_h = rect.height() * 0.85;
@@ -908,7 +1037,8 @@ fn draw_creature_preview(ui: &mut egui::Ui, rect: egui::Rect, color: egui::Color
         let tail_len = bp.tail_len * body_w;
         let tail_thickness = body_h * 0.35;
         let tail_base_x = if n_segs > 0 {
-            cx + bp.segments.last().unwrap().0 * body_w - bp.segments.last().unwrap().1 * body_w * 0.5
+            cx + bp.segments.last().unwrap().0 * body_w
+                - bp.segments.last().unwrap().1 * body_w * 0.5
         } else {
             cx - body_w * 0.5
         };
@@ -963,21 +1093,29 @@ fn draw_creature_preview(ui: &mut egui::Ui, rect: egui::Rect, color: egui::Color
         } else {
             shade(c, 1.0 - 0.4 * t)
         };
-        draw_ellipse(painter, egui::pos2(seg_x, cy), seg_w * 0.5, seg_h * 0.5, seg_color);
+        draw_ellipse(
+            painter,
+            egui::pos2(seg_x, cy),
+            seg_w * 0.5,
+            seg_h * 0.5,
+            seg_color,
+        );
     }
 
     // --- Main body: ellipse ---
-    draw_ellipse(painter, egui::pos2(cx, cy), body_w * 0.5, body_h * 0.5, color);
+    draw_ellipse(
+        painter,
+        egui::pos2(cx, cy),
+        body_w * 0.5,
+        body_h * 0.5,
+        color,
+    );
 
     // --- Head: slightly lighter bump at the front ---
     let head_r = body_h * 0.35;
     let head_x = cx + body_w * 0.35;
     let head_color = shade(c, 1.15);
-    painter.circle_filled(
-        egui::pos2(head_x, cy),
-        head_r,
-        head_color,
-    );
+    painter.circle_filled(egui::pos2(head_x, cy), head_r, head_color);
 
     // --- Eye: small dark dot on the head ---
     if eye_count > 0 {
@@ -998,7 +1136,13 @@ fn draw_creature_preview(ui: &mut egui::Ui, rect: egui::Rect, color: egui::Color
 }
 
 /// Draw a filled ellipse using a convex polygon approximation.
-fn draw_ellipse(painter: &egui::Painter, center: egui::Pos2, rx: f32, ry: f32, color: egui::Color32) {
+fn draw_ellipse(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    rx: f32,
+    ry: f32,
+    color: egui::Color32,
+) {
     const N: usize = 24;
     let mut points = Vec::with_capacity(N);
     for i in 0..N {
@@ -1020,44 +1164,91 @@ fn draw_ellipse(painter: &egui::Painter, center: egui::Pos2, rx: f32, ry: f32, c
 // ============================================================================
 
 const SENSOR_LABELS: [&str; N_INPUTS] = [
-    "Wall L", "Wall R", "Wall U", "Wall D",
-    "Food X", "Food Y", "Food Dist",
-    "Creature Dist", "Color Diff",
+    "Wall L",
+    "Wall R",
+    "Wall U",
+    "Wall D",
+    "Food X",
+    "Food Y",
+    "Food Dist",
+    "Creature Dist",
+    "Color Diff",
     "Food Aggr",
-    "Eye0 Cr", "Eye0 Cl", "Eye0 Food",
-    "Eye1 Cr", "Eye1 Cl", "Eye1 Food",
-    "Eye2 Cr", "Eye2 Cl", "Eye2 Food",
-    "Nutr X", "Nutr Y",
-    "Energy", "Thermal", "Age", "Noise",
-    "Light", "Spectral",
-    "Gen Sim", "Pop Dens", "Pop Fwd", "Pop LR",
-    "Oscillator", "Probe Cr", "Probe Bar",
-    "Last X", "Last Y",
-    "Sig Here", "Sig Fwd", "Sig LR",
+    "Eye0 Cr",
+    "Eye0 Cl",
+    "Eye0 Food",
+    "Eye1 Cr",
+    "Eye1 Cl",
+    "Eye1 Food",
+    "Eye2 Cr",
+    "Eye2 Cl",
+    "Eye2 Food",
+    "Nutr X",
+    "Nutr Y",
+    "Energy",
+    "Thermal",
+    "Age",
+    "Noise",
+    "Light",
+    "Spectral",
+    "Gen Sim",
+    "Pop Dens",
+    "Pop Fwd",
+    "Pop LR",
+    "Oscillator",
+    "Probe Cr",
+    "Probe Bar",
+    "Last X",
+    "Last Y",
+    "Sig Here",
+    "Sig Fwd",
+    "Sig LR",
 ];
 
 const OUTPUT_LABELS: [&str; N_OUTPUTS] = [
-    "Seek Food", "Flee", "Wander", "Avoid Walls",
-    "Seek Nutr", "Seek Temp", "Cohere", "Threat Avoid",
-    "Emit Signal", "Attack",
+    "Seek Food",
+    "Flee",
+    "Wander",
+    "Avoid Walls",
+    "Seek Nutr",
+    "Seek Temp",
+    "Cohere",
+    "Threat Avoid",
+    "Emit Signal",
+    "Attack",
 ];
 
 fn creature_info_window_system(
     mut contexts: EguiContexts,
     selected: Res<SelectedCreature>,
     analytics: Res<AnalyticsData>,
-    creature_query: Query<(&Energy, &Health, &Age, &CreaturePhenotype, &CreatureBodyPlan, &SpeciesId), With<Creature>>,
+    creature_query: Query<
+        (
+            &Energy,
+            &Health,
+            &Age,
+            &CreaturePhenotype,
+            &CreatureBodyPlan,
+            &SpeciesId,
+        ),
+        With<Creature>,
+    >,
     microbe_query: Query<(&Energy, &Position, &MicrobeType), With<Microbe>>,
     mut charts_open: ResMut<ChartsOpen>,
     mut chart_tab: ResMut<ChartTab>,
     mut selected_species: ResMut<SelectedSpecies>,
 ) {
-    let Some(entity) = selected.0 else { return; };
+    let Some(entity) = selected.0 else {
+        return;
+    };
 
-    let Ok(ctx) = contexts.ctx_mut() else { return; };
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
 
     // Try creature first, then microbe.
-    if let Ok((energy, health, age, phenotype, body_plan, species_id)) = creature_query.get(entity) {
+    if let Ok((energy, health, age, phenotype, body_plan, species_id)) = creature_query.get(entity)
+    {
         egui::Window::new("Creature")
             .default_size([250.0, 300.0])
             .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
@@ -1065,7 +1256,9 @@ fn creature_info_window_system(
             .collapsible(true)
             .show(ctx, |ui| {
                 // Species name as a clickable link to the genealogy tree.
-                let species_name = analytics.genealogy.get(*species_id)
+                let species_name = analytics
+                    .genealogy
+                    .get(*species_id)
                     .map(|n| n.latin_name.as_str())
                     .unwrap_or("Unknown species");
                 ui.horizontal(|ui| {
@@ -1080,28 +1273,83 @@ fn creature_info_window_system(
 
                 ui.label(format!("Diet: {:?}", derive_diet(phenotype.0.food_mask)));
                 ui.label(format!("Age: {:.0}s", age.0));
-                ui.label(format!("Genetic complexity: {:.1}", genetic_complexity(&phenotype.0, &body_plan.0)));
+                ui.label(format!(
+                    "Genetic complexity: {:.1}",
+                    genetic_complexity(&phenotype.0, &body_plan.0)
+                ));
                 ui.add_space(4.0);
 
                 ui.label("Vitals:");
-                stat_bar(ui, "Energy", energy.current, 0.0, energy.max * 2.0, egui::Color32::from_rgb(50, 180, 80));
-                stat_bar(ui, "Health", health.current, 0.0, health.max, egui::Color32::from_rgb(220, 60, 60));
+                stat_bar(
+                    ui,
+                    "Energy",
+                    energy.current,
+                    0.0,
+                    energy.max * 2.0,
+                    egui::Color32::from_rgb(50, 180, 80),
+                );
+                stat_bar(
+                    ui,
+                    "Health",
+                    health.current,
+                    0.0,
+                    health.max,
+                    egui::Color32::from_rgb(220, 60, 60),
+                );
                 ui.add_space(4.0);
 
                 ui.label("Traits:");
-                stat_bar(ui, "Speed", phenotype.0.speed, 10.0, 120.0, egui::Color32::from_rgb(50, 180, 80));
-                stat_bar(ui, "Size", phenotype.0.size, 0.3, 2.5, egui::Color32::from_rgb(50, 180, 80));
-                stat_bar(ui, "Metabolism", phenotype.0.metabolism, 0.5, 4.0, egui::Color32::from_rgb(50, 180, 80));
-                stat_bar(ui, "Thermal pref", phenotype.0.thermal_pref, -10.0, 60.0, egui::Color32::from_rgb(50, 180, 80));
+                stat_bar(
+                    ui,
+                    "Speed",
+                    phenotype.0.speed,
+                    10.0,
+                    120.0,
+                    egui::Color32::from_rgb(50, 180, 80),
+                );
+                stat_bar(
+                    ui,
+                    "Size",
+                    phenotype.0.size,
+                    0.3,
+                    2.5,
+                    egui::Color32::from_rgb(50, 180, 80),
+                );
+                stat_bar(
+                    ui,
+                    "Metabolism",
+                    phenotype.0.metabolism,
+                    0.5,
+                    4.0,
+                    egui::Color32::from_rgb(50, 180, 80),
+                );
+                stat_bar(
+                    ui,
+                    "Thermal pref",
+                    phenotype.0.thermal_pref,
+                    -10.0,
+                    60.0,
+                    egui::Color32::from_rgb(50, 180, 80),
+                );
 
                 ui.add_space(4.0);
-                let pop = analytics.species_population.get(species_id).copied().unwrap_or(0);
+                let pop = analytics
+                    .species_population
+                    .get(species_id)
+                    .copied()
+                    .unwrap_or(0);
                 ui.label(format!("Species population: {}", pop));
             });
     } else if let Ok((energy, pos, microbe_type)) = microbe_query.get(entity) {
         let (type_name, type_desc) = match microbe_type {
-            MicrobeType::Nutrient => ("Nutrient (Chemotroph)", "Absorbs dissolved nutrients from the tile"),
-            MicrobeType::Photosynthetic => ("Photosynthetic (Phototroph)", "Gains energy from light via photosynthesis"),
+            MicrobeType::Nutrient => (
+                "Nutrient (Chemotroph)",
+                "Absorbs dissolved nutrients from the tile",
+            ),
+            MicrobeType::Photosynthetic => (
+                "Photosynthetic (Phototroph)",
+                "Gains energy from light via photosynthesis",
+            ),
         };
         egui::Window::new("Microbe")
             .default_size([250.0, 180.0])
@@ -1115,7 +1363,14 @@ fn creature_info_window_system(
                 ui.label(format!("Position: ({:.0}, {:.0})", pos.0.x, pos.0.y));
                 ui.add_space(4.0);
                 ui.label("Vitals:");
-                stat_bar(ui, "Energy", energy.current, 0.0, energy.max, egui::Color32::from_rgb(50, 180, 80));
+                stat_bar(
+                    ui,
+                    "Energy",
+                    energy.current,
+                    0.0,
+                    energy.max,
+                    egui::Color32::from_rgb(50, 180, 80),
+                );
             });
     }
 }
@@ -1126,9 +1381,13 @@ fn neural_network_window_system(
     nn_data: Res<NeuralNetData>,
     microbe_query: Query<&Microbe>,
 ) {
-    let Some(entity) = selected.0 else { return; };
+    let Some(entity) = selected.0 else {
+        return;
+    };
 
-    let Ok(ctx) = contexts.ctx_mut() else { return; };
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
 
     egui::Window::new("Neural Network")
         .default_size([280.0, 400.0])
@@ -1144,11 +1403,25 @@ fn neural_network_window_system(
                 ui.label("No data (creature may have died)");
                 return;
             }
+            if let Some((hidden, total_conn, enabled_conn)) = nn_data.neat_summary {
+                ui.label("NEAT brain (graduated from Tier 1)");
+                ui.label(format!("{} hidden nodes", hidden));
+                ui.label(format!(
+                    "{} connections ({} enabled)",
+                    total_conn, enabled_conn
+                ));
+                ui.label("Full topology visualization not yet implemented.");
+                return;
+            }
             draw_neural_network(ui, &nn_data.activations, nn_data.brain.as_ref());
         });
 }
 
-fn draw_neural_network(ui: &mut egui::Ui, activations: &crate::neural::BrainActivations, brain: Option<&Brain>) {
+fn draw_neural_network(
+    ui: &mut egui::Ui,
+    activations: &crate::neural::BrainActivations,
+    brain: Option<&Brain>,
+) {
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), ui.available_height().min(350.0)),
         egui::Sense::hover(),
@@ -1183,7 +1456,11 @@ fn draw_neural_network(ui: &mut egui::Ui, activations: &crate::neural::BrainActi
             let x = rect.left() + margin + li as f32 * layer_spacing;
             let n = layer.len();
             let usable_h = rect.height() - 2.0 * margin;
-            let spacing = if n > 1 { usable_h / (n - 1) as f32 } else { 0.0 };
+            let spacing = if n > 1 {
+                usable_h / (n - 1) as f32
+            } else {
+                0.0
+            };
             (0..n)
                 .map(|i| {
                     let y = rect.top() + margin + i as f32 * spacing;
@@ -1222,7 +1499,10 @@ fn draw_neural_network(ui: &mut egui::Ui, activations: &crate::neural::BrainActi
             // Find top source nodes by |activation|
             let mut indices: Vec<usize> = (0..from_layer.len()).collect();
             indices.sort_by(|&a, &b| {
-                from_layer[b].abs().partial_cmp(&from_layer[a].abs()).unwrap_or(std::cmp::Ordering::Equal)
+                from_layer[b]
+                    .abs()
+                    .partial_cmp(&from_layer[a].abs())
+                    .unwrap_or(std::cmp::Ordering::Equal)
             });
             for &si in indices.iter().take(max_lines_per_node) {
                 let s_val = from_layer[si];
@@ -1330,8 +1610,7 @@ fn draw_neural_network(ui: &mut egui::Ui, activations: &crate::neural::BrainActi
     // plain activation vs. a Latch (memory) activation. As NEAT topologies
     // arrive this is the natural place to add node/connection counts too.
     if let Some(b) = brain {
-        let latch_count = b.act_h1.iter().filter(|a| **a == Activation::Latch).count()
-            + b.act_h2.iter().filter(|a| **a == Activation::Latch).count();
+        let latch_count = b.latch_neuron_count();
         let total_hidden = N_H1 + N_H2;
         ui.add_space(4.0);
         ui.label(format!(

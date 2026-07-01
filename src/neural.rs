@@ -57,7 +57,7 @@ impl Activation {
             Activation::Tanh => x.tanh(),
             Activation::Sigmoid => 1.0 / (1.0 + (-x).exp()),
             Activation::Linear => x.clamp(-3.0, 3.0),
-            Activation::ReLU => x.max(0.0).min(3.0),
+            Activation::ReLU => x.clamp(0.0, 3.0),
             Activation::Sine => x.sin(),
             // Bell curve centered at 0 with sigma~1.
             Activation::Gaussian => (-x * x * 0.5).exp(),
@@ -131,15 +131,38 @@ impl Brain {
         let b3 = random_weights(&mut rng);
         let act_h1 = random_activations::<N_H1>(&mut rng);
         let act_h2 = random_activations::<N_H2>(&mut rng);
-        Brain { w1, b1, w2, b2, w3, b3, act_h1, act_h2, latch_h1: [0.0; N_H1], latch_h2: [0.0; N_H2] }
+        Brain {
+            w1,
+            b1,
+            w2,
+            b2,
+            w3,
+            b3,
+            act_h1,
+            act_h2,
+            latch_h1: [0.0; N_H1],
+            latch_h2: [0.0; N_H2],
+        }
     }
 
     /// Forward pass. Returns action logits (tanh-activated outputs).
     /// Takes `&mut self` because `Activation::Latch` neurons persist state
     /// across ticks — this is the simulation's authoritative forward pass.
     pub fn forward(&mut self, inputs: &[f32; N_INPUTS]) -> [f32; N_OUTPUTS] {
-        let h1 = layer_forward_per_neuron::<N_INPUTS, N_H1>(&self.w1, &self.b1, inputs, &self.act_h1, &mut self.latch_h1);
-        let h2 = layer_forward_per_neuron::<N_H1, N_H2>(&self.w2, &self.b2, &h1, &self.act_h2, &mut self.latch_h2);
+        let h1 = layer_forward_per_neuron::<N_INPUTS, N_H1>(
+            &self.w1,
+            &self.b1,
+            inputs,
+            &self.act_h1,
+            &mut self.latch_h1,
+        );
+        let h2 = layer_forward_per_neuron::<N_H1, N_H2>(
+            &self.w2,
+            &self.b2,
+            &h1,
+            &self.act_h2,
+            &mut self.latch_h2,
+        );
         layer_forward::<N_H2, N_OUTPUTS>(&self.w3, &self.b3, &h2, tanh)
     }
 
@@ -150,8 +173,20 @@ impl Brain {
     pub fn forward_with_activations(&self, inputs: &[f32; N_INPUTS]) -> BrainActivations {
         let mut latch1_scratch = self.latch_h1;
         let mut latch2_scratch = self.latch_h2;
-        let h1 = layer_forward_per_neuron::<N_INPUTS, N_H1>(&self.w1, &self.b1, inputs, &self.act_h1, &mut latch1_scratch);
-        let h2 = layer_forward_per_neuron::<N_H1, N_H2>(&self.w2, &self.b2, &h1, &self.act_h2, &mut latch2_scratch);
+        let h1 = layer_forward_per_neuron::<N_INPUTS, N_H1>(
+            &self.w1,
+            &self.b1,
+            inputs,
+            &self.act_h1,
+            &mut latch1_scratch,
+        );
+        let h2 = layer_forward_per_neuron::<N_H1, N_H2>(
+            &self.w2,
+            &self.b2,
+            &h1,
+            &self.act_h2,
+            &mut latch2_scratch,
+        );
         let out = layer_forward::<N_H2, N_OUTPUTS>(&self.w3, &self.b3, &h2, tanh);
         BrainActivations {
             inputs: *inputs,
@@ -171,9 +206,39 @@ impl Brain {
     /// Raw weight matrices, exposed read-only for UI/inspection (e.g. drawing
     /// connection strength in the neural network visualizer). Row-major:
     /// `w[out * n_in + in]`.
-    pub fn w1(&self) -> &[f32] { &self.w1 }
-    pub fn w2(&self) -> &[f32] { &self.w2 }
-    pub fn w3(&self) -> &[f32] { &self.w3 }
+    pub fn w1(&self) -> &[f32] {
+        &self.w1
+    }
+    pub fn w2(&self) -> &[f32] {
+        &self.w2
+    }
+    pub fn w3(&self) -> &[f32] {
+        &self.w3
+    }
+    pub fn b1(&self) -> &[f32] {
+        &self.b1
+    }
+    pub fn b2(&self) -> &[f32] {
+        &self.b2
+    }
+    pub fn b3(&self) -> &[f32] {
+        &self.b3
+    }
+
+    /// Number of hidden neurons using `Activation::Latch`. Used as the
+    /// complexity signal that unlocks graduating a child to a full NEAT
+    /// genome (see `neat::NeatUnlockAchievement`).
+    pub fn latch_neuron_count(&self) -> usize {
+        self.act_h1
+            .iter()
+            .filter(|a| **a == Activation::Latch)
+            .count()
+            + self
+                .act_h2
+                .iter()
+                .filter(|a| **a == Activation::Latch)
+                .count()
+    }
 
     /// Build a brain with minimal survival wiring. Creatures can seek food,
     /// follow nutrient gradients, avoid walls, and wander. All other behaviors
@@ -198,13 +263,13 @@ impl Brain {
         };
 
         // H1[0] = food_dir_x, H1[1] = food_dir_y
-        brain.w1[0 * N_INPUTS + 4] = 2.5;
-        brain.w1[1 * N_INPUTS + 5] = 2.5;
+        brain.w1[4] = 2.5;
+        brain.w1[N_INPUTS + 5] = 2.5;
         // H1[2] = nutrient_grad_x, H1[3] = nutrient_grad_y
         brain.w1[2 * N_INPUTS + 19] = 3.0;
         brain.w1[3 * N_INPUTS + 20] = 3.0;
         // H1[4] = wall proximity (inputs 0-3)
-        brain.w1[4 * N_INPUTS + 0] = 2.0;
+        brain.w1[4 * N_INPUTS] = 2.0;
         brain.w1[4 * N_INPUTS + 1] = 2.0;
         brain.w1[4 * N_INPUTS + 2] = 2.0;
         brain.w1[4 * N_INPUTS + 3] = 2.0;
@@ -213,15 +278,15 @@ impl Brain {
 
         // H2[0] = food direction relay, H2[1] = nutrient relay,
         // H2[2] = wall relay, H2[3] = noise relay
-        brain.w2[0 * N_H1 + 0] = 2.5;
-        brain.w2[0 * N_H1 + 1] = 2.5;
-        brain.w2[1 * N_H1 + 2] = 2.5;
-        brain.w2[1 * N_H1 + 3] = 2.5;
+        brain.w2[0] = 2.5;
+        brain.w2[1] = 2.5;
+        brain.w2[N_H1 + 2] = 2.5;
+        brain.w2[N_H1 + 3] = 2.5;
         brain.w2[2 * N_H1 + 4] = 2.5;
         brain.w2[3 * N_H1 + 5] = 2.5;
 
         // OUT[0] SEEK_FOOD: from H2[0], baseline bias so creatures always seek food
-        brain.w3[0 * N_H2 + 0] = 2.5;
+        brain.w3[0] = 2.5;
         brain.b3[0] = 0.5;
         // OUT[2] WANDER: from H2[3], baseline bias for constant wandering
         brain.w3[2 * N_H2 + 3] = 2.0;
@@ -295,29 +360,45 @@ impl Brain {
     ) -> Brain {
         let mut child = a.clone();
         for (cw, bw) in child.w1.iter_mut().zip(b.w1.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 { *cw = *bw; }
+            if rng.random_range(0.0..1.0_f32) < 0.5 {
+                *cw = *bw;
+            }
         }
         for (cw, bw) in child.b1.iter_mut().zip(b.b1.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 { *cw = *bw; }
+            if rng.random_range(0.0..1.0_f32) < 0.5 {
+                *cw = *bw;
+            }
         }
         for (cw, bw) in child.w2.iter_mut().zip(b.w2.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 { *cw = *bw; }
+            if rng.random_range(0.0..1.0_f32) < 0.5 {
+                *cw = *bw;
+            }
         }
         for (cw, bw) in child.b2.iter_mut().zip(b.b2.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 { *cw = *bw; }
+            if rng.random_range(0.0..1.0_f32) < 0.5 {
+                *cw = *bw;
+            }
         }
         for (cw, bw) in child.w3.iter_mut().zip(b.w3.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 { *cw = *bw; }
+            if rng.random_range(0.0..1.0_f32) < 0.5 {
+                *cw = *bw;
+            }
         }
         for (cw, bw) in child.b3.iter_mut().zip(b.b3.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 { *cw = *bw; }
+            if rng.random_range(0.0..1.0_f32) < 0.5 {
+                *cw = *bw;
+            }
         }
         // Activations inherit per-neuron from either parent.
         for (ca, ba) in child.act_h1.iter_mut().zip(b.act_h1.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 { *ca = *ba; }
+            if rng.random_range(0.0..1.0_f32) < 0.5 {
+                *ca = *ba;
+            }
         }
         for (ca, ba) in child.act_h2.iter_mut().zip(b.act_h2.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 { *ca = *ba; }
+            if rng.random_range(0.0..1.0_f32) < 0.5 {
+                *ca = *ba;
+            }
         }
         child.mutate(rng, rate, sigma);
         child.reset_latch_state();
@@ -384,7 +465,7 @@ fn random_activations<const N: usize>(rng: &mut impl RngExt) -> [Activation; N] 
     arr
 }
 
-fn gaussian_f32(rng: &mut impl RngExt, sigma: f32) -> f32 {
+pub(crate) fn gaussian_f32(rng: &mut impl RngExt, sigma: f32) -> f32 {
     let u1 = rng.random_range(0.0001..1.0_f32);
     let u2 = rng.random_range(0.0001..1.0_f32);
     let z = (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos();
@@ -401,7 +482,12 @@ mod tests {
             for &x in &[-10.0_f32, -1.0, -0.1, 0.0, 0.1, 1.0, 10.0] {
                 let mut state = 0.0_f32;
                 let y = act.apply(x, &mut state);
-                assert!(y.is_finite(), "activation {:?} produced non-finite for x={}", act, x);
+                assert!(
+                    y.is_finite(),
+                    "activation {:?} produced non-finite for x={}",
+                    act,
+                    x
+                );
                 assert!(state.is_finite());
             }
         }
@@ -414,8 +500,15 @@ mod tests {
         let mut state = 0.0_f32;
         let first = Activation::Latch.apply(5.0, &mut state);
         let second = Activation::Latch.apply(5.0, &mut state);
-        assert!(first > 0.0 && first < 1.0, "expected partial move toward tanh(5), got {}", first);
-        assert!(second > first, "latch should keep integrating toward tanh(x) over repeated calls");
+        assert!(
+            first > 0.0 && first < 1.0,
+            "expected partial move toward tanh(5), got {}",
+            first
+        );
+        assert!(
+            second > first,
+            "latch should keep integrating toward tanh(x) over repeated calls"
+        );
         assert!(second < 1.0);
     }
 
@@ -428,7 +521,11 @@ mod tests {
             Activation::Latch.apply(5.0, &mut state);
         }
         let charged = state;
-        assert!(charged > 0.5, "latch should have charged up, got {}", charged);
+        assert!(
+            charged > 0.5,
+            "latch should have charged up, got {}",
+            charged
+        );
         let after_one_zero_input = Activation::Latch.apply(0.0, &mut state);
         assert!(
             after_one_zero_input > charged * 0.5,
@@ -449,9 +546,15 @@ mod tests {
         let inputs = [0.7_f32; N_INPUTS];
         let before = brain.latch_h1;
         let _ = brain.forward_with_activations(&inputs);
-        assert_eq!(brain.latch_h1, before, "preview forward pass must not persist latch state");
+        assert_eq!(
+            brain.latch_h1, before,
+            "preview forward pass must not persist latch state"
+        );
         let _ = brain.forward(&inputs);
-        assert_ne!(brain.latch_h1, before, "the real forward pass must advance latch state");
+        assert_ne!(
+            brain.latch_h1, before,
+            "the real forward pass must advance latch state"
+        );
     }
 
     #[test]
@@ -477,7 +580,11 @@ mod tests {
         for a in brain.act_h1.iter().chain(brain.act_h2.iter()) {
             seen.insert(*a);
         }
-        assert!(seen.len() >= 4, "expected multiple activations, got {:?}", seen);
+        assert!(
+            seen.len() >= 4,
+            "expected multiple activations, got {:?}",
+            seen
+        );
     }
 
     #[test]
@@ -487,7 +594,7 @@ mod tests {
         let inputs = [0.5_f32; N_INPUTS];
         let out = brain.forward(&inputs);
         for &v in out.iter() {
-            assert!(v >= -1.0 && v <= 1.0, "tanh output out of range: {}", v);
+            assert!((-1.0..=1.0).contains(&v), "tanh output out of range: {}", v);
             assert!(v.is_finite());
         }
     }

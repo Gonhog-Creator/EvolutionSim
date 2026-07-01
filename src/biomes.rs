@@ -14,20 +14,22 @@
 //!   5. Mark `BIOME_PLANT_ZONE` flags on fluid tiles adjacent to a solid.
 
 use bevy::prelude::*;
-use rand::rngs::StdRng;
 use rand::RngExt;
+use rand::rngs::StdRng;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::components::PlantSpecies;
-use crate::world::{do_saturation, flags, TileKind, WorldGrid};
+use crate::world::{TileKind, WorldGrid, do_saturation, flags};
 
 /// All biome variants in the world.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[allow(clippy::enum_variant_names)]
 pub enum Biome {
     /// Top of the map: bright, warm water with sandy/coral floor.
     SunlitShallows,
     /// Default mid-water filler biome.
+    #[default]
     OpenOcean,
     /// Cool, oxygen-rich water with dirt floor and dense kelp.
     KelpForest,
@@ -45,12 +47,6 @@ pub enum Biome {
     SaltFlats,
     /// Stone-bounded cave biome with stalactites and ancient ruins.
     FossilCave,
-}
-
-impl Default for Biome {
-    fn default() -> Self {
-        Biome::OpenOcean
-    }
 }
 
 impl Biome {
@@ -196,16 +192,46 @@ impl Biome {
     /// Plant species native to this biome (sampled with replacement when spawning).
     pub fn plants(self) -> &'static [PlantSpecies] {
         match self {
-            Biome::SunlitShallows => &[PlantSpecies::Kelp, PlantSpecies::Kelp, PlantSpecies::CoralPolyp],
+            Biome::SunlitShallows => &[
+                PlantSpecies::Kelp,
+                PlantSpecies::Kelp,
+                PlantSpecies::CoralPolyp,
+            ],
             Biome::OpenOcean => &[PlantSpecies::Kelp, PlantSpecies::Kelp],
-            Biome::KelpForest => &[PlantSpecies::Kelp, PlantSpecies::Kelp, PlantSpecies::Glowfern],
-            Biome::CoralReef => &[PlantSpecies::CoralPolyp, PlantSpecies::CoralPolyp, PlantSpecies::Kelp, PlantSpecies::Glowfern],
-            Biome::HydrothermalVent => &[PlantSpecies::Tubeworm, PlantSpecies::Tubeworm, PlantSpecies::Kelp],
-            Biome::AbyssalPlain => &[PlantSpecies::Glowfern, PlantSpecies::Stalactite, PlantSpecies::Kelp],
+            Biome::KelpForest => &[
+                PlantSpecies::Kelp,
+                PlantSpecies::Kelp,
+                PlantSpecies::Glowfern,
+            ],
+            Biome::CoralReef => &[
+                PlantSpecies::CoralPolyp,
+                PlantSpecies::CoralPolyp,
+                PlantSpecies::Kelp,
+                PlantSpecies::Glowfern,
+            ],
+            Biome::HydrothermalVent => &[
+                PlantSpecies::Tubeworm,
+                PlantSpecies::Tubeworm,
+                PlantSpecies::Kelp,
+            ],
+            Biome::AbyssalPlain => &[
+                PlantSpecies::Glowfern,
+                PlantSpecies::Stalactite,
+                PlantSpecies::Kelp,
+            ],
             Biome::FrozenSea => &[PlantSpecies::IcePlant, PlantSpecies::Kelp],
-            Biome::SlimeBiome => &[PlantSpecies::SlimeMold, PlantSpecies::SlimeMold, PlantSpecies::Kelp],
+            Biome::SlimeBiome => &[
+                PlantSpecies::SlimeMold,
+                PlantSpecies::SlimeMold,
+                PlantSpecies::Kelp,
+            ],
             Biome::SaltFlats => &[PlantSpecies::Saltbush, PlantSpecies::Kelp],
-            Biome::FossilCave => &[PlantSpecies::Stalactite, PlantSpecies::Stalactite, PlantSpecies::Glowfern, PlantSpecies::Kelp],
+            Biome::FossilCave => &[
+                PlantSpecies::Stalactite,
+                PlantSpecies::Stalactite,
+                PlantSpecies::Glowfern,
+                PlantSpecies::Kelp,
+            ],
         }
     }
 
@@ -441,7 +467,16 @@ fn smooth_biome_boundaries(grid: &mut WorldGrid) {
         for x in 0..w {
             let current = grid.tile(x as usize, y as usize).biome;
             let mut counts: HashMap<Biome, usize> = HashMap::new();
-            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+            for (dx, dy) in [
+                (-1, 0),
+                (1, 0),
+                (0, -1),
+                (0, 1),
+                (-1, -1),
+                (1, -1),
+                (-1, 1),
+                (1, 1),
+            ] {
                 let nx = x + dx;
                 let ny = y + dy;
                 if nx >= 0 && nx < w && ny >= 0 && ny < h {
@@ -450,10 +485,11 @@ fn smooth_biome_boundaries(grid: &mut WorldGrid) {
                 }
             }
             // If a different biome has a strict majority (>= 5 of 8), flip.
-            if let Some((&best, &cnt)) = counts.iter().max_by_key(|&(_, c)| c) {
-                if best != current && cnt >= 5 {
-                    changes.push((x as usize, y as usize, best));
-                }
+            if let Some((&best, &cnt)) = counts.iter().max_by_key(|&(_, c)| c)
+                && best != current
+                && cnt >= 5
+            {
+                changes.push((x as usize, y as usize, best));
             }
         }
     }
@@ -476,14 +512,26 @@ fn place_insulation_borders(grid: &mut WorldGrid, _rng: &mut StdRng) {
         for x in 0..w {
             let biome = grid.tile(x as usize, y as usize).biome;
             let mut is_border = false;
-            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+            for (dx, dy) in [
+                (-1, 0),
+                (1, 0),
+                (0, -1),
+                (0, 1),
+                (-1, -1),
+                (1, -1),
+                (-1, 1),
+                (1, 1),
+            ] {
                 let nx = x + dx;
                 let ny = y + dy;
-                if nx >= 0 && nx < w && ny >= 0 && ny < h {
-                    if grid.tile(nx as usize, ny as usize).biome != biome {
-                        is_border = true;
-                        break;
-                    }
+                if nx >= 0
+                    && nx < w
+                    && ny >= 0
+                    && ny < h
+                    && grid.tile(nx as usize, ny as usize).biome != biome
+                {
+                    is_border = true;
+                    break;
                 }
             }
             if is_border {
@@ -549,11 +597,14 @@ fn place_biome_solids(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) {
             for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
                 let nx = x + dx;
                 let ny = y + dy;
-                if nx >= 0 && nx < w && ny >= 0 && ny < h {
-                    if grid.tile(nx as usize, ny as usize).biome != biome {
-                        is_border = true;
-                        break;
-                    }
+                if nx >= 0
+                    && nx < w
+                    && ny >= 0
+                    && ny < h
+                    && grid.tile(nx as usize, ny as usize).biome != biome
+                {
+                    is_border = true;
+                    break;
                 }
             }
             if is_border {
@@ -624,7 +675,10 @@ fn place_biome_solids(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) {
             if tile.kind.is_solid() || tile.kind == TileKind::Air {
                 continue;
             }
-            biome_tiles.entry(tile.biome).or_default().push((x as usize, y as usize));
+            biome_tiles
+                .entry(tile.biome)
+                .or_default()
+                .push((x as usize, y as usize));
         }
     }
 
@@ -637,7 +691,7 @@ fn place_biome_solids(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) {
         // large internal clumps.
         let target_solids = (tiles.len() as f32 * biome.solid_density() * 0.12) as usize;
         let blob_size = rng.random_range(20_usize..=40);
-        let target_clumps = (target_solids / blob_size).max(1).min(2);
+        let target_clumps = (target_solids / blob_size).clamp(1, 2);
 
         for _ in 0..target_clumps {
             let (cx, cy) = if rng.random::<f32>() < 0.75 {
@@ -680,7 +734,16 @@ fn place_biome_solids(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) {
                 tile.nutrient_regen = 0.0;
                 filled += 1;
 
-                for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                for (dx, dy) in [
+                    (-1, 0),
+                    (1, 0),
+                    (0, -1),
+                    (0, 1),
+                    (-1, -1),
+                    (1, -1),
+                    (-1, 1),
+                    (1, 1),
+                ] {
                     let nx = fx + dx;
                     let ny = fy + dy;
                     if nx >= 0 && nx < w && ny >= 0 && ny < h && visited.insert((nx, ny)) {
@@ -706,7 +769,10 @@ fn place_oval_blobs(grid: &mut WorldGrid, rng: &mut StdRng) {
             if tile.kind.is_solid() || tile.kind == TileKind::Air {
                 continue;
             }
-            biome_tiles.entry(tile.biome).or_default().push((x as usize, y as usize));
+            biome_tiles
+                .entry(tile.biome)
+                .or_default()
+                .push((x as usize, y as usize));
         }
     }
 
@@ -783,7 +849,7 @@ fn place_biome_features(grid: &mut WorldGrid, rng: &mut StdRng) {
         let magma_clumps = (hydro_tiles.len() / 80).max(3);
         for _ in 0..magma_clumps {
             let (cx, cy) = hydro_tiles[rng.random_range(0..hydro_tiles.len())];
-            let radius = rng.random_range(1..=2) as i32;
+            let radius = rng.random_range(1..=2);
             for dy in -radius..=radius {
                 for dx in -radius..=radius {
                     if dx * dx + dy * dy > radius * radius {
@@ -908,11 +974,14 @@ fn mark_biome_plant_zones(grid: &mut WorldGrid) {
             for (dx, dy) in [(-1i32, 0), (1, 0), (0, -1), (0, 1)] {
                 let nx = x as i32 + dx;
                 let ny = y as i32 + dy;
-                if nx >= 0 && nx < w as i32 && ny >= 0 && ny < h as i32 {
-                    if grid.tile(nx as usize, ny as usize).kind.is_solid() {
-                        has_solid_neighbor = true;
-                        break;
-                    }
+                if nx >= 0
+                    && nx < w as i32
+                    && ny >= 0
+                    && ny < h as i32
+                    && grid.tile(nx as usize, ny as usize).kind.is_solid()
+                {
+                    has_solid_neighbor = true;
+                    break;
                 }
             }
             if has_solid_neighbor {

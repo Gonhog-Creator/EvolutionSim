@@ -2,7 +2,9 @@ use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 /// Unique identifier for a species, derived from genome hash.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bevy::prelude::Component, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, bevy::prelude::Component, Serialize, Deserialize,
+)]
 pub struct SpeciesId(pub u64);
 
 impl SpeciesId {
@@ -36,18 +38,18 @@ pub struct Genome {
 /// Decoded phenotype — all values in [0,1] or natural units, derived from bytes.
 #[derive(Clone, Copy, Debug)]
 pub struct Phenotype {
-    pub speed: f32,              // m/s world units
-    pub size: f32,               // multiplier
-    pub metabolism: f32,         // energy/s base cost
-    pub gill_efficiency: f32,    // O2 uptake multiplier
-    pub buoyancy: f32,           // vertical tendency [-1,1]
-    pub thermal_pref: f32,       // preferred temp °C
-    pub pressure_tolerance: f32, // Pa tolerance
-    pub personal_space: f32,     // desired minimum distance from other creatures (10..60)
+    pub speed: f32,               // m/s world units
+    pub size: f32,                // multiplier
+    pub metabolism: f32,          // energy/s base cost
+    pub gill_efficiency: f32,     // O2 uptake multiplier
+    pub buoyancy: f32,            // vertical tendency [-1,1]
+    pub thermal_pref: f32,        // preferred temp °C
+    pub pressure_tolerance: f32,  // Pa tolerance
+    pub personal_space: f32,      // desired minimum distance from other creatures (10..60)
     pub forage_threshold: f32,    // energy fraction below which food-seeking activates (0.1..0.9)
-    pub neural_seed: u32,        // seed for NN weight generation
-    pub color: [f32; 3],         // RGB [0,1]
-    pub max_health: f32,         // max hit points (80..200)
+    pub neural_seed: u32,         // seed for NN weight generation
+    pub color: [f32; 3],          // RGB [0,1]
+    pub max_health: f32,          // max hit points (80..200)
     pub regeneration: f32,        // health regen per second (0..3)
     pub attack_speed: f32,        // seconds to charge an attack (0.5..5.0)
     pub food_mask: FoodMask,      // bit mask of edible FoodTypes
@@ -67,9 +69,9 @@ pub struct Phenotype {
     pub attack_power: f32,        // neural attack damage multiplier (0.5..3.0)
     pub turn_rate: f32,           // max turn speed in rad/s (derived from size)
     /// Maximum shell integrity (hp absorbed by armor before body takes damage).
-    pub shell_strength: f32,      // 0..60
+    pub shell_strength: f32, // 0..60
     /// Shell repair rate (hp/s) when well fed. Energy cost scales with rate.
-    pub shell_repair: f32,        // 0..1.5
+    pub shell_repair: f32, // 0..1.5
     /// Seconds from birth to full maturity. Juveniles deal less damage and
     /// take more damage until they finish maturing. (5..60)
     pub maturation_period: f32,
@@ -185,7 +187,11 @@ pub fn genetic_complexity(ph: &Phenotype, bp: &BodyPlan) -> f32 {
         + if bp.tail_len > 0.05 { 2.0 } else { 0.0 }
         + if bp.fin_size > 0.05 { 2.0 } else { 0.0 };
     let senses = ph.eye_count as f32 * 3.0
-        + if ph.color_sensitivity > 0.15 { 1.0 } else { 0.0 }
+        + if ph.color_sensitivity > 0.15 {
+            1.0
+        } else {
+            0.0
+        }
         + if ph.sens_strength > 0.1 { 2.0 } else { 0.0 }
         + if ph.mark_strength > 0.1 { 1.0 } else { 0.0 };
     let diet = ph.food_mask.count_ones() as f32 * 1.5;
@@ -204,37 +210,37 @@ const OFF_PRESSURE_TOL: usize = 7;
 const OFF_PERSONAL_SPACE: usize = 15;
 const OFF_FORAGE_THRESHOLD: usize = 16;
 const OFF_NEURAL_SEED: usize = 8; // 4 bytes
-pub const OFF_COLOR: usize = 12;      // 3 bytes (RGB, 4th reserved)
+pub const OFF_COLOR: usize = 12; // 3 bytes (RGB, 4th reserved)
 const OFF_MAX_HEALTH: usize = 17;
 const OFF_REGENERATION: usize = 18;
 const OFF_ATTACK_SPEED: usize = 19;
-pub(crate) const OFF_FOOD_MASK: usize = 20;  // bit mask of edible FoodTypes
+pub(crate) const OFF_FOOD_MASK: usize = 20; // bit mask of edible FoodTypes
 const OFF_DIETARY_FLEX: usize = 21;
 const OFF_EYE_COUNT: usize = 22;
 const OFF_EYE_ANGLE_1: usize = 23;
 const OFF_EYE_ANGLE_2: usize = 24;
 const OFF_EYE_ANGLE_3: usize = 25;
-const OFF_EYE_FOV: usize = 34;       // per-eye field of view (0.2..2.0 rad)
+const OFF_EYE_FOV: usize = 34; // per-eye field of view (0.2..2.0 rad)
 const OFF_VISION_RANGE: usize = 26;
 const OFF_COLOR_SENS: usize = 27;
-const OFF_SENS_PEAK: usize = 28;      // spectral sensitivity peak (0..N_SPECTRAL_BANDS)
-const OFF_SENS_WIDTH: usize = 29;     // spectral sensitivity width (bands)
-const OFF_SENS_STRENGTH: usize = 30;  // overall sensitivity strength (0..1)
-const OFF_MARK_PEAK: usize = 31;      // spectral marking peak (0..N_SPECTRAL_BANDS)
-const OFF_MARK_WIDTH: usize = 32;     // spectral marking width (bands)
-const OFF_MARK_STRENGTH: usize = 33;  // overall marking strength (0..1)
+const OFF_SENS_PEAK: usize = 28; // spectral sensitivity peak (0..N_SPECTRAL_BANDS)
+const OFF_SENS_WIDTH: usize = 29; // spectral sensitivity width (bands)
+const OFF_SENS_STRENGTH: usize = 30; // overall sensitivity strength (0..1)
+const OFF_MARK_PEAK: usize = 31; // spectral marking peak (0..N_SPECTRAL_BANDS)
+const OFF_MARK_WIDTH: usize = 32; // spectral marking width (bands)
+const OFF_MARK_STRENGTH: usize = 33; // overall marking strength (0..1)
 // Body plan bytes (using previously unused space starting at 35)
 pub(crate) const OFF_BP_SEGMENT_COUNT: usize = 35; // 0..4 visible segments
-pub(crate) const OFF_BP_FUSION: usize = 36;       // fusion threshold (0=none, 255=max)
-const OFF_BP_TAPER: usize = 37;        // head/tail size ratio
-const OFF_BP_TAIL_LEN: usize = 38;     // tail length multiplier
-const OFF_BP_FIN_SIZE: usize = 39;     // lateral fin/wing size
-const OFF_BP_GRADIENT: usize = 40;     // color gradient direction (0=head bright, 255=tail bright)
-const OFF_OSC_PERIOD: usize = 41;      // oscillator period (2..20 seconds)
-const OFF_ATTACK_POWER: usize = 42;    // neural attack power multiplier (0.5..3.0)
-const OFF_SHELL_STRENGTH: usize = 43;  // max shell integrity (0..60 hp)
-const OFF_SHELL_REPAIR: usize = 44;    // shell repair rate (0..1.5 hp/s)
-const OFF_MATURATION: usize = 45;      // seconds from birth to maturity (5..60)
+pub(crate) const OFF_BP_FUSION: usize = 36; // fusion threshold (0=none, 255=max)
+const OFF_BP_TAPER: usize = 37; // head/tail size ratio
+const OFF_BP_TAIL_LEN: usize = 38; // tail length multiplier
+const OFF_BP_FIN_SIZE: usize = 39; // lateral fin/wing size
+const OFF_BP_GRADIENT: usize = 40; // color gradient direction (0=head bright, 255=tail bright)
+const OFF_OSC_PERIOD: usize = 41; // oscillator period (2..20 seconds)
+const OFF_ATTACK_POWER: usize = 42; // neural attack power multiplier (0.5..3.0)
+const OFF_SHELL_STRENGTH: usize = 43; // max shell integrity (0..60 hp)
+const OFF_SHELL_REPAIR: usize = 44; // shell repair rate (0..1.5 hp/s)
+const OFF_MATURATION: usize = 45; // seconds from birth to maturity (5..60)
 
 fn map_byte(b: u8, lo: f32, hi: f32) -> f32 {
     lo + (b as f32 / 255.0) * (hi - lo)
@@ -289,18 +295,46 @@ impl Genome {
             dietary_flexibility: map_byte(self.bytes[OFF_DIETARY_FLEX], 0.0, 1.0),
             eye_count: (self.bytes[OFF_EYE_COUNT] % 4) as usize,
             eye_angles: [
-                map_byte(self.bytes[OFF_EYE_ANGLE_1], -std::f32::consts::PI, std::f32::consts::PI),
-                map_byte(self.bytes[OFF_EYE_ANGLE_2], -std::f32::consts::PI, std::f32::consts::PI),
-                map_byte(self.bytes[OFF_EYE_ANGLE_3], -std::f32::consts::PI, std::f32::consts::PI),
+                map_byte(
+                    self.bytes[OFF_EYE_ANGLE_1],
+                    -std::f32::consts::PI,
+                    std::f32::consts::PI,
+                ),
+                map_byte(
+                    self.bytes[OFF_EYE_ANGLE_2],
+                    -std::f32::consts::PI,
+                    std::f32::consts::PI,
+                ),
+                map_byte(
+                    self.bytes[OFF_EYE_ANGLE_3],
+                    -std::f32::consts::PI,
+                    std::f32::consts::PI,
+                ),
             ],
             eye_fov: map_byte(self.bytes[OFF_EYE_FOV], 0.2, 2.0),
             vision_range: map_byte(self.bytes[OFF_VISION_RANGE], 50.0, 200.0),
             color_sensitivity: map_byte(self.bytes[OFF_COLOR_SENS], 0.1, 0.5),
-            sens_peak: map_byte(self.bytes[OFF_SENS_PEAK], 0.0, crate::world::N_SPECTRAL_BANDS as f32),
-            sens_width: map_byte(self.bytes[OFF_SENS_WIDTH], 0.5, crate::world::N_SPECTRAL_BANDS as f32),
+            sens_peak: map_byte(
+                self.bytes[OFF_SENS_PEAK],
+                0.0,
+                crate::world::N_SPECTRAL_BANDS as f32,
+            ),
+            sens_width: map_byte(
+                self.bytes[OFF_SENS_WIDTH],
+                0.5,
+                crate::world::N_SPECTRAL_BANDS as f32,
+            ),
             sens_strength: map_byte(self.bytes[OFF_SENS_STRENGTH], 0.0, 1.0),
-            mark_peak: map_byte(self.bytes[OFF_MARK_PEAK], 0.0, crate::world::N_SPECTRAL_BANDS as f32),
-            mark_width: map_byte(self.bytes[OFF_MARK_WIDTH], 0.5, crate::world::N_SPECTRAL_BANDS as f32),
+            mark_peak: map_byte(
+                self.bytes[OFF_MARK_PEAK],
+                0.0,
+                crate::world::N_SPECTRAL_BANDS as f32,
+            ),
+            mark_width: map_byte(
+                self.bytes[OFF_MARK_WIDTH],
+                0.5,
+                crate::world::N_SPECTRAL_BANDS as f32,
+            ),
             mark_strength: map_byte(self.bytes[OFF_MARK_STRENGTH], 0.0, 1.0),
             oscillator_period: map_byte(self.bytes[OFF_OSC_PERIOD], 2.0, 20.0),
             attack_power: map_byte(self.bytes[OFF_ATTACK_POWER], 0.5, 3.0),
@@ -322,7 +356,43 @@ impl Genome {
         }
 
         // Gaussian field perturbations on key trait bytes (diet is handled separately).
-        for &off in &[OFF_SPEED, OFF_SIZE, OFF_METABOLISM, OFF_GILL_EFF, OFF_THERMAL_PREF, OFF_PERSONAL_SPACE, OFF_FORAGE_THRESHOLD, OFF_MAX_HEALTH, OFF_REGENERATION, OFF_ATTACK_SPEED, OFF_DIETARY_FLEX, OFF_EYE_COUNT, OFF_EYE_ANGLE_1, OFF_EYE_ANGLE_2, OFF_EYE_ANGLE_3, OFF_EYE_FOV, OFF_VISION_RANGE, OFF_COLOR_SENS, OFF_SENS_PEAK, OFF_SENS_WIDTH, OFF_SENS_STRENGTH, OFF_MARK_PEAK, OFF_MARK_WIDTH, OFF_MARK_STRENGTH, OFF_BP_SEGMENT_COUNT, OFF_BP_FUSION, OFF_BP_TAPER, OFF_BP_TAIL_LEN, OFF_BP_FIN_SIZE, OFF_BP_GRADIENT, OFF_OSC_PERIOD, OFF_ATTACK_POWER, OFF_SHELL_STRENGTH, OFF_SHELL_REPAIR, OFF_MATURATION] {
+        for &off in &[
+            OFF_SPEED,
+            OFF_SIZE,
+            OFF_METABOLISM,
+            OFF_GILL_EFF,
+            OFF_THERMAL_PREF,
+            OFF_PERSONAL_SPACE,
+            OFF_FORAGE_THRESHOLD,
+            OFF_MAX_HEALTH,
+            OFF_REGENERATION,
+            OFF_ATTACK_SPEED,
+            OFF_DIETARY_FLEX,
+            OFF_EYE_COUNT,
+            OFF_EYE_ANGLE_1,
+            OFF_EYE_ANGLE_2,
+            OFF_EYE_ANGLE_3,
+            OFF_EYE_FOV,
+            OFF_VISION_RANGE,
+            OFF_COLOR_SENS,
+            OFF_SENS_PEAK,
+            OFF_SENS_WIDTH,
+            OFF_SENS_STRENGTH,
+            OFF_MARK_PEAK,
+            OFF_MARK_WIDTH,
+            OFF_MARK_STRENGTH,
+            OFF_BP_SEGMENT_COUNT,
+            OFF_BP_FUSION,
+            OFF_BP_TAPER,
+            OFF_BP_TAIL_LEN,
+            OFF_BP_FIN_SIZE,
+            OFF_BP_GRADIENT,
+            OFF_OSC_PERIOD,
+            OFF_ATTACK_POWER,
+            OFF_SHELL_STRENGTH,
+            OFF_SHELL_REPAIR,
+            OFF_MATURATION,
+        ] {
             if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
                 let delta = gaussian(rng, params.field_sigma);
                 child.bytes[off] = child.bytes[off].saturating_add_signed(delta);
@@ -333,7 +403,9 @@ impl Genome {
         // probability scaled by dietary_flexibility. If the creature would
         // be left with no food source, restore one bit so it stays viable.
         let parent_phenotype = self.decode();
-        if rng.random_range(0.0..1.0_f32) < parent_phenotype.dietary_flexibility * params.diet_mutation_prob {
+        if rng.random_range(0.0..1.0_f32)
+            < parent_phenotype.dietary_flexibility * params.diet_mutation_prob
+        {
             let idx = rng.random_range(0..FoodType::ALL.len());
             let food = FoodType::ALL[idx];
             child.bytes[OFF_FOOD_MASK] ^= food.mask();
@@ -352,7 +424,12 @@ impl Genome {
     }
 
     /// Sexual reproduction: uniform crossover with another parent, then mutate.
-    pub fn crossover_and_mutate(&self, other: &Genome, rng: &mut impl RngExt, params: MutationParams) -> Genome {
+    pub fn crossover_and_mutate(
+        &self,
+        other: &Genome,
+        rng: &mut impl RngExt,
+        params: MutationParams,
+    ) -> Genome {
         let mut child = self.clone();
         // Uniform crossover: for each byte, randomly pick from either parent.
         // Preserve version byte from self.
@@ -486,8 +563,8 @@ impl PlantGenome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::rngs::StdRng;
     use rand::SeedableRng;
+    use rand::rngs::StdRng;
 
     #[test]
     fn genome_decode_roundtrip() {
@@ -524,8 +601,12 @@ mod tests {
     fn mutation_changes_some_bytes() {
         let parent = Genome::from_rng(&mut StdRng::seed_from_u64(1));
         let child = parent.mutate(&mut StdRng::seed_from_u64(7), MutationParams::default());
-        let diffs = parent.bytes.iter().zip(child.bytes.iter())
-            .filter(|(a, b)| a != b).count();
+        let diffs = parent
+            .bytes
+            .iter()
+            .zip(child.bytes.iter())
+            .filter(|(a, b)| a != b)
+            .count();
         assert!(diffs > 0);
     }
 
@@ -604,8 +685,15 @@ mod tests {
         let parent_a = Genome::from_rng(&mut StdRng::seed_from_u64(1));
         let parent_b = Genome::from_rng(&mut StdRng::seed_from_u64(2));
         let version_a = parent_a.bytes[OFF_VERSION];
-        let child = parent_a.crossover_and_mutate(&parent_b, &mut StdRng::seed_from_u64(99), MutationParams::default());
-        assert_eq!(child.bytes[OFF_VERSION], version_a, "Child should preserve version byte from parent A");
+        let child = parent_a.crossover_and_mutate(
+            &parent_b,
+            &mut StdRng::seed_from_u64(99),
+            MutationParams::default(),
+        );
+        assert_eq!(
+            child.bytes[OFF_VERSION], version_a,
+            "Child should preserve version byte from parent A"
+        );
     }
 
     #[test]
@@ -613,8 +701,13 @@ mod tests {
         let parent_a = Genome::from_rng(&mut StdRng::seed_from_u64(1));
         let parent_b = Genome::from_rng(&mut StdRng::seed_from_u64(2));
         let params = MutationParams::default();
-        let child1 = parent_a.crossover_and_mutate(&parent_b, &mut StdRng::seed_from_u64(999), params.clone());
-        let child2 = parent_a.crossover_and_mutate(&parent_b, &mut StdRng::seed_from_u64(999), params);
+        let child1 = parent_a.crossover_and_mutate(
+            &parent_b,
+            &mut StdRng::seed_from_u64(999),
+            params.clone(),
+        );
+        let child2 =
+            parent_a.crossover_and_mutate(&parent_b, &mut StdRng::seed_from_u64(999), params);
         assert_eq!(child1.bytes, child2.bytes);
     }
 
@@ -622,9 +715,23 @@ mod tests {
     fn crossover_and_mutate_differs_from_both_parents() {
         let parent_a = Genome::from_rng(&mut StdRng::seed_from_u64(1));
         let parent_b = Genome::from_rng(&mut StdRng::seed_from_u64(2));
-        let child = parent_a.crossover_and_mutate(&parent_b, &mut StdRng::seed_from_u64(7), MutationParams::default());
-        let diffs_a = parent_a.bytes.iter().zip(child.bytes.iter()).filter(|(a, b)| a != b).count();
-        let diffs_b = parent_b.bytes.iter().zip(child.bytes.iter()).filter(|(a, b)| a != b).count();
+        let child = parent_a.crossover_and_mutate(
+            &parent_b,
+            &mut StdRng::seed_from_u64(7),
+            MutationParams::default(),
+        );
+        let diffs_a = parent_a
+            .bytes
+            .iter()
+            .zip(child.bytes.iter())
+            .filter(|(a, b)| a != b)
+            .count();
+        let diffs_b = parent_b
+            .bytes
+            .iter()
+            .zip(child.bytes.iter())
+            .filter(|(a, b)| a != b)
+            .count();
         assert!(diffs_a > 0, "Child should differ from parent A");
         assert!(diffs_b > 0, "Child should differ from parent B");
     }
@@ -634,8 +741,11 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(123);
         let genome = Genome::from_rng(&mut rng);
         let pheno = genome.decode();
-        assert!(pheno.oscillator_period >= 2.0 && pheno.oscillator_period <= 20.0,
-            "oscillator_period should be 2..20, got {}", pheno.oscillator_period);
+        assert!(
+            pheno.oscillator_period >= 2.0 && pheno.oscillator_period <= 20.0,
+            "oscillator_period should be 2..20, got {}",
+            pheno.oscillator_period
+        );
     }
 
     #[test]
@@ -643,8 +753,11 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(123);
         let genome = Genome::from_rng(&mut rng);
         let pheno = genome.decode();
-        assert!(pheno.attack_power >= 0.5 && pheno.attack_power <= 3.0,
-            "attack_power should be 0.5..3.0, got {}", pheno.attack_power);
+        assert!(
+            pheno.attack_power >= 0.5 && pheno.attack_power <= 3.0,
+            "attack_power should be 0.5..3.0, got {}",
+            pheno.attack_power
+        );
     }
 
     #[test]
@@ -662,7 +775,10 @@ mod tests {
         let a = parent.mutate(&mut StdRng::seed_from_u64(99), 10.0, 0.5);
         let b = parent.mutate(&mut StdRng::seed_from_u64(99), 10.0, 0.5);
         assert_eq!(a.bytes, b.bytes, "plant mutation must be deterministic");
-        assert_ne!(parent.bytes, a.bytes, "plant mutation must change something");
+        assert_ne!(
+            parent.bytes, a.bytes,
+            "plant mutation must change something"
+        );
         assert_eq!(a.bytes[0], parent.bytes[0], "version byte preserved");
     }
 

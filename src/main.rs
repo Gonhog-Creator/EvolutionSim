@@ -10,6 +10,7 @@ mod config;
 mod creature_ai;
 mod creature_inspect;
 mod genome;
+mod neat;
 mod neural;
 mod plants;
 mod save;

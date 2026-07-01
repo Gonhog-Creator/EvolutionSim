@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-use crate::genome::{derive_diet, Genome, Phenotype, SpeciesId};
+use crate::genome::{Genome, Phenotype, SpeciesId, derive_diet};
 use crate::state::SimStats;
 
 /// Population counts by diet category, sampled each interval.
@@ -63,11 +63,7 @@ impl TimeSeries {
             return self.points.clone();
         }
         let step = self.points.len() / max_points;
-        self.points
-            .iter()
-            .step_by(step.max(1))
-            .cloned()
-            .collect()
+        self.points.iter().step_by(step.max(1)).cloned().collect()
     }
 }
 
@@ -129,50 +125,191 @@ pub struct LatinNameGenerator;
 
 impl LatinNameGenerator {
     const GENERA: &'static [&'static str] = &[
-        "Aquila", "Arbor", "Astro", "Aurum", "Bellator", "Brevi", "Caelum", "Calcar",
-        "Canis", "Celer", "Cerva", "Citrin", "Coleo", "Corax", "Corpus", "Crusta",
-        "Cupid", "Decur", "Densus", "Draco", "Dulci", "Electr", "Ferox", "Flumen",
-        "Fulgor", "Glacies", "Gravis", "Ignis", "Imber", "Lacus", "Lapis", "Latus",
-        "Lepus", "Levis", "Limus", "Litor", "Lucid", "Lupis", "Macul", "Marin",
-        "Mollis", "Monta", "Murus", "Nebul", "Nigrum", "Nodus", "Ocul", "Omnis",
-        "Orbis", "Palus", "Pardus", "Patul", "Pectus", "Piger", "Planus", "Pondus",
-        "Porta", "Pulcher", "Pumex", "Purum", "Rapid", "Rarus", "Rector", "Rex",
-        "Rigor", "Rubrum", "Rupes", "Salix", "Saltu", "Sanguis", "Saxum", "Scutum",
-        "Serpens", "Silex", "Solid", "Spina", "Spiril", "Stella", "Strep", "Tardum",
-        "Tectus", "Tener", "Tenuis", "Terra", "Tigris", "Torpor", "Tumul", "Umbra",
-        "Unguis", "Vacuus", "Valens", "Varius", "Velox", "Venter", "Ventus", "Verum",
-        "Vexill", "Vibran", "Virid", "Vitrum", "Volucr", "Vorax", "Vulgus",
+        "Aquila", "Arbor", "Astro", "Aurum", "Bellator", "Brevi", "Caelum", "Calcar", "Canis",
+        "Celer", "Cerva", "Citrin", "Coleo", "Corax", "Corpus", "Crusta", "Cupid", "Decur",
+        "Densus", "Draco", "Dulci", "Electr", "Ferox", "Flumen", "Fulgor", "Glacies", "Gravis",
+        "Ignis", "Imber", "Lacus", "Lapis", "Latus", "Lepus", "Levis", "Limus", "Litor", "Lucid",
+        "Lupis", "Macul", "Marin", "Mollis", "Monta", "Murus", "Nebul", "Nigrum", "Nodus", "Ocul",
+        "Omnis", "Orbis", "Palus", "Pardus", "Patul", "Pectus", "Piger", "Planus", "Pondus",
+        "Porta", "Pulcher", "Pumex", "Purum", "Rapid", "Rarus", "Rector", "Rex", "Rigor", "Rubrum",
+        "Rupes", "Salix", "Saltu", "Sanguis", "Saxum", "Scutum", "Serpens", "Silex", "Solid",
+        "Spina", "Spiril", "Stella", "Strep", "Tardum", "Tectus", "Tener", "Tenuis", "Terra",
+        "Tigris", "Torpor", "Tumul", "Umbra", "Unguis", "Vacuus", "Valens", "Varius", "Velox",
+        "Venter", "Ventus", "Verum", "Vexill", "Vibran", "Virid", "Vitrum", "Volucr", "Vorax",
+        "Vulgus",
     ];
 
     const EPITHETS: &'static [&'static str] = &[
-        "acanthus", "acutus", "aeneus", "alatus", "albus", "ambulans", "amoenus",
-        "angularis", "aquaticus", "arboris", "argenteus", "ater", "atrox", "aureus",
-        "barbatus", "brevipes", "caecus", "caeruleus", "callidus", "canorus",
-        "capillaris", "carnivorus", "celeris", "chalybeus", "chloris", "cineraceus",
-        "cinereus", "clavatus", "concolor", "coronatus", "cristatus", "croceus",
-        "crudelis", "crystallinus", "cupreus", "cyaneus", "degener", "delicatus",
-        "dentatus", "dilutus", "domesticus", "elegans", "enormis", "equester",
-        "excelsus", "ferrugineus", "flammeus", "flavus", "flexilis", "formosus",
-        "fragilis", "frigidus", "fulgidus", "fuscus", "gibbosus", "glaber",
-        "glaucus", "gracilis", "grandis", "gularis", "herbivorus", "hirsutus",
-        "hyacinthinus", "ignavus", "immaculatus", "imperator", "inermis", "inops",
-        "insignis", "intermedius", "jaculus", "lacteus", "laevus", "laticeps",
-        "lepidus", "lepturus", "leucurus", "lividus", "longicaudus", "lucidus",
-        "luteus", "maculatus", "magnificus", "major", "marmoratus", "maximus",
-        "medius", "melanurus", "migratorius", "minimus", "minor", "mirabilis",
-        "modestus", "mollis", "monstrosus", "mutabilis", "niger", "nigriceps",
-        "notatus", "novus", "obscurus", "occidentalis", "ochraceus", "olivaceus",
-        "omnivorus", "opacus", "orientalis", "ornatus", "pallidus", "paradoxus",
-        "parvus", "pectoralis", "pennatus", "perdix", "personatus", "pictus",
-        "plumbeus", "pratensis", "procerus", "pulcher", "pumilus", "punctatus",
-        "pusillus", "pygmaeus", "radiatus", "recurvirostris", "rigidus", "roseus",
-        "rotundus", "rubecula", "ruber", "rufus", "sagittarius", "sanguineus",
-        "semper", "sibilans", "silvestris", "similis", "spectabilis", "squalidus",
-        "striatus", "subfuscus", "sulphureus", "superbus", "sylvaticus", "tenebrosus",
-        "terrestris", "timidus", "torquatus", "triangularis", "tristis", "tuberculatus",
-        "umbrosus", "undulatus", "unicolor", "urbanus", "ustulatus", "vagans",
-        "variegatus", "velox", "vernus", "versicolor", "verticalis", "virgatus",
-        "virens", "virescens", "viridis", "vitellinus", "volans", "vulgaris",
+        "acanthus",
+        "acutus",
+        "aeneus",
+        "alatus",
+        "albus",
+        "ambulans",
+        "amoenus",
+        "angularis",
+        "aquaticus",
+        "arboris",
+        "argenteus",
+        "ater",
+        "atrox",
+        "aureus",
+        "barbatus",
+        "brevipes",
+        "caecus",
+        "caeruleus",
+        "callidus",
+        "canorus",
+        "capillaris",
+        "carnivorus",
+        "celeris",
+        "chalybeus",
+        "chloris",
+        "cineraceus",
+        "cinereus",
+        "clavatus",
+        "concolor",
+        "coronatus",
+        "cristatus",
+        "croceus",
+        "crudelis",
+        "crystallinus",
+        "cupreus",
+        "cyaneus",
+        "degener",
+        "delicatus",
+        "dentatus",
+        "dilutus",
+        "domesticus",
+        "elegans",
+        "enormis",
+        "equester",
+        "excelsus",
+        "ferrugineus",
+        "flammeus",
+        "flavus",
+        "flexilis",
+        "formosus",
+        "fragilis",
+        "frigidus",
+        "fulgidus",
+        "fuscus",
+        "gibbosus",
+        "glaber",
+        "glaucus",
+        "gracilis",
+        "grandis",
+        "gularis",
+        "herbivorus",
+        "hirsutus",
+        "hyacinthinus",
+        "ignavus",
+        "immaculatus",
+        "imperator",
+        "inermis",
+        "inops",
+        "insignis",
+        "intermedius",
+        "jaculus",
+        "lacteus",
+        "laevus",
+        "laticeps",
+        "lepidus",
+        "lepturus",
+        "leucurus",
+        "lividus",
+        "longicaudus",
+        "lucidus",
+        "luteus",
+        "maculatus",
+        "magnificus",
+        "major",
+        "marmoratus",
+        "maximus",
+        "medius",
+        "melanurus",
+        "migratorius",
+        "minimus",
+        "minor",
+        "mirabilis",
+        "modestus",
+        "mollis",
+        "monstrosus",
+        "mutabilis",
+        "niger",
+        "nigriceps",
+        "notatus",
+        "novus",
+        "obscurus",
+        "occidentalis",
+        "ochraceus",
+        "olivaceus",
+        "omnivorus",
+        "opacus",
+        "orientalis",
+        "ornatus",
+        "pallidus",
+        "paradoxus",
+        "parvus",
+        "pectoralis",
+        "pennatus",
+        "perdix",
+        "personatus",
+        "pictus",
+        "plumbeus",
+        "pratensis",
+        "procerus",
+        "pulcher",
+        "pumilus",
+        "punctatus",
+        "pusillus",
+        "pygmaeus",
+        "radiatus",
+        "recurvirostris",
+        "rigidus",
+        "roseus",
+        "rotundus",
+        "rubecula",
+        "ruber",
+        "rufus",
+        "sagittarius",
+        "sanguineus",
+        "semper",
+        "sibilans",
+        "silvestris",
+        "similis",
+        "spectabilis",
+        "squalidus",
+        "striatus",
+        "subfuscus",
+        "sulphureus",
+        "superbus",
+        "sylvaticus",
+        "tenebrosus",
+        "terrestris",
+        "timidus",
+        "torquatus",
+        "triangularis",
+        "tristis",
+        "tuberculatus",
+        "umbrosus",
+        "undulatus",
+        "unicolor",
+        "urbanus",
+        "ustulatus",
+        "vagans",
+        "variegatus",
+        "velox",
+        "vernus",
+        "versicolor",
+        "verticalis",
+        "virgatus",
+        "virens",
+        "virescens",
+        "viridis",
+        "vitellinus",
+        "volans",
+        "vulgaris",
     ];
 
     /// Generate a binomial Latin name from a genome hash.
@@ -194,7 +331,11 @@ impl LatinNameGenerator {
 
         // If divergence is very high (>20 bytes), change genus too.
         if distance > 20 {
-            return format!("{} {}", Self::GENERA[genus_idx], Self::EPITHETS[epithet_idx]);
+            return format!(
+                "{} {}",
+                Self::GENERA[genus_idx],
+                Self::EPITHETS[epithet_idx]
+            );
         }
 
         // Keep parent's genus, new epithet.
@@ -239,14 +380,18 @@ impl GenealogyTree {
     /// Compute a hierarchical tree layout returning screen positions for each node.
     /// Positions are (x, depth) pairs where depth starts at 0 for roots.
     /// Only nodes present in `visible` are included; the tree compresses around hidden branches.
-    pub fn compute_layout(&self, visible: &std::collections::HashSet<SpeciesId>) -> Vec<(SpeciesId, f32, usize)> {
+    pub fn compute_layout(
+        &self,
+        visible: &std::collections::HashSet<SpeciesId>,
+    ) -> Vec<(SpeciesId, f32, usize)> {
         let mut positions = Vec::new();
         let mut x_cursor: f32 = 0.0;
         const H_GAP: f32 = 60.0;
 
         for root_id in &self.root_species {
             if visible.contains(root_id) {
-                x_cursor = self.layout_subtree(root_id, 0, x_cursor, H_GAP, visible, &mut positions);
+                x_cursor =
+                    self.layout_subtree(root_id, 0, x_cursor, H_GAP, visible, &mut positions);
                 x_cursor += H_GAP * 2.0;
             }
         }
@@ -268,7 +413,12 @@ impl GenealogyTree {
         };
 
         // Filter children to only those that are visible.
-        let visible_children: Vec<SpeciesId> = node.children.iter().filter(|c| visible.contains(c)).copied().collect();
+        let visible_children: Vec<SpeciesId> = node
+            .children
+            .iter()
+            .filter(|c| visible.contains(c))
+            .copied()
+            .collect();
 
         if visible_children.is_empty() {
             positions.push((*node_id, x_cursor, depth));
@@ -287,8 +437,7 @@ impl GenealogyTree {
             .unwrap_or(x_cursor);
         let last_child_pos = positions
             .iter()
-            .filter(|(id, _, d)| visible_children.contains(id) && *d == depth + 1)
-            .last()
+            .rfind(|(id, _, d)| visible_children.contains(id) && *d == depth + 1)
             .map(|(_, x, _)| *x)
             .unwrap_or(child_x - h_gap);
 
@@ -333,7 +482,8 @@ impl AnalyticsData {
         self.population.push(t, stats.population as f32);
         self.births.push(t, stats.births as f32);
         self.deaths.push(t, stats.deaths as f32);
-        self.starvation_deaths.push(t, stats.starvation_deaths as f32);
+        self.starvation_deaths
+            .push(t, stats.starvation_deaths as f32);
         self.age_deaths.push(t, stats.age_deaths as f32);
         self.combat_deaths.push(t, stats.combat_deaths as f32);
         self.biogenesis.push(t, stats.biogenesis as f32);
@@ -355,21 +505,22 @@ impl AnalyticsData {
 
         // First: check if this genome still matches its parent species.
         // Children are most likely to belong to their parent's species.
-        if let Some(parent_id) = parent_species {
-            if let Some(parent_node) = self.genealogy.get(parent_id) {
-                let parent_genome = genome_from_vec(&parent_node.representative_genome);
-                if crate::genome::SpeciesId::genome_distance(genome, &parent_genome)
-                    <= SPECIES_SPLIT_THRESHOLD
-                {
-                    *self.species_population.entry(parent_id).or_insert(0) += 1;
-                    if let Some(node) = self.genealogy.get_mut(parent_id) {
-                        node.last_seen = elapsed;
-                        node.total_births += 1;
-                        node.peak_population =
-                            node.peak_population.max(self.species_population[&parent_id]);
-                    }
-                    return parent_id;
+        if let Some(parent_id) = parent_species
+            && let Some(parent_node) = self.genealogy.get(parent_id)
+        {
+            let parent_genome = genome_from_vec(&parent_node.representative_genome);
+            if crate::genome::SpeciesId::genome_distance(genome, &parent_genome)
+                <= SPECIES_SPLIT_THRESHOLD
+            {
+                *self.species_population.entry(parent_id).or_insert(0) += 1;
+                if let Some(node) = self.genealogy.get_mut(parent_id) {
+                    node.last_seen = elapsed;
+                    node.total_births += 1;
+                    node.peak_population = node
+                        .peak_population
+                        .max(self.species_population[&parent_id]);
                 }
+                return parent_id;
             }
         }
 
@@ -382,9 +533,7 @@ impl AnalyticsData {
                 continue;
             }
             let rep = genome_from_vec(&node.representative_genome);
-            if crate::genome::SpeciesId::genome_distance(genome, &rep)
-                <= SPECIES_SPLIT_THRESHOLD
-            {
+            if crate::genome::SpeciesId::genome_distance(genome, &rep) <= SPECIES_SPLIT_THRESHOLD {
                 matched = Some(*sid);
                 break;
             }
@@ -432,11 +581,7 @@ impl AnalyticsData {
 
     /// Update species stats snapshot for all living species.
     #[allow(dead_code)]
-    pub fn update_species_stats(
-        &mut self,
-        elapsed: f32,
-        creatures: &[(SpeciesId, Phenotype)],
-    ) {
+    pub fn update_species_stats(&mut self, elapsed: f32, creatures: &[(SpeciesId, Phenotype)]) {
         // Group by species.
         let mut groups: HashMap<SpeciesId, Vec<&Phenotype>> = HashMap::new();
         for (sid, pheno) in creatures {
@@ -450,9 +595,21 @@ impl AnalyticsData {
             let avg_metabolism = phenos.iter().map(|p| p.metabolism).sum::<f32>() / count as f32;
             let avg_thermal = phenos.iter().map(|p| p.thermal_pref).sum::<f32>() / count as f32;
 
-            let herb = phenos.iter().filter(|p| matches!(derive_diet(p.food_mask), crate::genome::Diet::Herbivore)).count();
-            let carn = phenos.iter().filter(|p| matches!(derive_diet(p.food_mask), crate::genome::Diet::Carnivore)).count();
-            let dominant = if herb > carn { "herbivore" } else if carn > herb { "carnivore" } else { "omnivore" };
+            let herb = phenos
+                .iter()
+                .filter(|p| matches!(derive_diet(p.food_mask), crate::genome::Diet::Herbivore))
+                .count();
+            let carn = phenos
+                .iter()
+                .filter(|p| matches!(derive_diet(p.food_mask), crate::genome::Diet::Carnivore))
+                .count();
+            let dominant = if herb > carn {
+                "herbivore"
+            } else if carn > herb {
+                "carnivore"
+            } else {
+                "omnivore"
+            };
 
             if let Some(node) = self.genealogy.get_mut(sid) {
                 node.stats_history.push((

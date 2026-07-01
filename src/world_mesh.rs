@@ -216,16 +216,31 @@ fn build_region_mesh(
         let wrap = |v: f32| v.rem_euclid(1.0);
 
         // Triangle 1: BL, BR, TR
-        positions.push([bl[0], bl[1], 0.0]); normals.push([0.0, 0.0, 1.0]); uvs.push([wrap(u_bl), wrap(v_bl)]);
-        positions.push([br[0], br[1], 0.0]); normals.push([0.0, 0.0, 1.0]); uvs.push([wrap(u_br), wrap(v_br)]);
-        positions.push([tr[0], tr[1], 0.0]); normals.push([0.0, 0.0, 1.0]); uvs.push([wrap(u_tr), wrap(v_tr)]);
+        positions.push([bl[0], bl[1], 0.0]);
+        normals.push([0.0, 0.0, 1.0]);
+        uvs.push([wrap(u_bl), wrap(v_bl)]);
+        positions.push([br[0], br[1], 0.0]);
+        normals.push([0.0, 0.0, 1.0]);
+        uvs.push([wrap(u_br), wrap(v_br)]);
+        positions.push([tr[0], tr[1], 0.0]);
+        normals.push([0.0, 0.0, 1.0]);
+        uvs.push([wrap(u_tr), wrap(v_tr)]);
         // Triangle 2: BL, TR, TL
-        positions.push([bl[0], bl[1], 0.0]); normals.push([0.0, 0.0, 1.0]); uvs.push([wrap(u_bl), wrap(v_bl)]);
-        positions.push([tr[0], tr[1], 0.0]); normals.push([0.0, 0.0, 1.0]); uvs.push([wrap(u_tr), wrap(v_tr)]);
-        positions.push([tl[0], tl[1], 0.0]); normals.push([0.0, 0.0, 1.0]); uvs.push([wrap(u_tl), wrap(v_tl)]);
+        positions.push([bl[0], bl[1], 0.0]);
+        normals.push([0.0, 0.0, 1.0]);
+        uvs.push([wrap(u_bl), wrap(v_bl)]);
+        positions.push([tr[0], tr[1], 0.0]);
+        normals.push([0.0, 0.0, 1.0]);
+        uvs.push([wrap(u_tr), wrap(v_tr)]);
+        positions.push([tl[0], tl[1], 0.0]);
+        normals.push([0.0, 0.0, 1.0]);
+        uvs.push([wrap(u_tl), wrap(v_tl)]);
     }
 
-    let mut mesh = Mesh::new(bevy::render::render_resource::PrimitiveTopology::TriangleList, default());
+    let mut mesh = Mesh::new(
+        bevy::render::render_resource::PrimitiveTopology::TriangleList,
+        default(),
+    );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
@@ -239,6 +254,7 @@ struct EdgeOverlay;
 /// Spawn thin edge overlays and small corner overlays at material
 /// boundaries.  Each overlay uses `edge_transition.png` tinted to the
 /// darker of the two adjacent materials.
+#[allow(clippy::too_many_arguments)]
 fn spawn_edge_overlays(
     commands: &mut Commands,
     asset_server: &Res<AssetServer>,
@@ -315,16 +331,19 @@ fn spawn_edge_overlays(
                 let bkind = grid.tile(x, y + 1).kind;
                 let brkind = grid.tile(x + 1, y + 1).kind;
                 let all_same = rkind == kind && bkind == kind && brkind == kind;
-                let all_air = kind == TileKind::Air && rkind == TileKind::Air
-                    && bkind == TileKind::Air && brkind == TileKind::Air;
+                let all_air = kind == TileKind::Air
+                    && rkind == TileKind::Air
+                    && bkind == TileKind::Air
+                    && brkind == TileKind::Air;
                 if !all_same && !all_air {
                     let cx = wx + tile_w * 0.5;
                     let cy = wy - tile_h * 0.5;
-                    let corner_colors = [kind.color(), rkind.color(), bkind.color(), brkind.color()]
-                        .iter()
-                        .filter(|c| **c != TileKind::Air.color())
-                        .copied()
-                        .collect::<Vec<_>>();
+                    let corner_colors =
+                        [kind.color(), rkind.color(), bkind.color(), brkind.color()]
+                            .iter()
+                            .filter(|c| **c != TileKind::Air.color())
+                            .copied()
+                            .collect::<Vec<_>>();
                     let tint = if corner_colors.len() >= 2 {
                         darker(corner_colors[0], corner_colors[1])
                     } else if !corner_colors.is_empty() {
@@ -354,7 +373,9 @@ fn spawn_edge_overlays(
 
 /// Return the perceptually darker of two colours.
 fn darker(a: Color, b: Color) -> Color {
-    let luma_a = a.to_linear().red * 0.299 + a.to_linear().green * 0.587 + a.to_linear().blue * 0.114;
-    let luma_b = b.to_linear().red * 0.299 + b.to_linear().green * 0.587 + b.to_linear().blue * 0.114;
+    let luma_a =
+        a.to_linear().red * 0.299 + a.to_linear().green * 0.587 + a.to_linear().blue * 0.114;
+    let luma_b =
+        b.to_linear().red * 0.299 + b.to_linear().green * 0.587 + b.to_linear().blue * 0.114;
     if luma_a < luma_b { a } else { b }
 }

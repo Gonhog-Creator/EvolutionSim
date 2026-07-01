@@ -1,10 +1,11 @@
+#![allow(clippy::type_complexity, clippy::too_many_arguments)]
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 
 use bevy::prelude::*;
-use rand::rngs::StdRng;
 use rand::SeedableRng;
+use rand::rngs::StdRng;
 use serde::{Deserialize, Serialize};
 
 use crate::analytics::{AnalyticsData, SpeciesNode};
@@ -13,7 +14,7 @@ use crate::components::*;
 use crate::config::Settings;
 use crate::genome::{Genome, PlantGenome};
 use crate::plants::{self, BudTimer};
-use crate::state::{sim_active, AppState, SimStats};
+use crate::state::{AppState, SimStats, sim_active};
 use crate::world::{Tile, TileKind, WorldGrid};
 
 const SAVE_PATH: &str = "saves/save.ron";
@@ -168,23 +169,25 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
     let plant_entities: Vec<Entity> = plants_query.iter(world).map(|(e, ..)| e).collect();
     let plants: Vec<PlantRecord> = plants_query
         .iter(world)
-        .map(|(_e, species, pos, pgenome, growth, timer, lsys)| PlantRecord {
-            species: *species,
-            x: pos.0.x,
-            y: pos.0.y,
-            genome_bytes: pgenome.0.bytes,
-            growth_age: growth.age,
-            growth_max_depth: growth.max_depth,
-            growth_current_depth: growth.current_depth,
-            growth_max_stems: growth.max_stems,
-            growth_stem_count: growth.stem_count,
-            bud_timer_elapsed: timer.elapsed,
-            bud_timer_next_interval: timer.next_interval,
-            bud_timer_min_interval: timer.min_interval,
-            bud_timer_max_interval: timer.max_interval,
-            bud_timer_max_active_buds: timer.max_active_buds,
-            lsystem_spawned_count: lsys.map(|l| l.spawned_count).unwrap_or(0),
-        })
+        .map(
+            |(_e, species, pos, pgenome, growth, timer, lsys)| PlantRecord {
+                species: *species,
+                x: pos.0.x,
+                y: pos.0.y,
+                genome_bytes: pgenome.0.bytes,
+                growth_age: growth.age,
+                growth_max_depth: growth.max_depth,
+                growth_current_depth: growth.current_depth,
+                growth_max_stems: growth.max_stems,
+                growth_stem_count: growth.stem_count,
+                bud_timer_elapsed: timer.elapsed,
+                bud_timer_next_interval: timer.next_interval,
+                bud_timer_min_interval: timer.min_interval,
+                bud_timer_max_interval: timer.max_interval,
+                bud_timer_max_active_buds: timer.max_active_buds,
+                lsystem_spawned_count: lsys.map(|l| l.spawned_count).unwrap_or(0),
+            },
+        )
         .collect();
     drop(plants_query);
 
@@ -262,7 +265,10 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
     // `world.despawn` recursively removes child sprites.
     macro_rules! clear_category {
         ($filter:ty) => {{
-            let entities: Vec<Entity> = world.query_filtered::<Entity, $filter>().iter(world).collect();
+            let entities: Vec<Entity> = world
+                .query_filtered::<Entity, $filter>()
+                .iter(world)
+                .collect();
             for e in entities {
                 world.despawn(e);
             }
@@ -337,7 +343,9 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
     };
     let mut plant_entities: Vec<Entity> = Vec::with_capacity(data.plants.len());
     for rec in &data.plants {
-        let pgenome = PlantGenome { bytes: rec.genome_bytes };
+        let pgenome = PlantGenome {
+            bytes: rec.genome_bytes,
+        };
         let phenotype = pgenome.decode();
         let pos = Vec2::new(rec.x, rec.y);
         let timer = BudTimer {
@@ -421,8 +429,9 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
                 custom_size: Some(Vec2::new(rec.thickness, rec.length * 1.4)),
                 ..default()
             },
-            Transform::from_translation(pos.extend(0.5))
-                .with_rotation(Quat::from_rotation_z(rec.angle - std::f32::consts::FRAC_PI_2)),
+            Transform::from_translation(pos.extend(0.5)).with_rotation(Quat::from_rotation_z(
+                rec.angle - std::f32::consts::FRAC_PI_2,
+            )),
             DespawnOnExit(AppState::InGame),
         ));
     }
@@ -529,14 +538,22 @@ impl Plugin for SavePlugin {
             .init_resource::<SaveDialogState>()
             .init_resource::<PendingLoad>()
             .init_resource::<LoadedFromSave>()
-            .add_systems(OnEnter(AppState::InGame), (
-                load_on_enter.before(crate::world::init_world),
-                init_log,
-                apply_world_gen_seed,
-            ))
+            .add_systems(
+                OnEnter(AppState::InGame),
+                (
+                    load_on_enter.before(crate::world::init_world),
+                    init_log,
+                    apply_world_gen_seed,
+                ),
+            )
             .add_systems(
                 Update,
-                (load_system, handle_save_request, clear_loaded_from_save.after(load_system)).run_if(in_state(AppState::InGame)),
+                (
+                    load_system,
+                    handle_save_request,
+                    clear_loaded_from_save.after(load_system),
+                )
+                    .run_if(in_state(AppState::InGame)),
             )
             .add_systems(Update, log_system.run_if(sim_active));
     }
@@ -563,29 +580,34 @@ fn handle_save_request(
     stats: Res<SimStats>,
     analytics: Res<AnalyticsData>,
     grid: Res<WorldGrid>,
-    creature_query: Query<(
-        &CreatureGenome,
-        &Position,
-        &Energy,
-        &Age,
-        &Health,
-        &DietaryLock,
-    ), With<Creature>>,
-    plant_query: Query<(
-        Entity,
-        &PlantSpecies,
-        &Position,
-        &crate::components::PlantGenome,
-        &PlantGrowth,
-        &BudTimer,
-        Option<&LSystem>,
-    ), With<Plant>>,
+    creature_query: Query<
+        (
+            &CreatureGenome,
+            &Position,
+            &Energy,
+            &Age,
+            &Health,
+            &DietaryLock,
+        ),
+        With<Creature>,
+    >,
+    plant_query: Query<
+        (
+            Entity,
+            &PlantSpecies,
+            &Position,
+            &crate::components::PlantGenome,
+            &PlantGrowth,
+            &BudTimer,
+            Option<&LSystem>,
+        ),
+        With<Plant>,
+    >,
     stem_query: Query<(&StemSegment, &Position, &Sprite)>,
     bud_query: Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
     microbe_query: Query<(&Position, &Energy), With<Microbe>>,
 ) {
-    let triggered = save_request.requested
-        || keys.just_pressed(KeyCode::F5);
+    let triggered = save_request.requested || keys.just_pressed(KeyCode::F5);
     if !triggered {
         return;
     }
@@ -610,8 +632,8 @@ fn handle_save_request(
     let plant_entities: Vec<Entity> = plant_query.iter().map(|(e, ..)| e).collect();
     let plants: Vec<PlantRecord> = plant_query
         .iter()
-        .map(|(_e, species, pos, pgenome, growth, timer, lsys)| {
-            PlantRecord {
+        .map(
+            |(_e, species, pos, pgenome, growth, timer, lsys)| PlantRecord {
                 species: *species,
                 x: pos.0.x,
                 y: pos.0.y,
@@ -627,8 +649,8 @@ fn handle_save_request(
                 bud_timer_max_interval: timer.max_interval,
                 bud_timer_max_active_buds: timer.max_active_buds,
                 lsystem_spawned_count: lsys.map(|l| l.spawned_count).unwrap_or(0),
-            }
-        })
+            },
+        )
         .collect();
 
     let stems: Vec<StemRecord> = stem_query
@@ -708,8 +730,13 @@ fn handle_save_request(
     }
     match ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()) {
         Ok(text) => {
-            let name = save_request.name.as_deref().filter(|s| !s.is_empty()).unwrap_or("save");
-            let safe_name = name.replace(|c: char| !c.is_alphanumeric() && c != '-' && c != '_', "_");
+            let name = save_request
+                .name
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("save");
+            let safe_name =
+                name.replace(|c: char| !c.is_alphanumeric() && c != '-' && c != '_', "_");
             let path = format!("saves/{safe_name}.ron");
             match fs::write(&path, text) {
                 Ok(_) => {
@@ -841,7 +868,8 @@ fn load_system(
 
     // ── Restore world grid ──
     if let Some(world_rec) = &data.world {
-        let grid = WorldGrid::from_tiles(world_rec.width, world_rec.height, world_rec.tiles.clone());
+        let grid =
+            WorldGrid::from_tiles(world_rec.width, world_rec.height, world_rec.tiles.clone());
         commands.insert_resource(grid);
     }
 
@@ -875,13 +903,11 @@ fn load_system(
             },
             DietaryLock {
                 specialization: rec.diet_spec,
-                dominant_type: rec.diet_dominant.and_then(|v| {
-                    match v {
-                        0 => Some(crate::genome::FoodType::Plant),
-                        1 => Some(crate::genome::FoodType::Meat),
-                        2 => Some(crate::genome::FoodType::Nutrient),
-                        _ => None,
-                    }
+                dominant_type: rec.diet_dominant.and_then(|v| match v {
+                    0 => Some(crate::genome::FoodType::Plant),
+                    1 => Some(crate::genome::FoodType::Meat),
+                    2 => Some(crate::genome::FoodType::Nutrient),
+                    _ => None,
                 }),
             },
         ));
@@ -981,8 +1007,9 @@ fn load_system(
                 custom_size: Some(Vec2::new(rec.thickness, rec.length * 1.4)),
                 ..default()
             },
-            Transform::from_translation(pos.extend(0.5))
-                .with_rotation(Quat::from_rotation_z(rec.angle - std::f32::consts::FRAC_PI_2)),
+            Transform::from_translation(pos.extend(0.5)).with_rotation(Quat::from_rotation_z(
+                rec.angle - std::f32::consts::FRAC_PI_2,
+            )),
             DespawnOnExit(AppState::InGame),
         ));
         let _ = &mut entity_cmd;
@@ -997,26 +1024,30 @@ fn load_system(
         } else {
             food_textures.plant.clone()
         };
-        let bud_entity = commands.spawn((
-            FoodBud {
-                remaining: rec.remaining,
-                max_energy: rec.max_energy,
-                base_size: rec.base_size,
-                is_meat: rec.is_meat,
-                growth_rate: rec.growth_rate,
-            },
-            Position(pos),
-            Sprite {
-                image: texture,
-                color: Color::srgb(rec.color[0], rec.color[1], rec.color[2]),
-                custom_size: Some(Vec2::splat(rec.base_size)),
-                ..default()
-            },
-            Transform::from_translation(pos.extend(0.6)),
-            DespawnOnExit(AppState::InGame),
-        )).id();
+        let bud_entity = commands
+            .spawn((
+                FoodBud {
+                    remaining: rec.remaining,
+                    max_energy: rec.max_energy,
+                    base_size: rec.base_size,
+                    is_meat: rec.is_meat,
+                    growth_rate: rec.growth_rate,
+                },
+                Position(pos),
+                Sprite {
+                    image: texture,
+                    color: Color::srgb(rec.color[0], rec.color[1], rec.color[2]),
+                    custom_size: Some(Vec2::splat(rec.base_size)),
+                    ..default()
+                },
+                Transform::from_translation(pos.extend(0.6)),
+                DespawnOnExit(AppState::InGame),
+            ))
+            .id();
         if rec.has_cluster {
-            commands.entity(bud_entity).insert(make_food_cluster(rec.max_energy, rec.base_size));
+            commands
+                .entity(bud_entity)
+                .insert(make_food_cluster(rec.max_energy, rec.base_size));
         }
     }
 
@@ -1138,14 +1169,22 @@ pub fn write_world_log(grid: &WorldGrid, settings: &Settings) {
     contents.push_str("=== World Creation Log ===\n\n");
     contents.push_str(&format!("Seed: {}\n", seed));
     contents.push_str(&format!("Dimensions: {} x {} tiles\n", w, h));
-    contents.push_str(&format!("World size: {} x {} units\n\n", settings.simulation.world_width, settings.simulation.world_height));
+    contents.push_str(&format!(
+        "World size: {} x {} units\n\n",
+        settings.simulation.world_width, settings.simulation.world_height
+    ));
 
     contents.push_str("--- Biomes ---\n");
     let mut biome_vec: Vec<_> = biome_counts.iter().collect();
     biome_vec.sort_by_key(|(_, count)| std::cmp::Reverse(**count));
     for (biome, count) in biome_vec {
         let pct = *count as f32 / (w * h) as f32 * 100.0;
-        contents.push_str(&format!("  {}: {} tiles ({:.1}%)\n", biome.name(), count, pct));
+        contents.push_str(&format!(
+            "  {}: {} tiles ({:.1}%)\n",
+            biome.name(),
+            count,
+            pct
+        ));
     }
     contents.push('\n');
 
@@ -1162,7 +1201,9 @@ pub fn write_world_log(grid: &WorldGrid, settings: &Settings) {
     contents.push_str("--- Plant Zones ---\n");
     let plant_zone_count = (0..h)
         .flat_map(|y| (0..w).map(move |x| (x, y)))
-        .filter(|(x, y)| grid.tile(*x, *y).terrain_flags & crate::world::flags::BIOME_PLANT_ZONE != 0)
+        .filter(|(x, y)| {
+            grid.tile(*x, *y).terrain_flags & crate::world::flags::BIOME_PLANT_ZONE != 0
+        })
         .count();
     contents.push_str(&format!("  BIOME_PLANT_ZONE tiles: {}\n", plant_zone_count));
     contents.push('\n');
@@ -1190,7 +1231,9 @@ pub fn write_world_log(grid: &WorldGrid, settings: &Settings) {
 
     // Also write to the combined simulation log.
     match fs::write(COMBINED_LOG_PATH, &contents) {
-        Ok(_) => bevy::log::info!("write_world_log: wrote world creation log to {COMBINED_LOG_PATH}"),
+        Ok(_) => {
+            bevy::log::info!("write_world_log: wrote world creation log to {COMBINED_LOG_PATH}")
+        }
         Err(e) => bevy::log::error!("write_world_log: combined log write failed: {e}"),
     }
 }
@@ -1201,16 +1244,33 @@ pub fn write_genealogy_log(analytics: &AnalyticsData, elapsed: f32) {
     let mut contents = String::new();
     contents.push_str("=== Genealogy Report ===\n\n");
     contents.push_str(&format!("Simulation time: {:.1}s\n", elapsed));
-    contents.push_str(&format!("Total species observed: {}\n", analytics.genealogy.nodes.len()));
-    contents.push_str(&format!("Living species: {}\n", analytics.species_population.values().filter(|&&v| v > 0).count()));
-    contents.push_str(&format!("Root species: {}\n\n", analytics.genealogy.root_species.len()));
+    contents.push_str(&format!(
+        "Total species observed: {}\n",
+        analytics.genealogy.nodes.len()
+    ));
+    contents.push_str(&format!(
+        "Living species: {}\n",
+        analytics
+            .species_population
+            .values()
+            .filter(|&&v| v > 0)
+            .count()
+    ));
+    contents.push_str(&format!(
+        "Root species: {}\n\n",
+        analytics.genealogy.root_species.len()
+    ));
 
     // Sort species by first_seen time.
     let mut species_vec: Vec<&SpeciesNode> = analytics.genealogy.nodes.values().collect();
     species_vec.sort_by(|a, b| a.first_seen.partial_cmp(&b.first_seen).unwrap());
 
     for node in species_vec {
-        let pop = analytics.species_population.get(&node.id).copied().unwrap_or(0);
+        let pop = analytics
+            .species_population
+            .get(&node.id)
+            .copied()
+            .unwrap_or(0);
         let status = if pop > 0 { "ALIVE" } else { "EXTINCT" };
         contents.push_str("---\n");
         contents.push_str(&format!("Species: {} ({}))\n", node.latin_name, status));
@@ -1225,7 +1285,10 @@ pub fn write_genealogy_log(analytics: &AnalyticsData, elapsed: f32) {
 
         if let Some(parent_id) = node.parent_id {
             if let Some(pnode) = analytics.genealogy.get(parent_id) {
-                contents.push_str(&format!("  Parent: {} (ID: {})\n", pnode.latin_name, parent_id.0));
+                contents.push_str(&format!(
+                    "  Parent: {} (ID: {})\n",
+                    pnode.latin_name, parent_id.0
+                ));
             }
         } else {
             contents.push_str("  Parent: (root)\n");
@@ -1237,8 +1300,14 @@ pub fn write_genealogy_log(analytics: &AnalyticsData, elapsed: f32) {
             contents.push_str(&format!("    Count: {}\n", stats.count));
             contents.push_str(&format!("    Avg Speed: {:.1}\n", stats.avg_speed));
             contents.push_str(&format!("    Avg Size: {:.1}\n", stats.avg_size));
-            contents.push_str(&format!("    Avg Metabolism: {:.1}\n", stats.avg_metabolism));
-            contents.push_str(&format!("    Avg Thermal Pref: {:.0}C\n", stats.avg_thermal_pref));
+            contents.push_str(&format!(
+                "    Avg Metabolism: {:.1}\n",
+                stats.avg_metabolism
+            ));
+            contents.push_str(&format!(
+                "    Avg Thermal Pref: {:.0}C\n",
+                stats.avg_thermal_pref
+            ));
             contents.push_str(&format!("    Dominant Diet: {}\n", stats.dominant_diet));
         }
         contents.push('\n');
@@ -1289,6 +1358,9 @@ mod tests {
         assert_eq!(loaded.version, SAVE_VERSION);
         let from_loaded = loaded.rng.0.random::<u64>();
         let from_original = rng.0.random::<u64>();
-        assert_eq!(from_loaded, from_original, "Loaded RNG should resume from the same state");
+        assert_eq!(
+            from_loaded, from_original,
+            "Loaded RNG should resume from the same state"
+        );
     }
 }

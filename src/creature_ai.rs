@@ -24,7 +24,9 @@ pub struct SensorArray {
 
 impl Default for SensorArray {
     fn default() -> Self {
-        Self { data: [0.0; NUM_SENSORS] }
+        Self {
+            data: [0.0; NUM_SENSORS],
+        }
     }
 }
 
@@ -38,66 +40,136 @@ impl Default for SensorArray {
 /// 33: long_probe_barrier, 34: last_move_x, 35: last_move_y,
 /// 36: signal_local, 37: signal_fwd, 38: signal_lr.
 impl SensorArray {
-    pub fn wall_left(&self) -> f32 { self.data[0] }
-    pub fn wall_right(&self) -> f32 { self.data[1] }
-    pub fn wall_up(&self) -> f32 { self.data[2] }
-    pub fn wall_down(&self) -> f32 { self.data[3] }
-    pub fn food_dir_x(&self) -> f32 { self.data[4] }
-    pub fn food_dir_y(&self) -> f32 { self.data[5] }
-    pub fn food_dist_inv(&self) -> f32 { self.data[6] }
-    pub fn nearest_creature_dist_inv(&self) -> f32 { self.data[7] }
+    pub fn wall_left(&self) -> f32 {
+        self.data[0]
+    }
+    pub fn wall_right(&self) -> f32 {
+        self.data[1]
+    }
+    pub fn wall_up(&self) -> f32 {
+        self.data[2]
+    }
+    pub fn wall_down(&self) -> f32 {
+        self.data[3]
+    }
+    pub fn food_dir_x(&self) -> f32 {
+        self.data[4]
+    }
+    pub fn food_dir_y(&self) -> f32 {
+        self.data[5]
+    }
+    pub fn food_dist_inv(&self) -> f32 {
+        self.data[6]
+    }
+    pub fn nearest_creature_dist_inv(&self) -> f32 {
+        self.data[7]
+    }
     #[allow(dead_code)]
-    pub fn nearest_creature_color_diff(&self) -> f32 { self.data[8] }
+    pub fn nearest_creature_color_diff(&self) -> f32 {
+        self.data[8]
+    }
     #[allow(dead_code)]
-    pub fn aggregate_food_dist_inv(&self) -> f32 { self.data[9] }
-    pub fn eye_creature(&self, i: usize) -> f32 { self.data[10 + i * 3] }
-    pub fn eye_color(&self, i: usize) -> f32 { self.data[11 + i * 3] }
+    pub fn aggregate_food_dist_inv(&self) -> f32 {
+        self.data[9]
+    }
+    pub fn eye_creature(&self, i: usize) -> f32 {
+        self.data[10 + i * 3]
+    }
+    pub fn eye_color(&self, i: usize) -> f32 {
+        self.data[11 + i * 3]
+    }
     #[allow(dead_code)]
-    pub fn eye_food(&self, i: usize) -> f32 { self.data[12 + i * 3] }
-    pub fn nutrient_grad_x(&self) -> f32 { self.data[19] }
-    pub fn nutrient_grad_y(&self) -> f32 { self.data[20] }
+    pub fn eye_food(&self, i: usize) -> f32 {
+        self.data[12 + i * 3]
+    }
+    pub fn nutrient_grad_x(&self) -> f32 {
+        self.data[19]
+    }
+    pub fn nutrient_grad_y(&self) -> f32 {
+        self.data[20]
+    }
     #[allow(dead_code)]
-    pub fn energy_norm(&self) -> f32 { self.data[21] }
+    pub fn energy_norm(&self) -> f32 {
+        self.data[21]
+    }
     #[allow(dead_code)]
-    pub fn thermal_delta(&self) -> f32 { self.data[22] }
+    pub fn thermal_delta(&self) -> f32 {
+        self.data[22]
+    }
     #[allow(dead_code)]
-    pub fn age_norm(&self) -> f32 { self.data[23] }
+    pub fn age_norm(&self) -> f32 {
+        self.data[23]
+    }
     #[allow(dead_code)]
-    pub fn noise(&self) -> f32 { self.data[24] }
+    pub fn noise(&self) -> f32 {
+        self.data[24]
+    }
     #[allow(dead_code)]
-    pub fn light_level(&self) -> f32 { self.data[25] }
+    pub fn light_level(&self) -> f32 {
+        self.data[25]
+    }
     #[allow(dead_code)]
-    pub fn spectral_match(&self) -> f32 { self.data[26] }
+    pub fn spectral_match(&self) -> f32 {
+        self.data[26]
+    }
     #[allow(dead_code)]
-    pub fn genetic_similarity(&self) -> f32 { self.data[27] }
+    pub fn genetic_similarity(&self) -> f32 {
+        self.data[27]
+    }
     #[allow(dead_code)]
-    pub fn population_density(&self) -> f32 { self.data[28] }
+    pub fn population_density(&self) -> f32 {
+        self.data[28]
+    }
     #[allow(dead_code)]
-    pub fn population_fwd(&self) -> f32 { self.data[29] }
+    pub fn population_fwd(&self) -> f32 {
+        self.data[29]
+    }
     #[allow(dead_code)]
-    pub fn population_lr(&self) -> f32 { self.data[30] }
+    pub fn population_lr(&self) -> f32 {
+        self.data[30]
+    }
     #[allow(dead_code)]
-    pub fn oscillator(&self) -> f32 { self.data[31] }
+    pub fn oscillator(&self) -> f32 {
+        self.data[31]
+    }
     #[allow(dead_code)]
-    pub fn long_probe_creature(&self) -> f32 { self.data[32] }
+    pub fn long_probe_creature(&self) -> f32 {
+        self.data[32]
+    }
     #[allow(dead_code)]
-    pub fn long_probe_barrier(&self) -> f32 { self.data[33] }
+    pub fn long_probe_barrier(&self) -> f32 {
+        self.data[33]
+    }
     #[allow(dead_code)]
-    pub fn last_move_x(&self) -> f32 { self.data[34] }
+    pub fn last_move_x(&self) -> f32 {
+        self.data[34]
+    }
     #[allow(dead_code)]
-    pub fn last_move_y(&self) -> f32 { self.data[35] }
+    pub fn last_move_y(&self) -> f32 {
+        self.data[35]
+    }
     #[allow(dead_code)]
-    pub fn signal_local(&self) -> f32 { self.data[36] }
+    pub fn signal_local(&self) -> f32 {
+        self.data[36]
+    }
     #[allow(dead_code)]
-    pub fn signal_fwd(&self) -> f32 { self.data[37] }
+    pub fn signal_fwd(&self) -> f32 {
+        self.data[37]
+    }
     #[allow(dead_code)]
-    pub fn signal_lr(&self) -> f32 { self.data[38] }
+    pub fn signal_lr(&self) -> f32 {
+        self.data[38]
+    }
 }
 
 fn wrap_angle(a: f32) -> f32 {
     let mut a = a;
-    while a > std::f32::consts::PI { a -= std::f32::consts::TAU; }
-    while a < -std::f32::consts::PI { a += std::f32::consts::TAU; }
+    while a > std::f32::consts::PI {
+        a -= std::f32::consts::TAU;
+    }
+    while a < -std::f32::consts::PI {
+        a += std::f32::consts::TAU;
+    }
     a
 }
 
@@ -130,7 +202,9 @@ fn spectral_signal(spectrum: &crate::world::LightSpectrum, peak: f32, half_width
         num += spectrum.bands[i] * r;
         den += r;
     }
-    if den < 0.001 { return 0.0; }
+    if den < 0.001 {
+        return 0.0;
+    }
     num / den
 }
 
@@ -145,11 +219,14 @@ fn spectral_overlap(peak_a: f32, width_a: f32, peak_b: f32, width_b: f32) -> f32
         num += ra * rb;
         den += ra * ra;
     }
-    if den < 0.001 { return 0.0; }
+    if den < 0.001 {
+        return 0.0;
+    }
     (num / den).min(1.0)
 }
 
 /// Populate sensor arrays for every creature. Runs before neural AI.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn sensor_system(
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
@@ -158,8 +235,30 @@ pub fn sensor_system(
     sensor_spatial: Res<crate::spatial::SensorSpatialHash>,
     time: Res<Time>,
     mut timings: ResMut<SystemTimings>,
-    creature_query: Query<(Entity, &Position, &Velocity, &Energy, &Age, &BoundingBox, &CreaturePhenotype, &CreatureGenome, &SpeciesId), With<Creature>>,
-    all_creature_query: Query<(Entity, &Position, &CreaturePhenotype, &CreatureGenome, &SpeciesId), With<Creature>>,
+    creature_query: Query<
+        (
+            Entity,
+            &Position,
+            &Velocity,
+            &Energy,
+            &Age,
+            &BoundingBox,
+            &CreaturePhenotype,
+            &CreatureGenome,
+            &SpeciesId,
+        ),
+        With<Creature>,
+    >,
+    all_creature_query: Query<
+        (
+            Entity,
+            &Position,
+            &CreaturePhenotype,
+            &CreatureGenome,
+            &SpeciesId,
+        ),
+        With<Creature>,
+    >,
     mut sensor_query: Query<&mut SensorArray>,
     mut nearby_buf: Local<Vec<crate::spatial::SensorEntry>>,
 ) {
@@ -169,8 +268,12 @@ pub fn sensor_system(
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
-    for (entity, pos, vel, energy, age, _bbox, phenotype, genome, _species_id) in creature_query.iter() {
-        let Ok(mut sensor) = sensor_query.get_mut(entity) else { continue };
+    for (entity, pos, vel, energy, age, _bbox, phenotype, genome, _species_id) in
+        creature_query.iter()
+    {
+        let Ok(mut sensor) = sensor_query.get_mut(entity) else {
+            continue;
+        };
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
 
         // --- Wall sensors (distance to solid in 4 directions) ---
@@ -240,8 +343,8 @@ pub fn sensor_system(
         let density_radius = 80.0;
         let density_radius_sq = density_radius * density_radius;
         let mut pop_count = 0u32;
-        let mut pop_fwd = 0u32;  // creatures in forward direction
-        let mut pop_lr = 0u32;   // creatures in left-right direction
+        let mut pop_fwd = 0u32; // creatures in forward direction
+        let mut pop_lr = 0u32; // creatures in left-right direction
 
         let can_eat_meat = phenotype.0.food_mask & FoodType::Meat.mask() != 0;
         let can_eat_plants = phenotype.0.food_mask & FoodType::Plant.mask() != 0;
@@ -251,7 +354,9 @@ pub fn sensor_system(
         let vision_range_sq = vision_range * vision_range;
 
         for &entry in nearby_buf.iter() {
-            if entry.entity == entity { continue; }
+            if entry.entity == entity {
+                continue;
+            }
 
             let other_pos = entry.pos;
             let delta = other_pos - pos.0;
@@ -300,8 +405,12 @@ pub fn sensor_system(
                     pop_count += 1;
                     let dot_fwd = delta.dot(facing);
                     let dot_lr = delta.dot(Vec2::new(-facing.y, facing.x));
-                    if dot_fwd > 0.0 { pop_fwd += 1; }
-                    if dot_lr.abs() > dot_fwd.abs() { pop_lr += 1; }
+                    if dot_fwd > 0.0 {
+                        pop_fwd += 1;
+                    }
+                    if dot_lr.abs() > dot_fwd.abs() {
+                        pop_lr += 1;
+                    }
                 }
                 // Track nearest creature without an ECS lookup; resolve phenotype/genome once below.
                 if dist < nearest_creature_dist {
@@ -340,24 +449,26 @@ pub fn sensor_system(
         let mut nearest_creature_color_diff = 1.0f32;
         let mut nearest_creature_spectral_match = 0.0f32;
         let mut nearest_creature_genome: Option<&Genome> = None;
-        if let Some(other_entity) = nearest_creature_entity {
-            if let Ok((_, _, other_pheno, other_genome, _)) = all_creature_query.get(other_entity) {
-                nearest_creature_color_diff = rgb_dist(my_color, other_pheno.0.color);
-                nearest_creature_spectral_match = spectral_overlap(
-                    phenotype.0.sens_peak, phenotype.0.sens_width,
-                    other_pheno.0.mark_peak, other_pheno.0.mark_width,
-                ) * other_pheno.0.mark_strength;
-                nearest_creature_genome = Some(&other_genome.0);
-            }
+        if let Some(other_entity) = nearest_creature_entity
+            && let Ok((_, _, other_pheno, other_genome, _)) = all_creature_query.get(other_entity)
+        {
+            nearest_creature_color_diff = rgb_dist(my_color, other_pheno.0.color);
+            nearest_creature_spectral_match = spectral_overlap(
+                phenotype.0.sens_peak,
+                phenotype.0.sens_width,
+                other_pheno.0.mark_peak,
+                other_pheno.0.mark_width,
+            ) * other_pheno.0.mark_strength;
+            nearest_creature_genome = Some(&other_genome.0);
         }
 
         // Resolve per-eye creature colors.
         let mut eye_creature_color = [1.0f32; 3];
         for i in 0..3 {
-            if let Some(other_entity) = eye_creature_entity[i] {
-                if let Ok((_, _, other_pheno, _, _)) = all_creature_query.get(other_entity) {
-                    eye_creature_color[i] = rgb_dist(my_color, other_pheno.0.color);
-                }
+            if let Some(other_entity) = eye_creature_entity[i]
+                && let Ok((_, _, other_pheno, _, _)) = all_creature_query.get(other_entity)
+            {
+                eye_creature_color[i] = rgb_dist(my_color, other_pheno.0.color);
             }
         }
 
@@ -366,11 +477,15 @@ pub fn sensor_system(
         sensor.data[5] = nearest_food_dir.y;
         sensor.data[6] = if nearest_food_dist.is_finite() {
             (1.0 / (1.0 + nearest_food_dist / 100.0)).clamp(0.0, 1.0)
-        } else { 0.0 };
+        } else {
+            0.0
+        };
 
         sensor.data[7] = if nearest_creature_dist.is_finite() {
             (1.0 / (1.0 + nearest_creature_dist / 100.0)).clamp(0.0, 1.0)
-        } else { 0.0 };
+        } else {
+            0.0
+        };
         sensor.data[8] = nearest_creature_color_diff.clamp(0.0, 1.0);
 
         sensor.data[9] = sensor.data[6]; // aggregate food dist
@@ -378,18 +493,38 @@ pub fn sensor_system(
         for i in 0..3 {
             sensor.data[10 + i * 3] = if eye_creature_dist[i].is_finite() {
                 (1.0 / (1.0 + eye_creature_dist[i] / 100.0)).clamp(0.0, 1.0)
-            } else { 0.0 };
+            } else {
+                0.0
+            };
             sensor.data[11 + i * 3] = eye_creature_color[i].clamp(0.0, 1.0);
             sensor.data[12 + i * 3] = if eye_food_dist[i].is_finite() {
                 (1.0 / (1.0 + eye_food_dist[i] / 100.0)).clamp(0.0, 1.0)
-            } else { 0.0 };
+            } else {
+                0.0
+            };
         }
 
         // --- Nutrient gradient ---
-        let nutrient_left = if tx > 0 { grid.tile(tx - 1, ty).nutrients } else { 0.0 };
-        let nutrient_right = if tx + 1 < w { grid.tile(tx + 1, ty).nutrients } else { 0.0 };
-        let nutrient_down = if ty > 0 { grid.tile(tx, ty - 1).nutrients } else { 0.0 };
-        let nutrient_up = if ty + 1 < h { grid.tile(tx, ty + 1).nutrients } else { 0.0 };
+        let nutrient_left = if tx > 0 {
+            grid.tile(tx - 1, ty).nutrients
+        } else {
+            0.0
+        };
+        let nutrient_right = if tx + 1 < w {
+            grid.tile(tx + 1, ty).nutrients
+        } else {
+            0.0
+        };
+        let nutrient_down = if ty > 0 {
+            grid.tile(tx, ty - 1).nutrients
+        } else {
+            0.0
+        };
+        let nutrient_up = if ty + 1 < h {
+            grid.tile(tx, ty + 1).nutrients
+        } else {
+            0.0
+        };
         sensor.data[19] = ((nutrient_right - nutrient_left) * 0.5).clamp(-1.0, 1.0);
         sensor.data[20] = ((nutrient_up - nutrient_down) * 0.5).clamp(-1.0, 1.0);
 
@@ -403,22 +538,26 @@ pub fn sensor_system(
         sensor.data[24] = ((entity.to_bits() as f32 * 0.1).sin() * 0.2).clamp(-0.2, 0.2);
 
         // --- Light & spectral markings ---
-        let tile_light = light_grid.light(tx as usize, ty as usize);
+        let tile_light = light_grid.light(tx, ty);
         // Light intensity as seen by this creature's sensitivity band.
         sensor.data[25] = (spectral_signal(
             &tile_light.spectrum,
             phenotype.0.sens_peak,
             phenotype.0.sens_width,
-        ) * phenotype.0.sens_strength).clamp(0.0, 1.0);
+        ) * phenotype.0.sens_strength)
+            .clamp(0.0, 1.0);
         // Spectral match: how much the nearest creature's markings reflect in the
         // viewer's sensitive band. Strong when both creatures share a spectral niche.
-        sensor.data[26] = (nearest_creature_spectral_match * phenotype.0.sens_strength).clamp(0.0, 1.0);
+        sensor.data[26] =
+            (nearest_creature_spectral_match * phenotype.0.sens_strength).clamp(0.0, 1.0);
 
         // --- Genetic similarity to nearest creature ---
         sensor.data[27] = if let Some(other_g) = nearest_creature_genome {
             let dist = SpeciesId::genome_distance(&genome.0, other_g) as f32;
             1.0 - (dist / 32.0).clamp(0.0, 1.0)
-        } else { 0.0 };
+        } else {
+            0.0
+        };
 
         // --- Population density ---
         sensor.data[28] = (pop_count as f32 / 20.0).clamp(0.0, 1.0);
@@ -524,23 +663,39 @@ fn eye_direction(facing_angle: f32, eye_angle: f32) -> Vec2 {
 }
 
 /// Mix all behaviors into a final steering force, then apply to velocity.
+#[allow(clippy::type_complexity)]
 pub fn behavior_mixer_system(
     time: Res<Time>,
     _settings: Res<Settings>,
     _grid: Res<WorldGrid>,
     sim_speed: Res<SimSpeed>,
     mut timings: ResMut<SystemTimings>,
-    mut query: Query<(&SensorArray, &BehaviorWeights, &CreaturePhenotype, &CreatureBodyPlan, &Energy, &mut Velocity, &mut SteeringOutput, &mut NeuralActions), With<Creature>>,
+    mut query: Query<
+        (
+            &SensorArray,
+            &BehaviorWeights,
+            &CreaturePhenotype,
+            &CreatureBodyPlan,
+            &Energy,
+            &mut Velocity,
+            &mut SteeringOutput,
+            &mut NeuralActions,
+        ),
+        With<Creature>,
+    >,
 ) {
     let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
 
-    for (sensor, weights, phenotype, body_plan, energy, mut vel, mut steering, mut actions) in query.iter_mut() {
+    for (sensor, weights, phenotype, body_plan, energy, mut vel, mut steering, mut actions) in
+        query.iter_mut()
+    {
         let mut total_force = Vec2::ZERO;
         let max_speed = phenotype.0.speed;
         let energy_norm = energy.current / energy.max;
         // Effective turn rate: base from size, boosted by fins and tail (more maneuverable).
-        let turn_rate = phenotype.0.turn_rate * (1.0 + body_plan.0.fin_size * 0.5 + body_plan.0.tail_len * 0.3);
+        let turn_rate =
+            phenotype.0.turn_rate * (1.0 + body_plan.0.fin_size * 0.5 + body_plan.0.tail_len * 0.3);
 
         // Facing direction from current velocity (used for eye-based steering).
         let speed = vel.0.length();
@@ -564,7 +719,9 @@ pub fn behavior_mixer_system(
         }
 
         // 1: Flee creatures (eye-based — flee nearest creature in any eye)
-        if weights.weights[behavior::FLEE_CREATURES] > 0.0 && sensor.nearest_creature_dist_inv() > 0.001 {
+        if weights.weights[behavior::FLEE_CREATURES] > 0.0
+            && sensor.nearest_creature_dist_inv() > 0.001
+        {
             let mut best_eye = 0usize;
             let mut best_signal = 0.0f32;
             for i in 0..eye_count {
@@ -579,7 +736,8 @@ pub fn behavior_mixer_system(
                 let space = phenotype.0.personal_space.clamp(10.0, 60.0);
                 let proximity = (1.0 - dist / space).clamp(0.0, 1.0);
                 let space_mult = (space / 30.0).clamp(0.5, 2.0);
-                let flee_strength = weights.weights[behavior::FLEE_CREATURES] * proximity * space_mult;
+                let flee_strength =
+                    weights.weights[behavior::FLEE_CREATURES] * proximity * space_mult;
                 let dir = eye_direction(facing_angle, phenotype.0.eye_angles[best_eye]);
                 let desired = -dir * max_speed;
                 total_force += (desired - vel.0) * flee_strength;
@@ -597,10 +755,18 @@ pub fn behavior_mixer_system(
         // 3: Avoid walls (strong repulsion from nearby walls)
         if weights.weights[behavior::AVOID_WALLS] > 0.0 {
             let mut wall_force = Vec2::ZERO;
-            if sensor.wall_left() < 0.3 { wall_force.x += 1.0; }
-            if sensor.wall_right() < 0.3 { wall_force.x -= 1.0; }
-            if sensor.wall_down() < 0.3 { wall_force.y += 1.0; }
-            if sensor.wall_up() < 0.3 { wall_force.y -= 1.0; }
+            if sensor.wall_left() < 0.3 {
+                wall_force.x += 1.0;
+            }
+            if sensor.wall_right() < 0.3 {
+                wall_force.x -= 1.0;
+            }
+            if sensor.wall_down() < 0.3 {
+                wall_force.y += 1.0;
+            }
+            if sensor.wall_up() < 0.3 {
+                wall_force.y -= 1.0;
+            }
             if wall_force != Vec2::ZERO {
                 let desired = wall_force.normalize_or_zero() * max_speed * 2.0;
                 total_force += (desired - vel.0) * weights.weights[behavior::AVOID_WALLS];
@@ -620,7 +786,8 @@ pub fn behavior_mixer_system(
         if weights.weights[behavior::SEEK_THERMAL] > 0.0 {
             let delta = sensor.thermal_delta();
             if delta.abs() > 0.05 {
-                let desired = Vec2::new(0.0, if delta < 0.0 { -1.0 } else { 1.0 }) * max_speed * 0.5;
+                let desired =
+                    Vec2::new(0.0, if delta < 0.0 { -1.0 } else { 1.0 }) * max_speed * 0.5;
                 total_force += (desired - vel.0) * weights.weights[behavior::SEEK_THERMAL];
             }
         }
@@ -707,8 +874,12 @@ pub fn signal_emission_system(
     let world_height = settings.simulation.world_height;
     const SIGNAL_ENERGY_COST: f32 = 0.5;
     for (pos, actions, mut energy) in query.iter_mut() {
-        if actions.emit_signal < 0.1 { continue; }
-        if energy.current < 5.0 { continue; }
+        if actions.emit_signal < 0.1 {
+            continue;
+        }
+        if energy.current < 5.0 {
+            continue;
+        }
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
         let amount = actions.emit_signal * 20.0;
         signal_grid.emit(tx, ty, amount);
@@ -718,10 +889,21 @@ pub fn signal_emission_system(
 }
 
 /// Neural-driven attack: creatures with high ATTACK output damage nearby creatures.
+#[allow(clippy::type_complexity)]
 pub fn neural_attack_system(
     spatial: Res<SpatialHash>,
     mut timings: ResMut<SystemTimings>,
-    query: Query<(Entity, &Position, &CreaturePhenotype, &NeuralActions, &SpeciesId, &JuvenileState), With<Creature>>,
+    query: Query<
+        (
+            Entity,
+            &Position,
+            &CreaturePhenotype,
+            &NeuralActions,
+            &SpeciesId,
+            &JuvenileState,
+        ),
+        With<Creature>,
+    >,
     mut victim_query: Query<(&mut Health, &mut Shell, &JuvenileState), With<Creature>>,
     mut attacker_energy: Query<&mut Energy, With<Creature>>,
     mut nearby_buf: Local<Vec<Entity>>,
@@ -731,18 +913,31 @@ pub fn neural_attack_system(
     const NEURAL_ATTACK_COST: f32 = 5.0;
 
     for (entity, pos, phenotype, actions, _species_id, juv) in query.iter() {
-        if actions.attack < 0.3 { continue; }
+        if actions.attack < 0.3 {
+            continue;
+        }
 
-        let Ok(mut energy) = attacker_energy.get_mut(entity) else { continue; };
-        if energy.current < NEURAL_ATTACK_COST { continue; }
+        let Ok(mut energy) = attacker_energy.get_mut(entity) else {
+            continue;
+        };
+        if energy.current < NEURAL_ATTACK_COST {
+            continue;
+        }
 
         spatial.query_nearby_to_vec(pos.0, NEURAL_ATTACK_RANGE, &mut nearby_buf);
 
         let mut attacked = false;
         for &other in nearby_buf.iter() {
-            if other == entity { continue; }
-            let Ok((mut victim_health, mut victim_shell, victim_juv)) = victim_query.get_mut(other) else { continue; };
-            if victim_health.current <= 0.0 { continue; }
+            if other == entity {
+                continue;
+            }
+            let Ok((mut victim_health, mut victim_shell, victim_juv)) = victim_query.get_mut(other)
+            else {
+                continue;
+            };
+            if victim_health.current <= 0.0 {
+                continue;
+            }
 
             // Raw damage scales with attack_power and neural output, then
             // juvenile/shell modifiers reduce what actually reaches the body.
@@ -775,10 +970,9 @@ pub fn neural_ai_system(
 ) {
     let _start = std::time::Instant::now();
     for (sensor, mut brain, mut weights) in query.iter_mut() {
-        let outputs = brain.0.forward(&sensor.data);
-        for i in 0..N_BEHAVIORS.min(outputs.len()) {
-            weights.weights[i] = outputs[i];
-        }
+        let outputs = brain.forward(&sensor.data);
+        let n = N_BEHAVIORS.min(outputs.len());
+        weights.weights[..n].copy_from_slice(&outputs[..n]);
     }
     timings.record("neural_ai", _start.elapsed());
 }

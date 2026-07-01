@@ -1,0 +1,959 @@
+//! Full NEAT (NeuroEvolution of Augmenting Topologies) framework — Tier 3 of
+//! the neural complexity roadmap. Independent of `neural::Brain` (the fixed
+//! Tier 0/1 MLP). This is feedforward-only for now (see the module-level
+//! design notes below).
+//!
+//! A `Fixed`-brained creature "graduates" a child to a `NeatGenome` at
+//! reproduction once its brain is complex enough (see
+//! `NEAT_GRADUATION_LATCH_THRESHOLD` in `sim.rs`) and `NeatUnlockAchievement`
+//! is set — the child's initial genome is built by
+//! `NeatGenome::from_brain_pruned`, a sparsified approximation of the
+//! parent's fixed brain so behavior carries over instead of restarting from
+//! scratch. See `sim::reproduction_system` for the integration point.
+//!
+//! Design decisions (recap from planning discussion):
+//! - No explicit fitness function or generational selection: mutation happens
+//!   at reproduction, natural selection (survival/reproduction) does the
+//!   pruning. Crossover and speciation are deliberately out of scope for this
+//!   phase — a NEAT-brained creature always reproduces asexually (mutation
+//!   only), even if it has a mate.
+//! - Topology stays strictly feedforward (acyclic). Recurrence/memory comes
+//!   from reusing `Activation::Latch` on hidden nodes (a leaky integrator),
+//!   not from cyclic connections. True recurrent connections are a documented
+//!   possible future upgrade, not built here.
+//! - Node IDs are global and allocated from a single shared `InnovationTracker`
+//!   (not just a local Vec index) so that structurally-identical mutations in
+//!   different genomes can, in principle, be recognized as "the same" gene —
+//!   this is what crossover (a future phase) will need for innovation-number
+//!   alignment.
+//! - The innovation/node-id dedup cache is windowed (`clear_recent_window`),
+//!   not permanent, to keep memory bounded in a simulation that runs
+//!   continuously rather than in discrete generations. Nothing currently
+//!   calls `clear_recent_window` periodically — a future cleanup pass.
+
+use bevy::prelude::Resource;
+use rand::RngExt;
+use std::collections::{HashMap, VecDeque};
+
+use crate::neural::{Activation, Brain, gaussian_f32};
+
+pub type NodeId = u32;
+
+/// Whether creatures are allowed to "graduate" a `Fixed` brain into a full
+/// NEAT genome at reproduction. Meant to eventually be controlled by a
+/// player-facing achievement/unlock; hardcoded to always-on for now.
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct NeatUnlockAchievement(pub bool);
+
+impl Default for NeatUnlockAchievement {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeKind {
+    Input,
+    /// Always outputs 1.0. Standard NEAT trick: per-node bias is just an
+    /// evolvable connection weight from this node, instead of a separate
+    /// bias field on every `NodeGene`.
+    Bias,
+    Output,
+    Hidden,
+}
+
+#[derive(Clone, Debug)]
+pub struct NodeGene {
+    pub id: NodeId,
+    pub kind: NodeKind,
+    /// Ignored for `Output` nodes (always evaluated with `Activation::Tanh`
+    /// for output stability, matching `neural::Brain`'s convention).
+    pub activation: Activation,
+}
+
+#[derive(Clone, Debug)]
+pub struct ConnectionGene {
+    pub in_node: NodeId,
+    pub out_node: NodeId,
+    pub weight: f32,
+    pub enabled: bool,
+    pub innovation: u64,
+}
+
+/// Global, shared allocator for node IDs and connection innovation numbers.
+/// Meant to be a single `Resource` shared by the whole population once this
+/// is wired into the simulation.
+#[derive(Resource, Debug)]
+pub struct InnovationTracker {
+    next_node_id: NodeId,
+    next_innovation: u64,
+    /// Dedup cache: two genomes independently adding the same (in, out) edge
+    /// within the current window get the same innovation number.
+    recent_connections: HashMap<(NodeId, NodeId), u64>,
+    /// Dedup cache: two genomes independently splitting the same connection
+    /// (identified by its innovation number) within the current window
+    /// create the same new node ID.
+    recent_splits: HashMap<u64, NodeId>,
+}
+
+impl Default for InnovationTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl InnovationTracker {
+    pub fn new() -> Self {
+        Self {
+            next_node_id: 0,
+            next_innovation: 0,
+            recent_connections: HashMap::new(),
+            recent_splits: HashMap::new(),
+        }
+    }
+
+    pub fn alloc_node_id(&mut self) -> NodeId {
+        let id = self.next_node_id;
+        self.next_node_id += 1;
+        id
+    }
+
+    /// Innovation number for an (in_node, out_node) connection. Returns the
+    /// same number for the same pair if requested again before the window is
+    /// cleared, so independently-evolved identical mutations stay alignable.
+    pub fn connection_innovation(&mut self, in_node: NodeId, out_node: NodeId) -> u64 {
+        if let Some(&inn) = self.recent_connections.get(&(in_node, out_node)) {
+            return inn;
+        }
+        let inn = self.next_innovation;
+        self.next_innovation += 1;
+        self.recent_connections.insert((in_node, out_node), inn);
+        inn
+    }
+
+    /// Node ID created by splitting the connection with the given innovation
+    /// number. Returns the same ID for repeated splits of that same
+    /// connection before the window is cleared.
+    pub fn split_node_id(&mut self, connection_innovation: u64) -> NodeId {
+        if let Some(&id) = self.recent_splits.get(&connection_innovation) {
+            return id;
+        }
+        let id = self.alloc_node_id();
+        self.recent_splits.insert(connection_innovation, id);
+        id
+    }
+
+    /// Clear the dedup caches. Call periodically (e.g. every few seconds of
+    /// sim time) to keep memory bounded — does not affect already-assigned
+    /// IDs/innovation numbers, only whether *future* identical mutations get
+    /// deduplicated against *past* ones.
+    #[allow(dead_code)] // public API for future periodic cleanup
+    pub fn clear_recent_window(&mut self) {
+        self.recent_connections.clear();
+        self.recent_splits.clear();
+    }
+}
+
+/// A single evolvable NEAT brain. Feedforward-only (see module docs).
+#[derive(Clone, Debug)]
+pub struct NeatGenome {
+    nodes: Vec<NodeGene>,
+    id_to_index: HashMap<NodeId, usize>,
+    connections: Vec<ConnectionGene>,
+    /// Per-node persisted state, parallel to `nodes` (only meaningful for
+    /// nodes using `Activation::Latch`).
+    node_state: Vec<f32>,
+    /// Cached evaluation order (indices into `nodes`), invalidated whenever
+    /// topology changes.
+    topo_cache: Option<Vec<usize>>,
+    n_inputs: usize,
+    /// Indices into `nodes` of the output nodes, in output order. Needed
+    /// because output nodes aren't always at a fixed position range (e.g.
+    /// `from_brain_pruned` places hidden nodes before outputs).
+    output_indices: Vec<usize>,
+}
+
+impl NeatGenome {
+    /// Build a minimal starting genome: `n_inputs` input nodes, one bias
+    /// node, `n_outputs` output nodes, fully connected input+bias -> output
+    /// with small random weights, no hidden nodes.
+    #[allow(dead_code)] // public API for future NEAT seed species / tests
+    pub fn new_minimal(
+        n_inputs: usize,
+        n_outputs: usize,
+        tracker: &mut InnovationTracker,
+        rng: &mut impl RngExt,
+    ) -> Self {
+        let mut nodes = Vec::with_capacity(n_inputs + 1 + n_outputs);
+        let mut id_to_index = HashMap::new();
+
+        for _ in 0..n_inputs {
+            let id = tracker.alloc_node_id();
+            id_to_index.insert(id, nodes.len());
+            nodes.push(NodeGene {
+                id,
+                kind: NodeKind::Input,
+                activation: Activation::Linear,
+            });
+        }
+        let bias_id = tracker.alloc_node_id();
+        id_to_index.insert(bias_id, nodes.len());
+        nodes.push(NodeGene {
+            id: bias_id,
+            kind: NodeKind::Bias,
+            activation: Activation::Linear,
+        });
+
+        let mut output_ids = Vec::with_capacity(n_outputs);
+        for _ in 0..n_outputs {
+            let id = tracker.alloc_node_id();
+            id_to_index.insert(id, nodes.len());
+            output_ids.push(id);
+            nodes.push(NodeGene {
+                id,
+                kind: NodeKind::Output,
+                activation: Activation::Tanh,
+            });
+        }
+
+        let source_ids: Vec<NodeId> = nodes
+            .iter()
+            .filter(|n| n.kind != NodeKind::Output)
+            .map(|n| n.id)
+            .collect();
+
+        let mut connections = Vec::with_capacity(source_ids.len() * output_ids.len());
+        for &out_id in &output_ids {
+            for &in_id in &source_ids {
+                let innovation = tracker.connection_innovation(in_id, out_id);
+                connections.push(ConnectionGene {
+                    in_node: in_id,
+                    out_node: out_id,
+                    weight: rng.random_range(-1.0..1.0_f32),
+                    enabled: true,
+                    innovation,
+                });
+            }
+        }
+
+        let node_state = vec![0.0; nodes.len()];
+        let output_indices = output_ids.iter().map(|id| id_to_index[id]).collect();
+        Self {
+            nodes,
+            id_to_index,
+            connections,
+            node_state,
+            topo_cache: None,
+            n_inputs,
+            output_indices,
+        }
+    }
+
+    /// Build a NeatGenome that approximates a `Fixed` brain's behavior: same
+    /// input/hidden/hidden/output layout and per-neuron activations, but
+    /// only the `max_incoming` strongest incoming weights are kept per
+    /// neuron (plus its bias connection) instead of every dense connection.
+    /// Used when a creature "graduates" from `neural::Brain` to full NEAT —
+    /// the child starts behaviorally similar to its parent (not identical,
+    /// since weak connections are dropped) rather than from scratch, then
+    /// evolves topology from there via ordinary mutation.
+    pub fn from_brain_pruned(
+        brain: &Brain,
+        max_incoming: usize,
+        tracker: &mut InnovationTracker,
+    ) -> Self {
+        use crate::neural::{N_H1, N_H2, N_INPUTS, N_OUTPUTS};
+
+        let mut nodes = Vec::with_capacity(N_INPUTS + 1 + N_H1 + N_H2 + N_OUTPUTS);
+        let mut id_to_index = HashMap::new();
+
+        let mut input_ids = Vec::with_capacity(N_INPUTS);
+        for _ in 0..N_INPUTS {
+            let id = tracker.alloc_node_id();
+            id_to_index.insert(id, nodes.len());
+            input_ids.push(id);
+            nodes.push(NodeGene {
+                id,
+                kind: NodeKind::Input,
+                activation: Activation::Linear,
+            });
+        }
+        let bias_id = tracker.alloc_node_id();
+        id_to_index.insert(bias_id, nodes.len());
+        nodes.push(NodeGene {
+            id: bias_id,
+            kind: NodeKind::Bias,
+            activation: Activation::Linear,
+        });
+
+        let mut h1_ids = Vec::with_capacity(N_H1);
+        for i in 0..N_H1 {
+            let id = tracker.alloc_node_id();
+            id_to_index.insert(id, nodes.len());
+            h1_ids.push(id);
+            nodes.push(NodeGene {
+                id,
+                kind: NodeKind::Hidden,
+                activation: brain.act_h1[i],
+            });
+        }
+        let mut h2_ids = Vec::with_capacity(N_H2);
+        for i in 0..N_H2 {
+            let id = tracker.alloc_node_id();
+            id_to_index.insert(id, nodes.len());
+            h2_ids.push(id);
+            nodes.push(NodeGene {
+                id,
+                kind: NodeKind::Hidden,
+                activation: brain.act_h2[i],
+            });
+        }
+        let mut output_ids = Vec::with_capacity(N_OUTPUTS);
+        for _ in 0..N_OUTPUTS {
+            let id = tracker.alloc_node_id();
+            id_to_index.insert(id, nodes.len());
+            output_ids.push(id);
+            nodes.push(NodeGene {
+                id,
+                kind: NodeKind::Output,
+                activation: Activation::Tanh,
+            });
+        }
+
+        let mut connections = Vec::new();
+
+        // H1 <- inputs (pruned) + bias (always kept).
+        for (i, &h1_id) in h1_ids.iter().enumerate() {
+            let mut sources: Vec<(NodeId, f32)> = input_ids
+                .iter()
+                .enumerate()
+                .map(|(j, &in_id)| (in_id, brain.w1()[i * N_INPUTS + j]))
+                .collect();
+            prune_and_push(&mut connections, tracker, &mut sources, max_incoming, h1_id);
+            push_bias_connection(&mut connections, tracker, bias_id, h1_id, brain.b1()[i]);
+        }
+        // H2 <- H1 (pruned) + bias.
+        for (i, &h2_id) in h2_ids.iter().enumerate() {
+            let mut sources: Vec<(NodeId, f32)> = h1_ids
+                .iter()
+                .enumerate()
+                .map(|(j, &h1_id)| (h1_id, brain.w2()[i * N_H1 + j]))
+                .collect();
+            prune_and_push(&mut connections, tracker, &mut sources, max_incoming, h2_id);
+            push_bias_connection(&mut connections, tracker, bias_id, h2_id, brain.b2()[i]);
+        }
+        // Outputs <- H2 (pruned) + bias.
+        for (i, &out_id) in output_ids.iter().enumerate() {
+            let mut sources: Vec<(NodeId, f32)> = h2_ids
+                .iter()
+                .enumerate()
+                .map(|(j, &h2_id)| (h2_id, brain.w3()[i * N_H2 + j]))
+                .collect();
+            prune_and_push(
+                &mut connections,
+                tracker,
+                &mut sources,
+                max_incoming,
+                out_id,
+            );
+            push_bias_connection(&mut connections, tracker, bias_id, out_id, brain.b3()[i]);
+        }
+
+        let node_state = vec![0.0; nodes.len()];
+        let output_indices = output_ids.iter().map(|id| id_to_index[id]).collect();
+        Self {
+            nodes,
+            id_to_index,
+            connections,
+            node_state,
+            topo_cache: None,
+            n_inputs: N_INPUTS,
+            output_indices,
+        }
+    }
+
+    #[allow(dead_code)] // public API for future visualization / tests
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+    pub fn hidden_node_count(&self) -> usize {
+        self.nodes
+            .iter()
+            .filter(|n| n.kind == NodeKind::Hidden)
+            .count()
+    }
+    #[allow(dead_code)] // public API for future visualization / tests
+    pub fn connection_count(&self) -> usize {
+        self.connections.len()
+    }
+    pub fn enabled_connection_count(&self) -> usize {
+        self.connections.iter().filter(|c| c.enabled).count()
+    }
+    #[allow(dead_code)] // public API for future visualization / tests
+    pub fn nodes(&self) -> &[NodeGene] {
+        &self.nodes
+    }
+    #[allow(dead_code)] // public API for future visualization / tests
+    pub fn connections(&self) -> &[ConnectionGene] {
+        &self.connections
+    }
+
+    /// Forward pass. `&mut self` because `Activation::Latch` nodes persist
+    /// state across calls (same rationale as `neural::Brain::forward`).
+    pub fn forward(&mut self, inputs: &[f32]) -> Vec<f32> {
+        debug_assert_eq!(
+            inputs.len(),
+            self.n_inputs,
+            "NeatGenome input length mismatch"
+        );
+        self.ensure_topo_order();
+        let order = self.topo_cache.clone().unwrap_or_default();
+
+        let mut values = vec![0.0f32; self.nodes.len()];
+        for idx in order {
+            let (id, kind, activation) = {
+                let node = &self.nodes[idx];
+                (node.id, node.kind, node.activation)
+            };
+            match kind {
+                NodeKind::Input => {
+                    // Input nodes are always nodes[0..n_inputs] in construction
+                    // order and are never reordered or removed.
+                    values[idx] = inputs[idx];
+                }
+                NodeKind::Bias => {
+                    values[idx] = 1.0;
+                }
+                NodeKind::Hidden | NodeKind::Output => {
+                    let mut sum = 0.0f32;
+                    for conn in self
+                        .connections
+                        .iter()
+                        .filter(|c| c.enabled && c.out_node == id)
+                    {
+                        if let Some(&src_idx) = self.id_to_index.get(&conn.in_node) {
+                            sum += conn.weight * values[src_idx];
+                        }
+                    }
+                    let act = if kind == NodeKind::Output {
+                        Activation::Tanh
+                    } else {
+                        activation
+                    };
+                    values[idx] = act.apply(sum, &mut self.node_state[idx]);
+                }
+            }
+        }
+
+        self.output_indices.iter().map(|&idx| values[idx]).collect()
+    }
+
+    /// Clear all `Latch` node memory. Call at birth, mirroring
+    /// `neural::Brain::reset_latch_state`.
+    pub fn reset_state(&mut self) {
+        self.node_state.iter_mut().for_each(|s| *s = 0.0);
+    }
+
+    fn ensure_topo_order(&mut self) {
+        if self.topo_cache.is_none() {
+            self.topo_cache = Some(self.compute_topo_order());
+        }
+    }
+
+    fn compute_topo_order(&self) -> Vec<usize> {
+        let n = self.nodes.len();
+        let mut in_degree = vec![0usize; n];
+        for c in self.connections.iter().filter(|c| c.enabled) {
+            if let Some(&to_idx) = self.id_to_index.get(&c.out_node) {
+                in_degree[to_idx] += 1;
+            }
+        }
+        let mut queue: VecDeque<usize> = (0..n).filter(|&i| in_degree[i] == 0).collect();
+        let mut order = Vec::with_capacity(n);
+        while let Some(idx) = queue.pop_front() {
+            order.push(idx);
+            let node_id = self.nodes[idx].id;
+            for c in self
+                .connections
+                .iter()
+                .filter(|c| c.enabled && c.in_node == node_id)
+            {
+                if let Some(&to_idx) = self.id_to_index.get(&c.out_node) {
+                    in_degree[to_idx] -= 1;
+                    if in_degree[to_idx] == 0 {
+                        queue.push_back(to_idx);
+                    }
+                }
+            }
+        }
+        debug_assert_eq!(
+            order.len(),
+            n,
+            "NeatGenome topology must stay acyclic (feedforward-only design)"
+        );
+        order
+    }
+
+    /// Whether adding an edge `from -> to` would create a cycle, given the
+    /// currently enabled connections (a feedforward graph must stay acyclic).
+    fn would_create_cycle(&self, from_idx: usize, to_idx: usize) -> bool {
+        if from_idx == to_idx {
+            return true;
+        }
+        let mut visited = vec![false; self.nodes.len()];
+        let mut stack = vec![to_idx];
+        while let Some(cur) = stack.pop() {
+            if cur == from_idx {
+                return true;
+            }
+            if visited[cur] {
+                continue;
+            }
+            visited[cur] = true;
+            let cur_id = self.nodes[cur].id;
+            for c in self
+                .connections
+                .iter()
+                .filter(|c| c.enabled && c.in_node == cur_id)
+            {
+                if let Some(&nxt) = self.id_to_index.get(&c.out_node) {
+                    stack.push(nxt);
+                }
+            }
+        }
+        false
+    }
+
+    fn is_valid_new_connection(&self, from_idx: usize, to_idx: usize) -> bool {
+        if from_idx == to_idx {
+            return false;
+        }
+        let from = &self.nodes[from_idx];
+        let to = &self.nodes[to_idx];
+        if from.kind == NodeKind::Output {
+            return false;
+        }
+        if to.kind == NodeKind::Input || to.kind == NodeKind::Bias {
+            return false;
+        }
+        let (from_id, to_id) = (from.id, to.id);
+        if self
+            .connections
+            .iter()
+            .any(|c| c.in_node == from_id && c.out_node == to_id)
+        {
+            return false;
+        }
+        !self.would_create_cycle(from_idx, to_idx)
+    }
+
+    /// Try to add a new random connection. Returns `false` if no valid
+    /// candidate was found within a bounded number of attempts (e.g. the
+    /// genome is already densely connected).
+    pub fn mutate_add_connection(
+        &mut self,
+        tracker: &mut InnovationTracker,
+        rng: &mut impl RngExt,
+    ) -> bool {
+        const MAX_ATTEMPTS: usize = 20;
+        let n = self.nodes.len();
+        if n < 2 {
+            return false;
+        }
+        for _ in 0..MAX_ATTEMPTS {
+            let from_idx = rng.random_range(0..n);
+            let to_idx = rng.random_range(0..n);
+            if !self.is_valid_new_connection(from_idx, to_idx) {
+                continue;
+            }
+            let from_id = self.nodes[from_idx].id;
+            let to_id = self.nodes[to_idx].id;
+            let innovation = tracker.connection_innovation(from_id, to_id);
+            self.connections.push(ConnectionGene {
+                in_node: from_id,
+                out_node: to_id,
+                weight: rng.random_range(-1.0..1.0_f32),
+                enabled: true,
+                innovation,
+            });
+            self.topo_cache = None;
+            return true;
+        }
+        false
+    }
+
+    /// Split a random enabled connection into two, inserting a new hidden
+    /// node in between (classic NEAT "add node" mutation). Returns `false`
+    /// if there are no enabled connections to split.
+    pub fn mutate_add_node(
+        &mut self,
+        tracker: &mut InnovationTracker,
+        rng: &mut impl RngExt,
+    ) -> bool {
+        let enabled_indices: Vec<usize> = self
+            .connections
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.enabled)
+            .map(|(i, _)| i)
+            .collect();
+        if enabled_indices.is_empty() {
+            return false;
+        }
+        let conn_idx = enabled_indices[rng.random_range(0..enabled_indices.len())];
+        let (old_in, old_out, old_weight, old_innovation) = {
+            let c = &self.connections[conn_idx];
+            (c.in_node, c.out_node, c.weight, c.innovation)
+        };
+        self.connections[conn_idx].enabled = false;
+
+        let new_id = tracker.split_node_id(old_innovation);
+        let activation = Activation::ALL[rng.random_range(0..Activation::ALL.len())];
+        let new_index = self.nodes.len();
+        self.nodes.push(NodeGene {
+            id: new_id,
+            kind: NodeKind::Hidden,
+            activation,
+        });
+        self.id_to_index.insert(new_id, new_index);
+        self.node_state.push(0.0);
+
+        let inn1 = tracker.connection_innovation(old_in, new_id);
+        self.connections.push(ConnectionGene {
+            in_node: old_in,
+            out_node: new_id,
+            weight: 1.0,
+            enabled: true,
+            innovation: inn1,
+        });
+        let inn2 = tracker.connection_innovation(new_id, old_out);
+        self.connections.push(ConnectionGene {
+            in_node: new_id,
+            out_node: old_out,
+            weight: old_weight,
+            enabled: true,
+            innovation: inn2,
+        });
+
+        self.topo_cache = None;
+        true
+    }
+
+    /// Perturb connection weights with Gaussian noise (mirrors
+    /// `neural::Brain::mutate`'s weight perturbation).
+    pub fn mutate_weights(&mut self, rng: &mut impl RngExt, rate: f32, sigma: f32) {
+        for c in self.connections.iter_mut() {
+            if rng.random_range(0.0..1.0_f32) < rate {
+                c.weight = (c.weight + gaussian_f32(rng, sigma)).clamp(-3.0, 3.0);
+            }
+        }
+    }
+
+    /// Randomly flip a small fraction of connections' enabled/disabled bit.
+    pub fn mutate_toggle_enabled(&mut self, rng: &mut impl RngExt, rate: f32) {
+        let mut changed = false;
+        for c in self.connections.iter_mut() {
+            if rng.random_range(0.0..1.0_f32) < rate {
+                c.enabled = !c.enabled;
+                changed = true;
+            }
+        }
+        if changed {
+            self.topo_cache = None;
+        }
+    }
+}
+
+/// Keep only the `max_incoming` strongest (by `|weight|`) entries in
+/// `sources`, pushing a `ConnectionGene` for each into `connections`. Used by
+/// `NeatGenome::from_brain_pruned` to sparsify a dense fixed-brain layer.
+fn prune_and_push(
+    connections: &mut Vec<ConnectionGene>,
+    tracker: &mut InnovationTracker,
+    sources: &mut [(NodeId, f32)],
+    max_incoming: usize,
+    target_id: NodeId,
+) {
+    sources.sort_by(|a, b| {
+        b.1.abs()
+            .partial_cmp(&a.1.abs())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for &(src_id, weight) in sources.iter().take(max_incoming) {
+        if weight == 0.0 {
+            continue;
+        }
+        let innovation = tracker.connection_innovation(src_id, target_id);
+        connections.push(ConnectionGene {
+            in_node: src_id,
+            out_node: target_id,
+            weight,
+            enabled: true,
+            innovation,
+        });
+    }
+}
+
+/// Push a bias connection (always kept, never pruned — a neuron's baseline
+/// output level matters regardless of how many input weights survive pruning).
+fn push_bias_connection(
+    connections: &mut Vec<ConnectionGene>,
+    tracker: &mut InnovationTracker,
+    bias_id: NodeId,
+    target_id: NodeId,
+    bias_weight: f32,
+) {
+    let innovation = tracker.connection_innovation(bias_id, target_id);
+    connections.push(ConnectionGene {
+        in_node: bias_id,
+        out_node: target_id,
+        weight: bias_weight,
+        enabled: true,
+        innovation,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
+
+    fn rng() -> StdRng {
+        StdRng::seed_from_u64(42)
+    }
+
+    #[test]
+    fn new_minimal_has_expected_topology() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let genome = NeatGenome::new_minimal(4, 3, &mut tracker, &mut r);
+        // 4 inputs + 1 bias + 3 outputs, no hidden nodes yet.
+        assert_eq!(genome.node_count(), 8);
+        assert_eq!(genome.hidden_node_count(), 0);
+        // Fully connected (4 inputs + 1 bias) -> 3 outputs.
+        assert_eq!(genome.connection_count(), 5 * 3);
+        // Every connection gets a unique innovation number.
+        let mut innovations: Vec<u64> = genome.connections().iter().map(|c| c.innovation).collect();
+        innovations.sort_unstable();
+        innovations.dedup();
+        assert_eq!(innovations.len(), genome.connection_count());
+    }
+
+    #[test]
+    fn forward_produces_finite_bounded_outputs() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let mut genome = NeatGenome::new_minimal(5, 2, &mut tracker, &mut r);
+        let inputs = [0.5_f32; 5];
+        let out = genome.forward(&inputs);
+        assert_eq!(out.len(), 2);
+        for v in out {
+            assert!(v.is_finite());
+            assert!(
+                (-1.0..=1.0).contains(&v),
+                "output layer must stay Tanh-bounded, got {}",
+                v
+            );
+        }
+    }
+
+    #[test]
+    fn mutate_add_node_splits_connection_correctly() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let mut genome = NeatGenome::new_minimal(3, 1, &mut tracker, &mut r);
+        let before_nodes = genome.node_count();
+        let before_conns = genome.connection_count();
+        let ok = genome.mutate_add_node(&mut tracker, &mut r);
+        assert!(ok);
+        assert_eq!(genome.node_count(), before_nodes + 1);
+        assert_eq!(genome.connection_count(), before_conns + 2);
+        assert_eq!(genome.hidden_node_count(), 1);
+        assert_eq!(genome.enabled_connection_count(), before_conns - 1 + 2);
+        // Exactly one connection should now be disabled (the one that was split).
+        let disabled_count = genome.connections().iter().filter(|c| !c.enabled).count();
+        assert_eq!(disabled_count, 1);
+    }
+
+    #[test]
+    fn mutate_add_connection_never_creates_a_cycle() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let mut genome = NeatGenome::new_minimal(3, 2, &mut tracker, &mut r);
+        for _ in 0..100 {
+            let coin: f32 = r.random_range(0.0..1.0);
+            if coin < 0.5 {
+                genome.mutate_add_node(&mut tracker, &mut r);
+            } else {
+                genome.mutate_add_connection(&mut tracker, &mut r);
+            }
+            // Forward pass internally recomputes/validates the topo order via
+            // debug_assert; also exercise it directly to be sure.
+            let inputs = [0.1_f32; 3];
+            let out = genome.forward(&inputs);
+            for v in out {
+                assert!(v.is_finite());
+            }
+        }
+    }
+
+    #[test]
+    fn mutate_add_connection_rejects_self_loop_and_duplicate() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let genome = NeatGenome::new_minimal(2, 1, &mut tracker, &mut r);
+        assert!(!genome.is_valid_new_connection(0, 0));
+        // Input -> Output already exists in a fully-connected minimal genome.
+        let out_idx = genome
+            .nodes()
+            .iter()
+            .position(|n| n.kind == NodeKind::Output)
+            .unwrap();
+        assert!(!genome.is_valid_new_connection(0, out_idx));
+        // Output can never be a source.
+        assert!(!genome.is_valid_new_connection(out_idx, 0));
+    }
+
+    #[test]
+    fn innovation_tracker_dedups_within_window_and_diverges_after_clear() {
+        let mut tracker = InnovationTracker::new();
+        let a = tracker.connection_innovation(1, 2);
+        let b = tracker.connection_innovation(1, 2);
+        assert_eq!(
+            a, b,
+            "same edge requested twice should reuse the innovation number"
+        );
+
+        tracker.clear_recent_window();
+        let c = tracker.connection_innovation(1, 2);
+        assert_ne!(
+            a, c,
+            "after clearing the window, the same edge should get a fresh number"
+        );
+    }
+
+    #[test]
+    fn split_node_id_dedups_within_window() {
+        let mut tracker = InnovationTracker::new();
+        let inn = tracker.connection_innovation(0, 1);
+        let node_a = tracker.split_node_id(inn);
+        let node_b = tracker.split_node_id(inn);
+        assert_eq!(
+            node_a, node_b,
+            "splitting the same connection twice should reuse the node id"
+        );
+    }
+
+    #[test]
+    fn latch_node_persists_state_across_forward_calls() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let mut genome = NeatGenome::new_minimal(2, 1, &mut tracker, &mut r);
+        genome.mutate_add_node(&mut tracker, &mut r);
+        // Force the new hidden node to use Latch.
+        let hidden_idx = genome
+            .nodes()
+            .iter()
+            .position(|n| n.kind == NodeKind::Hidden)
+            .unwrap();
+        genome.nodes[hidden_idx].activation = Activation::Latch;
+
+        let inputs = [1.0_f32, 1.0];
+        let _ = genome.forward(&inputs);
+        let state_after_first = genome.node_state[hidden_idx];
+        let _ = genome.forward(&inputs);
+        let state_after_second = genome.node_state[hidden_idx];
+        assert_ne!(state_after_first, 0.0);
+        assert_ne!(
+            state_after_first, state_after_second,
+            "latch state should keep integrating across calls"
+        );
+    }
+
+    #[test]
+    fn reset_state_clears_latch_memory() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let mut genome = NeatGenome::new_minimal(2, 1, &mut tracker, &mut r);
+        genome.mutate_add_node(&mut tracker, &mut r);
+        let hidden_idx = genome
+            .nodes()
+            .iter()
+            .position(|n| n.kind == NodeKind::Hidden)
+            .unwrap();
+        genome.nodes[hidden_idx].activation = Activation::Latch;
+
+        let inputs = [1.0_f32, 1.0];
+        let _ = genome.forward(&inputs);
+        assert_ne!(genome.node_state[hidden_idx], 0.0);
+        genome.reset_state();
+        assert!(genome.node_state.iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn from_brain_pruned_has_expected_topology_and_stays_bounded() {
+        use crate::neural::{Brain, N_H1, N_H2, N_INPUTS, N_OUTPUTS};
+        let brain = Brain::from_seed(0xBEEF);
+        let mut tracker = InnovationTracker::new();
+        let mut genome = NeatGenome::from_brain_pruned(&brain, 4, &mut tracker);
+
+        // Same node layout as the fixed brain: inputs + bias + h1 + h2 + outputs.
+        assert_eq!(genome.node_count(), N_INPUTS + 1 + N_H1 + N_H2 + N_OUTPUTS);
+        assert_eq!(genome.hidden_node_count(), N_H1 + N_H2);
+
+        // At most (max_incoming + 1 bias) connections feed each non-input node.
+        let max_possible = (N_H1 + N_H2 + N_OUTPUTS) * 5;
+        assert!(genome.connection_count() <= max_possible);
+
+        let inputs = [0.3_f32; N_INPUTS];
+        let out = genome.forward(&inputs);
+        assert_eq!(out.len(), N_OUTPUTS);
+        for v in out {
+            assert!(v.is_finite());
+            assert!((-1.0..=1.0).contains(&v));
+        }
+    }
+
+    #[test]
+    fn from_brain_pruned_seed_survival_still_seeks_food() {
+        // Brain::seed_survival wires food_dir_x/food_dir_y strongly into H1;
+        // after pruning, that dominant behavior should survive since it's by
+        // far the largest-magnitude weight for those neurons.
+        use crate::neural::Brain;
+        let brain = Brain::seed_survival();
+        let mut tracker = InnovationTracker::new();
+        let mut genome = NeatGenome::from_brain_pruned(&brain, 4, &mut tracker);
+
+        let mut inputs_right = [0.0_f32; crate::neural::N_INPUTS];
+        inputs_right[4] = 1.0; // food_dir_x = strongly to the right
+        let out_right = genome.forward(&inputs_right);
+
+        let mut inputs_left = [0.0_f32; crate::neural::N_INPUTS];
+        inputs_left[4] = -1.0;
+        let out_left = genome.forward(&inputs_left);
+
+        // SEEK_FOOD output (index 0) should differ meaningfully between the
+        // two cases if the food-seeking wiring survived pruning.
+        assert!(
+            (out_right[0] - out_left[0]).abs() > 0.01,
+            "pruned genome should still react to food direction: right={}, left={}",
+            out_right[0],
+            out_left[0]
+        );
+    }
+
+    #[test]
+    fn mutate_weights_stays_within_clamp_bounds() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let mut genome = NeatGenome::new_minimal(3, 2, &mut tracker, &mut r);
+        for _ in 0..50 {
+            genome.mutate_weights(&mut r, 1.0, 5.0);
+        }
+        for c in genome.connections() {
+            assert!(c.weight >= -3.0 && c.weight <= 3.0);
+            assert!(c.weight.is_finite());
+        }
+    }
+}

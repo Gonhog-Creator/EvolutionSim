@@ -3,7 +3,8 @@ use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
 use crate::creature_ai::{BehaviorWeights, SensorArray, SteeringOutput};
-use crate::genome::{derive_diet, BodyPlan, FoodType, Genome, Phenotype};
+use crate::genome::{BodyPlan, FoodType, Genome, Phenotype, derive_diet};
+use crate::neat::NeatGenome;
 use crate::neural::Brain;
 
 /// Simulation-space position, separate from render Transform for determinism.
@@ -38,9 +39,40 @@ pub struct CreatureBodyPlan(pub BodyPlan);
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct BodyPlanSpawned;
 
-/// Neural network brain component.
+/// Neural network brain component. `Fixed` is the baseline Tier 0/1 MLP
+/// (`neural::Brain`); `Neat` is a fully evolvable NEAT genome (Tier 3),
+/// reached when a `Fixed`-brained parent "graduates" a child (see
+/// `neat::NeatUnlockAchievement` and `sim::reproduction_system`).
 #[derive(Component, Debug, Clone)]
-pub struct CreatureBrain(pub Brain);
+pub enum CreatureBrain {
+    Fixed(Box<Brain>),
+    Neat(Box<NeatGenome>),
+}
+
+impl CreatureBrain {
+    /// Forward pass. Dispatches to whichever brain type this creature has.
+    pub fn forward(&mut self, inputs: &[f32; crate::neural::N_INPUTS]) -> Vec<f32> {
+        match self {
+            CreatureBrain::Fixed(b) => b.forward(inputs).to_vec(),
+            CreatureBrain::Neat(g) => g.forward(inputs),
+        }
+    }
+
+    /// (neuron_count, connection_count), used to scale metabolic cost by
+    /// brain complexity — a NEAT genome that grows via mutation should cost
+    /// more energy to run, the same way a bigger fixed brain would.
+    pub fn metabolic_counts(&self) -> (usize, usize) {
+        match self {
+            CreatureBrain::Fixed(_) => (
+                crate::neural::N_H1 + crate::neural::N_H2,
+                crate::neural::N_H1 * crate::neural::N_INPUTS
+                    + crate::neural::N_H2 * crate::neural::N_H1
+                    + crate::neural::N_OUTPUTS * crate::neural::N_H2,
+            ),
+            CreatureBrain::Neat(g) => (g.hidden_node_count(), g.enabled_connection_count()),
+        }
+    }
+}
 
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Creature;
@@ -282,23 +314,35 @@ mod tests {
 
     #[test]
     fn juvenile_mature_factor_grows_from_floor_to_one() {
-        let mut j = JuvenileState { elapsed: 0.0, period: 10.0 };
+        let mut j = JuvenileState {
+            elapsed: 0.0,
+            period: 10.0,
+        };
         assert!((j.mature_factor() - JUVENILE_FLOOR).abs() < 1e-5);
         j.elapsed = 10.0;
         assert!((j.mature_factor() - 1.0).abs() < 1e-5);
         j.elapsed = 100.0;
-        assert!((j.mature_factor() - 1.0).abs() < 1e-5, "mature factor must clamp to 1.0");
+        assert!(
+            (j.mature_factor() - 1.0).abs() < 1e-5,
+            "mature factor must clamp to 1.0"
+        );
     }
 
     #[test]
     fn juvenile_zero_period_skips_growth() {
-        let j = JuvenileState { elapsed: 0.0, period: 0.0 };
+        let j = JuvenileState {
+            elapsed: 0.0,
+            period: 0.0,
+        };
         assert_eq!(j.mature_factor(), 1.0);
     }
 
     #[test]
     fn shell_absorbs_damage_before_body() {
-        let mut shell = Shell { current: 20.0, max: 20.0 };
+        let mut shell = Shell {
+            current: 20.0,
+            max: 20.0,
+        };
         // Adult attacker hitting adult victim for 10 damage.
         let body = apply_attack_modifiers(10.0, 1.0, &mut shell, 1.0);
         // 70% (7.0) absorbed by shell, 30% (3.0) reaches body.
@@ -308,25 +352,40 @@ mod tests {
 
     #[test]
     fn juvenile_attacker_does_less_damage() {
-        let mut adult_shell = Shell { current: 0.0, max: 0.0 };
+        let mut adult_shell = Shell {
+            current: 0.0,
+            max: 0.0,
+        };
         let baseline = apply_attack_modifiers(10.0, 1.0, &mut adult_shell, 1.0);
-        let mut adult_shell2 = Shell { current: 0.0, max: 0.0 };
+        let mut adult_shell2 = Shell {
+            current: 0.0,
+            max: 0.0,
+        };
         let juvenile = apply_attack_modifiers(10.0, JUVENILE_FLOOR, &mut adult_shell2, 1.0);
         assert!(juvenile < baseline);
     }
 
     #[test]
     fn juvenile_victim_takes_more_damage() {
-        let mut s = Shell { current: 0.0, max: 0.0 };
+        let mut s = Shell {
+            current: 0.0,
+            max: 0.0,
+        };
         let baseline = apply_attack_modifiers(10.0, 1.0, &mut s, 1.0);
-        let mut s2 = Shell { current: 0.0, max: 0.0 };
+        let mut s2 = Shell {
+            current: 0.0,
+            max: 0.0,
+        };
         let to_juvenile = apply_attack_modifiers(10.0, 1.0, &mut s2, JUVENILE_FLOOR);
         assert!(to_juvenile > baseline);
     }
 
     #[test]
     fn depleted_shell_lets_full_damage_through() {
-        let mut shell = Shell { current: 0.0, max: 20.0 };
+        let mut shell = Shell {
+            current: 0.0,
+            max: 20.0,
+        };
         let body = apply_attack_modifiers(10.0, 1.0, &mut shell, 1.0);
         assert!((body - 10.0).abs() < 1e-5);
     }
@@ -418,7 +477,12 @@ pub struct CreatureBundle {
 }
 
 impl CreatureBundle {
-    pub fn new(position: Vec2, genome: Genome, rng: &mut impl RngExt, opt_species_id: Option<crate::genome::SpeciesId>) -> Self {
+    pub fn new(
+        position: Vec2,
+        genome: Genome,
+        rng: &mut impl RngExt,
+        opt_species_id: Option<crate::genome::SpeciesId>,
+    ) -> Self {
         let phenotype = genome.decode();
         let brain = Brain::seed_survival();
         let size = 8.0 * phenotype.size;
@@ -427,7 +491,8 @@ impl CreatureBundle {
         // Energy scales with creature size so deaths are staggered.
         let max_energy = 60.0 + 40.0 * phenotype.size;
         let start_energy = max_energy * rng.random_range(0.7f32..1.0f32);
-        let species_id = opt_species_id.unwrap_or_else(|| crate::genome::SpeciesId::from_genome(&genome));
+        let species_id =
+            opt_species_id.unwrap_or_else(|| crate::genome::SpeciesId::from_genome(&genome));
         let (dominant_type, specialization) = match derive_diet(phenotype.food_mask) {
             crate::genome::Diet::Herbivore => (Some(FoodType::Plant), 0.2),
             crate::genome::Diet::Carnivore => (Some(FoodType::Meat), 0.2),
@@ -438,7 +503,10 @@ impl CreatureBundle {
             creature: Creature,
             position: Position(position),
             velocity: Velocity(Vec2::ZERO),
-            energy: Energy { current: start_energy, max: max_energy },
+            energy: Energy {
+                current: start_energy,
+                max: max_energy,
+            },
             age: Age(0.0),
             genome: CreatureGenome(genome),
             phenotype: CreaturePhenotype(phenotype),
@@ -447,7 +515,7 @@ impl CreatureBundle {
                 specialization,
                 dominant_type,
             },
-            brain: CreatureBrain(brain),
+            brain: CreatureBrain::Fixed(Box::new(brain)),
             sensors: SensorArray::default(),
             behavior_weights: BehaviorWeights::default(),
             steering: SteeringOutput::default(),

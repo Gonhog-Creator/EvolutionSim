@@ -1,7 +1,7 @@
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
-use crate::components::{Position, Creature, FoodBud};
+use crate::components::{Creature, FoodBud, Position};
 use crate::state::SystemTimings;
 
 /// Spatial hash grid for O(1) neighbor queries.
