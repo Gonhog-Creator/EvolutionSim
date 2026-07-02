@@ -1097,7 +1097,7 @@ fn init_log(mut timer: ResMut<LogTimer>) {
         error!("log: failed to create logs dir: {e}");
         return;
     }
-    if let Err(e) = fs::write(LOG_PATH, "elapsed,population,births,deaths\n") {
+    if let Err(e) = fs::write(LOG_PATH, "elapsed,population,births,deaths,fixed,neat\n") {
         error!("log: failed to init {LOG_PATH}: {e}");
     }
     if let Err(e) = fs::write(COMBINED_LOG_PATH, "=== Simulation Log ===\n\n") {
@@ -1105,15 +1105,28 @@ fn init_log(mut timer: ResMut<LogTimer>) {
     }
 }
 
-fn log_system(stats: Res<SimStats>, mut timer: ResMut<LogTimer>) {
+fn log_system(
+    stats: Res<SimStats>,
+    mut timer: ResMut<LogTimer>,
+    brain_query: Query<&CreatureBrain, With<Creature>>,
+) {
     if stats.elapsed - timer.last < LOG_INTERVAL {
         return;
     }
     timer.last = stats.elapsed;
 
+    let mut fixed = 0usize;
+    let mut neat = 0usize;
+    for brain in brain_query.iter() {
+        match brain {
+            CreatureBrain::Fixed(_) => fixed += 1,
+            CreatureBrain::Neat(_) => neat += 1,
+        }
+    }
+
     let row = format!(
-        "{:.1},{},{},{}\n",
-        stats.elapsed, stats.population, stats.births, stats.deaths
+        "{:.1},{},{},{},{},{}\n",
+        stats.elapsed, stats.population, stats.births, stats.deaths, fixed, neat
     );
 
     match fs::OpenOptions::new().append(true).open(LOG_PATH) {
@@ -1127,8 +1140,8 @@ fn log_system(stats: Res<SimStats>, mut timer: ResMut<LogTimer>) {
 
     // Append human-readable stats to the combined log.
     let combined_row = format!(
-        "[t={:.1}s] Population: {} | Births: {} | Deaths: {} | Biogenesis: {}\n",
-        stats.elapsed, stats.population, stats.births, stats.deaths, stats.biogenesis
+        "[t={:.1}s] Population: {} | Births: {} | Deaths: {} | Biogenesis: {} | Fixed: {} | NEAT: {}\n",
+        stats.elapsed, stats.population, stats.births, stats.deaths, stats.biogenesis, fixed, neat
     );
     match fs::OpenOptions::new().append(true).open(COMBINED_LOG_PATH) {
         Ok(mut file) => {
@@ -1140,8 +1153,8 @@ fn log_system(stats: Res<SimStats>, mut timer: ResMut<LogTimer>) {
     }
 
     info!(
-        "[stats] t={:.0}s pop={} births={} deaths={}",
-        stats.elapsed, stats.population, stats.births, stats.deaths
+        "[stats] t={:.0}s pop={} births={} deaths={} fixed={} neat={}",
+        stats.elapsed, stats.population, stats.births, stats.deaths, fixed, neat
     );
 }
 

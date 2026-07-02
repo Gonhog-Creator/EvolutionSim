@@ -5,7 +5,7 @@ use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-use crate::analytics::AnalyticsData;
+use crate::analytics::{AnalyticsData, BrainComplexityCounts};
 use crate::biomes::Biome;
 use crate::components::*;
 use crate::config::Settings;
@@ -15,7 +15,7 @@ use crate::creature_ai::{
 };
 use crate::genome::{FoodType, Genome, MutationParams, SpeciesId};
 use crate::neat::{InnovationTracker, NeatGenome, NeatUnlockAchievement};
-use crate::neural::Brain;
+use crate::neural::{Activation, Brain};
 use crate::spatial::{SpatialHash, rebuild_spatial_hash};
 use crate::state::{AppState, SimLog, SimSpeed, SimStats, SystemTimings, sim_active};
 use crate::world::{LightGrid, WorldGrid, do_saturation};
@@ -47,8 +47,8 @@ const NEURAL_COST_PER_CONNECTION: f32 = 0.0005;
 /// Pressure stress coefficient — extra metabolic cost when outside pressure tolerance.
 const PRESSURE_STRESS_COEFF: f32 = 0.5;
 /// Latch-neuron count a Fixed brain must reach before a child can graduate
-/// to a full NEAT genome (Tier 3). See `neat` module docs.
-const NEAT_GRADUATION_LATCH_THRESHOLD: usize = 3;
+/// to a full NEAT genome (Tier 1). See `neat` module docs.
+const NEAT_GRADUATION_LATCH_THRESHOLD: usize = 15;
 /// Max incoming connections kept per neuron when pruning a Fixed brain into
 /// a NeatGenome at graduation time (see `NeatGenome::from_brain_pruned`).
 const NEAT_PRUNE_MAX_INCOMING: usize = 4;
@@ -1708,6 +1708,7 @@ fn stats_system(
     mut analytics: ResMut<AnalyticsData>,
     mut timings: ResMut<SystemTimings>,
     creature_query: Query<&CreaturePhenotype, With<Creature>>,
+    brain_query: Query<&CreatureBrain, With<Creature>>,
     microbe_pop: Query<&Microbe>,
 ) {
     let _start = std::time::Instant::now();
@@ -1724,6 +1725,53 @@ fn stats_system(
     }
     stats.population = herbivores + omnivores + carnivores + microbe_count;
     stats.elapsed += time.delta_secs() * sim_speed.0;
+
+    let brain_counts = if stats.elapsed - analytics.last_sample_time
+        >= crate::analytics::SAMPLE_INTERVAL
+    {
+        let mut fixed_brains = 0usize;
+        let mut neat_brains = 0usize;
+        let mut latch_sum = 0usize;
+        for brain in brain_query.iter() {
+            match brain {
+                CreatureBrain::Fixed(b) => {
+                    fixed_brains += 1;
+                    latch_sum += b
+                        .act_h1
+                        .iter()
+                        .filter(|&&a| a == Activation::Latch)
+                        .count();
+                    latch_sum += b
+                        .act_h2
+                        .iter()
+                        .filter(|&&a| a == Activation::Latch)
+                        .count();
+                }
+                CreatureBrain::Neat(g) => {
+                    neat_brains += 1;
+                    latch_sum += g.latch_node_count();
+                }
+            }
+        }
+        let brain_count = fixed_brains + neat_brains;
+        let avg_latch = if brain_count > 0 {
+            latch_sum as f32 / brain_count as f32
+        } else {
+            0.0
+        };
+        BrainComplexityCounts {
+            fixed_brains,
+            neat_brains,
+            avg_latch_nodes: avg_latch,
+        }
+    } else {
+        BrainComplexityCounts {
+            fixed_brains: 0,
+            neat_brains: 0,
+            avg_latch_nodes: 0.0,
+        }
+    };
+
     analytics.sample(
         &stats,
         crate::analytics::DietCounts {
@@ -1732,6 +1780,7 @@ fn stats_system(
             carnivores,
             microbes: microbe_count,
         },
+        brain_counts,
     );
     timings.record("stats", _start.elapsed());
 }

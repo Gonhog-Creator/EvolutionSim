@@ -4,6 +4,7 @@ use bevy_egui::{EguiContexts, egui};
 use crate::camera::{CameraDragState, drag_camera};
 use crate::components::*;
 use crate::creature_ai::SensorArray;
+use crate::neat::NeatGenome;
 use crate::neural::{Brain, BrainActivations};
 use crate::state::AppState;
 
@@ -22,14 +23,14 @@ pub struct NeuralNetData {
     /// Snapshot of the selected creature's brain (weights + per-neuron
     /// activation types), used by the visualizer to draw connection
     /// strength and highlight `Latch` neurons. `None` when nothing valid is
-    /// selected, or the selected creature has a NEAT brain (see
-    /// `neat_summary`) instead of a Fixed one.
+    /// selected, or the selected creature has a NEAT brain instead.
     pub brain: Option<Brain>,
-    /// Set when the selected creature has a NEAT brain instead of a Fixed
-    /// one: (hidden_nodes, connections, enabled_connections). The fixed
-    /// 4-layer visualizer can't render an arbitrary NEAT topology yet, so
-    /// the UI falls back to this summary.
-    pub neat_summary: Option<(usize, usize, usize)>,
+    /// Snapshot of the selected creature's NEAT genome. The UI uses this to
+    /// draw the arbitrary topology and connection weights.
+    pub neat_genome: Option<NeatGenome>,
+    /// Current per-node activation values for the NEAT snapshot, parallel to
+    /// `neat_genome.nodes()`.
+    pub neat_values: Option<Vec<f32>>,
     pub valid: bool,
 }
 
@@ -156,15 +157,15 @@ fn collect_nn_data(
         CreatureBrain::Fixed(b) => {
             nn_data.activations = b.forward_with_activations(&sensor.data);
             nn_data.brain = Some(b.as_ref().clone());
-            nn_data.neat_summary = None;
+            nn_data.neat_genome = None;
+            nn_data.neat_values = None;
         }
         CreatureBrain::Neat(g) => {
             nn_data.brain = None;
-            nn_data.neat_summary = Some((
-                g.hidden_node_count(),
-                g.connection_count(),
-                g.enabled_connection_count(),
-            ));
+            let mut genome = g.as_ref().clone();
+            let values = genome.forward_with_activations(sensor.data.as_ref());
+            nn_data.neat_genome = Some(genome);
+            nn_data.neat_values = Some(values);
         }
     }
     nn_data.valid = true;

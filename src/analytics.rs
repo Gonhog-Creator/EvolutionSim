@@ -13,6 +13,13 @@ pub struct DietCounts {
     pub microbes: usize,
 }
 
+/// Brain-complexity counts, sampled each interval.
+pub struct BrainComplexityCounts {
+    pub fixed_brains: usize,
+    pub neat_brains: usize,
+    pub avg_latch_nodes: f32,
+}
+
 /// Reconstruct a Genome from a stored representative_genome Vec.
 pub(crate) fn genome_from_vec(v: &[u8]) -> Genome {
     let mut bytes = [0u8; 128];
@@ -24,7 +31,7 @@ pub(crate) fn genome_from_vec(v: &[u8]) -> Genome {
 /// How many genome bytes must differ to create a new species.
 const SPECIES_SPLIT_THRESHOLD: usize = 18;
 /// Sample interval for time-series data (simulation seconds).
-const SAMPLE_INTERVAL: f32 = 1.0;
+pub(crate) const SAMPLE_INTERVAL: f32 = 1.0;
 
 /// A single data point in a time series.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -461,6 +468,9 @@ pub struct AnalyticsData {
     pub omnivore_pop: TimeSeries,
     pub carnivore_pop: TimeSeries,
     pub microbe_pop: TimeSeries,
+    pub fixed_brain_count: TimeSeries,
+    pub neat_brain_count: TimeSeries,
+    pub avg_latch_nodes: TimeSeries,
     pub genealogy: GenealogyTree,
     /// Map from species ID to its current population count.
     pub species_population: HashMap<SpeciesId, usize>,
@@ -472,7 +482,12 @@ pub struct AnalyticsData {
 
 impl AnalyticsData {
     /// Sample current simulation stats into time series.
-    pub fn sample(&mut self, stats: &SimStats, diet_counts: DietCounts) {
+    pub fn sample(
+        &mut self,
+        stats: &SimStats,
+        diet_counts: DietCounts,
+        brain_counts: BrainComplexityCounts,
+    ) {
         let t = stats.elapsed;
         if t - self.last_sample_time < SAMPLE_INTERVAL {
             return;
@@ -491,6 +506,10 @@ impl AnalyticsData {
         self.omnivore_pop.push(t, diet_counts.omnivores as f32);
         self.carnivore_pop.push(t, diet_counts.carnivores as f32);
         self.microbe_pop.push(t, diet_counts.microbes as f32);
+        self.fixed_brain_count
+            .push(t, brain_counts.fixed_brains as f32);
+        self.neat_brain_count.push(t, brain_counts.neat_brains as f32);
+        self.avg_latch_nodes.push(t, brain_counts.avg_latch_nodes);
     }
 
     /// Register a creature birth and track/speciate it.

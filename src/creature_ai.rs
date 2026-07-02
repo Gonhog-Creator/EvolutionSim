@@ -969,10 +969,20 @@ pub fn neural_ai_system(
     mut query: Query<(&SensorArray, &mut CreatureBrain, &mut BehaviorWeights), With<Creature>>,
 ) {
     let _start = std::time::Instant::now();
+    let mut fixed_time = std::time::Duration::ZERO;
+    let mut neat_time = std::time::Duration::ZERO;
     for (sensor, mut brain, mut weights) in query.iter_mut() {
-        let outputs = brain.forward(&sensor.data);
-        let n = N_BEHAVIORS.min(outputs.len());
-        weights.weights[..n].copy_from_slice(&outputs[..n]);
+        let is_fixed = matches!(&*brain, CreatureBrain::Fixed(_));
+        let t0 = std::time::Instant::now();
+        weights.weights = brain.forward(&sensor.data);
+        let elapsed = t0.elapsed();
+        if is_fixed {
+            fixed_time += elapsed;
+        } else {
+            neat_time += elapsed;
+        }
     }
+    timings.record("neural_ai_fixed", fixed_time);
+    timings.record("neural_ai_neat", neat_time);
     timings.record("neural_ai", _start.elapsed());
 }

@@ -389,6 +389,13 @@ impl NeatGenome {
     pub fn enabled_connection_count(&self) -> usize {
         self.connections.iter().filter(|c| c.enabled).count()
     }
+    /// Number of hidden nodes that use the `Activation::Latch` leaky integrator.
+    pub fn latch_node_count(&self) -> usize {
+        self.nodes
+            .iter()
+            .filter(|n| n.kind == NodeKind::Hidden && n.activation == Activation::Latch)
+            .count()
+    }
     #[allow(dead_code)] // public API for future visualization / tests
     pub fn nodes(&self) -> &[NodeGene] {
         &self.nodes
@@ -396,6 +403,13 @@ impl NeatGenome {
     #[allow(dead_code)] // public API for future visualization / tests
     pub fn connections(&self) -> &[ConnectionGene] {
         &self.connections
+    }
+
+    /// Index of a node in the `nodes` array by its global `NodeId`. Used by
+    /// the visualizer to map connection endpoints to screen positions.
+    #[allow(dead_code)] // public API for future visualization / tests
+    pub fn index_of(&self, id: NodeId) -> Option<usize> {
+        self.id_to_index.get(&id).copied()
     }
 
     /// Forward pass. `&mut self` because `Activation::Latch` nodes persist
@@ -408,11 +422,51 @@ impl NeatGenome {
         );
         self.ensure_topo_order();
         let order = self.topo_cache.clone().unwrap_or_default();
+        let values = Self::compute_values(
+            &self.nodes,
+            &self.connections,
+            &self.id_to_index,
+            &order,
+            inputs,
+            &mut self.node_state,
+        );
+        self.output_indices.iter().map(|&idx| values[idx]).collect()
+    }
 
-        let mut values = vec![0.0f32; self.nodes.len()];
-        for idx in order {
+    /// Side-effect-free preview forward pass: returns every node's value, but
+    /// runs on a scratch copy of the latch state so the creature's real memory
+    /// is not advanced by the UI inspector.
+    pub fn forward_with_activations(&mut self, inputs: &[f32]) -> Vec<f32> {
+        debug_assert_eq!(
+            inputs.len(),
+            self.n_inputs,
+            "NeatGenome input length mismatch"
+        );
+        self.ensure_topo_order();
+        let order = self.topo_cache.clone().unwrap_or_default();
+        let mut scratch = self.node_state.clone();
+        Self::compute_values(
+            &self.nodes,
+            &self.connections,
+            &self.id_to_index,
+            &order,
+            inputs,
+            &mut scratch,
+        )
+    }
+
+    fn compute_values(
+        nodes: &[NodeGene],
+        connections: &[ConnectionGene],
+        id_to_index: &HashMap<NodeId, usize>,
+        order: &[usize],
+        inputs: &[f32],
+        node_state: &mut [f32],
+    ) -> Vec<f32> {
+        let mut values = vec![0.0f32; nodes.len()];
+        for &idx in order {
             let (id, kind, activation) = {
-                let node = &self.nodes[idx];
+                let node = &nodes[idx];
                 (node.id, node.kind, node.activation)
             };
             match kind {
@@ -426,12 +480,8 @@ impl NeatGenome {
                 }
                 NodeKind::Hidden | NodeKind::Output => {
                     let mut sum = 0.0f32;
-                    for conn in self
-                        .connections
-                        .iter()
-                        .filter(|c| c.enabled && c.out_node == id)
-                    {
-                        if let Some(&src_idx) = self.id_to_index.get(&conn.in_node) {
+                    for conn in connections.iter().filter(|c| c.enabled && c.out_node == id) {
+                        if let Some(&src_idx) = id_to_index.get(&conn.in_node) {
                             sum += conn.weight * values[src_idx];
                         }
                     }
@@ -440,12 +490,11 @@ impl NeatGenome {
                     } else {
                         activation
                     };
-                    values[idx] = act.apply(sum, &mut self.node_state[idx]);
+                    values[idx] = act.apply(sum, &mut node_state[idx]);
                 }
             }
         }
-
-        self.output_indices.iter().map(|&idx| values[idx]).collect()
+        values
     }
 
     /// Clear all `Latch` node memory. Call at birth, mirroring

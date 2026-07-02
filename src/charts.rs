@@ -10,6 +10,7 @@ use crate::components::{
 };
 use crate::creature_inspect::{NeuralNetData, SelectedCreature};
 use crate::genome::{BodyPlan, Diet, OFF_COLOR, SpeciesId, derive_diet, genetic_complexity};
+use crate::neat::{NeatGenome, NodeKind};
 use crate::neural::{Activation, Brain, N_H1, N_H2, N_INPUTS, N_OUTPUTS};
 use crate::state::AppState;
 
@@ -24,6 +25,7 @@ pub enum ChartTab {
     Population,
     BirthsDeaths,
     DeathCauses,
+    BrainComplexity,
     Genealogy,
 }
 
@@ -81,6 +83,24 @@ impl Default for DeathCausesLines {
             starvation: true,
             age: true,
             combat: true,
+        }
+    }
+}
+
+/// Toggleable lines for the Brain Complexity chart.
+#[derive(Resource, Clone, Copy)]
+pub struct BrainComplexityLines {
+    pub fixed: bool,
+    pub neat: bool,
+    pub avg_latch: bool,
+}
+
+impl Default for BrainComplexityLines {
+    fn default() -> Self {
+        Self {
+            fixed: true,
+            neat: true,
+            avg_latch: true,
         }
     }
 }
@@ -150,6 +170,7 @@ impl Plugin for ChartsPlugin {
             .init_resource::<PopulationLines>()
             .init_resource::<BirthsDeathsLines>()
             .init_resource::<DeathCausesLines>()
+            .init_resource::<BrainComplexityLines>()
             .add_systems(
                 EguiPrimaryContextPass,
                 (
@@ -179,6 +200,7 @@ fn charts_window_system(
     mut pop_lines: ResMut<PopulationLines>,
     mut bd_lines: ResMut<BirthsDeathsLines>,
     mut dc_lines: ResMut<DeathCausesLines>,
+    mut bc_lines: ResMut<BrainComplexityLines>,
     analytics: Res<AnalyticsData>,
     spectral_config: Res<crate::world::SpectralConfig>,
 ) {
@@ -197,6 +219,7 @@ fn charts_window_system(
                 ui.selectable_value(&mut *tab, ChartTab::Population, "Population");
                 ui.selectable_value(&mut *tab, ChartTab::BirthsDeaths, "Births & Deaths");
                 ui.selectable_value(&mut *tab, ChartTab::DeathCauses, "Death Causes");
+                ui.selectable_value(&mut *tab, ChartTab::BrainComplexity, "Brain Complexity");
                 ui.selectable_value(&mut *tab, ChartTab::Genealogy, "Genealogy");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Close").clicked() {
@@ -215,6 +238,9 @@ fn charts_window_system(
                 }
                 ChartTab::DeathCauses => {
                     render_death_causes_tab(ui, &analytics, &mut time_range, &mut dc_lines)
+                }
+                ChartTab::BrainComplexity => {
+                    render_brain_complexity_tab(ui, &analytics, &mut time_range, &mut bc_lines)
                 }
                 ChartTab::Genealogy => render_genealogy_tab(
                     ui,
@@ -412,6 +438,65 @@ fn render_death_causes_tab(
         ui.checkbox(&mut lines.starvation, "Starvation");
         ui.checkbox(&mut lines.age, "Age");
         ui.checkbox(&mut lines.combat, "Combat");
+    });
+}
+
+fn render_brain_complexity_tab(
+    ui: &mut egui::Ui,
+    analytics: &AnalyticsData,
+    time_range: &mut TimeRange,
+    lines: &mut BrainComplexityLines,
+) {
+    ui.horizontal(|ui| {
+        ui.label("Time range:");
+        for range in [
+            TimeRange::OneMinute,
+            TimeRange::FiveMinutes,
+            TimeRange::TenMinutes,
+            TimeRange::OneHour,
+            TimeRange::All,
+        ] {
+            ui.selectable_value(time_range, range, range.label());
+        }
+    });
+    ui.add_space(8.0);
+
+    let end_time = analytics
+        .population
+        .points
+        .last()
+        .map(|p| p.time)
+        .unwrap_or(0.0);
+    let start_time = time_range
+        .duration_secs()
+        .map(|d| end_time - d)
+        .unwrap_or(0.0);
+
+    Plot::new("brain_complexity_plot")
+        .height(300.0)
+        .legend(egui_plot::Legend::default())
+        .include_x(start_time)
+        .include_x(end_time)
+        .show(ui, |plot_ui| {
+            if lines.fixed {
+                let fixed = build_line_points(&analytics.fixed_brain_count, start_time, end_time);
+                plot_ui.line(Line::new("Fixed brains", PlotPoints::new(fixed)));
+            }
+            if lines.neat {
+                let neat = build_line_points(&analytics.neat_brain_count, start_time, end_time);
+                plot_ui.line(Line::new("NEAT brains", PlotPoints::new(neat)));
+            }
+            if lines.avg_latch {
+                let latch = build_line_points(&analytics.avg_latch_nodes, start_time, end_time);
+                plot_ui.line(Line::new("Avg latch nodes", PlotPoints::new(latch)));
+            }
+        });
+
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut lines.fixed, "Fixed brains");
+        ui.checkbox(&mut lines.neat, "NEAT brains");
+        ui.checkbox(&mut lines.avg_latch, "Avg latch nodes");
     });
 }
 
@@ -1403,14 +1488,9 @@ fn neural_network_window_system(
                 ui.label("No data (creature may have died)");
                 return;
             }
-            if let Some((hidden, total_conn, enabled_conn)) = nn_data.neat_summary {
-                ui.label("NEAT brain (graduated from Tier 1)");
-                ui.label(format!("{} hidden nodes", hidden));
-                ui.label(format!(
-                    "{} connections ({} enabled)",
-                    total_conn, enabled_conn
-                ));
-                ui.label("Full topology visualization not yet implemented.");
+            if let Some(ref genome) = nn_data.neat_genome {
+                let values = nn_data.neat_values.as_deref().unwrap_or(&[]);
+                draw_neat_network(ui, genome, values);
                 return;
             }
             draw_neural_network(ui, &nn_data.activations, nn_data.brain.as_ref());
@@ -1620,4 +1700,209 @@ fn draw_neural_network(
             latch_count
         ));
     }
+}
+
+fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32]) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), ui.available_height().min(350.0)),
+        egui::Sense::hover(),
+    );
+    let painter = ui.painter();
+
+    painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(15, 15, 20));
+
+    let nodes = genome.nodes();
+    if values.len() != nodes.len() {
+        ui.label("Invalid NEAT activation data");
+        return;
+    }
+
+    // Compute topological depth for each node. Inputs and bias start at 0;
+    // other nodes are one step past their deepest enabled predecessor.
+    let mut depth = vec![0usize; nodes.len()];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (idx, node) in nodes.iter().enumerate() {
+            if node.kind == NodeKind::Input || node.kind == NodeKind::Bias {
+                continue;
+            }
+            let mut d = 0;
+            for conn in genome
+                .connections()
+                .iter()
+                .filter(|c| c.enabled && c.out_node == node.id)
+            {
+                if let Some(src_idx) = genome.index_of(conn.in_node) {
+                    d = d.max(depth[src_idx] + 1);
+                }
+            }
+            if d != depth[idx] {
+                depth[idx] = d;
+                changed = true;
+            }
+        }
+    }
+
+    // Force outputs into a dedicated rightmost column so the output layer is
+    // visually aligned and separated from any hidden nodes.
+    let max_hidden_depth = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.kind != NodeKind::Output)
+        .map(|(idx, _)| depth[idx])
+        .max()
+        .unwrap_or(0);
+    let output_col = max_hidden_depth + 1;
+    for (idx, node) in nodes.iter().enumerate() {
+        if node.kind == NodeKind::Output {
+            depth[idx] = output_col;
+        }
+    }
+    let total_cols = output_col + 1;
+
+    // Group nodes by depth. Within each column, keep inputs/bias first, then
+    // hidden, then outputs, all in their original order.
+    let mut columns: Vec<Vec<usize>> = vec![Vec::new(); total_cols];
+    for (idx, _node) in nodes.iter().enumerate() {
+        let col = depth[idx];
+        columns[col].push(idx);
+    }
+    for col in columns.iter_mut() {
+        col.sort_by_key(|&idx| (nodes[idx].kind as u8, idx));
+    }
+
+    // Compute screen positions.
+    let margin = 60.0;
+    let col_spacing = if total_cols > 1 {
+        (rect.width() - 2.0 * margin) / (total_cols - 1) as f32
+    } else {
+        0.0
+    };
+    let usable_h = (rect.height() - 2.0 * margin).max(0.0);
+    let mut positions: Vec<Option<egui::Pos2>> = vec![None; nodes.len()];
+    for (col, indices) in columns.iter().enumerate() {
+        let n = indices.len();
+        let x = rect.left() + margin + col as f32 * col_spacing;
+        let spacing = if n > 1 {
+            usable_h / (n - 1) as f32
+        } else {
+            0.0
+        };
+        for (i, &idx) in indices.iter().enumerate() {
+            let y = if n <= 1 {
+                rect.top() + margin + usable_h * 0.5
+            } else {
+                rect.top() + margin + i as f32 * spacing
+            };
+            positions[idx] = Some(egui::pos2(x, y));
+        }
+    }
+
+    // Draw enabled connections.
+    for conn in genome.connections().iter().filter(|c| c.enabled) {
+        let Some(from_idx) = genome.index_of(conn.in_node) else {
+            continue;
+        };
+        let Some(to_idx) = genome.index_of(conn.out_node) else {
+            continue;
+        };
+        let Some(from_pos) = positions[from_idx] else {
+            continue;
+        };
+        let Some(to_pos) = positions[to_idx] else {
+            continue;
+        };
+        let s_val = values[from_idx];
+        let t_val = values[to_idx];
+        let strength = (s_val * t_val).abs();
+        let alpha = (40.0 + strength * 140.0).min(180.0) as u8;
+        let color = if conn.weight > 0.0 {
+            egui::Color32::from_rgba_unmultiplied(80, 160, 255, alpha)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(255, 80, 80, alpha)
+        };
+        let width = 0.5 + conn.weight.abs().min(3.0) / 3.0 * 2.5;
+        painter.line_segment([from_pos, to_pos], egui::Stroke::new(width, color));
+    }
+
+    // Draw nodes.
+    let node_radius = 4.0;
+    for (idx, node) in nodes.iter().enumerate() {
+        let Some(pos) = positions[idx] else {
+            continue;
+        };
+        let val = values[idx];
+        let intensity = val.abs().clamp(0.0, 1.0);
+        let color = if val >= 0.0 {
+            egui::Color32::from_rgb(
+                40 + (intensity * 80.0) as u8,
+                100 + (intensity * 155.0) as u8,
+                40 + (intensity * 80.0) as u8,
+            )
+        } else {
+            egui::Color32::from_rgb(
+                100 + (intensity * 155.0) as u8,
+                40 + (intensity * 60.0) as u8,
+                40 + (intensity * 60.0) as u8,
+            )
+        };
+        painter.circle_filled(pos, node_radius, color);
+        let is_latch = node.kind == NodeKind::Hidden && node.activation == Activation::Latch;
+        let outline = if is_latch {
+            egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 165, 0))
+        } else {
+            egui::Stroke::new(0.5, egui::Color32::from_gray(60))
+        };
+        painter.circle_stroke(pos, node_radius, outline);
+    }
+
+    // Draw labels for inputs, bias, and outputs.
+    let font = egui::FontId::proportional(9.0);
+    let mut input_i = 0;
+    let mut output_i = 0;
+    for (idx, node) in nodes.iter().enumerate() {
+        let Some(pos) = positions[idx] else {
+            continue;
+        };
+        let (text, align, dx) = match node.kind {
+            NodeKind::Input => {
+                let label = SENSOR_LABELS.get(input_i).copied().unwrap_or("");
+                input_i += 1;
+                (label, egui::Align2::RIGHT_CENTER, -node_radius - 4.0)
+            }
+            NodeKind::Bias => ("Bias", egui::Align2::RIGHT_CENTER, -node_radius - 4.0),
+            NodeKind::Output => {
+                let label = OUTPUT_LABELS.get(output_i).copied().unwrap_or("");
+                output_i += 1;
+                (label, egui::Align2::LEFT_CENTER, node_radius + 4.0)
+            }
+            NodeKind::Hidden => continue,
+        };
+        let text_pos = egui::pos2(pos.x + dx, pos.y);
+        painter.text(
+            text_pos,
+            align,
+            text,
+            font.clone(),
+            egui::Color32::from_gray(160),
+        );
+    }
+
+    // Brain complexity summary.
+    let hidden = nodes.iter().filter(|n| n.kind == NodeKind::Hidden).count();
+    let enabled = genome.connections().iter().filter(|c| c.enabled).count();
+    let latch = nodes
+        .iter()
+        .filter(|n| n.kind == NodeKind::Hidden && n.activation == Activation::Latch)
+        .count();
+    ui.add_space(4.0);
+    ui.label(format!(
+        "NEAT brain: {} nodes ({} hidden), {} connections ({} enabled), {} latch",
+        nodes.len(),
+        hidden,
+        genome.connections().len(),
+        enabled,
+        latch
+    ));
 }

@@ -51,10 +51,22 @@ pub enum CreatureBrain {
 
 impl CreatureBrain {
     /// Forward pass. Dispatches to whichever brain type this creature has.
-    pub fn forward(&mut self, inputs: &[f32; crate::neural::N_INPUTS]) -> Vec<f32> {
+    /// Returns a fixed-size array to avoid per-tick heap allocation for the
+    /// common fixed-brain case (the old `Brain::forward` already returns an
+    /// array).
+    pub fn forward(
+        &mut self,
+        inputs: &[f32; crate::neural::N_INPUTS],
+    ) -> [f32; crate::neural::N_OUTPUTS] {
         match self {
-            CreatureBrain::Fixed(b) => b.forward(inputs).to_vec(),
-            CreatureBrain::Neat(g) => g.forward(inputs),
+            CreatureBrain::Fixed(b) => b.forward(inputs),
+            CreatureBrain::Neat(g) => {
+                let values = g.forward(inputs);
+                let mut out = [0.0f32; crate::neural::N_OUTPUTS];
+                let n = crate::neural::N_OUTPUTS.min(values.len());
+                out[..n].copy_from_slice(&values[..n]);
+                out
+            }
         }
     }
 
