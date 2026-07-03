@@ -5,13 +5,13 @@ use egui_plot::{Line, Plot, PlotPoints};
 
 use crate::analytics::{AnalyticsData, TimeSeries, genome_from_vec};
 use crate::components::{
-    Age, Creature, CreatureBodyPlan, CreaturePhenotype, Energy, Health, Microbe, MicrobeType,
-    Position,
+    Age, Creature, CreatureBodyPlan, CreatureBrain, CreaturePhenotype, Energy, Health, Microbe,
+    MicrobeType, Position,
 };
 use crate::creature_inspect::{NeuralNetData, SelectedCreature};
 use crate::genome::{BodyPlan, Diet, OFF_COLOR, SpeciesId, derive_diet, genetic_complexity};
 use crate::neat::{NeatGenome, NodeKind};
-use crate::neural::{Activation, Brain, N_H1, N_H2, N_INPUTS, N_OUTPUTS};
+use crate::neural::{Activation, Brain, N_INPUTS, N_OUTPUTS};
 use crate::state::AppState;
 
 /// Whether the analytics charts window is open.
@@ -92,6 +92,11 @@ impl Default for DeathCausesLines {
 pub struct BrainComplexityLines {
     pub fixed: bool,
     pub neat: bool,
+    pub level_1: bool,
+    pub level_2: bool,
+    pub level_3: bool,
+    pub level_4: bool,
+    pub level_5: bool,
     pub avg_latch: bool,
 }
 
@@ -100,6 +105,11 @@ impl Default for BrainComplexityLines {
         Self {
             fixed: true,
             neat: true,
+            level_1: false,
+            level_2: false,
+            level_3: false,
+            level_4: false,
+            level_5: false,
             avg_latch: true,
         }
     }
@@ -486,6 +496,26 @@ fn render_brain_complexity_tab(
                 let neat = build_line_points(&analytics.neat_brain_count, start_time, end_time);
                 plot_ui.line(Line::new("NEAT brains", PlotPoints::new(neat)));
             }
+            if lines.level_1 {
+                let v = build_line_points(&analytics.level_1_count, start_time, end_time);
+                plot_ui.line(Line::new("Level 1 (Simple Fixed)", PlotPoints::new(v)));
+            }
+            if lines.level_2 {
+                let v = build_line_points(&analytics.level_2_count, start_time, end_time);
+                plot_ui.line(Line::new("Level 2 (Variable Fixed)", PlotPoints::new(v)));
+            }
+            if lines.level_3 {
+                let v = build_line_points(&analytics.level_3_count, start_time, end_time);
+                plot_ui.line(Line::new("Level 3 (Simple NEAT)", PlotPoints::new(v)));
+            }
+            if lines.level_4 {
+                let v = build_line_points(&analytics.level_4_count, start_time, end_time);
+                plot_ui.line(Line::new("Level 4 (Topology NEAT)", PlotPoints::new(v)));
+            }
+            if lines.level_5 {
+                let v = build_line_points(&analytics.level_5_count, start_time, end_time);
+                plot_ui.line(Line::new("Level 5 (Recurrent NEAT)", PlotPoints::new(v)));
+            }
             if lines.avg_latch {
                 let latch = build_line_points(&analytics.avg_latch_nodes, start_time, end_time);
                 plot_ui.line(Line::new("Avg latch nodes", PlotPoints::new(latch)));
@@ -496,6 +526,15 @@ fn render_brain_complexity_tab(
     ui.horizontal(|ui| {
         ui.checkbox(&mut lines.fixed, "Fixed brains");
         ui.checkbox(&mut lines.neat, "NEAT brains");
+    });
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut lines.level_1, "Level 1");
+        ui.checkbox(&mut lines.level_2, "Level 2");
+        ui.checkbox(&mut lines.level_3, "Level 3");
+        ui.checkbox(&mut lines.level_4, "Level 4");
+        ui.checkbox(&mut lines.level_5, "Level 5");
+    });
+    ui.horizontal(|ui| {
         ui.checkbox(&mut lines.avg_latch, "Avg latch nodes");
     });
 }
@@ -890,10 +929,16 @@ fn render_genealogy_tab(
                                 ui.label("Senses:");
                                 if ph.eye_count > 0 {
                                     ui.label(format!("  Eyes: {}", ph.eye_count));
-                                    ui.label(format!(
-                                        "  Eye angles: {:.2}, {:.2}, {:.2}",
-                                        ph.eye_angles[0], ph.eye_angles[1], ph.eye_angles[2]
-                                    ));
+                                    match ph.eye_count {
+                                        1 => ui.label(format!(
+                                            "  Eye angles: {:.2}",
+                                            ph.eye_angles[0]
+                                        )),
+                                        _ => ui.label(format!(
+                                            "  Eye angles: {:.2}, {:.2}",
+                                            ph.eye_angles[0], ph.eye_angles[1]
+                                        )),
+                                    };
                                     stat_bar(ui, "Eye FOV", ph.eye_fov, 0.2, 2.0, green);
                                     stat_bar(
                                         ui,
@@ -1249,58 +1294,30 @@ fn draw_ellipse(
 // ============================================================================
 
 const SENSOR_LABELS: [&str; N_INPUTS] = [
-    "Wall L",
-    "Wall R",
-    "Wall U",
-    "Wall D",
-    "Food X",
-    "Food Y",
-    "Food Dist",
-    "Creature Dist",
-    "Color Diff",
-    "Food Aggr",
-    "Eye0 Cr",
-    "Eye0 Cl",
-    "Eye0 Food",
-    "Eye1 Cr",
-    "Eye1 Cl",
-    "Eye1 Food",
-    "Eye2 Cr",
-    "Eye2 Cl",
-    "Eye2 Food",
-    "Nutr X",
-    "Nutr Y",
-    "Energy",
-    "Thermal",
-    "Age",
-    "Noise",
-    "Light",
-    "Spectral",
-    "Gen Sim",
-    "Pop Dens",
-    "Pop Fwd",
-    "Pop LR",
-    "Oscillator",
-    "Probe Cr",
-    "Probe Bar",
-    "Last X",
-    "Last Y",
-    "Sig Here",
-    "Sig Fwd",
-    "Sig LR",
+    // Proprioception
+    "Energy", "Health", "Age", "Hunger", "Temp",
+    "Momentum", "Ang Vel", "Oscillator",
+    // Tactile
+    "Touch F", "Touch L", "Touch R", "Touch B",
+    // Chemoreception
+    "Food F", "Food LR", "Pher F", "Pher LR", "Nutrient",
+    // Vision (2 eyes x 5)
+    "E0 Int", "E0 Hue", "E0 Mov", "E0 Cr", "E0 Food",
+    "E1 Int", "E1 Hue", "E1 Mov", "E1 Cr", "E1 Food",
+    // Vibration
+    "Sound Dir", "Sound Int",
+    // Social
+    "Kin F", "Kin LR", "Gen Sim",
+    // World
+    "Pressure", "Light",
 ];
 
 const OUTPUT_LABELS: [&str; N_OUTPUTS] = [
-    "Seek Food",
-    "Flee",
-    "Wander",
-    "Avoid Walls",
-    "Seek Nutr",
-    "Seek Temp",
-    "Cohere",
-    "Threat Avoid",
-    "Emit Signal",
+    "Left Motor",
+    "Right Motor",
+    "Eat",
     "Attack",
+    "Emit",
 ];
 
 fn creature_info_window_system(
@@ -1315,6 +1332,7 @@ fn creature_info_window_system(
             &CreaturePhenotype,
             &CreatureBodyPlan,
             &SpeciesId,
+            &CreatureBrain,
         ),
         With<Creature>,
     >,
@@ -1332,7 +1350,8 @@ fn creature_info_window_system(
     };
 
     // Try creature first, then microbe.
-    if let Ok((energy, health, age, phenotype, body_plan, species_id)) = creature_query.get(entity)
+    if let Ok((energy, health, age, phenotype, body_plan, species_id, brain)) =
+        creature_query.get(entity)
     {
         egui::Window::new("Creature")
             .default_size([250.0, 300.0])
@@ -1361,6 +1380,18 @@ fn creature_info_window_system(
                 ui.label(format!(
                     "Genetic complexity: {:.1}",
                     genetic_complexity(&phenotype.0, &body_plan.0)
+                ));
+                ui.label(format!("Brain: {}", brain.level().name()));
+                if let CreatureBrain::Fixed(b) = brain {
+                    ui.label(format!(
+                        "Size class: {} ({} hidden neurons)",
+                        b.size.name(),
+                        b.size.h1_count() + b.size.h2_count()
+                    ));
+                }
+                ui.label(format!(
+                    "Latch neurons: {}",
+                    brain.latch_neuron_count()
                 ));
                 ui.add_space(4.0);
 
@@ -1502,6 +1533,8 @@ fn draw_neural_network(
     activations: &crate::neural::BrainActivations,
     brain: Option<&Brain>,
 ) {
+    use crate::neural::{DEFAULT_H1, DEFAULT_H2, MAX_H1, MAX_H2, N_INPUTS};
+
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), ui.available_height().min(350.0)),
         egui::Sense::hover(),
@@ -1511,11 +1544,15 @@ fn draw_neural_network(
     // Background
     painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(15, 15, 20));
 
+    // Active hidden-layer sizes depend on the brain's chosen size class.
+    let h1_active = brain.map(|b| b.size.h1_count()).unwrap_or(DEFAULT_H1);
+    let h2_active = brain.map(|b| b.size.h2_count()).unwrap_or(DEFAULT_H2);
+
     // Layer layout: inputs (left), hidden1, hidden2, outputs (right)
     let layers: [&[f32]; 4] = [
         &activations.inputs,
-        &activations.hidden1,
-        &activations.hidden2,
+        &activations.hidden1[..h1_active],
+        &activations.hidden2[..h2_active],
         &activations.outputs,
     ];
     let layer_labels: [&str; 4] = ["Inputs", "Hidden 1", "Hidden 2", "Outputs"];
@@ -1550,6 +1587,9 @@ fn draw_neural_network(
         })
         .collect();
 
+    // Weight matrix strides (max-size for hidden layers, fixed for inputs).
+    let weight_strides: [usize; 3] = [N_INPUTS, MAX_H1, MAX_H2];
+
     // Draw connections between layers (sampled — too many to draw all)
     // For each pair of adjacent layers, draw a subset of connections.
     for li in 0..n_layers - 1 {
@@ -1567,13 +1607,15 @@ fn draw_neural_network(
         };
 
         // Real weight matrix for this layer pair, if a brain snapshot is
-        // available, used to scale line width by connection strength.
+        // available, used to scale line width by connection strength. The
+        // storage strides are max-size (MAX_H1 / MAX_H2), independent of the
+        // active layer size.
         let weights: Option<&[f32]> = brain.map(|b| match li {
             0 => b.w1(),
             1 => b.w2(),
             _ => b.w3(),
         });
-        let n_in = from_layer.len();
+        let weight_stride = weight_strides[li];
 
         for (ti, &t_val) in to_layer.iter().enumerate() {
             // Find top source nodes by |activation|
@@ -1594,7 +1636,7 @@ fn draw_neural_network(
                     egui::Color32::from_rgba_unmultiplied(255, 80, 80, alpha) // inhibitory: red
                 };
                 let line_width = if let Some(w) = weights {
-                    let weight_mag = w[ti * n_in + si].abs();
+                    let weight_mag = w[ti * weight_stride + si].abs();
                     0.5 + weight_mag.min(3.0) / 3.0 * 3.0
                 } else {
                     0.8
@@ -1687,14 +1729,16 @@ fn draw_neural_network(
     }
 
     // Brain complexity summary: at a glance, how many hidden neurons use a
-    // plain activation vs. a Latch (memory) activation. As NEAT topologies
-    // arrive this is the natural place to add node/connection counts too.
+    // plain activation vs. a Latch (memory) activation, plus the creature's
+    // evolutionary brain level and size class.
     if let Some(b) = brain {
         let latch_count = b.latch_neuron_count();
-        let total_hidden = N_H1 + N_H2;
+        let total_hidden = h1_active + h2_active;
         ui.add_space(4.0);
         ui.label(format!(
-            "Brain complexity: {} hidden neurons ({} normal, {} latch)",
+            "{} — {}: {} hidden neurons ({} normal, {} latch)",
+            b.level().name(),
+            b.size.name(),
             total_hidden,
             total_hidden - latch_count,
             latch_count
@@ -1898,7 +1942,8 @@ fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32]) {
         .count();
     ui.add_space(4.0);
     ui.label(format!(
-        "NEAT brain: {} nodes ({} hidden), {} connections ({} enabled), {} latch",
+        "{} — {} nodes ({} hidden), {} connections ({} enabled), {} latch",
+        crate::neural::BrainLevel::SimpleNeat.name(),
         nodes.len(),
         hidden,
         genome.connections().len(),

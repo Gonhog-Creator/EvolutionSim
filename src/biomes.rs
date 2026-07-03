@@ -236,18 +236,19 @@ impl Biome {
     }
 
     /// Per-tile probability of placing a plant in this biome's PLANT_ZONE tiles.
+    /// Lowered from earlier values to create patchier cover and real food deserts.
     pub fn plant_density(self) -> f32 {
         match self {
-            Biome::SunlitShallows => 0.06,
-            Biome::OpenOcean => 0.02,
-            Biome::KelpForest => 0.10,
-            Biome::CoralReef => 0.12,
-            Biome::HydrothermalVent => 0.08,
-            Biome::AbyssalPlain => 0.04,
-            Biome::FrozenSea => 0.04,
-            Biome::SlimeBiome => 0.08,
-            Biome::SaltFlats => 0.04,
-            Biome::FossilCave => 0.08,
+            Biome::SunlitShallows => 0.04,
+            Biome::OpenOcean => 0.015,
+            Biome::KelpForest => 0.07,
+            Biome::CoralReef => 0.08,
+            Biome::HydrothermalVent => 0.05,
+            Biome::AbyssalPlain => 0.025,
+            Biome::FrozenSea => 0.025,
+            Biome::SlimeBiome => 0.05,
+            Biome::SaltFlats => 0.025,
+            Biome::FossilCave => 0.05,
         }
     }
 

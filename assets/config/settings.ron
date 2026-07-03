@@ -8,6 +8,9 @@
         world_tiles_width: 120,
         world_tiles_height: 120,
         population_cap: 2000,
+        autosave_enabled: true,
+        autosave_interval_seconds: 300.0,
+        autosave_slots: 3,
     ),
     graphics: (
         width: 1280.0,

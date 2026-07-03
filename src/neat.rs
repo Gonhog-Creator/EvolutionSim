@@ -1,15 +1,15 @@
-//! Full NEAT (NeuroEvolution of Augmenting Topologies) framework — Tier 3 of
-//! the neural complexity roadmap. Independent of `neural::Brain` (the fixed
-//! Tier 0/1 MLP). This is feedforward-only for now (see the module-level
-//! design notes below).
+//! Full NEAT (NeuroEvolution of Augmenting Topologies) framework — Level 3
+//! (Simple NEAT) of the neural complexity roadmap. Independent of
+//! `neural::Brain` (the fixed Level 1/2 MLP). This is feedforward-only for now
+//! (see the module-level design notes below).
 //!
-//! A `Fixed`-brained creature "graduates" a child to a `NeatGenome` at
-//! reproduction once its brain is complex enough (see
-//! `NEAT_GRADUATION_LATCH_THRESHOLD` in `sim.rs`) and `NeatUnlockAchievement`
-//! is set — the child's initial genome is built by
-//! `NeatGenome::from_brain_pruned`, a sparsified approximation of the
-//! parent's fixed brain so behavior carries over instead of restarting from
-//! scratch. See `sim::reproduction_system` for the integration point.
+//! A Level 1/2 fixed-brain creature may "graduate" a child to a `NeatGenome`
+//! at reproduction with a small, memory-scaled probability (see
+//! `neat_graduation_chance` in `sim.rs`) once `BrainLevelUnlock` allows Level
+//! 3 — the child's initial genome is built by `NeatGenome::from_brain_pruned`,
+//! a sparsified approximation of the parent's fixed brain so behavior carries
+//! over instead of restarting from scratch. See `sim::reproduction_system` for
+//! the integration point.
 //!
 //! Design decisions (recap from planning discussion):
 //! - No explicit fitness function or generational selection: mutation happens
@@ -33,21 +33,40 @@
 
 use bevy::prelude::Resource;
 use rand::RngExt;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 
 use crate::neural::{Activation, Brain, gaussian_f32};
 
 pub type NodeId = u32;
 
-/// Whether creatures are allowed to "graduate" a `Fixed` brain into a full
-/// NEAT genome at reproduction. Meant to eventually be controlled by a
-/// player-facing achievement/unlock; hardcoded to always-on for now.
-#[derive(Resource, Debug, Clone, Copy)]
-pub struct NeatUnlockAchievement(pub bool);
+/// Runtime unlock flags for the brain evolution levels. Central source of
+/// truth for which levels are currently available to the population; the
+/// canonical definitions live in `neural::BrainLevel`.
+///
+/// - `variable_fixed`: Level 2 (size classes) — default on.
+/// - `simple_neat`: Level 3 (Simple NEAT) — default on.
+/// - `topology_neat`: Level 4 (Topology NEAT) — default off.
+/// - `recurrent_neat`: Level 5 (Recurrent NEAT) — default off.
+#[derive(Resource, Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct BrainLevelUnlock {
+    pub variable_fixed: bool,
+    pub simple_neat: bool,
+    pub topology_neat: bool,
+    pub recurrent_neat: bool,
+}
 
-impl Default for NeatUnlockAchievement {
-    fn default() -> Self {
-        Self(true)
+impl BrainLevelUnlock {
+    /// Default progression: Level 2 and Level 3 are available from the start,
+    /// matching the previous always-unlocked NEAT behavior while enabling the
+    /// new size-class system.
+    pub fn default_progression() -> Self {
+        Self {
+            variable_fixed: true,
+            simple_neat: true,
+            topology_neat: false,
+            recurrent_neat: false,
+        }
     }
 }
 
@@ -262,9 +281,12 @@ impl NeatGenome {
         max_incoming: usize,
         tracker: &mut InnovationTracker,
     ) -> Self {
-        use crate::neural::{N_H1, N_H2, N_INPUTS, N_OUTPUTS};
+        use crate::neural::{MAX_H1, MAX_H2, N_INPUTS, N_OUTPUTS};
 
-        let mut nodes = Vec::with_capacity(N_INPUTS + 1 + N_H1 + N_H2 + N_OUTPUTS);
+        let h1_count = brain.size.h1_count();
+        let h2_count = brain.size.h2_count();
+
+        let mut nodes = Vec::with_capacity(N_INPUTS + 1 + h1_count + h2_count + N_OUTPUTS);
         let mut id_to_index = HashMap::new();
 
         let mut input_ids = Vec::with_capacity(N_INPUTS);
@@ -286,8 +308,8 @@ impl NeatGenome {
             activation: Activation::Linear,
         });
 
-        let mut h1_ids = Vec::with_capacity(N_H1);
-        for i in 0..N_H1 {
+        let mut h1_ids = Vec::with_capacity(h1_count);
+        for i in 0..h1_count {
             let id = tracker.alloc_node_id();
             id_to_index.insert(id, nodes.len());
             h1_ids.push(id);
@@ -297,8 +319,8 @@ impl NeatGenome {
                 activation: brain.act_h1[i],
             });
         }
-        let mut h2_ids = Vec::with_capacity(N_H2);
-        for i in 0..N_H2 {
+        let mut h2_ids = Vec::with_capacity(h2_count);
+        for i in 0..h2_count {
             let id = tracker.alloc_node_id();
             id_to_index.insert(id, nodes.len());
             h2_ids.push(id);
@@ -332,22 +354,22 @@ impl NeatGenome {
             prune_and_push(&mut connections, tracker, &mut sources, max_incoming, h1_id);
             push_bias_connection(&mut connections, tracker, bias_id, h1_id, brain.b1()[i]);
         }
-        // H2 <- H1 (pruned) + bias.
+        // H2 <- H1 (pruned) + bias. w2 is stored with max-size stride MAX_H1.
         for (i, &h2_id) in h2_ids.iter().enumerate() {
             let mut sources: Vec<(NodeId, f32)> = h1_ids
                 .iter()
                 .enumerate()
-                .map(|(j, &h1_id)| (h1_id, brain.w2()[i * N_H1 + j]))
+                .map(|(j, &h1_id)| (h1_id, brain.w2()[i * MAX_H1 + j]))
                 .collect();
             prune_and_push(&mut connections, tracker, &mut sources, max_incoming, h2_id);
             push_bias_connection(&mut connections, tracker, bias_id, h2_id, brain.b2()[i]);
         }
-        // Outputs <- H2 (pruned) + bias.
+        // Outputs <- H2 (pruned) + bias. w3 is stored with max-size stride MAX_H2.
         for (i, &out_id) in output_ids.iter().enumerate() {
             let mut sources: Vec<(NodeId, f32)> = h2_ids
                 .iter()
                 .enumerate()
-                .map(|(j, &h2_id)| (h2_id, brain.w3()[i * N_H2 + j]))
+                .map(|(j, &h2_id)| (h2_id, brain.w3()[i * MAX_H2 + j]))
                 .collect();
             prune_and_push(
                 &mut connections,
@@ -395,6 +417,23 @@ impl NeatGenome {
             .iter()
             .filter(|n| n.kind == NodeKind::Hidden && n.activation == Activation::Latch)
             .count()
+    }
+    /// Single-pass `(hidden_nodes, enabled_connections, latch_hidden_nodes)`
+    /// used by the metabolism system to charge a NEAT brain for its size and
+    /// its memory, without iterating the node/connection lists three times.
+    pub fn metabolic_stats(&self) -> (usize, usize, usize) {
+        let mut hidden = 0;
+        let mut latch = 0;
+        for n in &self.nodes {
+            if n.kind == NodeKind::Hidden {
+                hidden += 1;
+                if n.activation == Activation::Latch {
+                    latch += 1;
+                }
+            }
+        }
+        let enabled = self.connections.iter().filter(|c| c.enabled).count();
+        (hidden, enabled, latch)
     }
     #[allow(dead_code)] // public API for future visualization / tests
     pub fn nodes(&self) -> &[NodeGene] {
@@ -942,17 +981,18 @@ mod tests {
 
     #[test]
     fn from_brain_pruned_has_expected_topology_and_stays_bounded() {
-        use crate::neural::{Brain, N_H1, N_H2, N_INPUTS, N_OUTPUTS};
+        use crate::neural::{Brain, N_INPUTS, N_OUTPUTS};
         let brain = Brain::from_seed(0xBEEF);
         let mut tracker = InnovationTracker::new();
         let mut genome = NeatGenome::from_brain_pruned(&brain, 4, &mut tracker);
 
+        let expected_hidden = brain.size.h1_count() + brain.size.h2_count();
         // Same node layout as the fixed brain: inputs + bias + h1 + h2 + outputs.
-        assert_eq!(genome.node_count(), N_INPUTS + 1 + N_H1 + N_H2 + N_OUTPUTS);
-        assert_eq!(genome.hidden_node_count(), N_H1 + N_H2);
+        assert_eq!(genome.node_count(), N_INPUTS + 1 + expected_hidden + N_OUTPUTS);
+        assert_eq!(genome.hidden_node_count(), expected_hidden);
 
         // At most (max_incoming + 1 bias) connections feed each non-input node.
-        let max_possible = (N_H1 + N_H2 + N_OUTPUTS) * 5;
+        let max_possible = (expected_hidden + N_OUTPUTS) * 5;
         assert!(genome.connection_count() <= max_possible);
 
         let inputs = [0.3_f32; N_INPUTS];
@@ -965,31 +1005,21 @@ mod tests {
     }
 
     #[test]
-    fn from_brain_pruned_seed_survival_still_seeks_food() {
-        // Brain::seed_survival wires food_dir_x/food_dir_y strongly into H1;
-        // after pruning, that dominant behavior should survive since it's by
-        // far the largest-magnitude weight for those neurons.
+    fn from_brain_pruned_random_brain_produces_valid_outputs() {
+        // The new seed_survival returns a random brain; pruning should still
+        // preserve the input/output topology and produce bounded outputs.
         use crate::neural::Brain;
         let brain = Brain::seed_survival();
         let mut tracker = InnovationTracker::new();
         let mut genome = NeatGenome::from_brain_pruned(&brain, 4, &mut tracker);
 
-        let mut inputs_right = [0.0_f32; crate::neural::N_INPUTS];
-        inputs_right[4] = 1.0; // food_dir_x = strongly to the right
-        let out_right = genome.forward(&inputs_right);
-
-        let mut inputs_left = [0.0_f32; crate::neural::N_INPUTS];
-        inputs_left[4] = -1.0;
-        let out_left = genome.forward(&inputs_left);
-
-        // SEEK_FOOD output (index 0) should differ meaningfully between the
-        // two cases if the food-seeking wiring survived pruning.
-        assert!(
-            (out_right[0] - out_left[0]).abs() > 0.01,
-            "pruned genome should still react to food direction: right={}, left={}",
-            out_right[0],
-            out_left[0]
-        );
+        let inputs = [0.3_f32; crate::neural::N_INPUTS];
+        let out = genome.forward(&inputs);
+        assert_eq!(out.len(), crate::neural::N_OUTPUTS);
+        for v in out {
+            assert!(v.is_finite());
+            assert!((-1.0..=1.0).contains(&v));
+        }
     }
 
     #[test]

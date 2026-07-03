@@ -1,14 +1,14 @@
-# NEAT Tier 3: Recurrent Networks & Indirect Encoding
+# Brain Level 5: Recurrent NEAT (Plasticity & Indirect Encoding)
 
 ## Goal
 
-Extend the NEAT system from feedforward topology evolution to recurrent, plastic, and indirectly encoded brains. This enables creatures to remember temporal patterns, learn from experience during their lifetime, and evolve much larger neural architectures from compact genomes.
+Extend the Level 4 NEAT system from feedforward topology evolution to recurrent, plastic, and indirectly encoded brains. This enables creatures to remember temporal patterns, learn from experience during their lifetime, and evolve much larger neural architectures from compact genomes.
 
 ## Prerequisite
 
-Tier 2 (topology evolution, speciation, crossover, metabolic cost) must be implemented and stable. The documents assume `NeatGenome` already supports dynamic nodes/connections, speciation, and historical-markings crossover.
+Level 4 (topology evolution, speciation, crossover, metabolic cost) must be implemented and stable. The documents assume `NeatGenome` already supports dynamic nodes/connections, speciation, and historical-markings crossover.
 
-## What Tier 3 Adds
+## What Level 5 Adds
 
 1. **Recurrent NEAT connections** — connections that feed back into earlier nodes or into the same node, enabling memory.
 2. **Expanded activation function set** — move beyond Tanh/Latch to Sigmoid, Linear, ReLU, Sine, Gaussian, Absolute, SoftSign, Differential, Multiply, Integrator.
@@ -175,9 +175,9 @@ Tier 2 (topology evolution, speciation, crossover, metabolic cost) must be imple
 - `src/neat.rs` — add recurrent connections, plasticity, batch evaluation.
 - `src/neat_hyper.rs` (new file) — HyperNEAT/CPPN encoding.
 - `src/sim.rs` — add rtNEAT, lifetime learning system.
-- `src/analytics.rs` — add Tier 3 metrics.
+- `src/analytics.rs` — add Level 5 metrics.
 - `src/charts.rs` — recurrent arrows, plasticity indicators, new charts.
-- `src/settings.rs` — add Tier 3 settings.
+- `src/settings.rs` — add Level 5 settings.
 - `assets/config/settings.ron` — add new toggles.
 
 ## Suggested Execution Order
@@ -194,5 +194,5 @@ Tier 2 (topology evolution, speciation, crossover, metabolic cost) must be imple
 - Plasticity produces measurable behavioral adaptation within a single lifetime.
 - rtNEAT maintains population stability while driving continuous improvement.
 - HyperNEAT can generate 100+ node substrates from a compact CPPN.
-- All deterministic tests pass with Tier 3 features enabled.
+- All deterministic tests pass with Level 5 features enabled.
 - No regressions in frame time or memory usage.

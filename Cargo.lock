@@ -2693,6 +2693,7 @@ dependencies = [
  "ron",
  "serde",
  "sha2",
+ "tempfile",
 ]
 
 [[package]]

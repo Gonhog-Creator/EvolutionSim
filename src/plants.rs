@@ -342,10 +342,10 @@ fn spawn_kelp_style(
     let phenotype = genome.decode();
     let p = &phenotype;
 
-    let interval = p.bud_interval;
-    let max_buds = (p.max_stems / 4).clamp(3, 15);
-    let mut timer = BudTimer::new(interval * 0.5, interval, max_buds);
-    timer.next_interval = rng.random_range(interval * 0.5..=interval);
+    let interval = p.bud_interval * 1.5;
+    let max_buds = (p.max_stems / 6).clamp(2, 8);
+    let mut timer = BudTimer::new(interval * 0.6, interval, max_buds);
+    timer.next_interval = rng.random_range(interval * 0.6..=interval);
     timer.elapsed = rng.random_range(0.0..timer.next_interval);
 
     let root = commands
@@ -427,10 +427,10 @@ fn spawn_stalactite_style(
     let phenotype = genome.decode();
     let p = &phenotype;
 
-    let interval = p.bud_interval * 1.5;
-    let max_buds = (p.max_stems / 2).clamp(2, 8);
-    let mut timer = BudTimer::new(interval * 0.6, interval, max_buds);
-    timer.next_interval = rng.random_range(interval * 0.6..=interval);
+    let interval = p.bud_interval * 2.0;
+    let max_buds = (p.max_stems / 3).clamp(2, 5);
+    let mut timer = BudTimer::new(interval * 0.7, interval, max_buds);
+    timer.next_interval = rng.random_range(interval * 0.7..=interval);
     timer.elapsed = rng.random_range(0.0..timer.next_interval);
 
     commands.spawn((
@@ -478,8 +478,8 @@ fn spawn_static_style(
     let phenotype = genome.decode();
     let p = &phenotype;
 
-    let mut timer = BudTimer::new(2.0, 5.0, 5);
-    timer.next_interval = rng.random_range(2.0..=5.0);
+    let mut timer = BudTimer::new(3.0, 7.0, 3);
+    timer.next_interval = rng.random_range(3.0..=7.0);
     timer.elapsed = rng.random_range(0.0..timer.next_interval);
 
     let stem_color = species_stem_color(species, p);
@@ -1173,10 +1173,10 @@ fn spawn_kelp_style_with_genome(
 ) {
     let phenotype = genome.decode();
     let p = &phenotype;
-    let interval = p.bud_interval;
-    let max_buds = (p.max_stems / 4).clamp(3, 15);
-    let mut timer = BudTimer::new(interval * 0.5, interval, max_buds);
-    timer.next_interval = rng.random_range(interval * 0.5..=interval);
+    let interval = p.bud_interval * 1.5;
+    let max_buds = (p.max_stems / 6).clamp(2, 8);
+    let mut timer = BudTimer::new(interval * 0.6, interval, max_buds);
+    timer.next_interval = rng.random_range(interval * 0.6..=interval);
     timer.elapsed = rng.random_range(0.0..timer.next_interval);
 
     let root = commands
@@ -1253,10 +1253,10 @@ fn spawn_stalactite_style_with_genome(
 ) {
     let phenotype = genome.decode();
     let p = &phenotype;
-    let interval = p.bud_interval * 1.5;
-    let max_buds = (p.max_stems / 2).clamp(2, 8);
-    let mut timer = BudTimer::new(interval * 0.6, interval, max_buds);
-    timer.next_interval = rng.random_range(interval * 0.6..=interval);
+    let interval = p.bud_interval * 2.0;
+    let max_buds = (p.max_stems / 3).clamp(2, 5);
+    let mut timer = BudTimer::new(interval * 0.7, interval, max_buds);
+    timer.next_interval = rng.random_range(interval * 0.7..=interval);
     timer.elapsed = rng.random_range(0.0..timer.next_interval);
 
     commands.spawn((
@@ -1301,8 +1301,8 @@ fn spawn_static_style_with_genome(
 ) {
     let phenotype = genome.decode();
     let p = &phenotype;
-    let mut timer = BudTimer::new(2.0, 5.0, 5);
-    timer.next_interval = rng.random_range(2.0..=5.0);
+    let mut timer = BudTimer::new(3.0, 7.0, 3);
+    timer.next_interval = rng.random_range(3.0..=7.0);
     timer.elapsed = rng.random_range(0.0..timer.next_interval);
 
     let stem_color = species_stem_color(species, p);

@@ -1,19 +1,191 @@
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
-/// Feedforward MLP: inputs → hidden1 (per-neuron activation) → hidden2 (per-neuron activation) → outputs (tanh)
-/// 39 sensor inputs → 40 hidden → 24 hidden → 10 behavior outputs.
-pub const N_INPUTS: usize = 39;
-pub const N_H1: usize = 40;
-pub const N_H2: usize = 24;
-pub const N_OUTPUTS: usize = 10;
+/// Feedforward MLP: inputs → hidden1 (per-neuron activation) → hidden2 (per-neuron activation) → outputs (tanh).
+/// Sensor/input and output counts are fixed; hidden layer sizes are selected from a Level 2 size class.
+/// Inputs are grouped by modality (proprioception, tactile, chemoreception, vision,
+/// vibration, social, world). Unused eye slots are zeroed for creatures with fewer
+/// than two eyes.
+pub const N_INPUTS: usize = 34;
+/// Outputs: left/right motor drive movement; eat/attack/emit are action outputs
+/// scaled by the corresponding body organ.
+pub const N_OUTPUTS: usize = 5;
+
+/// Level 1 (Simple Fixed) default hidden layer sizes. New creatures start here.
+pub const DEFAULT_H1: usize = 10;
+pub const DEFAULT_H2: usize = 8;
+
+/// Maximum hidden layer sizes across all Level 2 fixed size classes. The `Brain`
+/// struct is allocated to these dimensions so size classes can be encoded without
+/// per-creature heap allocation.
+pub const MAX_H1: usize = 20;
+pub const MAX_H2: usize = 16;
+
+/// Flattened weight array sizes for the max-size fixed brain.
+pub const W1_LEN: usize = MAX_H1 * N_INPUTS;
+pub const W2_LEN: usize = MAX_H2 * MAX_H1;
+pub const W3_LEN: usize = N_OUTPUTS * MAX_H2;
+
+/// Evolutionary levels for neural complexity.
+///
+/// - Level 0: Microbe — no neural network.
+/// - Level 1: Simple Fixed MLP — fixed 10/8 feedforward brain.
+/// - Level 2: Variable Fixed MLP — genome-chosen size class from a fixed menu.
+/// - Level 3: Simple NEAT — structural mutation, no speciation/crossover.
+/// - Level 4: Topology NEAT — speciation, historical markings, crossover.
+/// - Level 5: Recurrent NEAT — recurrence, lifetime learning, HyperNEAT.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum BrainLevel {
+    Microbe = 0,
+    SimpleFixed = 1,
+    VariableFixed = 2,
+    SimpleNeat = 3,
+    TopologyNeat = 4,
+    RecurrentNeat = 5,
+}
+
+impl BrainLevel {
+    pub const fn name(&self) -> &'static str {
+        match self {
+            BrainLevel::Microbe => "Microbe (Level 0)",
+            BrainLevel::SimpleFixed => "Simple Fixed MLP (Level 1)",
+            BrainLevel::VariableFixed => "Variable Fixed MLP (Level 2)",
+            BrainLevel::SimpleNeat => "Simple NEAT (Level 3)",
+            BrainLevel::TopologyNeat => "Topology NEAT (Level 4)",
+            BrainLevel::RecurrentNeat => "Recurrent NEAT (Level 5)",
+        }
+    }
+
+    pub const fn description(&self) -> &'static str {
+        match self {
+            BrainLevel::Microbe => "Single-celled organism with no neural network.",
+            BrainLevel::SimpleFixed => "Fixed 10/8 feedforward MLP — the baseline creature brain.",
+            BrainLevel::VariableFixed => "Genome-chosen size class from a fixed menu — pre-evolvable topology.",
+            BrainLevel::SimpleNeat => "NEAT genome with structural mutation but no speciation or crossover.",
+            BrainLevel::TopologyNeat => "NEAT with speciation, historical markings, and crossover (Level 4).",
+            BrainLevel::RecurrentNeat => "NEAT with recurrence, lifetime learning, and HyperNEAT (Level 5).",
+        }
+    }
+
+    pub const fn from_usize(v: usize) -> Option<Self> {
+        match v {
+            0 => Some(BrainLevel::Microbe),
+            1 => Some(BrainLevel::SimpleFixed),
+            2 => Some(BrainLevel::VariableFixed),
+            3 => Some(BrainLevel::SimpleNeat),
+            4 => Some(BrainLevel::TopologyNeat),
+            5 => Some(BrainLevel::RecurrentNeat),
+            _ => None,
+        }
+    }
+}
+
+/// Fixed-brain size classes for Level 2. Level 1 creatures always use `Medium`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum BrainSize {
+    /// Small: 7/5 — cheaper to run, less capacity.
+    Small = 0,
+    /// Medium: 10/8 — the Level 1 default, baseline capacity and cost.
+    #[default]
+    Medium = 1,
+    /// Large: 15/12 — ~20% higher metabolic cost than Medium.
+    Large = 2,
+    /// ExtraLarge: 20/16 — ~50% higher metabolic cost than Medium.
+    ExtraLarge = 3,
+}
+
+impl BrainSize {
+    pub const fn h1_count(&self) -> usize {
+        match self {
+            BrainSize::Small => 7,
+            BrainSize::Medium => 10,
+            BrainSize::Large => 15,
+            BrainSize::ExtraLarge => 20,
+        }
+    }
+
+    pub const fn h2_count(&self) -> usize {
+        match self {
+            BrainSize::Small => 5,
+            BrainSize::Medium => 8,
+            BrainSize::Large => 12,
+            BrainSize::ExtraLarge => 16,
+        }
+    }
+
+    pub const fn name(&self) -> &'static str {
+        match self {
+            BrainSize::Small => "Small",
+            BrainSize::Medium => "Medium",
+            BrainSize::Large => "Large",
+            BrainSize::ExtraLarge => "Extra Large",
+        }
+    }
+
+    /// Metabolic cost multiplier relative to the Level 1 (`Medium`) baseline.
+    /// Larger brains cost more to run; smaller brains cost less.
+    pub const fn metabolic_multiplier(&self) -> f32 {
+        match self {
+            BrainSize::Small => 0.8,
+            BrainSize::Medium => 1.0,
+            BrainSize::Large => 1.2,
+            BrainSize::ExtraLarge => 1.5,
+        }
+    }
+
+    pub const fn all() -> &'static [BrainSize] {
+        &[BrainSize::Small, BrainSize::Medium, BrainSize::Large, BrainSize::ExtraLarge]
+    }
+
+    /// Inherit a size class from one or two parents. With two parents, pick one
+    /// uniformly. If Level 2 is unlocked, the size can mutate up or down.
+    pub fn inherit(
+        parent: BrainSize,
+        mate: Option<BrainSize>,
+        variable_unlocked: bool,
+        rng: &mut impl RngExt,
+    ) -> BrainSize {
+        let mut size = if let Some(m) = mate {
+            if rng.random_range(0.0..1.0_f32) < 0.5 { m } else { parent }
+        } else {
+            parent
+        };
+
+        if variable_unlocked {
+            size = size.mutate(rng);
+        }
+
+        size
+    }
+
+    /// Small per-birth probability of changing size class up or down. Keeps size
+    /// evolution gradual so creatures only pay for capacity they actually need.
+    pub fn mutate(&self, rng: &mut impl RngExt) -> BrainSize {
+        if rng.random_range(0.0..1.0_f32) < 0.04 {
+            let all = Self::all();
+            let idx = *self as usize;
+            let dir = rng.random_range(0..2);
+            if dir == 0 && idx > 0 {
+                all[idx - 1]
+            } else if dir == 1 && idx + 1 < all.len() {
+                all[idx + 1]
+            } else {
+                *self
+            }
+        } else {
+            *self
+        }
+    }
+}
 
 /// Per-neuron activation function. Hidden layers pick one of these per neuron
 /// based on the genome's `neural_seed`; outputs always use Tanh for stability.
 /// Inspired by The Bibites' 12-activation palette (Sigmoid/Linear/TanH/Sine/
 /// ReLU/Gaussian/...). Every variant except `Latch` is stateless so the
 /// forward pass stays pure and deterministic; `Latch` is a leaky integrator
-/// that gives a neuron short-term memory (Tier 1 of the neural complexity
+/// that gives a neuron short-term memory (Level 1 of the neural complexity
 /// roadmap — memory emerging from a dedicated recurrent primitive rather than
 /// from network size alone).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -79,30 +251,37 @@ impl Activation {
 
 #[derive(Clone, Debug)]
 pub struct Brain {
-    // Weights stored flat row-major: w[out * N_IN + in]
-    w1: [f32; N_H1 * N_INPUTS],
-    b1: [f32; N_H1],
-    w2: [f32; N_H2 * N_H1],
-    b2: [f32; N_H2],
-    w3: [f32; N_OUTPUTS * N_H2],
+    /// Selected Level 2 size class. Determines how many of the allocated
+    /// max-size neurons are active in the forward pass.
+    pub size: BrainSize,
+    // Weights stored flat row-major with max-size dimensions so the struct size
+    // is fixed and no per-creature heap allocation is needed for weights.
+    // Logical shape is `active_h1 × N_INPUTS` for w1, `active_h2 × MAX_H1` for
+    // w2, and `N_OUTPUTS × MAX_H2` for w3. Unused rows/columns are ignored.
+    w1: [f32; MAX_H1 * N_INPUTS],
+    b1: [f32; MAX_H1],
+    w2: [f32; MAX_H2 * MAX_H1],
+    b2: [f32; MAX_H2],
+    w3: [f32; N_OUTPUTS * MAX_H2],
     b3: [f32; N_OUTPUTS],
     /// Per-neuron activation function for each hidden layer. Output layer is
     /// always Tanh so action logits stay bounded in [-1, 1].
-    pub act_h1: [Activation; N_H1],
-    pub act_h2: [Activation; N_H2],
+    pub act_h1: [Activation; MAX_H1],
+    pub act_h2: [Activation; MAX_H2],
     /// Persisted state for any neuron using `Activation::Latch`. Ignored (but
     /// still stored) for neurons using a stateless activation. Reset to zero
     /// at birth — this is transient runtime memory, not a heritable trait.
-    latch_h1: [f32; N_H1],
-    latch_h2: [f32; N_H2],
+    latch_h1: [f32; MAX_H1],
+    latch_h2: [f32; MAX_H2],
 }
 
-/// Snapshot of all layer activations for a single forward pass.
+/// Snapshot of all layer activations for a single forward pass. Uses the
+/// max-size arrays so the visualizer can display any size class.
 #[derive(Clone, Debug)]
 pub struct BrainActivations {
     pub inputs: [f32; N_INPUTS],
-    pub hidden1: [f32; N_H1],
-    pub hidden2: [f32; N_H2],
+    pub hidden1: [f32; MAX_H1],
+    pub hidden2: [f32; MAX_H2],
     pub outputs: [f32; N_OUTPUTS],
 }
 
@@ -110,8 +289,8 @@ impl Default for BrainActivations {
     fn default() -> Self {
         Self {
             inputs: [0.0; N_INPUTS],
-            hidden1: [0.0; N_H1],
-            hidden2: [0.0; N_H2],
+            hidden1: [0.0; MAX_H1],
+            hidden2: [0.0; MAX_H2],
             outputs: [0.0; N_OUTPUTS],
         }
     }
@@ -123,15 +302,16 @@ impl Brain {
     #[allow(dead_code)]
     pub fn from_seed(seed: u32) -> Self {
         let mut rng = StdRng::seed_from_u64(seed as u64);
-        let w1 = random_weights(&mut rng);
-        let b1 = random_weights(&mut rng);
-        let w2 = random_weights(&mut rng);
-        let b2 = random_weights(&mut rng);
-        let w3 = random_weights(&mut rng);
-        let b3 = random_weights(&mut rng);
-        let act_h1 = random_activations::<N_H1>(&mut rng);
-        let act_h2 = random_activations::<N_H2>(&mut rng);
+        let w1 = random_weights::<W1_LEN>(&mut rng);
+        let b1 = random_weights::<MAX_H1>(&mut rng);
+        let w2 = random_weights::<W2_LEN>(&mut rng);
+        let b2 = random_weights::<MAX_H2>(&mut rng);
+        let w3 = random_weights::<W3_LEN>(&mut rng);
+        let b3 = random_weights::<N_OUTPUTS>(&mut rng);
+        let act_h1 = random_activations::<MAX_H1>(&mut rng);
+        let act_h2 = random_activations::<MAX_H2>(&mut rng);
         Brain {
+            size: BrainSize::Medium,
             w1,
             b1,
             w2,
@@ -140,8 +320,8 @@ impl Brain {
             b3,
             act_h1,
             act_h2,
-            latch_h1: [0.0; N_H1],
-            latch_h2: [0.0; N_H2],
+            latch_h1: [0.0; MAX_H1],
+            latch_h2: [0.0; MAX_H2],
         }
     }
 
@@ -149,21 +329,25 @@ impl Brain {
     /// Takes `&mut self` because `Activation::Latch` neurons persist state
     /// across ticks — this is the simulation's authoritative forward pass.
     pub fn forward(&mut self, inputs: &[f32; N_INPUTS]) -> [f32; N_OUTPUTS] {
-        let h1 = layer_forward_per_neuron::<N_INPUTS, N_H1>(
+        let h1 = layer_forward_per_neuron::<MAX_H1>(
             &self.w1,
             &self.b1,
             inputs,
             &self.act_h1,
             &mut self.latch_h1,
+            N_INPUTS,
+            self.size.h1_count(),
         );
-        let h2 = layer_forward_per_neuron::<N_H1, N_H2>(
+        let h2 = layer_forward_per_neuron::<MAX_H2>(
             &self.w2,
             &self.b2,
             &h1,
             &self.act_h2,
             &mut self.latch_h2,
+            MAX_H1,
+            self.size.h2_count(),
         );
-        layer_forward::<N_H2, N_OUTPUTS>(&self.w3, &self.b3, &h2, tanh)
+        layer_forward_output(&self.w3, &self.b3, &h2, MAX_H2)
     }
 
     /// Forward pass that also returns intermediate activations for
@@ -173,21 +357,25 @@ impl Brain {
     pub fn forward_with_activations(&self, inputs: &[f32; N_INPUTS]) -> BrainActivations {
         let mut latch1_scratch = self.latch_h1;
         let mut latch2_scratch = self.latch_h2;
-        let h1 = layer_forward_per_neuron::<N_INPUTS, N_H1>(
+        let h1 = layer_forward_per_neuron::<MAX_H1>(
             &self.w1,
             &self.b1,
             inputs,
             &self.act_h1,
             &mut latch1_scratch,
+            N_INPUTS,
+            self.size.h1_count(),
         );
-        let h2 = layer_forward_per_neuron::<N_H1, N_H2>(
+        let h2 = layer_forward_per_neuron::<MAX_H2>(
             &self.w2,
             &self.b2,
             &h1,
             &self.act_h2,
             &mut latch2_scratch,
+            MAX_H1,
+            self.size.h2_count(),
         );
-        let out = layer_forward::<N_H2, N_OUTPUTS>(&self.w3, &self.b3, &h2, tanh);
+        let out = layer_forward_output(&self.w3, &self.b3, &h2, MAX_H2);
         BrainActivations {
             inputs: *inputs,
             hidden1: h1,
@@ -199,8 +387,8 @@ impl Brain {
     /// Clear all `Latch` neuron memory. Called at birth so a child starts
     /// with a blank slate rather than inheriting a parent's transient state.
     pub fn reset_latch_state(&mut self) {
-        self.latch_h1 = [0.0; N_H1];
-        self.latch_h2 = [0.0; N_H2];
+        self.latch_h1 = [0.0; MAX_H1];
+        self.latch_h2 = [0.0; MAX_H2];
     }
 
     /// Raw weight matrices, exposed read-only for UI/inspection (e.g. drawing
@@ -225,108 +413,75 @@ impl Brain {
         &self.b3
     }
 
-    /// Number of hidden neurons using `Activation::Latch`. Used as the
+    /// Number of active hidden neurons using `Activation::Latch`. Used as the
     /// complexity signal that unlocks graduating a child to a full NEAT
-    /// genome (see `neat::NeatUnlockAchievement`).
+    /// genome (Level 3).
     pub fn latch_neuron_count(&self) -> usize {
-        self.act_h1
+        let h1 = self.size.h1_count();
+        let h2 = self.size.h2_count();
+        self.act_h1[..h1]
             .iter()
             .filter(|a| **a == Activation::Latch)
             .count()
-            + self
-                .act_h2
+            + self.act_h2[..h2]
                 .iter()
                 .filter(|a| **a == Activation::Latch)
                 .count()
     }
 
-    /// Build a brain with minimal survival wiring. Creatures can seek food,
-    /// follow nutrient gradients, avoid walls, and wander. All other behaviors
-    /// start inactive (zero weights) so evolution can wire them up.
-    /// Sensor layout: 4=food_dir_x, 5=food_dir_y, 0-3=walls, 19=nut_grad_x,
-    /// 20=nut_grad_y, 24=noise. Behavior outputs: 0=SEEK_FOOD, 2=WANDER,
-    /// 3=AVOID_WALLS, 4=SEEK_NUTRIENTS.
+    /// Level of this fixed brain: Level 1 for `Medium`, Level 2 for any other
+    /// size class (since Level 2 is the "variable fixed" stage).
+    pub fn level(&self) -> BrainLevel {
+        if self.size == BrainSize::Medium {
+            BrainLevel::SimpleFixed
+        } else {
+            BrainLevel::VariableFixed
+        }
+    }
+
+    /// Build a baseline Level 1 brain with random weights. No hand-tuned
+    /// survival wiring: every behavior must evolve from this random starting
+    /// policy, matching the new organ-driven sensorimotor design.
+    #[cfg(test)]
     pub fn seed_survival() -> Self {
-        let mut brain = Brain {
-            w1: [0.0; N_H1 * N_INPUTS],
-            b1: [0.0; N_H1],
-            w2: [0.0; N_H2 * N_H1],
-            b2: [0.0; N_H2],
-            w3: [0.0; N_OUTPUTS * N_H2],
-            b3: [0.0; N_OUTPUTS],
-            // Default to Tanh everywhere so the survival relay is well-behaved.
-            // Mutation introduces activation diversity over generations.
-            act_h1: [Activation::Tanh; N_H1],
-            act_h2: [Activation::Tanh; N_H2],
-            latch_h1: [0.0; N_H1],
-            latch_h2: [0.0; N_H2],
-        };
-
-        // H1[0] = food_dir_x, H1[1] = food_dir_y
-        brain.w1[4] = 2.5;
-        brain.w1[N_INPUTS + 5] = 2.5;
-        // H1[2] = nutrient_grad_x, H1[3] = nutrient_grad_y
-        brain.w1[2 * N_INPUTS + 19] = 3.0;
-        brain.w1[3 * N_INPUTS + 20] = 3.0;
-        // H1[4] = wall proximity (inputs 0-3)
-        brain.w1[4 * N_INPUTS] = 2.0;
-        brain.w1[4 * N_INPUTS + 1] = 2.0;
-        brain.w1[4 * N_INPUTS + 2] = 2.0;
-        brain.w1[4 * N_INPUTS + 3] = 2.0;
-        // H1[5] = noise (input 24)
-        brain.w1[5 * N_INPUTS + 24] = 5.0;
-
-        // H2[0] = food direction relay, H2[1] = nutrient relay,
-        // H2[2] = wall relay, H2[3] = noise relay
-        brain.w2[0] = 2.5;
-        brain.w2[1] = 2.5;
-        brain.w2[N_H1 + 2] = 2.5;
-        brain.w2[N_H1 + 3] = 2.5;
-        brain.w2[2 * N_H1 + 4] = 2.5;
-        brain.w2[3 * N_H1 + 5] = 2.5;
-
-        // OUT[0] SEEK_FOOD: from H2[0], baseline bias so creatures always seek food
-        brain.w3[0] = 2.5;
-        brain.b3[0] = 0.5;
-        // OUT[2] WANDER: from H2[3], baseline bias for constant wandering
-        brain.w3[2 * N_H2 + 3] = 2.0;
-        brain.b3[2] = 0.3;
-        // OUT[3] AVOID_WALLS: from H2[2], baseline bias
-        brain.w3[3 * N_H2 + 2] = 2.5;
-        brain.b3[3] = 0.3;
-        // OUT[4] SEEK_NUTRIENTS: from H2[1], baseline bias
-        brain.w3[4 * N_H2 + 1] = 2.5;
-        brain.b3[4] = 0.5;
-
-        brain
+        Self::from_seed(0)
     }
 
     /// Perturb weights with Gaussian noise. `rate` is the probability each weight
-    /// is mutated; `sigma` is the standard deviation of the perturbation.
+    /// is mutated; `sigma` is the standard deviation of the perturbation. Only
+    /// active weights (for the current `size`) are mutated so unused capacity
+    /// stays at its baseline value.
     pub fn mutate(&mut self, rng: &mut impl RngExt, rate: f32, sigma: f32) {
-        for w in self.w1.iter_mut() {
+        let h1 = self.size.h1_count();
+        let h2 = self.size.h2_count();
+
+        for w in self.w1[..h1 * N_INPUTS].iter_mut() {
             if rng.random_range(0.0..1.0_f32) < rate {
                 *w = (*w + gaussian_f32(rng, sigma)).clamp(-3.0, 3.0);
             }
         }
-        for w in self.b1.iter_mut() {
+        for w in self.b1[..h1].iter_mut() {
             if rng.random_range(0.0..1.0_f32) < rate {
                 *w = (*w + gaussian_f32(rng, sigma)).clamp(-3.0, 3.0);
             }
         }
-        for w in self.w2.iter_mut() {
+        for w in self.w2[..h2 * MAX_H1].iter_mut() {
             if rng.random_range(0.0..1.0_f32) < rate {
                 *w = (*w + gaussian_f32(rng, sigma)).clamp(-3.0, 3.0);
             }
         }
-        for w in self.b2.iter_mut() {
+        for w in self.b2[..h2].iter_mut() {
             if rng.random_range(0.0..1.0_f32) < rate {
                 *w = (*w + gaussian_f32(rng, sigma)).clamp(-3.0, 3.0);
             }
         }
-        for w in self.w3.iter_mut() {
-            if rng.random_range(0.0..1.0_f32) < rate {
-                *w = (*w + gaussian_f32(rng, sigma)).clamp(-3.0, 3.0);
+        // Output weights: every row is active, but only the first `h2` columns
+        // feed into an active hidden neuron.
+        for i in 0..N_OUTPUTS {
+            for w in self.w3[i * MAX_H2..i * MAX_H2 + h2].iter_mut() {
+                if rng.random_range(0.0..1.0_f32) < rate {
+                    *w = (*w + gaussian_f32(rng, sigma)).clamp(-3.0, 3.0);
+                }
             }
         }
         for w in self.b3.iter_mut() {
@@ -337,109 +492,116 @@ impl Brain {
         // Per-neuron activation mutation: at a lower rate, swap a hidden
         // neuron's activation function for another (uniform over the palette).
         let act_rate = rate * 0.5;
-        for a in self.act_h1.iter_mut() {
+        for a in self.act_h1[..h1].iter_mut() {
             if rng.random_range(0.0..1.0_f32) < act_rate {
                 *a = Activation::ALL[rng.random_range(0..Activation::ALL.len())];
             }
         }
-        for a in self.act_h2.iter_mut() {
+        for a in self.act_h2[..h2].iter_mut() {
             if rng.random_range(0.0..1.0_f32) < act_rate {
                 *a = Activation::ALL[rng.random_range(0..Activation::ALL.len())];
             }
         }
     }
 
-    /// Create a child brain by randomly inheriting each weight from one of two
-    /// parents, then mutating the result.
+    /// Create a child brain by randomly inheriting each active weight from one of
+    /// two parents, choosing the child's size class, then mutating the result.
+    /// If Level 2 is unlocked, the child can change size class; otherwise it
+    /// stays at the inherited `Medium` size.
     pub fn crossover_and_mutate(
         a: &Brain,
         b: &Brain,
+        variable_unlocked: bool,
         rng: &mut impl RngExt,
         rate: f32,
         sigma: f32,
     ) -> Brain {
-        let mut child = a.clone();
-        for (cw, bw) in child.w1.iter_mut().zip(b.w1.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 {
-                *cw = *bw;
-            }
+        let size = BrainSize::inherit(a.size, Some(b.size), variable_unlocked, rng);
+        let (primary, secondary) = if size == a.size { (a, b) } else { (b, a) };
+        let mut child = primary.clone();
+        child.size = size;
+
+        let h1 = size.h1_count();
+        let h2 = size.h2_count();
+        let sec_h1 = secondary.size.h1_count().min(h1);
+        let sec_h2 = secondary.size.h2_count().min(h2);
+
+        // Crossover only within the active region (or the overlap with the mate
+        // if the mate is smaller). Regions unique to the primary parent are kept.
+        crossover_slice(&mut child.w1[..h1 * N_INPUTS], &secondary.w1[..sec_h1 * N_INPUTS], rng);
+        crossover_slice(&mut child.b1[..h1], &secondary.b1[..sec_h1], rng);
+        crossover_slice(&mut child.w2[..h2 * MAX_H1], &secondary.w2[..sec_h2 * MAX_H1], rng);
+        crossover_slice(&mut child.b2[..h2], &secondary.b2[..sec_h2], rng);
+        for i in 0..N_OUTPUTS {
+            let start = i * MAX_H2;
+            crossover_slice(
+                &mut child.w3[start..start + h2],
+                &secondary.w3[start..start + sec_h2],
+                rng,
+            );
         }
-        for (cw, bw) in child.b1.iter_mut().zip(b.b1.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 {
-                *cw = *bw;
-            }
-        }
-        for (cw, bw) in child.w2.iter_mut().zip(b.w2.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 {
-                *cw = *bw;
-            }
-        }
-        for (cw, bw) in child.b2.iter_mut().zip(b.b2.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 {
-                *cw = *bw;
-            }
-        }
-        for (cw, bw) in child.w3.iter_mut().zip(b.w3.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 {
-                *cw = *bw;
-            }
-        }
-        for (cw, bw) in child.b3.iter_mut().zip(b.b3.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 {
-                *cw = *bw;
-            }
-        }
-        // Activations inherit per-neuron from either parent.
-        for (ca, ba) in child.act_h1.iter_mut().zip(b.act_h1.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 {
-                *ca = *ba;
-            }
-        }
-        for (ca, ba) in child.act_h2.iter_mut().zip(b.act_h2.iter()) {
-            if rng.random_range(0.0..1.0_f32) < 0.5 {
-                *ca = *ba;
-            }
-        }
+        crossover_slice(&mut child.b3, &secondary.b3, rng);
+        crossover_slice(&mut child.act_h1[..h1], &secondary.act_h1[..sec_h1], rng);
+        crossover_slice(&mut child.act_h2[..h2], &secondary.act_h2[..sec_h2], rng);
+
         child.mutate(rng, rate, sigma);
         child.reset_latch_state();
         child
     }
 }
 
-fn layer_forward<const N_IN: usize, const N_OUT: usize>(
+/// Randomly replace elements of `child` with the corresponding elements of
+/// `secondary` (50% chance each). Used for brain crossover; `child` is already
+/// a clone of the primary parent so un-replaced elements stay primary.
+fn crossover_slice<T: Copy>(child: &mut [T], secondary: &[T], rng: &mut impl RngExt) {
+    let len = child.len().min(secondary.len());
+    for i in 0..len {
+        if rng.random_range(0.0..1.0_f32) < 0.5 {
+            child[i] = secondary[i];
+        }
+    }
+}
+
+/// Hidden layer with per-output-neuron activation functions. `latch_state`
+/// holds each neuron's persisted value across ticks (only read/written by
+/// neurons using `Activation::Latch`; harmless no-op for every other activation).
+/// Only the first `active_out` neurons are evaluated; the rest of the returned
+/// max-size array is zero so the visualizer always gets a full buffer.
+fn layer_forward_per_neuron<const MAX_OUT: usize>(
     w: &[f32],
     b: &[f32],
-    x: &[f32; N_IN],
-    act: fn(f32) -> f32,
-) -> [f32; N_OUT] {
-    let mut out = [0.0f32; N_OUT];
-    for i in 0..N_OUT {
+    x: &[f32],
+    acts: &[Activation],
+    latch_state: &mut [f32],
+    stride_in: usize,
+    active_out: usize,
+) -> [f32; MAX_OUT] {
+    let mut out = [0.0f32; MAX_OUT];
+    for i in 0..active_out {
         let mut sum = b[i];
-        for j in 0..N_IN {
-            sum += w[i * N_IN + j] * x[j];
+        for j in 0..stride_in {
+            sum += w[i * stride_in + j] * x[j];
         }
-        out[i] = act(sum);
+        out[i] = acts[i].apply(sum, &mut latch_state[i]);
     }
     out
 }
 
-/// Layer with per-output-neuron activation functions. `latch_state` holds
-/// each neuron's persisted value across ticks (only read/written by neurons
-/// using `Activation::Latch`; harmless no-op for every other activation).
-fn layer_forward_per_neuron<const N_IN: usize, const N_OUT: usize>(
+/// Output layer: every output neuron is active, but the input stride is the
+/// max hidden size (only the first `stride_in` values are meaningful).
+fn layer_forward_output(
     w: &[f32],
     b: &[f32],
-    x: &[f32; N_IN],
-    acts: &[Activation; N_OUT],
-    latch_state: &mut [f32; N_OUT],
-) -> [f32; N_OUT] {
-    let mut out = [0.0f32; N_OUT];
-    for i in 0..N_OUT {
+    x: &[f32],
+    stride_in: usize,
+) -> [f32; N_OUTPUTS] {
+    let mut out = [0.0f32; N_OUTPUTS];
+    for i in 0..N_OUTPUTS {
         let mut sum = b[i];
-        for j in 0..N_IN {
-            sum += w[i * N_IN + j] * x[j];
+        for j in 0..stride_in {
+            sum += w[i * stride_in + j] * x[j];
         }
-        out[i] = acts[i].apply(sum, &mut latch_state[i]);
+        out[i] = tanh(sum);
     }
     out
 }
@@ -560,21 +722,21 @@ mod tests {
     #[test]
     fn reset_latch_state_clears_memory() {
         let mut brain = Brain::from_seed(7);
-        for a in brain.act_h1.iter_mut() {
+        for a in brain.act_h1[..brain.size.h1_count()].iter_mut() {
             *a = Activation::Latch;
         }
         let inputs = [0.7_f32; N_INPUTS];
         let _ = brain.forward(&inputs);
-        assert_ne!(brain.latch_h1, [0.0; N_H1]);
+        assert_ne!(brain.latch_h1, [0.0; MAX_H1]);
         brain.reset_latch_state();
-        assert_eq!(brain.latch_h1, [0.0; N_H1]);
-        assert_eq!(brain.latch_h2, [0.0; N_H2]);
+        assert_eq!(brain.latch_h1, [0.0; MAX_H1]);
+        assert_eq!(brain.latch_h2, [0.0; MAX_H2]);
     }
 
     #[test]
     fn from_seed_assigns_diverse_activations() {
         // A reasonably random neural seed should pick more than one activation
-        // type across the 64 hidden neurons.
+        // type across the max-size hidden layers.
         let brain = Brain::from_seed(0xC0FFEE);
         let mut seen: std::collections::HashSet<Activation> = std::collections::HashSet::new();
         for a in brain.act_h1.iter().chain(brain.act_h2.iter()) {
@@ -585,6 +747,37 @@ mod tests {
             "expected multiple activations, got {:?}",
             seen
         );
+    }
+
+    #[test]
+    fn brain_size_class_counts_match() {
+        assert_eq!(BrainSize::Small.h1_count(), 7);
+        assert_eq!(BrainSize::Small.h2_count(), 5);
+        assert_eq!(BrainSize::Medium.h1_count(), DEFAULT_H1);
+        assert_eq!(BrainSize::Medium.h2_count(), DEFAULT_H2);
+        assert_eq!(BrainSize::Large.h1_count(), 15);
+        assert_eq!(BrainSize::Large.h2_count(), 12);
+        assert_eq!(BrainSize::ExtraLarge.h1_count(), MAX_H1);
+        assert_eq!(BrainSize::ExtraLarge.h2_count(), MAX_H2);
+    }
+
+    #[test]
+    fn small_brain_has_fewer_active_neurons() {
+        let mut small = Brain::seed_survival();
+        small.size = BrainSize::Small;
+        let mut large = Brain::seed_survival();
+        large.size = BrainSize::Large;
+        // Hidden activation counts are random, but latch neurons may never exceed
+        // the active hidden-neuron count for each size class.
+        assert!(small.latch_neuron_count() <= small.size.h1_count() + small.size.h2_count());
+        assert!(large.latch_neuron_count() <= large.size.h1_count() + large.size.h2_count());
+        // The same input should still produce bounded outputs for any size.
+        let inputs = [0.2_f32; N_INPUTS];
+        let out_small = small.forward(&inputs);
+        let out_large = large.forward(&inputs);
+        for v in out_small.iter().chain(out_large.iter()) {
+            assert!(v.is_finite() && (-1.0..=1.0).contains(v));
+        }
     }
 
     #[test]
@@ -600,11 +793,14 @@ mod tests {
     }
 
     #[test]
-    fn seed_survival_uses_tanh_baseline() {
-        // The seeded survival brain must keep all hidden neurons on Tanh so
-        // its hand-tuned weights produce predictable steering.
-        let brain = Brain::seed_survival();
-        assert!(brain.act_h1.iter().all(|a| *a == Activation::Tanh));
-        assert!(brain.act_h2.iter().all(|a| *a == Activation::Tanh));
+    fn seed_survival_is_random_bounded_brain() {
+        // The new seed_survival returns a random brain with mixed hidden
+        // activations; it still produces bounded, finite outputs.
+        let mut brain = Brain::seed_survival();
+        let inputs = [0.5_f32; N_INPUTS];
+        let out = brain.forward(&inputs);
+        for &v in out.iter() {
+            assert!(v.is_finite() && (-1.0..=1.0).contains(&v));
+        }
     }
 }

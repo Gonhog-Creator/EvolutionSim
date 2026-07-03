@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
-use crate::creature_ai::{BehaviorWeights, SensorArray, SteeringOutput};
+use crate::creature_ai::{NeuralOutputs, SensorArray, SteeringOutput};
 use crate::genome::{BodyPlan, FoodType, Genome, Phenotype, derive_diet};
 use crate::neat::NeatGenome;
 use crate::neural::Brain;
@@ -39,10 +39,10 @@ pub struct CreatureBodyPlan(pub BodyPlan);
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct BodyPlanSpawned;
 
-/// Neural network brain component. `Fixed` is the baseline Tier 0/1 MLP
-/// (`neural::Brain`); `Neat` is a fully evolvable NEAT genome (Tier 3),
+/// Neural network brain component. `Fixed` is the baseline Level 1/2 MLP
+/// (`neural::Brain`); `Neat` is a fully evolvable NEAT genome (Level 3),
 /// reached when a `Fixed`-brained parent "graduates" a child (see
-/// `neat::NeatUnlockAchievement` and `sim::reproduction_system`).
+/// `neat::BrainLevelUnlock` and `sim::reproduction_system`).
 #[derive(Component, Debug, Clone)]
 pub enum CreatureBrain {
     Fixed(Box<Brain>),
@@ -70,18 +70,53 @@ impl CreatureBrain {
         }
     }
 
-    /// (neuron_count, connection_count), used to scale metabolic cost by
-    /// brain complexity — a NEAT genome that grows via mutation should cost
-    /// more energy to run, the same way a bigger fixed brain would.
-    pub fn metabolic_counts(&self) -> (usize, usize) {
+    /// (neuron_count, connection_count, latch_neuron_count), used to scale
+    /// metabolic cost by brain complexity — a NEAT genome that grows via
+    /// mutation should cost more energy to run, the same way a bigger fixed
+    /// brain would, and memory (`Latch`) neurons cost extra on top. Fixed
+    /// brains use their active `size` counts so a Small brain costs less than
+    /// an ExtraLarge one.
+    pub fn metabolic_counts(&self) -> (usize, usize, usize) {
         match self {
-            CreatureBrain::Fixed(_) => (
-                crate::neural::N_H1 + crate::neural::N_H2,
-                crate::neural::N_H1 * crate::neural::N_INPUTS
-                    + crate::neural::N_H2 * crate::neural::N_H1
-                    + crate::neural::N_OUTPUTS * crate::neural::N_H2,
-            ),
-            CreatureBrain::Neat(g) => (g.hidden_node_count(), g.enabled_connection_count()),
+            CreatureBrain::Fixed(b) => {
+                let h1 = b.size.h1_count();
+                let h2 = b.size.h2_count();
+                (
+                    h1 + h2,
+                    h1 * crate::neural::N_INPUTS
+                        + h2 * crate::neural::MAX_H1
+                        + crate::neural::N_OUTPUTS * h2,
+                    b.latch_neuron_count(),
+                )
+            }
+            CreatureBrain::Neat(g) => g.metabolic_stats(),
+        }
+    }
+
+    /// Size-class metabolic cost multiplier for fixed brains. NEAT brains are
+    /// charged at a flat rate and do not use this multiplier.
+    pub fn size_metabolic_multiplier(&self) -> f32 {
+        match self {
+            CreatureBrain::Fixed(b) => b.size.metabolic_multiplier(),
+            CreatureBrain::Neat(_) => 1.0,
+        }
+    }
+
+    /// Evolutionary level of this brain. For fixed brains, the level depends
+    /// on whether the creature is using the default Level 1 `Medium` size or a
+    /// Level 2 size class. NEAT brains are Level 3.
+    pub fn level(&self) -> crate::neural::BrainLevel {
+        match self {
+            CreatureBrain::Fixed(b) => b.level(),
+            CreatureBrain::Neat(_) => crate::neural::BrainLevel::SimpleNeat,
+        }
+    }
+
+    /// Total number of latch/memory neurons across the whole brain.
+    pub fn latch_neuron_count(&self) -> usize {
+        match self {
+            CreatureBrain::Fixed(b) => b.latch_neuron_count(),
+            CreatureBrain::Neat(g) => g.latch_node_count(),
         }
     }
 }
@@ -445,8 +480,8 @@ pub struct Corpse {
 
 /// Size threshold below which corpses float instead of sinking.
 pub const CORPSE_FLOAT_THRESHOLD: f32 = 8.0;
-/// Seconds before a corpse decays into meat.
-pub const CORPSE_DECAY_TIME: f32 = 15.0;
+/// Seconds before a corpse decays into meat. Short so scavengers can find food quickly.
+pub const CORPSE_DECAY_TIME: f32 = 2.0;
 /// Seconds before uneaten meat despawns.
 pub const MEAT_DECAY_TIME: f32 = 30.0;
 /// Maximum number of meat entities allowed at once.
@@ -474,7 +509,7 @@ pub struct CreatureBundle {
     pub dietary_lock: DietaryLock,
     pub brain: CreatureBrain,
     pub sensors: SensorArray,
-    pub behavior_weights: BehaviorWeights,
+    pub neural_outputs: NeuralOutputs,
     pub steering: SteeringOutput,
     pub neural_actions: crate::creature_ai::NeuralActions,
     pub bounding_box: BoundingBox,
@@ -496,7 +531,7 @@ impl CreatureBundle {
         opt_species_id: Option<crate::genome::SpeciesId>,
     ) -> Self {
         let phenotype = genome.decode();
-        let brain = Brain::seed_survival();
+        let brain = Brain::from_seed(phenotype.neural_seed);
         let size = 8.0 * phenotype.size;
         let clamped_size = size.clamp(4.0, 24.0);
         let color = Color::srgb(phenotype.color[0], phenotype.color[1], phenotype.color[2]);
@@ -529,7 +564,7 @@ impl CreatureBundle {
             },
             brain: CreatureBrain::Fixed(Box::new(brain)),
             sensors: SensorArray::default(),
-            behavior_weights: BehaviorWeights::default(),
+            neural_outputs: NeuralOutputs::default(),
             steering: SteeringOutput::default(),
             neural_actions: crate::creature_ai::NeuralActions::default(),
             bounding_box: BoundingBox {

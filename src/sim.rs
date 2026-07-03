@@ -10,12 +10,12 @@ use crate::biomes::Biome;
 use crate::components::*;
 use crate::config::Settings;
 use crate::creature_ai::{
-    behavior_mixer_system, neural_ai_system, neural_attack_system, sensor_system,
-    signal_emission_system,
+    motor_system, neural_ai_system, neural_attack_system, sensor_system,
+    signal_emission_system, NeuralActions,
 };
 use crate::genome::{FoodType, Genome, MutationParams, SpeciesId};
-use crate::neat::{InnovationTracker, NeatGenome, NeatUnlockAchievement};
-use crate::neural::{Activation, Brain};
+use crate::neat::{BrainLevelUnlock, InnovationTracker, NeatGenome};
+use crate::neural::{Brain, BrainSize};
 use crate::spatial::{SpatialHash, rebuild_spatial_hash};
 use crate::state::{AppState, SimLog, SimSpeed, SimStats, SystemTimings, sim_active};
 use crate::world::{LightGrid, WorldGrid, do_saturation};
@@ -40,18 +40,41 @@ const BUOYANCY_FORCE: f32 = 15.0;
 const NEURAL_MUTATION_RATE: f32 = 0.12;
 /// Neural mutation sigma — standard deviation of Gaussian perturbation.
 const NEURAL_MUTATION_SIGMA: f32 = 0.3;
-/// Metabolic cost per neuron in the brain.
+/// Metabolic cost per neuron in a Fixed brain.
 const NEURAL_COST_PER_NEURON: f32 = 0.008;
-/// Metabolic cost per synaptic connection in the brain.
+/// Metabolic cost per synaptic connection in a Fixed brain.
 const NEURAL_COST_PER_CONNECTION: f32 = 0.0005;
+/// Extra metabolic cost per `Activation::Latch` (memory) neuron, on top of the
+/// base per-neuron cost. Memory must persist state across ticks, so it should
+/// never be free — this makes selection prune latch neurons that don't earn
+/// their keep (see `neural::Activation::Latch`; Kimi prep #1/#8).
+const NEURAL_COST_PER_LATCH: f32 = 0.01;
+/// Metabolic cost per hidden neuron in a NEAT brain — higher than the Fixed
+/// per-neuron cost so a lineage that grows topology genuinely pays for it,
+/// making graduation a real trade-off rather than a free upgrade (prep #5).
+const NEAT_COST_PER_NEURON: f32 = 0.012;
+/// Metabolic cost per enabled connection in a NEAT brain (higher than Fixed).
+const NEAT_COST_PER_CONNECTION: f32 = 0.001;
 /// Pressure stress coefficient — extra metabolic cost when outside pressure tolerance.
 const PRESSURE_STRESS_COEFF: f32 = 0.5;
-/// Latch-neuron count a Fixed brain must reach before a child can graduate
-/// to a full NEAT genome (Tier 1). See `neat` module docs.
-const NEAT_GRADUATION_LATCH_THRESHOLD: usize = 15;
+/// Minimum number of `Latch` (memory) neurons a Fixed brain must have before
+/// its lineage can even attempt to graduate to NEAT — memory must be earned
+/// before the structural leap becomes possible (prep #4).
+const NEAT_GRADUATION_MIN_LATCH: usize = 4;
+/// Per-birth ceiling on the chance a qualifying Fixed parent graduates a child
+/// to NEAT. Graduation is a rare, risky structural transition scaled by how
+/// much of the parent's brain is invested in memory — never a guaranteed next
+/// stage (replaces the old hard latch-count threshold; prep #4/#5).
+const NEAT_GRADUATION_MAX_CHANCE: f32 = 0.05;
 /// Max incoming connections kept per neuron when pruning a Fixed brain into
 /// a NeatGenome at graduation time (see `NeatGenome::from_brain_pruned`).
 const NEAT_PRUNE_MAX_INCOMING: usize = 4;
+/// Weight-perturbation probability for NEAT children — higher than the Fixed
+/// rate so most NEAT offspring diverge more from their parent, making the
+/// transition costly and uncertain (prep #5).
+const NEAT_MUTATION_RATE: f32 = 0.18;
+/// Weight-perturbation sigma for NEAT children (higher than Fixed).
+const NEAT_MUTATION_SIGMA: f32 = 0.4;
 /// Per-birth probability a NEAT child gains a new connection.
 const NEAT_ADD_CONNECTION_RATE: f32 = 0.08;
 /// Per-birth probability a NEAT child gains a new hidden node.
@@ -114,7 +137,7 @@ impl Plugin for SimulationPlugin {
         app.insert_resource(SpatialHash::new(SPATIAL_CELL_SIZE))
             .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
             .init_resource::<InnovationTracker>()
-            .init_resource::<NeatUnlockAchievement>()
+            .insert_resource(crate::neat::BrainLevelUnlock::default_progression())
             .add_systems(
                 OnEnter(AppState::InGame),
                 (
@@ -128,9 +151,9 @@ impl Plugin for SimulationPlugin {
                     rebuild_spatial_hash,
                     sensor_system.after(rebuild_spatial_hash),
                     neural_ai_system.after(sensor_system),
-                    behavior_mixer_system.after(neural_ai_system),
-                    signal_emission_system.after(behavior_mixer_system),
-                    movement_system.after(behavior_mixer_system),
+                    motor_system.after(neural_ai_system),
+                    signal_emission_system.after(motor_system),
+                    movement_system.after(motor_system),
                     forage_system
                         .after(rebuild_spatial_hash)
                         .before(death_system),
@@ -359,6 +382,7 @@ fn forage_system(
             &mut Energy,
             &CreaturePhenotype,
             &mut DietaryLock,
+            &NeuralActions,
             Option<&mut Eating>,
         ),
         With<Creature>,
@@ -382,12 +406,17 @@ fn forage_system(
         spatial.query_nearby_to_vec(pos.0, eat_radius, &mut nearby_buf);
 
         // Get mutable access to this creature's forage components.
-        let Ok((_, mut energy, phenotype, mut lock, eating_opt)) =
+        let Ok((_, mut energy, phenotype, mut lock, actions, eating_opt)) =
             creature_forage.get_mut(creature_entity)
         else {
             continue;
         };
         all_creatures.push(creature_entity);
+
+        let eat_effort = actions.eat.clamp(0.0, 1.0);
+        if eat_effort < 0.01 {
+            continue;
+        }
 
         // Update eating timer if already eating.
         if let Some(mut eating) = eating_opt {
@@ -442,11 +471,11 @@ fn forage_system(
                         }
                     }
 
-                    // Gradual eating: drain rate scales with creature-to-food size ratio.
-                    // Small creatures eat large food slowly; large creatures gulp small food fast.
+                    // Gradual eating: drain rate scales with creature-to-food size ratio
+                    // and the neural eat action. No mouth means no eating.
                     let creature_visual = 8.0 * phenotype.0.size;
                     let size_ratio = (creature_visual / bud.base_size).clamp(0.1, 2.0);
-                    let drain = (EAT_RATE * size_ratio * dt).min(bud.remaining);
+                    let drain = (EAT_RATE * size_ratio * eat_effort * dt).min(bud.remaining);
                     bud.remaining -= drain;
                     ate_this_frame = true;
 
@@ -471,13 +500,22 @@ fn forage_system(
                         stats.food_eaten += gained;
                     }
 
-                    // Reinforce or shift dietary lock.
+                    // Reinforce or shift dietary lock. Starvation or eating meat
+                    // accelerates the shift, letting scavengers and carnivores adapt
+                    // quickly when food is scarce or a carcass is available.
+                    let lock_shift_mul = if starving || food_type == FoodType::Meat {
+                        2.0
+                    } else {
+                        1.0
+                    };
                     if let Some(dominant) = lock.dominant_type {
                         if food_type == dominant {
-                            lock.specialization =
-                                (lock.specialization + 0.06 * (1.0 - flex)).min(max_lock);
+                            lock.specialization = (lock.specialization
+                                + 0.06 * (1.0 - flex) * lock_shift_mul)
+                                .min(max_lock);
                         } else {
-                            lock.specialization = (lock.specialization - 0.12).max(0.0);
+                            lock.specialization =
+                                (lock.specialization - 0.12 * lock_shift_mul).max(0.0);
                             if lock.specialization < 0.2 {
                                 lock.dominant_type = Some(food_type);
                                 lock.specialization = 0.25;
@@ -485,7 +523,8 @@ fn forage_system(
                         }
                     } else {
                         lock.dominant_type = Some(food_type);
-                        lock.specialization = (0.15 + 0.05 * (1.0 - flex)).min(max_lock);
+                        lock.specialization = (0.15 + 0.05 * (1.0 - flex) * lock_shift_mul)
+                            .min(max_lock);
                     }
                 }
             }
@@ -499,7 +538,7 @@ fn forage_system(
                     let skip_microbe =
                         strongly_locked && lock.dominant_type.is_some_and(|d| d != food_type);
                     if !skip_microbe && microbe_energy.current > 0.0 {
-                        let consumed = (NUTRIENT_DRAIN * dt * phenotype.0.metabolism * 5.0)
+                        let consumed = (NUTRIENT_DRAIN * dt * phenotype.0.metabolism * 5.0 * eat_effort)
                             .min(microbe_energy.current);
                         microbe_energy.current -= consumed;
                         ate_this_frame = true;
@@ -520,13 +559,17 @@ fn forage_system(
                         energy.current = (energy.current + gained).min(energy.max * 2.0);
                         stats.nutrients_eaten += gained;
 
-                        // Reinforce dietary lock toward Nutrient.
+                        // Reinforce dietary lock toward Nutrient. Starvation accelerates
+                        // adaptation so hungry creatures can become nutrient grazers.
+                        let lock_shift_mul = if starving { 2.0 } else { 1.0 };
                         if let Some(dominant) = lock.dominant_type {
                             if food_type == dominant {
-                                lock.specialization =
-                                    (lock.specialization + 0.03 * (1.0 - flex)).min(max_lock);
+                                lock.specialization = (lock.specialization
+                                    + 0.03 * (1.0 - flex) * lock_shift_mul)
+                                    .min(max_lock);
                             } else {
-                                lock.specialization = (lock.specialization - 0.06).max(0.0);
+                                lock.specialization =
+                                    (lock.specialization - 0.06 * lock_shift_mul).max(0.0);
                                 if lock.specialization < 0.2 {
                                     lock.dominant_type = Some(food_type);
                                     lock.specialization = 0.25;
@@ -534,7 +577,8 @@ fn forage_system(
                             }
                         } else {
                             lock.dominant_type = Some(food_type);
-                            lock.specialization = (0.1 + 0.03 * (1.0 - flex)).min(max_lock);
+                            lock.specialization = (0.1 + 0.03 * (1.0 - flex) * lock_shift_mul)
+                                .min(max_lock);
                         }
                     }
                 }
@@ -574,15 +618,18 @@ fn forage_system(
                     energy.current = (energy.current + gained).min(energy.max * 2.0);
                     stats.nutrients_eaten += gained;
 
-                    // Nutrients also reinforce the lock.
+                    // Nutrients also reinforce the lock. Starvation accelerates the shift.
                     let flex = phenotype.0.dietary_flexibility;
                     let max_lock = (1.0 - flex * 0.5).clamp(0.35, 0.95);
+                    let lock_shift_mul = if starving { 2.0 } else { 1.0 };
                     if let Some(dominant) = lock.dominant_type {
                         if nutrient_type == dominant {
-                            lock.specialization =
-                                (lock.specialization + 0.03 * (1.0 - flex)).min(max_lock);
+                            lock.specialization = (lock.specialization
+                                + 0.03 * (1.0 - flex) * lock_shift_mul)
+                                .min(max_lock);
                         } else {
-                            lock.specialization = (lock.specialization - 0.06).max(0.0);
+                            lock.specialization =
+                                (lock.specialization - 0.06 * lock_shift_mul).max(0.0);
                             if lock.specialization < 0.2 {
                                 lock.dominant_type = Some(nutrient_type);
                                 lock.specialization = 0.25;
@@ -590,7 +637,8 @@ fn forage_system(
                         }
                     } else {
                         lock.dominant_type = Some(nutrient_type);
-                        lock.specialization = (0.1 + 0.03 * (1.0 - flex)).min(max_lock);
+                        lock.specialization = (0.1 + 0.03 * (1.0 - flex) * lock_shift_mul)
+                            .min(max_lock);
                     }
                 }
             }
@@ -666,15 +714,24 @@ fn metabolism_system(
 
         // Neural metabolic cost: brain complexity consumes energy. A NEAT
         // brain that grows via mutation costs more to run, same as a bigger
-        // fixed brain would.
-        let (n_neurons_count, n_connections_count) = brain.metabolic_counts();
-        let n_neurons = n_neurons_count as f32;
-        let n_connections = n_connections_count as f32;
-        let neural_cost =
-            n_neurons * NEURAL_COST_PER_NEURON + n_connections * NEURAL_COST_PER_CONNECTION;
+        // fixed brain would, and it pays a higher per-unit rate. Memory
+        // (`Latch`) neurons cost extra on top so unused memory is selected
+        // against (Kimi prep #1/#5/#8).
+        let (n_neurons_count, n_connections_count, n_latch_count) = brain.metabolic_counts();
+        let (cost_per_neuron, cost_per_connection) = match brain {
+            CreatureBrain::Neat(_) => (NEAT_COST_PER_NEURON, NEAT_COST_PER_CONNECTION),
+            CreatureBrain::Fixed(_) => (NEURAL_COST_PER_NEURON, NEURAL_COST_PER_CONNECTION),
+        };
+        let base_neural_cost = n_neurons_count as f32 * cost_per_neuron
+            + n_connections_count as f32 * cost_per_connection
+            + n_latch_count as f32 * NEURAL_COST_PER_LATCH;
+        // Fixed brains pay a size-class multiplier on top of their baseline
+        // neural cost. Larger Level 2 classes (Large/ExtraLarge) cost ~20-50%
+        // more than the Level 1 Medium baseline; Small costs 20% less.
+        let neural_cost = base_neural_cost * brain.size_metabolic_multiplier();
 
         let total_metabolism =
-            phenotype.0.metabolism + vision_cost + body_plan.0.segment_metabolic_cost + neural_cost;
+            phenotype.0.metabolism + vision_cost + body_plan.0.organ_metabolic_cost() + neural_cost;
 
         let cost = total_metabolism * thermo_mult * o2_mult * pressure_mult * dt * 0.14;
         energy.current -= cost;
@@ -690,7 +747,7 @@ fn mutate_neat_genome(
     tracker: &mut InnovationTracker,
     rng: &mut impl RngExt,
 ) {
-    genome.mutate_weights(rng, NEURAL_MUTATION_RATE, NEURAL_MUTATION_SIGMA);
+    genome.mutate_weights(rng, NEAT_MUTATION_RATE, NEAT_MUTATION_SIGMA);
     if rng.random_range(0.0..1.0_f32) < NEAT_TOGGLE_MUTATION_RATE {
         genome.mutate_toggle_enabled(rng, 0.05);
     }
@@ -703,17 +760,38 @@ fn mutate_neat_genome(
     genome.reset_state();
 }
 
+/// Per-birth probability that a Fixed-brained parent graduates a child to a
+/// full NEAT genome, scaled by how much of the parent's brain is invested in
+/// memory (`Latch` neurons). Returns 0 below `NEAT_GRADUATION_MIN_LATCH` so
+/// memory must be earned first, and is capped at `NEAT_GRADUATION_MAX_CHANCE`
+/// so the structural leap stays rare and uncertain rather than a guaranteed
+/// next stage. Replaces the old hard latch-count threshold (Kimi prep #4/#5).
+fn neat_graduation_chance(parent: &Brain) -> f32 {
+    let latch = parent.latch_neuron_count();
+    if latch < NEAT_GRADUATION_MIN_LATCH {
+        return 0.0;
+    }
+    let total = (parent.size.h1_count() + parent.size.h2_count()) as f32;
+    (latch as f32 / total * NEAT_GRADUATION_MAX_CHANCE).min(NEAT_GRADUATION_MAX_CHANCE)
+}
+
 /// Decide the child's brain given one parent's (post-mutation-or-crossover)
-/// Fixed brain: graduate to NEAT if the *parent* was already complex enough
-/// (latch neuron count) and the achievement is unlocked, otherwise stay Fixed.
+/// Fixed brain: with a small, memory-scaled probability the child graduates to
+/// a NEAT genome (a rare, risky structural transition), otherwise it stays
+/// Fixed. See `neat_graduation_chance`.
 fn finalize_fixed_child_brain(
     parent_fixed: &Brain,
     child_fixed: Brain,
     tracker: &mut InnovationTracker,
-    neat_unlocked: bool,
+    level_unlock: &BrainLevelUnlock,
     rng: &mut impl RngExt,
 ) -> CreatureBrain {
-    if neat_unlocked && parent_fixed.latch_neuron_count() >= NEAT_GRADUATION_LATCH_THRESHOLD {
+    let chance = if level_unlock.simple_neat {
+        neat_graduation_chance(parent_fixed)
+    } else {
+        0.0
+    };
+    if chance > 0.0 && rng.random_range(0.0..1.0_f32) < chance {
         let mut genome =
             NeatGenome::from_brain_pruned(&child_fixed, NEAT_PRUNE_MAX_INCOMING, tracker);
         mutate_neat_genome(&mut genome, tracker, rng);
@@ -734,7 +812,7 @@ fn reproduction_system(
     mut analytics: ResMut<AnalyticsData>,
     mut timings: ResMut<SystemTimings>,
     mut tracker: ResMut<InnovationTracker>,
-    neat_unlock: Res<NeatUnlockAchievement>,
+    level_unlock: Res<BrainLevelUnlock>,
     mut queries: ParamSet<(
         Query<
             (
@@ -877,7 +955,9 @@ fn reproduction_system(
         // crossover between NEAT genomes yet); a Fixed parent crosses over
         // with a Fixed mate if one was found, otherwise mutates alone, then
         // may "graduate" the child to a NEAT genome if the parent was
-        // complex enough (see finalize_fixed_child_brain).
+        // complex enough (see finalize_fixed_child_brain). Size classes are
+        // inherited from the fixed parent(s) and can mutate when Level 2 is
+        // unlocked.
         let child_brain: CreatureBrain = match parent_brain {
             CreatureBrain::Neat(parent_genome_brain) => {
                 let mut cg = parent_genome_brain.as_ref().clone();
@@ -891,6 +971,7 @@ fn reproduction_system(
                         Brain::crossover_and_mutate(
                             parent_fixed,
                             mate_fixed.as_ref(),
+                            level_unlock.variable_fixed,
                             &mut rng.0,
                             NEURAL_MUTATION_RATE,
                             NEURAL_MUTATION_SIGMA,
@@ -898,6 +979,12 @@ fn reproduction_system(
                     }
                     _ => {
                         let mut cb = parent_fixed.clone();
+                        cb.size = BrainSize::inherit(
+                            parent_fixed.size,
+                            None,
+                            level_unlock.variable_fixed,
+                            &mut rng.0,
+                        );
                         cb.mutate(&mut rng.0, NEURAL_MUTATION_RATE, NEURAL_MUTATION_SIGMA);
                         cb
                     }
@@ -907,7 +994,7 @@ fn reproduction_system(
                     parent_fixed,
                     child_fixed,
                     &mut tracker,
-                    neat_unlock.0,
+                    &level_unlock,
                     &mut rng.0,
                 )
             }
@@ -1458,7 +1545,7 @@ fn death_system(
             let meat_energy = if energy.current <= 0.0 {
                 0.0
             } else {
-                energy.current.max(5.0)
+                (energy.current * 2.0).max(15.0)
             };
             let creature_visual = 8.0 * phenotype.0.size;
 
@@ -1731,27 +1818,16 @@ fn stats_system(
     {
         let mut fixed_brains = 0usize;
         let mut neat_brains = 0usize;
+        let mut level_counts = [0usize; 6];
         let mut latch_sum = 0usize;
         for brain in brain_query.iter() {
+            let level = brain.level();
+            level_counts[level as usize] += 1;
             match brain {
-                CreatureBrain::Fixed(b) => {
-                    fixed_brains += 1;
-                    latch_sum += b
-                        .act_h1
-                        .iter()
-                        .filter(|&&a| a == Activation::Latch)
-                        .count();
-                    latch_sum += b
-                        .act_h2
-                        .iter()
-                        .filter(|&&a| a == Activation::Latch)
-                        .count();
-                }
-                CreatureBrain::Neat(g) => {
-                    neat_brains += 1;
-                    latch_sum += g.latch_node_count();
-                }
+                CreatureBrain::Fixed(_) => fixed_brains += 1,
+                CreatureBrain::Neat(_) => neat_brains += 1,
             }
+            latch_sum += brain.latch_neuron_count();
         }
         let brain_count = fixed_brains + neat_brains;
         let avg_latch = if brain_count > 0 {
@@ -1762,12 +1838,22 @@ fn stats_system(
         BrainComplexityCounts {
             fixed_brains,
             neat_brains,
+            level_1: level_counts[1],
+            level_2: level_counts[2],
+            level_3: level_counts[3],
+            level_4: level_counts[4],
+            level_5: level_counts[5],
             avg_latch_nodes: avg_latch,
         }
     } else {
         BrainComplexityCounts {
             fixed_brains: 0,
             neat_brains: 0,
+            level_1: 0,
+            level_2: 0,
+            level_3: 0,
+            level_4: 0,
+            level_5: 0,
             avg_latch_nodes: 0.0,
         }
     };
@@ -2048,7 +2134,7 @@ mod tests {
             .insert_resource(SystemTimings::default())
             .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))
             .init_resource::<InnovationTracker>()
-            .init_resource::<NeatUnlockAchievement>()
+            .init_resource::<BrainLevelUnlock>()
             .insert_resource(WorldGrid::new(120, 120))
             .insert_resource(LightGrid::new(120, 120))
             .insert_resource(SignalGrid::new(120, 120))
@@ -2298,6 +2384,10 @@ mod tests {
             current: 20.0,
             max: 100.0,
         };
+        bundle.neural_actions = NeuralActions {
+            eat: 1.0,
+            ..Default::default()
+        };
         let entity = app.world_mut().spawn(bundle).id();
 
         step(&mut app, 10);
@@ -2328,6 +2418,10 @@ mod tests {
             current: 20.0,
             max: 100.0,
         };
+        bundle.neural_actions = NeuralActions {
+            eat: 1.0,
+            ..Default::default()
+        };
         let entity = app.world_mut().spawn(bundle).id();
 
         step(&mut app, 10);
@@ -2349,7 +2443,8 @@ mod tests {
 
         // Set tile temperature to match creature thermal preference in both.
         let mut rng = StdRng::seed_from_u64(42);
-        let genome = Genome::from_rng(&mut rng);
+        let mut genome = Genome::from_rng(&mut rng);
+        genome.bytes[crate::genome::OFF_FOOD_MASK] = FOOD_NUTRIENT;
         let thermal_pref = genome.decode().thermal_pref;
 
         for app in [&mut app_with, &mut app_without] {
@@ -2367,12 +2462,15 @@ mod tests {
         }
 
         // Both creatures start with low energy (10) so the starving one dies quickly.
-        let mut rng = StdRng::seed_from_u64(42);
-        let genome = Genome::from_rng(&mut rng);
-        let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
+        // They must be able to eat nutrients and be willing to do so.
+        let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome.clone(), &mut rng, None);
         bundle.energy = Energy {
             current: 10.0,
             max: 100.0,
+        };
+        bundle.neural_actions = NeuralActions {
+            eat: 1.0,
+            ..Default::default()
         };
         let e_with = app_with.world_mut().spawn(bundle).id();
         // Neutralize buoyancy so the creature stays on the nutrient tile.
@@ -2383,12 +2481,14 @@ mod tests {
             .0
             .buoyancy = 0.0;
 
-        let mut rng = StdRng::seed_from_u64(42);
-        let genome = Genome::from_rng(&mut rng);
         let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
         bundle.energy = Energy {
             current: 10.0,
             max: 100.0,
+        };
+        bundle.neural_actions = NeuralActions {
+            eat: 1.0,
+            ..Default::default()
         };
         let e_without = app_without.world_mut().spawn(bundle).id();
         app_without
@@ -2542,7 +2642,8 @@ mod tests {
         let mut app_without = test_app_with_seed(42);
 
         let mut rng = StdRng::seed_from_u64(42);
-        let genome = Genome::from_rng(&mut rng);
+        let mut genome = Genome::from_rng(&mut rng);
+        genome.bytes[crate::genome::OFF_FOOD_MASK] = FOOD_NUTRIENT;
         let thermal_pref = genome.decode().thermal_pref;
 
         for app in [&mut app_with, &mut app_without] {
@@ -2558,12 +2659,14 @@ mod tests {
             grid.tile_mut(tx, ty).nutrient_regen = 0.05;
         }
 
-        let mut rng = StdRng::seed_from_u64(42);
-        let genome = Genome::from_rng(&mut rng);
-        let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
+        let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome.clone(), &mut rng, None);
         bundle.energy = Energy {
             current: 10.0,
             max: 100.0,
+        };
+        bundle.neural_actions = NeuralActions {
+            eat: 1.0,
+            ..Default::default()
         };
         let e_with = app_with.world_mut().spawn(bundle).id();
         app_with
@@ -2573,12 +2676,14 @@ mod tests {
             .0
             .buoyancy = 0.0;
 
-        let mut rng = StdRng::seed_from_u64(42);
-        let genome = Genome::from_rng(&mut rng);
         let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
         bundle.energy = Energy {
             current: 10.0,
             max: 100.0,
+        };
+        bundle.neural_actions = NeuralActions {
+            eat: 1.0,
+            ..Default::default()
         };
         let e_without = app_without.world_mut().spawn(bundle).id();
         app_without
@@ -2863,6 +2968,7 @@ mod tests {
         app.world_mut().entity_mut(attacker).insert(NeuralActions {
             emit_signal: 0.0,
             attack: 1.0,
+            eat: 0.0,
         });
 
         // Spawn victim nearby within attack range (25.0)
@@ -2888,6 +2994,7 @@ mod tests {
         app.world_mut().entity_mut(attacker).insert(NeuralActions {
             emit_signal: 0.0,
             attack: 1.0,
+            eat: 0.0,
         });
 
         // Spawn victim nearby
@@ -2913,6 +3020,7 @@ mod tests {
         app.world_mut().entity_mut(attacker).insert(NeuralActions {
             emit_signal: 0.0,
             attack: 1.0,
+            eat: 0.0,
         });
 
         // Spawn a control creature far away (no attack action) to measure metabolism-only drain
@@ -2942,6 +3050,7 @@ mod tests {
         app.world_mut().entity_mut(creature).insert(NeuralActions {
             emit_signal: 1.0,
             attack: 0.0,
+            eat: 0.0,
         });
 
         step(&mut app, 1);
@@ -3265,32 +3374,125 @@ mod tests {
     // ── NEAT graduation tests ──
 
     #[test]
-    fn fixed_brain_graduates_to_neat_when_unlocked_and_complex_enough() {
-        let mut parent = Brain::seed_survival();
-        for i in 0..NEAT_GRADUATION_LATCH_THRESHOLD {
-            parent.act_h1[i] = crate::neural::Activation::Latch;
+    fn neat_graduation_chance_scales_with_latch_and_is_capped() {
+        use crate::neural::Activation;
+
+        fn zero_latch_memory(brain: &mut Brain) {
+            for a in brain.act_h1.iter_mut() {
+                *a = Activation::Tanh;
+            }
+            for a in brain.act_h2.iter_mut() {
+                *a = Activation::Tanh;
+            }
         }
-        let mut child = parent.clone();
-        child.reset_latch_state();
+
+        // No memory investment => never graduates.
+        let mut none = Brain::seed_survival();
+        zero_latch_memory(&mut none);
+        assert_eq!(neat_graduation_chance(&none), 0.0);
+
+        // Below the minimum latch count => still zero.
+        let mut below = Brain::seed_survival();
+        zero_latch_memory(&mut below);
+        for i in 0..(NEAT_GRADUATION_MIN_LATCH - 1) {
+            below.act_h1[i] = Activation::Latch;
+        }
+        assert_eq!(neat_graduation_chance(&below), 0.0);
+
+        // Some memory => a small positive, capped chance.
+        let mut some = Brain::seed_survival();
+        zero_latch_memory(&mut some);
+        for i in 0..NEAT_GRADUATION_MIN_LATCH {
+            some.act_h1[i] = Activation::Latch;
+        }
+        let c = neat_graduation_chance(&some);
+        assert!(c > 0.0 && c <= NEAT_GRADUATION_MAX_CHANCE);
+
+        // Fully memory-saturated brain => exactly the cap.
+        let mut full = Brain::seed_survival();
+        for a in full.act_h1.iter_mut() {
+            *a = Activation::Latch;
+        }
+        for a in full.act_h2.iter_mut() {
+            *a = Activation::Latch;
+        }
+        assert!((neat_graduation_chance(&full) - NEAT_GRADUATION_MAX_CHANCE).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fixed_brain_never_graduates_without_earned_memory() {
+        use crate::neural::Activation;
+        let mut parent = Brain::seed_survival();
+        // Zero any random latch activations so the parent has no memory investment.
+        for a in parent.act_h1.iter_mut() {
+            *a = Activation::Tanh;
+        }
+        for a in parent.act_h2.iter_mut() {
+            *a = Activation::Tanh;
+        }
+        let parent = parent; // drop mutability
+        let mut tracker = InnovationTracker::new();
+        let mut rng = StdRng::seed_from_u64(3);
+        let unlock = BrainLevelUnlock::default_progression();
+        for _ in 0..500 {
+            let mut child = parent.clone();
+            child.reset_latch_state();
+            let result = finalize_fixed_child_brain(&parent, child, &mut tracker, &unlock, &mut rng);
+            assert!(
+                matches!(result, CreatureBrain::Fixed(_)),
+                "a brain with no memory investment must never graduate"
+            );
+        }
+    }
+
+    #[test]
+    fn fixed_brain_can_graduate_but_not_every_birth() {
+        use crate::neural::Activation;
+        // Fully memory-saturated parent => maximum (still small) graduation chance.
+        let mut parent = Brain::seed_survival();
+        for a in parent.act_h1.iter_mut() {
+            *a = Activation::Latch;
+        }
+        for a in parent.act_h2.iter_mut() {
+            *a = Activation::Latch;
+        }
 
         let mut tracker = InnovationTracker::new();
         let mut rng = StdRng::seed_from_u64(7);
-        let result = finalize_fixed_child_brain(&parent, child, &mut tracker, true, &mut rng);
-
-        assert!(
-            matches!(result, CreatureBrain::Neat(_)),
-            "complex unlocked parent should graduate child to NEAT"
-        );
-        if let CreatureBrain::Neat(mut g) = result {
-            assert_eq!(
-                g.hidden_node_count(),
-                crate::neural::N_H1 + crate::neural::N_H2
-            );
-            let out = g.forward(&[0.0f32; crate::neural::N_INPUTS]);
-            assert_eq!(out.len(), crate::neural::N_OUTPUTS);
-            for v in out {
-                assert!(v.is_finite());
+        let mut neat = 0usize;
+        let mut fixed = 0usize;
+        let mut sample: Option<NeatGenome> = None;
+        let unlock = BrainLevelUnlock::default_progression();
+        for _ in 0..3000 {
+            let mut child = parent.clone();
+            child.reset_latch_state();
+            match finalize_fixed_child_brain(&parent, child, &mut tracker, &unlock, &mut rng) {
+                CreatureBrain::Neat(g) => {
+                    neat += 1;
+                    if sample.is_none() {
+                        sample = Some(*g);
+                    }
+                }
+                CreatureBrain::Fixed(_) => fixed += 1,
             }
+        }
+        assert!(neat > 0, "graduation should occur sometimes over many births");
+        assert!(
+            fixed > 0,
+            "graduation must not be guaranteed — it is a rare structural leap"
+        );
+
+        // A graduated child carries over the parent's topology (mutation may add
+        // extra nodes, so it should be at least the parent's size) and runs cleanly.
+        let mut g = sample.expect("at least one graduation expected");
+        assert!(
+            g.hidden_node_count() >= parent.size.h1_count() + parent.size.h2_count(),
+            "graduated NEAT genome should retain at least the parent's hidden topology"
+        );
+        let out = g.forward(&[0.0f32; crate::neural::N_INPUTS]);
+        assert_eq!(out.len(), crate::neural::N_OUTPUTS);
+        for v in out {
+            assert!(v.is_finite());
         }
     }
 
@@ -3302,7 +3504,11 @@ mod tests {
 
         let mut tracker = InnovationTracker::new();
         let mut rng = StdRng::seed_from_u64(8);
-        let result = finalize_fixed_child_brain(&parent, child, &mut tracker, false, &mut rng);
+        let unlock = BrainLevelUnlock {
+            simple_neat: false,
+            ..BrainLevelUnlock::default_progression()
+        };
+        let result = finalize_fixed_child_brain(&parent, child, &mut tracker, &unlock, &mut rng);
 
         assert!(
             matches!(result, CreatureBrain::Fixed(_)),

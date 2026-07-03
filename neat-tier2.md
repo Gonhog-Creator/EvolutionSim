@@ -1,18 +1,18 @@
-# NEAT Tier 2: Topology Evolution & Speciation
+# Brain Level 4: Topology NEAT (Speciation & Crossover)
 
 ## Goal
 
-Move from the current "graduated" NEAT (a fixed-brain topology converted once to a `NeatGenome`) to a true NeuroEvolution of Augmenting Topologies system where topology itself evolves across generations through speciation, historical-markings crossover, and structural mutation.
+Level 4 extends Level 3 (Simple NEAT) into a true NeuroEvolution of Augmenting Topologies system where topology itself evolves across generations through speciation, historical-markings crossover, and structural mutation.
 
-## Current State (Tier 1)
+## Current State (Level 3 — Simple NEAT)
 
 - `NeatGenome` stores a variable list of `NodeGene`s and `ConnectionGene`s.
 - `InnovationTracker` allocates global node IDs and connection innovation numbers.
-- Fixed `neural::Brain` creatures can graduate to NEAT when `fixed_brain_complexity >= NEAT_GRADUATION_LATCH_THRESHOLD`.
+- Fixed `neural::Brain` creatures may graduate to NEAT with a small, memory-scaled per-birth probability (`neat_graduation_chance` in `sim.rs`), gated by `NEAT_GRADUATION_MIN_LATCH` and capped by `NEAT_GRADUATION_MAX_CHANCE`.
 - Mutations exist: `mutate_weights`, `mutate_add_node`, `mutate_add_connection`.
 - Reproduction only mutates the genome of the same brain type; there is no NEAT-specific crossover or speciation yet.
 
-## What Tier 2 Adds
+## What Level 4 Adds
 
 1. **Minimal initial NEAT genome** (input + bias + output, no hidden nodes).
 2. **NEAT structural mutations** integrated into the reproduction pipeline.
@@ -28,7 +28,7 @@ Move from the current "graduated" NEAT (a fixed-brain topology converted once to
 
 ### 1. Minimal NEAT Initialization
 
-**Purpose:** Tier 1 NEAT is created from a pruned fixed brain. Tier 2 should also support creatures that start with a minimal NEAT brain.
+**Purpose:** Level 3 NEAT is created from a pruned fixed brain. Level 4 should also support creatures that start with a minimal NEAT brain.
 
 **Changes:**
 
@@ -149,7 +149,7 @@ Move from the current "graduated" NEAT (a fixed-brain topology converted once to
 
 ### 7. Replace Fixed-to-NEAT Graduation with Optional Unlock
 
-**Purpose:** Tier 1 forces all sufficiently complex fixed brains to become NEAT. Tier 2 makes NEAT a first-class citizen from birth, so the population can be initialized directly with NEAT creatures.
+**Purpose:** Level 3 forces all sufficiently complex fixed brains to become NEAT. Level 4 makes NEAT a first-class citizen from birth, so the population can be initialized directly with NEAT creatures.
 
 **Changes:**
 
@@ -185,7 +185,7 @@ Move from the current "graduated" NEAT (a fixed-brain topology converted once to
 
 **Changes in `src/charts.rs` and `src/creature_inspect.rs`:**
 
-- The NEAT brain visualizer from Tier 1 already handles arbitrary topology.
+- The NEAT brain visualizer from Level 3 already handles arbitrary topology.
 - Add a small label in the brain panel showing the creature's species ID or NEAT complexity.
 - Ensure the visualizer still works for minimal NEAT brains (no hidden nodes).
 

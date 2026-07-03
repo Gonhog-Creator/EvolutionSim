@@ -54,8 +54,8 @@ pub struct Phenotype {
     pub attack_speed: f32,        // seconds to charge an attack (0.5..5.0)
     pub food_mask: FoodMask,      // bit mask of edible FoodTypes
     pub dietary_flexibility: f32, // 0 = easily locked, 1 = never locks (0.0..1.0)
-    pub eye_count: usize,         // number of directional eyes (0..3)
-    pub eye_angles: [f32; 3],     // relative angles in radians for eyes 1-3
+    pub eye_count: usize,         // number of directional eyes (0..2)
+    pub eye_angles: [f32; 2],     // relative angles in radians for eyes 1-2
     pub eye_fov: f32,             // per-eye field of view in radians (0.2..2.0)
     pub vision_range: f32,        // max sight distance (50..200)
     pub color_sensitivity: f32,   // color diff threshold for same-species (0.1..0.5)
@@ -91,6 +91,27 @@ pub struct BodyPlan {
     pub gradient_dir: f32,
     /// Extra metabolic cost per segment per second.
     pub segment_metabolic_cost: f32,
+    /// Mouth size (0..1). Cosmetic and used for metabolic cost.
+    pub mouth_size: f32,
+    /// Jaw size (0..1). Cosmetic and used for metabolic cost.
+    pub jaw_size: f32,
+    /// Gland size (0..1). Cosmetic and used for metabolic cost.
+    pub gland_size: f32,
+}
+
+impl BodyPlan {
+    /// Total metabolic cost per second for all body organs (not including
+    /// brain or basal metabolism). Scales with organ size so unused organs
+    /// are free.
+    pub fn organ_metabolic_cost(&self) -> f32 {
+        let mouth_cost = if self.mouth_size > 0.01 { self.mouth_size * 0.3 } else { 0.0 };
+        let jaw_cost = if self.jaw_size > 0.01 { self.jaw_size * 0.5 } else { 0.0 };
+        let gland_cost = if self.gland_size > 0.01 { self.gland_size * 0.4 } else { 0.0 };
+        let eye_cost = 0.0; // charged per active eye in the phenotype/sensor system
+        let tail_cost = if self.tail_len > 0.05 { self.tail_len * 0.2 } else { 0.0 };
+        let fin_cost = if self.fin_size > 0.05 { self.fin_size * 0.2 } else { 0.0 };
+        self.segment_metabolic_cost + mouth_cost + jaw_cost + gland_cost + eye_cost + tail_cost + fin_cost
+    }
 }
 
 impl Genome {
@@ -102,6 +123,9 @@ impl Genome {
         let tail_len = map_byte(self.bytes[OFF_BP_TAIL_LEN], 0.0, 1.5);
         let fin_size = map_byte(self.bytes[OFF_BP_FIN_SIZE], 0.0, 1.0);
         let gradient_dir = self.bytes[OFF_BP_GRADIENT] as f32 / 255.0;
+        let mouth_size = map_byte(self.bytes[OFF_MOUTH_SIZE], 0.0, 1.0);
+        let jaw_size = map_byte(self.bytes[OFF_JAW_SIZE], 0.0, 1.0);
+        let gland_size = map_byte(self.bytes[OFF_GLAND_SIZE], 0.0, 1.0);
 
         // Fusion: high fusion value merges adjacent segments, reducing effective count.
         // Each segment has `fusion` probability of being absorbed into the previous one.
@@ -128,6 +152,9 @@ impl Genome {
             fin_size,
             gradient_dir,
             segment_metabolic_cost,
+            mouth_size,
+            jaw_size,
+            gland_size,
         }
     }
 }
@@ -185,7 +212,10 @@ pub fn genetic_complexity(ph: &Phenotype, bp: &BodyPlan) -> f32 {
     let base = 1.0;
     let body = bp.segments.len() as f32 * 2.0
         + if bp.tail_len > 0.05 { 2.0 } else { 0.0 }
-        + if bp.fin_size > 0.05 { 2.0 } else { 0.0 };
+        + if bp.fin_size > 0.05 { 2.0 } else { 0.0 }
+        + if bp.mouth_size > 0.05 { 1.0 } else { 0.0 }
+        + if bp.jaw_size > 0.05 { 1.5 } else { 0.0 }
+        + if bp.gland_size > 0.05 { 1.0 } else { 0.0 };
     let senses = ph.eye_count as f32 * 3.0
         + if ph.color_sensitivity > 0.15 {
             1.0
@@ -241,6 +271,10 @@ const OFF_ATTACK_POWER: usize = 42; // neural attack power multiplier (0.5..3.0)
 const OFF_SHELL_STRENGTH: usize = 43; // max shell integrity (0..60 hp)
 const OFF_SHELL_REPAIR: usize = 44; // shell repair rate (0..1.5 hp/s)
 const OFF_MATURATION: usize = 45; // seconds from birth to maturity (5..60)
+// Organ sizes (0..1, where 0 means the organ is absent).
+const OFF_MOUTH_SIZE: usize = 46; // mouth size controls eat effectiveness
+const OFF_JAW_SIZE: usize = 47; // jaw size controls attack effectiveness
+const OFF_GLAND_SIZE: usize = 48; // gland size controls pheromone emission effectiveness
 
 fn map_byte(b: u8, lo: f32, hi: f32) -> f32 {
     lo + (b as f32 / 255.0) * (hi - lo)
@@ -293,7 +327,7 @@ impl Genome {
             attack_speed: map_byte(self.bytes[OFF_ATTACK_SPEED], 0.5, 5.0),
             food_mask: self.bytes[OFF_FOOD_MASK],
             dietary_flexibility: map_byte(self.bytes[OFF_DIETARY_FLEX], 0.0, 1.0),
-            eye_count: (self.bytes[OFF_EYE_COUNT] % 4) as usize,
+            eye_count: (self.bytes[OFF_EYE_COUNT] % 3) as usize, // 0, 1, or 2 eyes
             eye_angles: [
                 map_byte(
                     self.bytes[OFF_EYE_ANGLE_1],
@@ -302,11 +336,6 @@ impl Genome {
                 ),
                 map_byte(
                     self.bytes[OFF_EYE_ANGLE_2],
-                    -std::f32::consts::PI,
-                    std::f32::consts::PI,
-                ),
-                map_byte(
-                    self.bytes[OFF_EYE_ANGLE_3],
                     -std::f32::consts::PI,
                     std::f32::consts::PI,
                 ),
@@ -392,6 +421,9 @@ impl Genome {
             OFF_SHELL_STRENGTH,
             OFF_SHELL_REPAIR,
             OFF_MATURATION,
+            OFF_MOUTH_SIZE,
+            OFF_JAW_SIZE,
+            OFF_GLAND_SIZE,
         ] {
             if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
                 let delta = gaussian(rng, params.field_sigma);
@@ -575,7 +607,7 @@ mod tests {
         assert!(pheno.size >= 0.3 && pheno.size <= 2.5);
         assert!(pheno.metabolism >= 0.5 && pheno.metabolism <= 5.0);
         assert!(pheno.max_health >= 80.0 && pheno.max_health <= 200.0);
-        assert!(pheno.eye_count <= 3);
+        assert!(pheno.eye_count <= 2);
     }
 
     #[test]

@@ -19,6 +19,24 @@ pub struct SimulationSettings {
     pub world_tiles_width: usize,
     pub world_tiles_height: usize,
     pub population_cap: usize,
+    #[serde(default = "default_autosave_enabled")]
+    pub autosave_enabled: bool,
+    #[serde(default = "default_autosave_interval_seconds")]
+    pub autosave_interval_seconds: f32,
+    #[serde(default = "default_autosave_slots")]
+    pub autosave_slots: usize,
+}
+
+fn default_autosave_enabled() -> bool {
+    true
+}
+
+fn default_autosave_interval_seconds() -> f32 {
+    300.0
+}
+
+fn default_autosave_slots() -> usize {
+    3
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -40,6 +58,9 @@ impl Default for Settings {
                 world_tiles_width: 120,
                 world_tiles_height: 120,
                 population_cap: 2000,
+                autosave_enabled: true,
+                autosave_interval_seconds: 300.0,
+                autosave_slots: 3,
             },
             graphics: GraphicsSettings {
                 width: 1280.0,

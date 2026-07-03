@@ -14,9 +14,17 @@ pub struct DietCounts {
 }
 
 /// Brain-complexity counts, sampled each interval.
+/// The `level_*` counts track how many creatures are at each evolutionary
+/// brain level (see `neural::BrainLevel`). `fixed_brains` is the sum of
+/// Level 1 and Level 2 creatures; `neat_brains` is Level 3.
 pub struct BrainComplexityCounts {
     pub fixed_brains: usize,
     pub neat_brains: usize,
+    pub level_1: usize,
+    pub level_2: usize,
+    pub level_3: usize,
+    pub level_4: usize,
+    pub level_5: usize,
     pub avg_latch_nodes: f32,
 }
 
@@ -470,6 +478,11 @@ pub struct AnalyticsData {
     pub microbe_pop: TimeSeries,
     pub fixed_brain_count: TimeSeries,
     pub neat_brain_count: TimeSeries,
+    pub level_1_count: TimeSeries,
+    pub level_2_count: TimeSeries,
+    pub level_3_count: TimeSeries,
+    pub level_4_count: TimeSeries,
+    pub level_5_count: TimeSeries,
     pub avg_latch_nodes: TimeSeries,
     pub genealogy: GenealogyTree,
     /// Map from species ID to its current population count.
@@ -509,6 +522,11 @@ impl AnalyticsData {
         self.fixed_brain_count
             .push(t, brain_counts.fixed_brains as f32);
         self.neat_brain_count.push(t, brain_counts.neat_brains as f32);
+        self.level_1_count.push(t, brain_counts.level_1 as f32);
+        self.level_2_count.push(t, brain_counts.level_2 as f32);
+        self.level_3_count.push(t, brain_counts.level_3 as f32);
+        self.level_4_count.push(t, brain_counts.level_4 as f32);
+        self.level_5_count.push(t, brain_counts.level_5 as f32);
         self.avg_latch_nodes.push(t, brain_counts.avg_latch_nodes);
     }
 

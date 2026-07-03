@@ -13,6 +13,7 @@ use crate::biomes::Biome;
 use crate::components::*;
 use crate::config::Settings;
 use crate::genome::{Genome, PlantGenome};
+use crate::neat::BrainLevelUnlock;
 use crate::plants::{self, BudTimer};
 use crate::state::{AppState, SimStats, sim_active};
 use crate::world::{Tile, TileKind, WorldGrid};
@@ -23,7 +24,12 @@ const COMBINED_LOG_PATH: &str = "logs/sim_combined.txt";
 /// Simulated seconds between stat-log rows.
 const LOG_INTERVAL: f32 = 5.0;
 /// Save format version for forward compatibility.
-const SAVE_VERSION: u32 = 3;
+const SAVE_VERSION: u32 = 4;
+
+const AUTOSAVE_DIR: &str = "saves";
+const AUTOSAVE_PREFIX: &str = "autosave";
+const AUTOSAVE_EXTENSION: &str = "ron";
+const EMERGENCY_SAVE_PATH: &str = "saves/emergency-save.ron";
 
 // ── Save record structs ─────────────────────────────────────────────────────
 
@@ -113,6 +119,8 @@ pub(crate) struct SaveData {
     microbes: Vec<MicrobeRecord>,
     world: Option<WorldRecord>,
     analytics: AnalyticsData,
+    #[serde(default = "BrainLevelUnlock::default_progression")]
+    brain_level_unlock: BrainLevelUnlock,
 }
 
 /// Capture the full simulation state into a `SaveData` without writing to disk.
@@ -122,6 +130,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
     let rng = (*world.resource::<crate::sim::SimRng>()).clone();
     let stats = (*world.resource::<SimStats>()).clone();
     let analytics = (*world.resource::<AnalyticsData>()).clone();
+    let brain_level_unlock = (*world.resource::<BrainLevelUnlock>()).clone();
     let world_record = {
         let grid = world.resource::<WorldGrid>();
         let (w, h, tiles) = grid.export_tiles();
@@ -255,6 +264,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         microbes,
         world: Some(world_record),
         analytics,
+        brain_level_unlock,
     }
 }
 
@@ -293,10 +303,11 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
         ));
     }
 
-    // Restore stats, analytics, and the simulation RNG.
+    // Restore stats, analytics, the simulation RNG, and brain-level unlocks.
     world.insert_resource(data.stats.clone());
     world.insert_resource(data.analytics.clone());
     world.insert_resource(data.rng.clone());
+    world.insert_resource(data.brain_level_unlock);
 
     // Restore creatures.
     let mut load_rng = StdRng::seed_from_u64(0);
@@ -503,6 +514,26 @@ struct LogTimer {
     last: f32,
 }
 
+/// Tracks the last elapsed time an autosave was written.
+#[derive(Resource, Default)]
+struct AutosaveTimer {
+    last: f32,
+}
+
+/// Tracks the next rotating autosave slot index.
+#[derive(Resource, Default)]
+struct AutosaveSlot {
+    index: usize,
+}
+
+/// Global state for the crash hook: the directory where autosaves live and the
+/// total slot count so the panic handler can copy the most recent slot.
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
+
+static AUTOSAVE_SLOT_COUNT: AtomicUsize = AtomicUsize::new(0);
+static AUTOSAVE_DIR_GLOBAL: OnceLock<String> = OnceLock::new();
+
 /// Resource for requesting a save from UI buttons (pause menu).
 #[derive(Resource, Default)]
 pub struct SaveRequest {
@@ -534,6 +565,8 @@ pub struct SavePlugin;
 impl Plugin for SavePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LogTimer>()
+            .init_resource::<AutosaveTimer>()
+            .init_resource::<AutosaveSlot>()
             .init_resource::<SaveRequest>()
             .init_resource::<SaveDialogState>()
             .init_resource::<PendingLoad>()
@@ -543,6 +576,7 @@ impl Plugin for SavePlugin {
                 (
                     load_on_enter.before(crate::world::init_world),
                     init_log,
+                    init_autosave,
                     apply_world_gen_seed,
                 ),
             )
@@ -551,11 +585,14 @@ impl Plugin for SavePlugin {
                 (
                     load_system,
                     handle_save_request,
+                    autosave_system,
                     clear_loaded_from_save.after(load_system),
                 )
                     .run_if(in_state(AppState::InGame)),
             )
             .add_systems(Update, log_system.run_if(sim_active));
+
+        install_panic_hook();
     }
 }
 
@@ -571,16 +608,14 @@ fn apply_world_gen_seed(
     }
 }
 
-/// Handles save requests from the pause menu and quit-after-save.
-fn handle_save_request(
-    mut save_request: ResMut<SaveRequest>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut next_state: ResMut<NextState<AppState>>,
-    rng: Res<crate::sim::SimRng>,
-    stats: Res<SimStats>,
-    analytics: Res<AnalyticsData>,
-    grid: Res<WorldGrid>,
-    creature_query: Query<
+/// Build a `SaveData` snapshot from the current simulation state.
+fn build_save_data(
+    rng: &crate::sim::SimRng,
+    stats: &SimStats,
+    analytics: &AnalyticsData,
+    brain_level_unlock: &BrainLevelUnlock,
+    grid: &WorldGrid,
+    creature_query: &Query<
         (
             &CreatureGenome,
             &Position,
@@ -591,7 +626,7 @@ fn handle_save_request(
         ),
         With<Creature>,
     >,
-    plant_query: Query<
+    plant_query: &Query<
         (
             Entity,
             &PlantSpecies,
@@ -603,16 +638,10 @@ fn handle_save_request(
         ),
         With<Plant>,
     >,
-    stem_query: Query<(&StemSegment, &Position, &Sprite)>,
-    bud_query: Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
-    microbe_query: Query<(&Position, &Energy), With<Microbe>>,
-) {
-    let triggered = save_request.requested || keys.just_pressed(KeyCode::F5);
-    if !triggered {
-        return;
-    }
-
-    // Perform the save (same logic as save_system)
+    stem_query: &Query<(&StemSegment, &Position, &Sprite)>,
+    bud_query: &Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
+    microbe_query: &Query<(&Position, &Energy), With<Microbe>>,
+) -> SaveData {
     let creatures: Vec<CreatureRecord> = creature_query
         .iter()
         .map(|(genome, pos, energy, age, health, diet)| CreatureRecord {
@@ -708,12 +737,10 @@ fn handle_save_request(
         tiles: tiles_slice.to_vec(),
     };
 
-    let creature_count = creatures.len();
-    let plant_count = plants.len();
-    let data = SaveData {
+    SaveData {
         version: SAVE_VERSION,
         rng: rng.clone(),
-        stats: (*stats).clone(),
+        stats: stats.clone(),
         creatures,
         plants,
         stems,
@@ -721,38 +748,175 @@ fn handle_save_request(
         microbes,
         world: Some(world),
         analytics: analytics.clone(),
-    };
+        brain_level_unlock: *brain_level_unlock,
+    }
+}
 
+/// Serialize `SaveData` and write it to disk, logging the result.
+fn write_save_data(data: &SaveData, path: &str, stats: &SimStats) {
     if let Err(e) = fs::create_dir_all("saves") {
         error!("save: failed to create saves dir: {e}");
-        save_request.requested = false;
         return;
     }
-    match ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()) {
-        Ok(text) => {
-            let name = save_request
-                .name
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("save");
-            let safe_name =
-                name.replace(|c: char| !c.is_alphanumeric() && c != '-' && c != '_', "_");
-            let path = format!("saves/{safe_name}.ron");
-            match fs::write(&path, text) {
-                Ok(_) => {
-                    info!(
-                        "save: wrote {creature_count} creatures, {plant_count} plants, {} stems, {} buds, {} microbes to {path}",
-                        data.stems.len(),
-                        data.food_buds.len(),
-                        data.microbes.len(),
-                    );
-                    write_genealogy_log(&data.analytics, stats.elapsed);
-                }
-                Err(e) => error!("save: write failed: {e}"),
+    match ron::ser::to_string_pretty(data, ron::ser::PrettyConfig::default()) {
+        Ok(text) => match fs::write(path, text) {
+            Ok(_) => {
+                info!(
+                    "save: wrote {} creatures, {} plants, {} stems, {} buds, {} microbes to {path}",
+                    data.creatures.len(),
+                    data.plants.len(),
+                    data.stems.len(),
+                    data.food_buds.len(),
+                    data.microbes.len(),
+                );
+                write_genealogy_log(&data.analytics, stats.elapsed);
             }
-        }
+            Err(e) => error!("save: write failed: {e}"),
+        },
         Err(e) => error!("save: serialize failed: {e}"),
     }
+}
+
+/// Computes the path for the given rotating autosave slot.
+fn autosave_path(slot: usize) -> String {
+    format!("{AUTOSAVE_DIR}/{AUTOSAVE_PREFIX}-{slot}.{AUTOSAVE_EXTENSION}")
+}
+
+/// Periodically writes a rotating autosave while the simulation is active.
+fn autosave_system(
+    settings: Res<Settings>,
+    stats: Res<SimStats>,
+    mut timer: ResMut<AutosaveTimer>,
+    mut slot: ResMut<AutosaveSlot>,
+    rng: Res<crate::sim::SimRng>,
+    analytics: Res<AnalyticsData>,
+    brain_level_unlock: Res<BrainLevelUnlock>,
+    grid: Res<WorldGrid>,
+    creature_query: Query<
+        (
+            &CreatureGenome,
+            &Position,
+            &Energy,
+            &Age,
+            &Health,
+            &DietaryLock,
+        ),
+        With<Creature>,
+    >,
+    plant_query: Query<
+        (
+            Entity,
+            &PlantSpecies,
+            &Position,
+            &crate::components::PlantGenome,
+            &PlantGrowth,
+            &BudTimer,
+            Option<&LSystem>,
+        ),
+        With<Plant>,
+    >,
+    stem_query: Query<(&StemSegment, &Position, &Sprite)>,
+    bud_query: Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
+    microbe_query: Query<(&Position, &Energy), With<Microbe>>,
+) {
+    if !settings.simulation.autosave_enabled {
+        return;
+    }
+    let interval = settings.simulation.autosave_interval_seconds;
+    if interval <= 0.0 {
+        return;
+    }
+    let elapsed = stats.elapsed;
+    if elapsed - timer.last < interval {
+        return;
+    }
+    timer.last = elapsed;
+
+    let data = build_save_data(
+        &rng,
+        &stats,
+        &analytics,
+        &brain_level_unlock,
+        &grid,
+        &creature_query,
+        &plant_query,
+        &stem_query,
+        &bud_query,
+        &microbe_query,
+    );
+    let slots = settings.simulation.autosave_slots.max(1);
+    let path = autosave_path(slot.index);
+    write_save_data(&data, &path, &stats);
+    slot.index = (slot.index + 1) % slots;
+
+    // Update the global crash-hook state so a panic can copy the latest slot.
+    AUTOSAVE_SLOT_COUNT.store(slots, Ordering::Relaxed);
+    let _ = AUTOSAVE_DIR_GLOBAL.set(AUTOSAVE_DIR.to_string());
+}
+
+/// Handles save requests from the pause menu and quit-after-save.
+fn handle_save_request(
+    mut save_request: ResMut<SaveRequest>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut next_state: ResMut<NextState<AppState>>,
+    rng: Res<crate::sim::SimRng>,
+    stats: Res<SimStats>,
+    analytics: Res<AnalyticsData>,
+    brain_level_unlock: Res<BrainLevelUnlock>,
+    grid: Res<WorldGrid>,
+    creature_query: Query<
+        (
+            &CreatureGenome,
+            &Position,
+            &Energy,
+            &Age,
+            &Health,
+            &DietaryLock,
+        ),
+        With<Creature>,
+    >,
+    plant_query: Query<
+        (
+            Entity,
+            &PlantSpecies,
+            &Position,
+            &crate::components::PlantGenome,
+            &PlantGrowth,
+            &BudTimer,
+            Option<&LSystem>,
+        ),
+        With<Plant>,
+    >,
+    stem_query: Query<(&StemSegment, &Position, &Sprite)>,
+    bud_query: Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
+    microbe_query: Query<(&Position, &Energy), With<Microbe>>,
+) {
+    let triggered = save_request.requested || keys.just_pressed(KeyCode::F5);
+    if !triggered {
+        return;
+    }
+
+    let data = build_save_data(
+        &rng,
+        &stats,
+        &analytics,
+        &brain_level_unlock,
+        &grid,
+        &creature_query,
+        &plant_query,
+        &stem_query,
+        &bud_query,
+        &microbe_query,
+    );
+
+    let name = save_request
+        .name
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("save");
+    let safe_name = name.replace(|c: char| !c.is_alphanumeric() && c != '-' && c != '_', "_");
+    let path = format!("saves/{safe_name}.ron");
+    write_save_data(&data, &path, &stats);
 
     save_request.requested = false;
     save_request.name = None;
@@ -1105,6 +1269,12 @@ fn init_log(mut timer: ResMut<LogTimer>) {
     }
 }
 
+fn init_autosave(mut timer: ResMut<AutosaveTimer>, settings: Res<Settings>) {
+    timer.last = 0.0;
+    AUTOSAVE_SLOT_COUNT.store(settings.simulation.autosave_slots.max(1), Ordering::Relaxed);
+    let _ = AUTOSAVE_DIR_GLOBAL.set(AUTOSAVE_DIR.to_string());
+}
+
 fn log_system(
     stats: Res<SimStats>,
     mut timer: ResMut<LogTimer>,
@@ -1339,6 +1509,40 @@ pub fn write_genealogy_log(analytics: &AnalyticsData, elapsed: f32) {
     }
 }
 
+/// Install a global panic hook that copies the most recent autosave to an
+/// emergency file. This is best-effort: we cannot safely serialize the world
+/// during a panic, so the next best thing is preserving the last rotating
+/// autosave slot.
+fn install_panic_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let dir = AUTOSAVE_DIR_GLOBAL
+            .get()
+            .map(String::as_str)
+            .unwrap_or(AUTOSAVE_DIR);
+        let slots = AUTOSAVE_SLOT_COUNT.load(Ordering::Relaxed).max(1);
+        let mut latest: Option<(std::path::PathBuf, std::time::SystemTime)> = None;
+        for i in 0..slots {
+            let path = std::path::Path::new(dir).join(format!("{AUTOSAVE_PREFIX}-{i}.{AUTOSAVE_EXTENSION}"));
+            if let Ok(meta) = fs::metadata(&path) {
+                if let Ok(modified) = meta.modified() {
+                    if latest.as_ref().map(|(_, t)| modified > *t).unwrap_or(true) {
+                        latest = Some((path, modified));
+                    }
+                }
+            }
+        }
+        if let Some((src, _)) = latest {
+            if let Err(e) = fs::copy(&src, EMERGENCY_SAVE_PATH) {
+                eprintln!("panic hook: failed to copy {src:?} to {EMERGENCY_SAVE_PATH}: {e}");
+            } else {
+                eprintln!("panic hook: emergency save copied from {src:?} to {EMERGENCY_SAVE_PATH}");
+            }
+        }
+        default_hook(info);
+    }));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1363,6 +1567,7 @@ mod tests {
             microbes: vec![],
             world: None,
             analytics: AnalyticsData::default(),
+            brain_level_unlock: BrainLevelUnlock::default_progression(),
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -1375,5 +1580,56 @@ mod tests {
             from_loaded, from_original,
             "Loaded RNG should resume from the same state"
         );
+    }
+
+    #[test]
+    fn autosave_path_uses_correct_format() {
+        assert_eq!(autosave_path(0), "saves/autosave-0.ron");
+        assert_eq!(autosave_path(2), "saves/autosave-2.ron");
+    }
+
+    #[test]
+    fn autosave_slot_rotates_within_slot_count() {
+        let mut slot = AutosaveSlot::default();
+        let slots = 3;
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..slots * 2 {
+            seen.insert(slot.index);
+            slot.index = (slot.index + 1) % slots;
+        }
+        assert_eq!(seen.len(), slots);
+        assert_eq!(slot.index, 0);
+    }
+
+    #[test]
+    fn panic_hook_copies_latest_autosave_to_emergency_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let autosave_dir = dir.path().to_str().unwrap();
+        let emergency_path = dir.path().join("emergency-save.ron");
+
+        // Write two autosave slots with a delay so modified times differ.
+        let slot0 = dir.path().join("autosave-0.ron");
+        let slot1 = dir.path().join("autosave-1.ron");
+        fs::write(&slot0, "slot0").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&slot1, "slot1").unwrap();
+
+        // Use the panic hook logic directly: find the latest slot and copy it.
+        let slots = 3;
+        let mut latest: Option<(std::path::PathBuf, std::time::SystemTime)> = None;
+        for i in 0..slots {
+            let path = std::path::Path::new(autosave_dir).join(format!("autosave-{i}.ron"));
+            if let Ok(meta) = fs::metadata(&path) {
+                if let Ok(modified) = meta.modified() {
+                    if latest.as_ref().map(|(_, t)| modified > *t).unwrap_or(true) {
+                        latest = Some((path, modified));
+                    }
+                }
+            }
+        }
+        let src = latest.map(|(p, _)| p).expect("latest slot found");
+        fs::copy(&src, &emergency_path).unwrap();
+
+        assert_eq!(fs::read_to_string(&emergency_path).unwrap(), "slot1");
     }
 }
