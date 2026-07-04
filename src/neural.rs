@@ -1,5 +1,6 @@
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
+use serde::{Deserialize, Serialize};
 
 /// Feedforward MLP: inputs → hidden1 (per-neuron activation) → hidden2 (per-neuron activation) → outputs (tanh).
 /// Sensor/input and output counts are fixed; hidden layer sizes are selected from a Level 2 size class.
@@ -34,7 +35,7 @@ pub const W3_LEN: usize = N_OUTPUTS * MAX_H2;
 /// - Level 3: Simple NEAT — structural mutation, no speciation/crossover.
 /// - Level 4: Topology NEAT — speciation, historical markings, crossover.
 /// - Level 5: Recurrent NEAT — recurrence, lifetime learning, HyperNEAT.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum BrainLevel {
     Microbe = 0,
@@ -82,7 +83,7 @@ impl BrainLevel {
 }
 
 /// Fixed-brain size classes for Level 2. Level 1 creatures always use `Medium`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum BrainSize {
     /// Small: 7/5 — cheaper to run, less capacity.
@@ -188,7 +189,7 @@ impl BrainSize {
 /// that gives a neuron short-term memory (Level 1 of the neural complexity
 /// roadmap — memory emerging from a dedicated recurrent primitive rather than
 /// from network size alone).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Activation {
     Tanh = 0,
@@ -249,7 +250,7 @@ impl Activation {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Brain {
     /// Selected Level 2 size class. Determines how many of the allocated
     /// max-size neurons are active in the forward pass.
@@ -258,10 +259,13 @@ pub struct Brain {
     // is fixed and no per-creature heap allocation is needed for weights.
     // Logical shape is `active_h1 × N_INPUTS` for w1, `active_h2 × MAX_H1` for
     // w2, and `N_OUTPUTS × MAX_H2` for w3. Unused rows/columns are ignored.
+    #[serde(with = "serde_arrays")]
     w1: [f32; MAX_H1 * N_INPUTS],
     b1: [f32; MAX_H1],
+    #[serde(with = "serde_arrays")]
     w2: [f32; MAX_H2 * MAX_H1],
     b2: [f32; MAX_H2],
+    #[serde(with = "serde_arrays")]
     w3: [f32; N_OUTPUTS * MAX_H2],
     b3: [f32; N_OUTPUTS],
     /// Per-neuron activation function for each hidden layer. Output layer is

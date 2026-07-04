@@ -24,7 +24,7 @@ const COMBINED_LOG_PATH: &str = "logs/sim_combined.txt";
 /// Simulated seconds between stat-log rows.
 const LOG_INTERVAL: f32 = 5.0;
 /// Save format version for forward compatibility.
-const SAVE_VERSION: u32 = 4;
+const SAVE_VERSION: u32 = 5;
 
 const AUTOSAVE_DIR: &str = "saves";
 const AUTOSAVE_PREFIX: &str = "autosave";
@@ -45,6 +45,8 @@ pub(crate) struct CreatureRecord {
     health_max: f32,
     diet_spec: f32,
     diet_dominant: Option<u8>,
+    #[serde(default)]
+    brain: Option<CreatureBrain>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -148,10 +150,11 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         &Age,
         &Health,
         &DietaryLock,
+        &CreatureBrain,
     )>();
     let creatures: Vec<CreatureRecord> = creatures_query
         .iter(world)
-        .map(|(genome, pos, energy, age, health, diet)| CreatureRecord {
+        .map(|(genome, pos, energy, age, health, diet, brain)| CreatureRecord {
             genome: genome.0.bytes.to_vec(),
             x: pos.0.x,
             y: pos.0.y,
@@ -162,6 +165,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
             health_max: health.max,
             diet_spec: diet.specialization,
             diet_dominant: diet.dominant_type.map(|t| t as u8),
+            brain: Some(brain.clone()),
         })
         .collect();
     drop(creatures_query);
@@ -321,10 +325,16 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
         let genome = Genome { bytes };
         let id = world
             .spawn((
-                CreatureBundle::new(Vec2::new(rec.x, rec.y), genome, &mut load_rng, None),
+                CreatureBundle::new(Vec2::new(rec.x, rec.y), genome.clone(), &mut load_rng, None),
                 DespawnOnExit(AppState::InGame),
             ))
             .id();
+        let brain = rec.brain.clone().unwrap_or_else(|| {
+            let phenotype = genome.decode();
+            CreatureBrain::Fixed(Box::new(crate::neural::Brain::from_seed(
+                phenotype.neural_seed,
+            )))
+        });
         world.entity_mut(id).insert((
             Energy {
                 current: rec.energy,
@@ -344,6 +354,7 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
                     _ => None,
                 }),
             },
+            brain,
         ));
     }
 
@@ -623,6 +634,7 @@ fn build_save_data(
             &Age,
             &Health,
             &DietaryLock,
+            &CreatureBrain,
         ),
         With<Creature>,
     >,
@@ -644,7 +656,7 @@ fn build_save_data(
 ) -> SaveData {
     let creatures: Vec<CreatureRecord> = creature_query
         .iter()
-        .map(|(genome, pos, energy, age, health, diet)| CreatureRecord {
+        .map(|(genome, pos, energy, age, health, diet, brain)| CreatureRecord {
             genome: genome.0.bytes.to_vec(),
             x: pos.0.x,
             y: pos.0.y,
@@ -655,6 +667,7 @@ fn build_save_data(
             health_max: health.max,
             diet_spec: diet.specialization,
             diet_dominant: diet.dominant_type.map(|t| t as u8),
+            brain: Some(brain.clone()),
         })
         .collect();
 
@@ -800,6 +813,7 @@ fn autosave_system(
             &Age,
             &Health,
             &DietaryLock,
+            &CreatureBrain,
         ),
         With<Creature>,
     >,
@@ -872,6 +886,7 @@ fn handle_save_request(
             &Age,
             &Health,
             &DietaryLock,
+            &CreatureBrain,
         ),
         With<Creature>,
     >,
@@ -1580,6 +1595,67 @@ mod tests {
             from_loaded, from_original,
             "Loaded RNG should resume from the same state"
         );
+    }
+
+    #[test]
+    fn creature_brain_roundtrips_through_ron() {
+        use crate::neat::{InnovationTracker, NeatGenome};
+        use crate::neural::{Brain, BrainSize};
+
+        // Fixed brain (Level 2 size class).
+        let mut fixed = Brain::from_seed(123);
+        fixed.size = BrainSize::Large;
+        let fixed_record = CreatureRecord {
+            genome: vec![0u8; 128],
+            x: 0.0,
+            y: 0.0,
+            energy: 50.0,
+            energy_max: 100.0,
+            age: 10.0,
+            health: 80.0,
+            health_max: 100.0,
+            diet_spec: 0.0,
+            diet_dominant: None,
+            brain: Some(crate::components::CreatureBrain::Fixed(Box::new(fixed.clone()))),
+        };
+        let text = ron::ser::to_string_pretty(&fixed_record, ron::ser::PrettyConfig::default()).unwrap();
+        let loaded: CreatureRecord = ron::from_str(&text).unwrap();
+        assert!(loaded.brain.is_some());
+        let inputs = [0.5f32; crate::neural::N_INPUTS];
+        match loaded.brain.unwrap() {
+            crate::components::CreatureBrain::Fixed(mut b) => {
+                assert_eq!(b.size, BrainSize::Large);
+                assert_eq!(b.forward(&inputs), fixed.forward(&inputs));
+            }
+            _ => panic!("expected fixed brain"),
+        }
+
+        // NEAT brain.
+        let mut tracker = InnovationTracker::new();
+        let neat = NeatGenome::from_brain_pruned(&fixed, 8, &mut tracker);
+        let neat_record = CreatureRecord {
+            genome: vec![0u8; 128],
+            x: 0.0,
+            y: 0.0,
+            energy: 50.0,
+            energy_max: 100.0,
+            age: 10.0,
+            health: 80.0,
+            health_max: 100.0,
+            diet_spec: 0.0,
+            diet_dominant: None,
+            brain: Some(crate::components::CreatureBrain::Neat(Box::new(neat.clone()))),
+        };
+        let text = ron::ser::to_string_pretty(&neat_record, ron::ser::PrettyConfig::default()).unwrap();
+        let loaded: CreatureRecord = ron::from_str(&text).unwrap();
+        assert!(loaded.brain.is_some());
+        match loaded.brain.unwrap() {
+            crate::components::CreatureBrain::Neat(g) => {
+                assert_eq!(g.node_count(), neat.node_count());
+                assert_eq!(g.connection_count(), neat.connection_count());
+            }
+            _ => panic!("expected neat brain"),
+        }
     }
 
     #[test]

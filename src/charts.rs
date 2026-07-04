@@ -91,7 +91,7 @@ impl Default for DeathCausesLines {
 #[derive(Resource, Clone, Copy)]
 pub struct BrainComplexityLines {
     pub fixed: bool,
-    pub neat: bool,
+    pub level_0: bool,
     pub level_1: bool,
     pub level_2: bool,
     pub level_3: bool,
@@ -104,12 +104,12 @@ impl Default for BrainComplexityLines {
     fn default() -> Self {
         Self {
             fixed: true,
-            neat: true,
-            level_1: false,
-            level_2: false,
-            level_3: false,
-            level_4: false,
-            level_5: false,
+            level_0: true,
+            level_1: true,
+            level_2: true,
+            level_3: true,
+            level_4: true,
+            level_5: true,
             avg_latch: true,
         }
     }
@@ -484,59 +484,108 @@ fn render_brain_complexity_tab(
 
     Plot::new("brain_complexity_plot")
         .height(300.0)
-        .legend(egui_plot::Legend::default())
         .include_x(start_time)
         .include_x(end_time)
+        .allow_drag(false)
+        .allow_zoom(false)
+        .allow_scroll(false)
+        .allow_boxed_zoom(false)
         .show(ui, |plot_ui| {
-            if lines.fixed {
+            if lines.fixed && series_has_data(&analytics.fixed_brain_count) {
                 let fixed = build_line_points(&analytics.fixed_brain_count, start_time, end_time);
-                plot_ui.line(Line::new("Fixed brains", PlotPoints::new(fixed)));
+                plot_ui.line(
+                    Line::new("Fixed brains", PlotPoints::new(fixed)).color(BRAIN_COLOR_FIXED),
+                );
             }
-            if lines.neat {
-                let neat = build_line_points(&analytics.neat_brain_count, start_time, end_time);
-                plot_ui.line(Line::new("NEAT brains", PlotPoints::new(neat)));
+            if lines.level_0 && series_has_data(&analytics.level_0_count) {
+                let v = build_line_points(&analytics.level_0_count, start_time, end_time);
+                plot_ui.line(Line::new("Level 0 (Microbe)", PlotPoints::new(v)).color(BRAIN_COLOR_L0));
             }
-            if lines.level_1 {
+            if lines.level_1 && series_has_data(&analytics.level_1_count) {
                 let v = build_line_points(&analytics.level_1_count, start_time, end_time);
-                plot_ui.line(Line::new("Level 1 (Simple Fixed)", PlotPoints::new(v)));
+                plot_ui.line(Line::new("Level 1 (Simple Fixed)", PlotPoints::new(v)).color(BRAIN_COLOR_L1));
             }
-            if lines.level_2 {
+            if lines.level_2 && series_has_data(&analytics.level_2_count) {
                 let v = build_line_points(&analytics.level_2_count, start_time, end_time);
-                plot_ui.line(Line::new("Level 2 (Variable Fixed)", PlotPoints::new(v)));
+                plot_ui.line(Line::new("Level 2 (Variable Fixed)", PlotPoints::new(v)).color(BRAIN_COLOR_L2));
             }
-            if lines.level_3 {
+            if lines.level_3 && series_has_data(&analytics.level_3_count) {
                 let v = build_line_points(&analytics.level_3_count, start_time, end_time);
-                plot_ui.line(Line::new("Level 3 (Simple NEAT)", PlotPoints::new(v)));
+                plot_ui.line(Line::new("Level 3 (Simple NEAT)", PlotPoints::new(v)).color(BRAIN_COLOR_L3));
             }
-            if lines.level_4 {
+            if lines.level_4 && series_has_data(&analytics.level_4_count) {
                 let v = build_line_points(&analytics.level_4_count, start_time, end_time);
-                plot_ui.line(Line::new("Level 4 (Topology NEAT)", PlotPoints::new(v)));
+                plot_ui.line(Line::new("Level 4 (Topology NEAT)", PlotPoints::new(v)).color(BRAIN_COLOR_L4));
             }
-            if lines.level_5 {
+            if lines.level_5 && series_has_data(&analytics.level_5_count) {
                 let v = build_line_points(&analytics.level_5_count, start_time, end_time);
-                plot_ui.line(Line::new("Level 5 (Recurrent NEAT)", PlotPoints::new(v)));
+                plot_ui.line(Line::new("Level 5 (Recurrent NEAT)", PlotPoints::new(v)).color(BRAIN_COLOR_L5));
             }
-            if lines.avg_latch {
+            if lines.avg_latch && series_has_data(&analytics.avg_latch_nodes) {
                 let latch = build_line_points(&analytics.avg_latch_nodes, start_time, end_time);
-                plot_ui.line(Line::new("Avg latch nodes", PlotPoints::new(latch)));
+                plot_ui.line(Line::new("Avg latch nodes", PlotPoints::new(latch)).color(BRAIN_COLOR_LATCH));
             }
         });
 
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut lines.fixed, "Fixed brains");
-        ui.checkbox(&mut lines.neat, "NEAT brains");
+    ui.horizontal_wrapped(|ui| {
+        legend_item(ui, "Fixed", BRAIN_COLOR_FIXED, &analytics.fixed_brain_count, &mut lines.fixed);
+        legend_item(ui, "Level 0", BRAIN_COLOR_L0, &analytics.level_0_count, &mut lines.level_0);
+        legend_item(ui, "Level 1", BRAIN_COLOR_L1, &analytics.level_1_count, &mut lines.level_1);
+        legend_item(ui, "Level 2", BRAIN_COLOR_L2, &analytics.level_2_count, &mut lines.level_2);
+        legend_item(ui, "Level 3", BRAIN_COLOR_L3, &analytics.level_3_count, &mut lines.level_3);
+        legend_item(ui, "Level 4", BRAIN_COLOR_L4, &analytics.level_4_count, &mut lines.level_4);
+        legend_item(ui, "Level 5", BRAIN_COLOR_L5, &analytics.level_5_count, &mut lines.level_5);
+        legend_item(
+            ui,
+            "Avg latch",
+            BRAIN_COLOR_LATCH,
+            &analytics.avg_latch_nodes,
+            &mut lines.avg_latch,
+        );
     });
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut lines.level_1, "Level 1");
-        ui.checkbox(&mut lines.level_2, "Level 2");
-        ui.checkbox(&mut lines.level_3, "Level 3");
-        ui.checkbox(&mut lines.level_4, "Level 4");
-        ui.checkbox(&mut lines.level_5, "Level 5");
+}
+
+/// Returns true if the time series has at least one point with a non-zero value.
+fn series_has_data(series: &TimeSeries) -> bool {
+    series.points.iter().any(|p| p.value != 0.0)
+}
+
+/// Colors used for the Brain Complexity chart lines and their matching legend.
+const BRAIN_COLOR_FIXED: egui::Color32 = egui::Color32::from_rgb(55, 126, 184);
+const BRAIN_COLOR_L0: egui::Color32 = egui::Color32::from_rgb(150, 150, 150);
+const BRAIN_COLOR_L1: egui::Color32 = egui::Color32::from_rgb(77, 175, 74);
+const BRAIN_COLOR_L2: egui::Color32 = egui::Color32::from_rgb(255, 193, 7);
+const BRAIN_COLOR_L3: egui::Color32 = egui::Color32::from_rgb(228, 87, 46);
+const BRAIN_COLOR_L4: egui::Color32 = egui::Color32::from_rgb(152, 78, 163);
+const BRAIN_COLOR_L5: egui::Color32 = egui::Color32::from_rgb(222, 45, 38);
+const BRAIN_COLOR_LATCH: egui::Color32 = egui::Color32::from_rgb(23, 190, 207);
+
+/// Draw a small colored square followed by the series name and current value.
+/// Clicking the item toggles the corresponding line on/off (Factorio-style).
+fn legend_item(
+    ui: &mut egui::Ui,
+    label: &str,
+    color: egui::Color32,
+    series: &TimeSeries,
+    enabled: &mut bool,
+) {
+    if !series_has_data(series) {
+        return;
+    }
+    let value = series.points.last().map(|p| p.value).unwrap_or(0.0);
+    let display_color = if *enabled { color } else { egui::Color32::GRAY };
+    let response = ui.horizontal(|ui| {
+        let size = egui::vec2(10.0, 10.0);
+        let (rect, _response) = ui.allocate_at_least(size, egui::Sense::hover());
+        ui.painter().rect_filled(rect, 0.0, display_color);
+        ui.add_space(2.0);
+        ui.label(format!("{}: {:.1}", label, value));
     });
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut lines.avg_latch, "Avg latch nodes");
-    });
+    if response.response.clicked() {
+        *enabled = !*enabled;
+    }
+    ui.add_space(8.0);
 }
 
 /// Build plot points for a time series over [start_time, end_time].

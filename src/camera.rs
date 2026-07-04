@@ -12,6 +12,9 @@ const VIEWPORT_MARGIN_TILES: f32 = 10.0;
 /// Screen-space pixel distance the mouse must travel while held down before
 /// a left-click is treated as a drag instead of a click (Factorio-style).
 const DRAG_THRESHOLD_PX: f32 = 6.0;
+/// Distance from the window edge where a left-click is ignored as a drag start.
+/// This prevents dragging the map when grabbing the OS window-resize handles.
+const WINDOW_RESIZE_MARGIN_PX: f32 = 8.0;
 
 /// Tracks whether the left mouse button is currently panning the camera.
 /// Other systems (e.g. creature/food selection) read `dragging` on the
@@ -52,18 +55,28 @@ pub fn drag_camera(
     };
 
     if mouse_input.just_pressed(MouseButton::Left) {
-        let over_egui = egui_ctx
+        let egui_wants_pointer = egui_ctx
             .ctx_mut()
-            .map(|ctx| ctx.is_pointer_over_area())
+            .map(|ctx| ctx.wants_pointer_input())
             .unwrap_or(false);
         drag_state.dragging = false;
-        if over_egui {
+        if egui_wants_pointer {
             drag_state.press_pos = None;
             drag_state.last_pos = None;
             return;
         }
-        drag_state.press_pos = window.cursor_position();
-        drag_state.last_pos = drag_state.press_pos;
+        if let Some(pos) = window.cursor_position() {
+            let w = window.width();
+            let h = window.height();
+            let margin = WINDOW_RESIZE_MARGIN_PX;
+            if pos.x < margin || pos.x > w - margin || pos.y < margin || pos.y > h - margin {
+                drag_state.press_pos = None;
+                drag_state.last_pos = None;
+                return;
+            }
+            drag_state.press_pos = Some(pos);
+            drag_state.last_pos = Some(pos);
+        }
         return;
     }
 
@@ -146,9 +159,9 @@ fn zoom_camera(
     mut egui_ctx: EguiContexts,
     mut query: Query<(&mut Transform, &mut Projection), With<Camera2d>>,
 ) {
-    // Don't zoom the game map when the pointer is over an egui window (e.g. charts).
+    // Don't zoom the game map when egui is using the pointer (e.g. charts or resize handles).
     if let Ok(ctx) = egui_ctx.ctx_mut()
-        && ctx.is_pointer_over_area()
+        && ctx.wants_pointer_input()
     {
         return;
     }

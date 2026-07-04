@@ -10,6 +10,7 @@ rand_chacha = { version = "0.10", features = ["serde"] }
 ron = { version = "0.12.1", features = ["integer128"] }
 rayon = "1.10"
 serde = { version = "1.0.228", features = ["derive"] }
+serde_arrays = "0.2"
 sha2 = "0.11.0"
 bevy_egui = "0.39"
 egui_plot = "0.34"

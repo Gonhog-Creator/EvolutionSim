@@ -16,10 +16,11 @@ pub struct DietCounts {
 /// Brain-complexity counts, sampled each interval.
 /// The `level_*` counts track how many creatures are at each evolutionary
 /// brain level (see `neural::BrainLevel`). `fixed_brains` is the sum of
-/// Level 1 and Level 2 creatures; `neat_brains` is Level 3.
+/// Level 1 and Level 2 creatures. Level 0 is microbes, which have no neural
+/// network.
 pub struct BrainComplexityCounts {
     pub fixed_brains: usize,
-    pub neat_brains: usize,
+    pub level_0: usize,
     pub level_1: usize,
     pub level_2: usize,
     pub level_3: usize,
@@ -54,13 +55,37 @@ pub struct TimeSeries {
     pub points: Vec<DataPoint>,
 }
 
-const MAX_TS_POINTS: usize = 3600;
+/// Soft cap that triggers compression. We sample once per second, so 108,000
+/// points is ~30 hours of raw data. When the buffer exceeds this, the oldest
+/// half is compressed by averaging pairs, leaving the newest 54,000 points
+/// (~15 hours) at full 1-second resolution. Older data keeps being
+/// re-compressed, so memory stays bounded but nothing is ever erased.
+const MAX_TS_POINTS: usize = 108_000;
 
 impl TimeSeries {
     pub fn push(&mut self, time: f32, value: f32) {
         self.points.push(DataPoint { time, value });
+        // Factorio-style retention: newest data is full-resolution, older data
+        // is progressively downsampled but never dropped. This preserves the
+        // entire simulation history while keeping memory bounded.
         if self.points.len() > MAX_TS_POINTS {
-            self.points.drain(0..(self.points.len() - MAX_TS_POINTS));
+            let n = self.points.len();
+            let half = n / 2;
+            let mut compressed = Vec::with_capacity(n - half / 2);
+            for i in (0..half).step_by(2) {
+                if i + 1 < half {
+                    let a = self.points[i];
+                    let b = self.points[i + 1];
+                    compressed.push(DataPoint {
+                        time: (a.time + b.time) * 0.5,
+                        value: (a.value + b.value) * 0.5,
+                    });
+                } else {
+                    compressed.push(self.points[i]);
+                }
+            }
+            compressed.extend_from_slice(&self.points[half..]);
+            self.points = compressed;
         }
     }
 
@@ -464,6 +489,7 @@ impl GenealogyTree {
 
 /// Full analytics resource. Persisted to save files.
 #[derive(Resource, Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AnalyticsData {
     pub population: TimeSeries,
     pub births: TimeSeries,
@@ -477,7 +503,7 @@ pub struct AnalyticsData {
     pub carnivore_pop: TimeSeries,
     pub microbe_pop: TimeSeries,
     pub fixed_brain_count: TimeSeries,
-    pub neat_brain_count: TimeSeries,
+    pub level_0_count: TimeSeries,
     pub level_1_count: TimeSeries,
     pub level_2_count: TimeSeries,
     pub level_3_count: TimeSeries,
@@ -521,7 +547,7 @@ impl AnalyticsData {
         self.microbe_pop.push(t, diet_counts.microbes as f32);
         self.fixed_brain_count
             .push(t, brain_counts.fixed_brains as f32);
-        self.neat_brain_count.push(t, brain_counts.neat_brains as f32);
+        self.level_0_count.push(t, brain_counts.level_0 as f32);
         self.level_1_count.push(t, brain_counts.level_1 as f32);
         self.level_2_count.push(t, brain_counts.level_2 as f32);
         self.level_3_count.push(t, brain_counts.level_3 as f32);

@@ -43,7 +43,7 @@ pub struct BodyPlanSpawned;
 /// (`neural::Brain`); `Neat` is a fully evolvable NEAT genome (Level 3),
 /// reached when a `Fixed`-brained parent "graduates" a child (see
 /// `neat::BrainLevelUnlock` and `sim::reproduction_system`).
-#[derive(Component, Debug, Clone)]
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub enum CreatureBrain {
     Fixed(Box<Brain>),
     Neat(Box<NeatGenome>),

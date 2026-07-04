@@ -70,7 +70,7 @@ impl BrainLevelUnlock {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NodeKind {
     Input,
     /// Always outputs 1.0. Standard NEAT trick: per-node bias is just an
@@ -81,7 +81,7 @@ pub enum NodeKind {
     Hidden,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NodeGene {
     pub id: NodeId,
     pub kind: NodeKind,
@@ -90,7 +90,7 @@ pub struct NodeGene {
     pub activation: Activation,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ConnectionGene {
     pub in_node: NodeId,
     pub out_node: NodeId,
@@ -174,7 +174,7 @@ impl InnovationTracker {
 }
 
 /// A single evolvable NEAT brain. Feedforward-only (see module docs).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NeatGenome {
     nodes: Vec<NodeGene>,
     id_to_index: HashMap<NodeId, usize>,

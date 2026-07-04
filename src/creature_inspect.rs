@@ -70,7 +70,7 @@ fn creature_click_system(
 ) {
     // Don't pick when egui is using the pointer.
     if let Ok(ctx) = egui_ctx.ctx_mut()
-        && ctx.is_pointer_over_area()
+        && ctx.wants_pointer_input()
     {
         return;
     }
@@ -184,7 +184,7 @@ fn food_click_system(
     mut selected: ResMut<SelectedFood>,
 ) {
     if let Ok(ctx) = egui_ctx.ctx_mut()
-        && ctx.is_pointer_over_area()
+        && ctx.wants_pointer_input()
     {
         return;
     }

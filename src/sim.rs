@@ -1817,19 +1817,21 @@ fn stats_system(
         >= crate::analytics::SAMPLE_INTERVAL
     {
         let mut fixed_brains = 0usize;
-        let mut neat_brains = 0usize;
         let mut level_counts = [0usize; 6];
         let mut latch_sum = 0usize;
         for brain in brain_query.iter() {
             let level = brain.level();
             level_counts[level as usize] += 1;
-            match brain {
-                CreatureBrain::Fixed(_) => fixed_brains += 1,
-                CreatureBrain::Neat(_) => neat_brains += 1,
+            if matches!(brain, CreatureBrain::Fixed(_)) {
+                fixed_brains += 1;
             }
             latch_sum += brain.latch_neuron_count();
         }
-        let brain_count = fixed_brains + neat_brains;
+        let brain_count = level_counts[1]
+            + level_counts[2]
+            + level_counts[3]
+            + level_counts[4]
+            + level_counts[5];
         let avg_latch = if brain_count > 0 {
             latch_sum as f32 / brain_count as f32
         } else {
@@ -1837,7 +1839,7 @@ fn stats_system(
         };
         BrainComplexityCounts {
             fixed_brains,
-            neat_brains,
+            level_0: microbe_count,
             level_1: level_counts[1],
             level_2: level_counts[2],
             level_3: level_counts[3],
@@ -1848,7 +1850,7 @@ fn stats_system(
     } else {
         BrainComplexityCounts {
             fixed_brains: 0,
-            neat_brains: 0,
+            level_0: 0,
             level_1: 0,
             level_2: 0,
             level_3: 0,
