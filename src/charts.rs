@@ -12,7 +12,18 @@ use crate::creature_inspect::{NeuralNetData, SelectedCreature};
 use crate::genome::{BodyPlan, Diet, OFF_COLOR, SpeciesId, derive_diet, genetic_complexity};
 use crate::neat::{NeatGenome, NodeKind};
 use crate::neural::{Activation, Brain, N_INPUTS, N_OUTPUTS};
-use crate::state::AppState;
+use crate::state::{AppState, PerformanceMetrics};
+
+/// Apply a legend click result: left toggles the line, right isolates it.
+macro_rules! handle_legend_click {
+    ($lines:expr, $key:expr, $flag:expr, $button:expr) => {
+        match $button {
+            Some(egui::PointerButton::Primary) => $flag = !$flag,
+            Some(egui::PointerButton::Secondary) => $lines.set_only($key),
+            _ => {}
+        }
+    };
+}
 
 /// Whether the analytics charts window is open.
 #[derive(Resource, Default)]
@@ -26,6 +37,7 @@ pub enum ChartTab {
     BirthsDeaths,
     DeathCauses,
     BrainComplexity,
+    Performance,
     Genealogy,
 }
 
@@ -51,6 +63,32 @@ impl Default for PopulationLines {
     }
 }
 
+impl PopulationLines {
+    fn set_only(&mut self, key: &str) {
+        self.total = false;
+        self.herbivores = false;
+        self.omnivores = false;
+        self.carnivores = false;
+        self.microbes = false;
+        match key {
+            "Total" => self.total = true,
+            "Herbivores" => self.herbivores = true,
+            "Omnivores" => self.omnivores = true,
+            "Carnivores" => self.carnivores = true,
+            "Microbes" => self.microbes = true,
+            _ => {}
+        }
+    }
+
+    fn set_all(&mut self, value: bool) {
+        self.total = value;
+        self.herbivores = value;
+        self.omnivores = value;
+        self.carnivores = value;
+        self.microbes = value;
+    }
+}
+
 /// Toggleable lines for the Births & Deaths chart.
 #[derive(Resource, Clone, Copy)]
 pub struct BirthsDeathsLines {
@@ -69,6 +107,26 @@ impl Default for BirthsDeathsLines {
     }
 }
 
+impl BirthsDeathsLines {
+    fn set_only(&mut self, key: &str) {
+        self.births = false;
+        self.deaths = false;
+        self.biogenesis = false;
+        match key {
+            "Births" => self.births = true,
+            "Deaths" => self.deaths = true,
+            "Biogenesis" => self.biogenesis = true,
+            _ => {}
+        }
+    }
+
+    fn set_all(&mut self, value: bool) {
+        self.births = value;
+        self.deaths = value;
+        self.biogenesis = value;
+    }
+}
+
 /// Toggleable lines for the Death Causes chart.
 #[derive(Resource, Clone, Copy)]
 pub struct DeathCausesLines {
@@ -84,6 +142,26 @@ impl Default for DeathCausesLines {
             age: true,
             combat: true,
         }
+    }
+}
+
+impl DeathCausesLines {
+    fn set_only(&mut self, key: &str) {
+        self.starvation = false;
+        self.age = false;
+        self.combat = false;
+        match key {
+            "Starvation" => self.starvation = true,
+            "Age" => self.age = true,
+            "Combat" => self.combat = true,
+            _ => {}
+        }
+    }
+
+    fn set_all(&mut self, value: bool) {
+        self.starvation = value;
+        self.age = value;
+        self.combat = value;
     }
 }
 
@@ -112,6 +190,156 @@ impl Default for BrainComplexityLines {
             level_5: true,
             avg_latch: true,
         }
+    }
+}
+
+impl BrainComplexityLines {
+    fn set_only(&mut self, key: &str) {
+        self.fixed = false;
+        self.level_0 = false;
+        self.level_1 = false;
+        self.level_2 = false;
+        self.level_3 = false;
+        self.level_4 = false;
+        self.level_5 = false;
+        self.avg_latch = false;
+        match key {
+            "Fixed" => self.fixed = true,
+            "Level 0" => self.level_0 = true,
+            "Level 1" => self.level_1 = true,
+            "Level 2" => self.level_2 = true,
+            "Level 3" => self.level_3 = true,
+            "Level 4" => self.level_4 = true,
+            "Level 5" => self.level_5 = true,
+            "Avg latch" => self.avg_latch = true,
+            _ => {}
+        }
+    }
+
+    fn set_all(&mut self, value: bool) {
+        self.fixed = value;
+        self.level_0 = value;
+        self.level_1 = value;
+        self.level_2 = value;
+        self.level_3 = value;
+        self.level_4 = value;
+        self.level_5 = value;
+        self.avg_latch = value;
+    }
+}
+
+/// Toggleable lines for the Performance chart.
+#[derive(Resource, Clone, Copy)]
+pub struct PerformanceLines {
+    pub ups: bool,
+    pub frame_time_ms: bool,
+    pub total_entities: bool,
+    pub creatures: bool,
+    pub sensor_ms: bool,
+    pub motor_ms: bool,
+    pub neural_ai_ms: bool,
+    pub neural_ai_neat_ms: bool,
+    pub movement_ms: bool,
+    pub forage_ms: bool,
+    pub metabolism_ms: bool,
+    pub reproduction_ms: bool,
+    pub spatial_hash_ms: bool,
+    pub light_grid_ms: bool,
+    pub sync_transforms_ms: bool,
+    pub save_ms: bool,
+    pub plant_ms: bool,
+    pub ui_ms: bool,
+    pub export_requested: bool,
+}
+
+impl Default for PerformanceLines {
+    fn default() -> Self {
+        Self {
+            ups: true,
+            frame_time_ms: true,
+            total_entities: true,
+            creatures: false,
+            sensor_ms: false,
+            motor_ms: false,
+            neural_ai_ms: false,
+            neural_ai_neat_ms: false,
+            movement_ms: false,
+            forage_ms: false,
+            metabolism_ms: false,
+            reproduction_ms: false,
+            spatial_hash_ms: false,
+            light_grid_ms: false,
+            sync_transforms_ms: false,
+            save_ms: false,
+            plant_ms: false,
+            ui_ms: false,
+            export_requested: false,
+        }
+    }
+}
+
+impl PerformanceLines {
+    fn set_only(&mut self, key: &str) {
+        self.ups = false;
+        self.frame_time_ms = false;
+        self.total_entities = false;
+        self.creatures = false;
+        self.sensor_ms = false;
+        self.motor_ms = false;
+        self.neural_ai_ms = false;
+        self.neural_ai_neat_ms = false;
+        self.movement_ms = false;
+        self.forage_ms = false;
+        self.metabolism_ms = false;
+        self.reproduction_ms = false;
+        self.spatial_hash_ms = false;
+        self.light_grid_ms = false;
+        self.sync_transforms_ms = false;
+        self.save_ms = false;
+        self.plant_ms = false;
+        self.ui_ms = false;
+        match key {
+            "UPS" => self.ups = true,
+            "Frame ms" => self.frame_time_ms = true,
+            "Entities" => self.total_entities = true,
+            "Creatures" => self.creatures = true,
+            "Sensor" => self.sensor_ms = true,
+            "Motor" => self.motor_ms = true,
+            "Neural AI" => self.neural_ai_ms = true,
+            "Neural NEAT" => self.neural_ai_neat_ms = true,
+            "Movement" => self.movement_ms = true,
+            "Forage" => self.forage_ms = true,
+            "Metabolism" => self.metabolism_ms = true,
+            "Reproduction" => self.reproduction_ms = true,
+            "Spatial hash" => self.spatial_hash_ms = true,
+            "Light grid" => self.light_grid_ms = true,
+            "Sync transforms" => self.sync_transforms_ms = true,
+            "Save" => self.save_ms = true,
+            "Plants" => self.plant_ms = true,
+            "UI" => self.ui_ms = true,
+            _ => {}
+        }
+    }
+
+    fn set_all(&mut self, value: bool) {
+        self.ups = value;
+        self.frame_time_ms = value;
+        self.total_entities = value;
+        self.creatures = value;
+        self.sensor_ms = value;
+        self.motor_ms = value;
+        self.neural_ai_ms = value;
+        self.neural_ai_neat_ms = value;
+        self.movement_ms = value;
+        self.forage_ms = value;
+        self.metabolism_ms = value;
+        self.reproduction_ms = value;
+        self.spatial_hash_ms = value;
+        self.light_grid_ms = value;
+        self.sync_transforms_ms = value;
+        self.save_ms = value;
+        self.plant_ms = value;
+        self.ui_ms = value;
     }
 }
 
@@ -144,6 +372,35 @@ impl TimeRange {
             TimeRange::TenMinutes => "10m",
             TimeRange::OneHour => "1h",
             TimeRange::All => "All",
+        }
+    }
+
+    /// Returns an egui_plot formatter that displays the x-axis in the unit
+    /// matching the selected time range (seconds, minutes, or hours).
+    fn x_axis_formatter(
+        &self,
+    ) -> impl Fn(egui_plot::GridMark, &std::ops::RangeInclusive<f64>) -> String + Copy {
+        match self {
+            TimeRange::OneMinute => |mark: egui_plot::GridMark, _: &std::ops::RangeInclusive<f64>| {
+                format!("{:.0}s", mark.value)
+            },
+            TimeRange::FiveMinutes | TimeRange::TenMinutes => {
+                |mark: egui_plot::GridMark, _: &std::ops::RangeInclusive<f64>| {
+                    format!("{:.1}m", mark.value / 60.0)
+                }
+            },
+            TimeRange::OneHour => |mark: egui_plot::GridMark, _: &std::ops::RangeInclusive<f64>| {
+                format!("{:.0}m", mark.value / 60.0)
+            },
+            TimeRange::All => |mark: egui_plot::GridMark, _: &std::ops::RangeInclusive<f64>| {
+                if mark.value >= 3600.0 {
+                    format!("{:.2}h", mark.value / 3600.0)
+                } else if mark.value >= 60.0 {
+                    format!("{:.0}m", mark.value / 60.0)
+                } else {
+                    format!("{:.0}s", mark.value)
+                }
+            },
         }
     }
 }
@@ -181,6 +438,7 @@ impl Plugin for ChartsPlugin {
             .init_resource::<BirthsDeathsLines>()
             .init_resource::<DeathCausesLines>()
             .init_resource::<BrainComplexityLines>()
+            .init_resource::<PerformanceLines>()
             .add_systems(
                 EguiPrimaryContextPass,
                 (
@@ -211,14 +469,20 @@ fn charts_window_system(
     mut bd_lines: ResMut<BirthsDeathsLines>,
     mut dc_lines: ResMut<DeathCausesLines>,
     mut bc_lines: ResMut<BrainComplexityLines>,
+    mut perf_lines: ResMut<PerformanceLines>,
     analytics: Res<AnalyticsData>,
+    metrics: Res<PerformanceMetrics>,
     spectral_config: Res<crate::world::SpectralConfig>,
+    mut timings: ResMut<crate::state::SystemTimings>,
 ) {
+    let _start = std::time::Instant::now();
     if !open.0 {
+        timings.record("ui_charts", _start.elapsed());
         return;
     }
 
     let Ok(ctx) = contexts.ctx_mut() else {
+        timings.record("ui_charts", _start.elapsed());
         return;
     };
 
@@ -230,6 +494,7 @@ fn charts_window_system(
                 ui.selectable_value(&mut *tab, ChartTab::BirthsDeaths, "Births & Deaths");
                 ui.selectable_value(&mut *tab, ChartTab::DeathCauses, "Death Causes");
                 ui.selectable_value(&mut *tab, ChartTab::BrainComplexity, "Brain Complexity");
+                ui.selectable_value(&mut *tab, ChartTab::Performance, "Performance");
                 ui.selectable_value(&mut *tab, ChartTab::Genealogy, "Genealogy");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Close").clicked() {
@@ -252,6 +517,14 @@ fn charts_window_system(
                 ChartTab::BrainComplexity => {
                     render_brain_complexity_tab(ui, &analytics, &mut time_range, &mut bc_lines)
                 }
+                ChartTab::Performance => {
+                    render_performance_tab(
+                        ui,
+                        &metrics,
+                        &mut time_range,
+                        &mut perf_lines,
+                    )
+                }
                 ChartTab::Genealogy => render_genealogy_tab(
                     ui,
                     &analytics,
@@ -262,6 +535,7 @@ fn charts_window_system(
                 ),
             }
         });
+    timings.record("ui_charts", _start.elapsed());
 }
 
 fn render_population_tab(
@@ -297,40 +571,105 @@ fn render_population_tab(
 
     Plot::new("population_plot")
         .height(300.0)
-        .legend(egui_plot::Legend::default())
         .include_x(start_time)
         .include_x(end_time)
+        .x_axis_formatter(time_range.x_axis_formatter())
         .show(ui, |plot_ui| {
             if lines.total {
                 let points = build_line_points(&analytics.population, start_time, end_time);
-                plot_ui.line(Line::new("Total", PlotPoints::new(points)));
+                plot_ui.line(Line::new("Total", PlotPoints::new(points)).color(POP_COLOR_TOTAL));
             }
             if lines.herbivores {
                 let herb = build_line_points(&analytics.herbivore_pop, start_time, end_time);
-                plot_ui.line(Line::new("Herbivores", PlotPoints::new(herb)));
+                plot_ui.line(
+                    Line::new("Herbivores", PlotPoints::new(herb)).color(POP_COLOR_HERBIVORE),
+                );
             }
             if lines.omnivores {
                 let omni = build_line_points(&analytics.omnivore_pop, start_time, end_time);
-                plot_ui.line(Line::new("Omnivores", PlotPoints::new(omni)));
+                plot_ui.line(
+                    Line::new("Omnivores", PlotPoints::new(omni)).color(POP_COLOR_OMNIVORE),
+                );
             }
             if lines.carnivores {
                 let carn = build_line_points(&analytics.carnivore_pop, start_time, end_time);
-                plot_ui.line(Line::new("Carnivores", PlotPoints::new(carn)));
+                plot_ui.line(
+                    Line::new("Carnivores", PlotPoints::new(carn)).color(POP_COLOR_CARNIVORE),
+                );
             }
             if lines.microbes {
                 let microbe = build_line_points(&analytics.microbe_pop, start_time, end_time);
-                plot_ui.line(Line::new("Microbes", PlotPoints::new(microbe)));
+                plot_ui.line(
+                    Line::new("Microbes", PlotPoints::new(microbe)).color(POP_COLOR_MICROBE),
+                );
             }
         });
 
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.checkbox(&mut lines.total, "Total");
-        ui.checkbox(&mut lines.herbivores, "Herbivores");
-        ui.checkbox(&mut lines.omnivores, "Omnivores");
-        ui.checkbox(&mut lines.carnivores, "Carnivores");
-        ui.checkbox(&mut lines.microbes, "Microbes");
+        if ui.button("Reset").clicked() {
+            lines.set_all(true);
+        }
     });
+    ui.add_space(2.0);
+    egui::ScrollArea::vertical()
+        .max_height(120.0)
+        .show(ui, |ui| {
+            handle_legend_click!(
+                lines,
+                "Total",
+                lines.total,
+                legend_item(ui, "Total", POP_COLOR_TOTAL, &analytics.population, lines.total)
+            );
+            handle_legend_click!(
+                lines,
+                "Herbivores",
+                lines.herbivores,
+                legend_item(
+                    ui,
+                    "Herbivores",
+                    POP_COLOR_HERBIVORE,
+                    &analytics.herbivore_pop,
+                    lines.herbivores
+                )
+            );
+            handle_legend_click!(
+                lines,
+                "Omnivores",
+                lines.omnivores,
+                legend_item(
+                    ui,
+                    "Omnivores",
+                    POP_COLOR_OMNIVORE,
+                    &analytics.omnivore_pop,
+                    lines.omnivores
+                )
+            );
+            handle_legend_click!(
+                lines,
+                "Carnivores",
+                lines.carnivores,
+                legend_item(
+                    ui,
+                    "Carnivores",
+                    POP_COLOR_CARNIVORE,
+                    &analytics.carnivore_pop,
+                    lines.carnivores
+                )
+            );
+            handle_legend_click!(
+                lines,
+                "Microbes",
+                lines.microbes,
+                legend_item(
+                    ui,
+                    "Microbes",
+                    POP_COLOR_MICROBE,
+                    &analytics.microbe_pop,
+                    lines.microbes
+                )
+            );
+        });
 }
 
 fn render_births_deaths_tab(
@@ -366,30 +705,61 @@ fn render_births_deaths_tab(
 
     Plot::new("births_deaths_plot")
         .height(300.0)
-        .legend(egui_plot::Legend::default())
         .include_x(start_time)
         .include_x(end_time)
+        .x_axis_formatter(time_range.x_axis_formatter())
         .show(ui, |plot_ui| {
             if lines.births {
                 let birth_points = build_line_points(&analytics.births, start_time, end_time);
-                plot_ui.line(Line::new("Births", PlotPoints::new(birth_points)));
+                plot_ui.line(Line::new("Births", PlotPoints::new(birth_points)).color(BD_COLOR_BIRTHS));
             }
             if lines.deaths {
                 let death_points = build_line_points(&analytics.deaths, start_time, end_time);
-                plot_ui.line(Line::new("Deaths", PlotPoints::new(death_points)));
+                plot_ui.line(Line::new("Deaths", PlotPoints::new(death_points)).color(BD_COLOR_DEATHS));
             }
             if lines.biogenesis {
                 let bio_points = build_line_points(&analytics.biogenesis, start_time, end_time);
-                plot_ui.line(Line::new("Biogenesis", PlotPoints::new(bio_points)));
+                plot_ui.line(
+                    Line::new("Biogenesis", PlotPoints::new(bio_points)).color(BD_COLOR_BIOGENESIS),
+                );
             }
         });
 
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.checkbox(&mut lines.births, "Births");
-        ui.checkbox(&mut lines.deaths, "Deaths");
-        ui.checkbox(&mut lines.biogenesis, "Biogenesis");
+        if ui.button("Reset").clicked() {
+            lines.set_all(true);
+        }
     });
+    ui.add_space(2.0);
+    egui::ScrollArea::vertical()
+        .max_height(120.0)
+        .show(ui, |ui| {
+            handle_legend_click!(
+                lines,
+                "Births",
+                lines.births,
+                legend_item(ui, "Births", BD_COLOR_BIRTHS, &analytics.births, lines.births)
+            );
+            handle_legend_click!(
+                lines,
+                "Deaths",
+                lines.deaths,
+                legend_item(ui, "Deaths", BD_COLOR_DEATHS, &analytics.deaths, lines.deaths)
+            );
+            handle_legend_click!(
+                lines,
+                "Biogenesis",
+                lines.biogenesis,
+                legend_item(
+                    ui,
+                    "Biogenesis",
+                    BD_COLOR_BIOGENESIS,
+                    &analytics.biogenesis,
+                    lines.biogenesis
+                )
+            );
+        });
 }
 
 fn render_death_causes_tab(
@@ -425,30 +795,61 @@ fn render_death_causes_tab(
 
     Plot::new("death_causes_plot")
         .height(300.0)
-        .legend(egui_plot::Legend::default())
         .include_x(start_time)
         .include_x(end_time)
+        .x_axis_formatter(time_range.x_axis_formatter())
         .show(ui, |plot_ui| {
             if lines.starvation {
                 let starve = build_line_points(&analytics.starvation_deaths, start_time, end_time);
-                plot_ui.line(Line::new("Starvation", PlotPoints::new(starve)));
+                plot_ui.line(
+                    Line::new("Starvation", PlotPoints::new(starve)).color(DC_COLOR_STARVATION),
+                );
             }
             if lines.age {
                 let age = build_line_points(&analytics.age_deaths, start_time, end_time);
-                plot_ui.line(Line::new("Age", PlotPoints::new(age)));
+                plot_ui.line(Line::new("Age", PlotPoints::new(age)).color(DC_COLOR_AGE));
             }
             if lines.combat {
                 let combat = build_line_points(&analytics.combat_deaths, start_time, end_time);
-                plot_ui.line(Line::new("Combat", PlotPoints::new(combat)));
+                plot_ui.line(Line::new("Combat", PlotPoints::new(combat)).color(DC_COLOR_COMBAT));
             }
         });
 
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.checkbox(&mut lines.starvation, "Starvation");
-        ui.checkbox(&mut lines.age, "Age");
-        ui.checkbox(&mut lines.combat, "Combat");
+        if ui.button("Reset").clicked() {
+            lines.set_all(true);
+        }
     });
+    ui.add_space(2.0);
+    egui::ScrollArea::vertical()
+        .max_height(120.0)
+        .show(ui, |ui| {
+            handle_legend_click!(
+                lines,
+                "Starvation",
+                lines.starvation,
+                legend_item(
+                    ui,
+                    "Starvation",
+                    DC_COLOR_STARVATION,
+                    &analytics.starvation_deaths,
+                    lines.starvation
+                )
+            );
+            handle_legend_click!(
+                lines,
+                "Age",
+                lines.age,
+                legend_item(ui, "Age", DC_COLOR_AGE, &analytics.age_deaths, lines.age)
+            );
+            handle_legend_click!(
+                lines,
+                "Combat",
+                lines.combat,
+                legend_item(ui, "Combat", DC_COLOR_COMBAT, &analytics.combat_deaths, lines.combat)
+            );
+        });
 }
 
 fn render_brain_complexity_tab(
@@ -490,6 +891,7 @@ fn render_brain_complexity_tab(
         .allow_zoom(false)
         .allow_scroll(false)
         .allow_boxed_zoom(false)
+        .x_axis_formatter(time_range.x_axis_formatter())
         .show(ui, |plot_ui| {
             if lines.fixed && series_has_data(&analytics.fixed_brain_count) {
                 let fixed = build_line_points(&analytics.fixed_brain_count, start_time, end_time);
@@ -528,28 +930,99 @@ fn render_brain_complexity_tab(
         });
 
     ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        legend_item(ui, "Fixed", BRAIN_COLOR_FIXED, &analytics.fixed_brain_count, &mut lines.fixed);
-        legend_item(ui, "Level 0", BRAIN_COLOR_L0, &analytics.level_0_count, &mut lines.level_0);
-        legend_item(ui, "Level 1", BRAIN_COLOR_L1, &analytics.level_1_count, &mut lines.level_1);
-        legend_item(ui, "Level 2", BRAIN_COLOR_L2, &analytics.level_2_count, &mut lines.level_2);
-        legend_item(ui, "Level 3", BRAIN_COLOR_L3, &analytics.level_3_count, &mut lines.level_3);
-        legend_item(ui, "Level 4", BRAIN_COLOR_L4, &analytics.level_4_count, &mut lines.level_4);
-        legend_item(ui, "Level 5", BRAIN_COLOR_L5, &analytics.level_5_count, &mut lines.level_5);
-        legend_item(
-            ui,
-            "Avg latch",
-            BRAIN_COLOR_LATCH,
-            &analytics.avg_latch_nodes,
-            &mut lines.avg_latch,
-        );
+    ui.horizontal(|ui| {
+        if ui.button("Reset").clicked() {
+            lines.set_all(true);
+        }
     });
+    ui.add_space(2.0);
+    egui::ScrollArea::vertical()
+        .max_height(120.0)
+        .show(ui, |ui| {
+            handle_legend_click!(
+                lines,
+                "Fixed",
+                lines.fixed,
+                legend_item(
+                    ui,
+                    "Fixed",
+                    BRAIN_COLOR_FIXED,
+                    &analytics.fixed_brain_count,
+                    lines.fixed
+                )
+            );
+            handle_legend_click!(
+                lines,
+                "Level 0",
+                lines.level_0,
+                legend_item(ui, "Level 0", BRAIN_COLOR_L0, &analytics.level_0_count, lines.level_0)
+            );
+            handle_legend_click!(
+                lines,
+                "Level 1",
+                lines.level_1,
+                legend_item(ui, "Level 1", BRAIN_COLOR_L1, &analytics.level_1_count, lines.level_1)
+            );
+            handle_legend_click!(
+                lines,
+                "Level 2",
+                lines.level_2,
+                legend_item(ui, "Level 2", BRAIN_COLOR_L2, &analytics.level_2_count, lines.level_2)
+            );
+            handle_legend_click!(
+                lines,
+                "Level 3",
+                lines.level_3,
+                legend_item(ui, "Level 3", BRAIN_COLOR_L3, &analytics.level_3_count, lines.level_3)
+            );
+            handle_legend_click!(
+                lines,
+                "Level 4",
+                lines.level_4,
+                legend_item(ui, "Level 4", BRAIN_COLOR_L4, &analytics.level_4_count, lines.level_4)
+            );
+            handle_legend_click!(
+                lines,
+                "Level 5",
+                lines.level_5,
+                legend_item(ui, "Level 5", BRAIN_COLOR_L5, &analytics.level_5_count, lines.level_5)
+            );
+            handle_legend_click!(
+                lines,
+                "Avg latch",
+                lines.avg_latch,
+                legend_item(
+                    ui,
+                    "Avg latch",
+                    BRAIN_COLOR_LATCH,
+                    &analytics.avg_latch_nodes,
+                    lines.avg_latch
+                )
+            );
+        });
 }
 
 /// Returns true if the time series has at least one point with a non-zero value.
 fn series_has_data(series: &TimeSeries) -> bool {
     series.points.iter().any(|p| p.value != 0.0)
 }
+
+/// Colors used for the Population chart lines and their matching legend.
+const POP_COLOR_TOTAL: egui::Color32 = egui::Color32::from_rgb(55, 126, 184);
+const POP_COLOR_HERBIVORE: egui::Color32 = egui::Color32::from_rgb(77, 175, 74);
+const POP_COLOR_OMNIVORE: egui::Color32 = egui::Color32::from_rgb(255, 193, 7);
+const POP_COLOR_CARNIVORE: egui::Color32 = egui::Color32::from_rgb(222, 45, 38);
+const POP_COLOR_MICROBE: egui::Color32 = egui::Color32::from_rgb(152, 78, 163);
+
+/// Colors used for the Births/Deaths chart lines and their matching legend.
+const BD_COLOR_BIRTHS: egui::Color32 = egui::Color32::from_rgb(77, 175, 74);
+const BD_COLOR_DEATHS: egui::Color32 = egui::Color32::from_rgb(222, 45, 38);
+const BD_COLOR_BIOGENESIS: egui::Color32 = egui::Color32::from_rgb(55, 126, 184);
+
+/// Colors used for the Death Causes chart lines and their matching legend.
+const DC_COLOR_STARVATION: egui::Color32 = egui::Color32::from_rgb(222, 45, 38);
+const DC_COLOR_AGE: egui::Color32 = egui::Color32::from_rgb(150, 150, 150);
+const DC_COLOR_COMBAT: egui::Color32 = egui::Color32::from_rgb(228, 87, 46);
 
 /// Colors used for the Brain Complexity chart lines and their matching legend.
 const BRAIN_COLOR_FIXED: egui::Color32 = egui::Color32::from_rgb(55, 126, 184);
@@ -561,31 +1034,283 @@ const BRAIN_COLOR_L4: egui::Color32 = egui::Color32::from_rgb(152, 78, 163);
 const BRAIN_COLOR_L5: egui::Color32 = egui::Color32::from_rgb(222, 45, 38);
 const BRAIN_COLOR_LATCH: egui::Color32 = egui::Color32::from_rgb(23, 190, 207);
 
-/// Draw a small colored square followed by the series name and current value.
-/// Clicking the item toggles the corresponding line on/off (Factorio-style).
+/// Draw a full-width clickable row with a colored square and the series name/value.
+/// Returns the pointer button that clicked the row, if any.
 fn legend_item(
     ui: &mut egui::Ui,
     label: &str,
     color: egui::Color32,
     series: &TimeSeries,
-    enabled: &mut bool,
-) {
+    enabled: bool,
+) -> Option<egui::PointerButton> {
     if !series_has_data(series) {
-        return;
+        return None;
     }
     let value = series.points.last().map(|p| p.value).unwrap_or(0.0);
-    let display_color = if *enabled { color } else { egui::Color32::GRAY };
-    let response = ui.horizontal(|ui| {
-        let size = egui::vec2(10.0, 10.0);
-        let (rect, _response) = ui.allocate_at_least(size, egui::Sense::hover());
-        ui.painter().rect_filled(rect, 0.0, display_color);
-        ui.add_space(2.0);
-        ui.label(format!("{}: {:.1}", label, value));
-    });
-    if response.response.clicked() {
-        *enabled = !*enabled;
+    let display_color = if enabled { color } else { egui::Color32::GRAY };
+
+    let row_height = ui.text_style_height(&egui::TextStyle::Body).max(16.0);
+    let (rect, response) =
+        ui.allocate_at_least(egui::vec2(ui.available_width(), row_height), egui::Sense::click());
+
+    let clicked = if response.clicked_by(egui::PointerButton::Primary) {
+        Some(egui::PointerButton::Primary)
+    } else if response.clicked_by(egui::PointerButton::Secondary) {
+        Some(egui::PointerButton::Secondary)
+    } else {
+        None
+    };
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 0.0, ui.visuals().widgets.hovered.bg_fill);
     }
+    if ui.is_rect_visible(rect) {
+        let color_rect = egui::Rect::from_min_size(
+            rect.min + egui::vec2(2.0, (row_height - 10.0) * 0.5),
+            egui::vec2(10.0, 10.0),
+        );
+        ui.painter().rect_filled(color_rect, 0.0, display_color);
+        let value_text = if value.fract().abs() < 0.05 {
+            format!("{:.0}", value)
+        } else {
+            format!("{:.1}", value)
+        };
+        ui.painter().text(
+            rect.min + egui::vec2(16.0, 0.0),
+            egui::Align2::LEFT_TOP,
+            format!("{}: {}", label, value_text),
+            egui::FontId::default(),
+            ui.visuals().text_color(),
+        );
+    }
+    clicked
+}
+
+/// Colors for the performance chart lines.
+const PERF_COLOR_UPS: egui::Color32 = egui::Color32::from_rgb(55, 126, 184);
+const PERF_COLOR_FRAME_TIME: egui::Color32 = egui::Color32::from_rgb(222, 45, 38);
+const PERF_COLOR_TOTAL_ENTITIES: egui::Color32 = egui::Color32::from_rgb(77, 175, 74);
+const PERF_COLOR_CREATURES: egui::Color32 = egui::Color32::from_rgb(152, 78, 163);
+const PERF_COLOR_SENSOR: egui::Color32 = egui::Color32::from_rgb(228, 87, 46);
+const PERF_COLOR_MOTOR: egui::Color32 = egui::Color32::from_rgb(255, 193, 7);
+const PERF_COLOR_NEURAL_AI: egui::Color32 = egui::Color32::from_rgb(23, 190, 207);
+const PERF_COLOR_NEURAL_AI_NEAT: egui::Color32 = egui::Color32::from_rgb(166, 86, 40);
+const PERF_COLOR_MOVEMENT: egui::Color32 = egui::Color32::from_rgb(102, 102, 102);
+const PERF_COLOR_FORAGE: egui::Color32 = egui::Color32::from_rgb(175, 100, 200);
+const PERF_COLOR_METABOLISM: egui::Color32 = egui::Color32::from_rgb(100, 150, 50);
+const PERF_COLOR_REPRODUCTION: egui::Color32 = egui::Color32::from_rgb(200, 100, 100);
+const PERF_COLOR_SPATIAL_HASH: egui::Color32 = egui::Color32::from_rgb(50, 100, 150);
+const PERF_COLOR_LIGHT_GRID: egui::Color32 = egui::Color32::from_rgb(150, 150, 50);
+const PERF_COLOR_SYNC_TRANSFORMS: egui::Color32 = egui::Color32::from_rgb(100, 100, 100);
+const PERF_COLOR_SAVE: egui::Color32 = egui::Color32::from_rgb(200, 50, 50);
+const PERF_COLOR_PLANT: egui::Color32 = egui::Color32::from_rgb(34, 139, 34);
+const PERF_COLOR_UI: egui::Color32 = egui::Color32::from_rgb(138, 43, 226);
+
+fn render_performance_tab(
+    ui: &mut egui::Ui,
+    metrics: &PerformanceMetrics,
+    time_range: &mut TimeRange,
+    lines: &mut PerformanceLines,
+) {
+    ui.horizontal(|ui| {
+        for range in [
+            TimeRange::All,
+            TimeRange::OneMinute,
+            TimeRange::FiveMinutes,
+            TimeRange::TenMinutes,
+            TimeRange::OneHour,
+        ] {
+            ui.selectable_value(time_range, range, range.label());
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Export CSV").clicked() {
+                lines.export_requested = true;
+            }
+        });
+    });
     ui.add_space(8.0);
+
+    let end_time = metrics.ups.points.last().map(|p| p.time).unwrap_or(0.0);
+    let start_time = time_range
+        .duration_secs()
+        .map(|d| end_time - d)
+        .unwrap_or(0.0);
+
+    Plot::new("performance_plot")
+        .height(300.0)
+        .include_x(start_time)
+        .include_x(end_time)
+        .allow_drag(false)
+        .allow_zoom(false)
+        .allow_scroll(false)
+        .allow_boxed_zoom(false)
+        .x_axis_formatter(time_range.x_axis_formatter())
+        .show(ui, |plot_ui| {
+            let mut draw = |enabled: bool, series: &TimeSeries, label: &str, color: egui::Color32| {
+                if enabled && series_has_data(series) {
+                    let pts = build_line_points(series, start_time, end_time);
+                    plot_ui.line(Line::new(label, PlotPoints::new(pts)).color(color));
+                }
+            };
+            draw(lines.ups, &metrics.ups, "UPS", PERF_COLOR_UPS);
+            draw(lines.frame_time_ms, &metrics.frame_time_ms, "Frame time (ms)", PERF_COLOR_FRAME_TIME);
+            draw(lines.total_entities, &metrics.total_entities, "Total entities", PERF_COLOR_TOTAL_ENTITIES);
+            draw(lines.creatures, &metrics.creatures, "Creatures", PERF_COLOR_CREATURES);
+            draw(lines.sensor_ms, &metrics.sensor_ms, "Sensor (ms)", PERF_COLOR_SENSOR);
+            draw(lines.motor_ms, &metrics.motor_ms, "Motor (ms)", PERF_COLOR_MOTOR);
+            draw(lines.neural_ai_ms, &metrics.neural_ai_ms, "Neural AI (ms)", PERF_COLOR_NEURAL_AI);
+            draw(
+                lines.neural_ai_neat_ms,
+                &metrics.neural_ai_neat_ms,
+                "Neural AI NEAT (ms)",
+                PERF_COLOR_NEURAL_AI_NEAT,
+            );
+            draw(lines.movement_ms, &metrics.movement_ms, "Movement (ms)", PERF_COLOR_MOVEMENT);
+            draw(lines.forage_ms, &metrics.forage_ms, "Forage (ms)", PERF_COLOR_FORAGE);
+            draw(lines.metabolism_ms, &metrics.metabolism_ms, "Metabolism (ms)", PERF_COLOR_METABOLISM);
+            draw(
+                lines.reproduction_ms,
+                &metrics.reproduction_ms,
+                "Reproduction (ms)",
+                PERF_COLOR_REPRODUCTION,
+            );
+            draw(
+                lines.spatial_hash_ms,
+                &metrics.spatial_hash_ms,
+                "Spatial hash (ms)",
+                PERF_COLOR_SPATIAL_HASH,
+            );
+            draw(lines.light_grid_ms, &metrics.light_grid_ms, "Light grid (ms)", PERF_COLOR_LIGHT_GRID);
+            draw(
+                lines.sync_transforms_ms,
+                &metrics.sync_transforms_ms,
+                "Sync transforms (ms)",
+                PERF_COLOR_SYNC_TRANSFORMS,
+            );
+            draw(lines.save_ms, &metrics.save_ms, "Save (ms)", PERF_COLOR_SAVE);
+            draw(lines.plant_ms, &metrics.plant_ms, "Plants (ms)", PERF_COLOR_PLANT);
+            draw(lines.ui_ms, &metrics.ui_ms, "UI (ms)", PERF_COLOR_UI);
+        });
+
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if ui.button("Reset").clicked() {
+            lines.set_all(true);
+        }
+    });
+    ui.add_space(2.0);
+    egui::ScrollArea::vertical()
+        .max_height(120.0)
+        .show(ui, |ui| {
+            handle_legend_click!(
+                lines,
+                "UPS",
+                lines.ups,
+                legend_item(ui, "UPS", PERF_COLOR_UPS, &metrics.ups, lines.ups)
+            );
+            handle_legend_click!(
+                lines,
+                "Frame ms",
+                lines.frame_time_ms,
+                legend_item(ui, "Frame ms", PERF_COLOR_FRAME_TIME, &metrics.frame_time_ms, lines.frame_time_ms)
+            );
+            handle_legend_click!(
+                lines,
+                "Entities",
+                lines.total_entities,
+                legend_item(ui, "Entities", PERF_COLOR_TOTAL_ENTITIES, &metrics.total_entities, lines.total_entities)
+            );
+            handle_legend_click!(
+                lines,
+                "Creatures",
+                lines.creatures,
+                legend_item(ui, "Creatures", PERF_COLOR_CREATURES, &metrics.creatures, lines.creatures)
+            );
+            handle_legend_click!(
+                lines,
+                "Sensor",
+                lines.sensor_ms,
+                legend_item(ui, "Sensor", PERF_COLOR_SENSOR, &metrics.sensor_ms, lines.sensor_ms)
+            );
+            handle_legend_click!(
+                lines,
+                "Motor",
+                lines.motor_ms,
+                legend_item(ui, "Motor", PERF_COLOR_MOTOR, &metrics.motor_ms, lines.motor_ms)
+            );
+            handle_legend_click!(
+                lines,
+                "Neural AI",
+                lines.neural_ai_ms,
+                legend_item(ui, "Neural AI", PERF_COLOR_NEURAL_AI, &metrics.neural_ai_ms, lines.neural_ai_ms)
+            );
+            handle_legend_click!(
+                lines,
+                "Neural NEAT",
+                lines.neural_ai_neat_ms,
+                legend_item(ui, "Neural NEAT", PERF_COLOR_NEURAL_AI_NEAT, &metrics.neural_ai_neat_ms, lines.neural_ai_neat_ms)
+            );
+            handle_legend_click!(
+                lines,
+                "Movement",
+                lines.movement_ms,
+                legend_item(ui, "Movement", PERF_COLOR_MOVEMENT, &metrics.movement_ms, lines.movement_ms)
+            );
+            handle_legend_click!(
+                lines,
+                "Forage",
+                lines.forage_ms,
+                legend_item(ui, "Forage", PERF_COLOR_FORAGE, &metrics.forage_ms, lines.forage_ms)
+            );
+            handle_legend_click!(
+                lines,
+                "Metabolism",
+                lines.metabolism_ms,
+                legend_item(ui, "Metabolism", PERF_COLOR_METABOLISM, &metrics.metabolism_ms, lines.metabolism_ms)
+            );
+            handle_legend_click!(
+                lines,
+                "Reproduction",
+                lines.reproduction_ms,
+                legend_item(ui, "Reproduction", PERF_COLOR_REPRODUCTION, &metrics.reproduction_ms, lines.reproduction_ms)
+            );
+            handle_legend_click!(
+                lines,
+                "Spatial hash",
+                lines.spatial_hash_ms,
+                legend_item(ui, "Spatial hash", PERF_COLOR_SPATIAL_HASH, &metrics.spatial_hash_ms, lines.spatial_hash_ms)
+            );
+            handle_legend_click!(
+                lines,
+                "Light grid",
+                lines.light_grid_ms,
+                legend_item(ui, "Light grid", PERF_COLOR_LIGHT_GRID, &metrics.light_grid_ms, lines.light_grid_ms)
+            );
+            handle_legend_click!(
+                lines,
+                "Sync transforms",
+                lines.sync_transforms_ms,
+                legend_item(ui, "Sync transforms", PERF_COLOR_SYNC_TRANSFORMS, &metrics.sync_transforms_ms, lines.sync_transforms_ms)
+            );
+            handle_legend_click!(
+                lines,
+                "Save",
+                lines.save_ms,
+                legend_item(ui, "Save", PERF_COLOR_SAVE, &metrics.save_ms, lines.save_ms)
+            );
+            handle_legend_click!(
+                lines,
+                "Plants",
+                lines.plant_ms,
+                legend_item(ui, "Plants", PERF_COLOR_PLANT, &metrics.plant_ms, lines.plant_ms)
+            );
+            handle_legend_click!(
+                lines,
+                "UI",
+                lines.ui_ms,
+                legend_item(ui, "UI", PERF_COLOR_UI, &metrics.ui_ms, lines.ui_ms)
+            );
+        });
 }
 
 /// Build plot points for a time series over [start_time, end_time].
@@ -1389,12 +2114,16 @@ fn creature_info_window_system(
     mut charts_open: ResMut<ChartsOpen>,
     mut chart_tab: ResMut<ChartTab>,
     mut selected_species: ResMut<SelectedSpecies>,
+    mut timings: ResMut<crate::state::SystemTimings>,
 ) {
+    let _start = std::time::Instant::now();
     let Some(entity) = selected.0 else {
+        timings.record("ui_creature", _start.elapsed());
         return;
     };
 
     let Ok(ctx) = contexts.ctx_mut() else {
+        timings.record("ui_creature", _start.elapsed());
         return;
     };
 
@@ -1538,6 +2267,7 @@ fn creature_info_window_system(
                 );
             });
     }
+    timings.record("ui_creature", _start.elapsed());
 }
 
 fn neural_network_window_system(
@@ -1545,12 +2275,16 @@ fn neural_network_window_system(
     selected: Res<SelectedCreature>,
     nn_data: Res<NeuralNetData>,
     microbe_query: Query<&Microbe>,
+    mut timings: ResMut<crate::state::SystemTimings>,
 ) {
+    let _start = std::time::Instant::now();
     let Some(entity) = selected.0 else {
+        timings.record("ui_neural", _start.elapsed());
         return;
     };
 
     let Ok(ctx) = contexts.ctx_mut() else {
+        timings.record("ui_neural", _start.elapsed());
         return;
     };
 
@@ -1575,6 +2309,7 @@ fn neural_network_window_system(
             }
             draw_neural_network(ui, &nn_data.activations, nn_data.brain.as_ref());
         });
+    timings.record("ui_neural", _start.elapsed());
 }
 
 fn draw_neural_network(

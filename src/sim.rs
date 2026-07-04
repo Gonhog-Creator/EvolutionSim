@@ -1875,7 +1875,11 @@ fn stats_system(
 
 /// Copy simulation positions into render transforms.
 /// Skips plant stems so their sway offset isn't overwritten.
-fn sync_transforms(mut query: Query<(&Position, &Velocity, &mut Transform), Without<StemSegment>>) {
+fn sync_transforms(
+    mut query: Query<(&Position, &Velocity, &mut Transform), Without<StemSegment>>,
+    mut timings: ResMut<crate::state::SystemTimings>,
+) {
+    let _start = std::time::Instant::now();
     for (pos, vel, mut transform) in query.iter_mut() {
         transform.translation.x = pos.0.x;
         transform.translation.y = pos.0.y;
@@ -1886,6 +1890,7 @@ fn sync_transforms(mut query: Query<(&Position, &Velocity, &mut Transform), With
             transform.rotation = Quat::from_rotation_z(angle);
         }
     }
+    timings.record("sync_transforms", _start.elapsed());
 }
 
 /// Visually scale juvenile creatures by their mature factor so newborns

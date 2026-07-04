@@ -6,7 +6,7 @@ use rand::{RngExt, SeedableRng};
 use crate::components::*;
 use crate::config::Settings;
 use crate::genome::PlantGenome;
-use crate::state::{AppState, SimLog, SimSpeed, SimStats, sim_active};
+use crate::state::{AppState, SimLog, SimSpeed, SimStats, SystemTimings, sim_active};
 use crate::world::{TileKind, WorldGrid};
 
 /// Cap of plants per biome to bound entity count.
@@ -523,6 +523,7 @@ fn grow_stalactites(
     grid: Res<WorldGrid>,
     sim_speed: Res<SimSpeed>,
     food_textures: Res<FoodTextures>,
+    mut timings: ResMut<SystemTimings>,
     mut plant_query: Query<(
         Entity,
         &mut PlantGrowth,
@@ -532,6 +533,7 @@ fn grow_stalactites(
     )>,
     stem_query: Query<(Entity, &StemSegment, &Position)>,
 ) {
+    let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
@@ -634,6 +636,7 @@ fn grow_stalactites(
             growth.stem_count += 1;
         }
     }
+    timings.record("plant_grow_stalactites", _start.elapsed());
 }
 
 /// Spawn pre-computed L-system segments as ECS entities over time.
@@ -643,6 +646,7 @@ fn grow_l_systems(
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
     sim_speed: Res<SimSpeed>,
+    mut timings: ResMut<SystemTimings>,
     mut plant_query: Query<(
         Entity,
         &mut PlantGrowth,
@@ -651,6 +655,7 @@ fn grow_l_systems(
         &PlantPhenotype,
     )>,
 ) {
+    let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
@@ -703,25 +708,39 @@ fn grow_l_systems(
         lsys.spawned_count = i;
         growth.stem_count = lsys.spawned_count;
     }
+    timings.record("plant_grow_l_systems", _start.elapsed());
 }
 
-fn despawn_depleted_buds(mut commands: Commands, query: Query<(Entity, &FoodBud)>) {
+fn despawn_depleted_buds(
+    mut commands: Commands,
+    mut timings: ResMut<SystemTimings>,
+    query: Query<(Entity, &FoodBud)>,
+) {
+    let _start = std::time::Instant::now();
     for (entity, bud) in query.iter() {
         if bud.remaining <= 0.0 && bud.growth_rate == 0.0 {
             commands.entity(entity).try_despawn();
         }
     }
+    timings.record("plant_despawn_buds", _start.elapsed());
 }
 
 /// Grow food buds every frame based on their growth_rate.
 /// This is decoupled from the spawn timer so buds regrow smoothly.
-fn bud_growth_system(time: Res<Time>, sim_speed: Res<SimSpeed>, mut query: Query<&mut FoodBud>) {
+fn bud_growth_system(
+    time: Res<Time>,
+    sim_speed: Res<SimSpeed>,
+    mut timings: ResMut<SystemTimings>,
+    mut query: Query<&mut FoodBud>,
+) {
+    let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
     for mut bud in query.iter_mut() {
         if bud.growth_rate > 0.0 && bud.remaining < bud.max_energy {
             bud.remaining = (bud.remaining + bud.growth_rate * dt).min(bud.max_energy);
         }
     }
+    timings.record("plant_bud_growth", _start.elapsed());
 }
 
 /// Continuously spawn new food buds on all stems of mature plants.
@@ -735,6 +754,7 @@ fn continuous_budding(
     mut grid: ResMut<WorldGrid>,
     mut stats: ResMut<SimStats>,
     mut log: ResMut<SimLog>,
+    mut timings: ResMut<SystemTimings>,
     mut plant_query: Query<
         (
             Entity,
@@ -748,6 +768,7 @@ fn continuous_budding(
     stem_query: Query<(Entity, &StemSegment, &Position)>,
     bud_query: Query<(Entity, &FoodBud, &Position)>,
 ) {
+    let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
@@ -994,13 +1015,19 @@ fn continuous_budding(
                 .wrapping_add(time.elapsed_secs() as u64),
         ));
     }
+    timings.record("plant_continuous_budding", _start.elapsed());
 }
 
 /// Gentle underwater sway for all plant stems.
 /// Instead of spinning each segment around its centre, we shift the tip
 /// position in an arc and apply a small rotation so the plant bends as
 /// one connected unit.
-fn sway_stems(time: Res<Time>, mut query: Query<(&StemSegment, &Position, &mut Transform)>) {
+fn sway_stems(
+    time: Res<Time>,
+    mut timings: ResMut<SystemTimings>,
+    mut query: Query<(&StemSegment, &Position, &mut Transform)>,
+) {
+    let _start = std::time::Instant::now();
     let t = time.elapsed_secs();
     for (stem, pos, mut transform) in query.iter_mut() {
         let phase = t * 1.2 + pos.0.x * 0.008;
@@ -1020,6 +1047,7 @@ fn sway_stems(time: Res<Time>, mut query: Query<(&StemSegment, &Position, &mut T
         let base_angle = stem.angle - std::f32::consts::FRAC_PI_2;
         transform.rotation = Quat::from_rotation_z(base_angle + bend * 0.4);
     }
+    timings.record("plant_sway", _start.elapsed());
 }
 
 /// Soft cap on simultaneous plant entities to keep spore reproduction bounded.
@@ -1042,6 +1070,7 @@ fn plant_spore_reproduction(
     grid: Res<WorldGrid>,
     food_textures: Res<FoodTextures>,
     mut rng: ResMut<crate::sim::SimRng>,
+    mut timings: ResMut<SystemTimings>,
     plant_query: Query<(
         &Position,
         &PlantSpecies,
@@ -1050,8 +1079,10 @@ fn plant_spore_reproduction(
     )>,
     existing_plants: Query<&Plant>,
 ) {
+    let _start = std::time::Instant::now();
     let total = existing_plants.iter().count();
     if total >= PLANT_POPULATION_CAP {
+        timings.record("plant_spore", _start.elapsed());
         return;
     }
     let world_width = settings.simulation.world_width;
@@ -1127,6 +1158,7 @@ fn plant_spore_reproduction(
         );
         budget -= 1;
     }
+    timings.record("plant_spore", _start.elapsed());
 }
 
 /// Like `spawn_plant` but uses an externally supplied (mutated) genome rather

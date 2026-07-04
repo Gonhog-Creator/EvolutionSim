@@ -111,12 +111,96 @@ pub fn sim_active(state: Res<State<AppState>>, paused: Res<Paused>) -> bool {
     *state.get() == AppState::InGame && !paused.0
 }
 
-/// Per-system execution times for the debug profiler display.
+/// Accumulated timing statistics for a single system over one sampling window.
+#[derive(Default, Clone, Copy)]
+pub struct AccumulatedTiming {
+    pub sum: Duration,
+    pub count: u32,
+    pub max: Duration,
+    pub min: Duration,
+}
+
+impl AccumulatedTiming {
+    pub fn add(&mut self, duration: Duration) {
+        self.sum += duration;
+        self.count += 1;
+        if duration > self.max {
+            self.max = duration;
+        }
+        if duration < self.min || self.count == 1 {
+            self.min = duration;
+        }
+    }
+
+    pub fn mean(&self) -> Duration {
+        if self.count == 0 {
+            Duration::ZERO
+        } else {
+            self.sum / self.count
+        }
+    }
+}
+
+/// Per-system execution times for the debug profiler display, plus an
+/// accumulator used to build historical performance metrics.
 #[derive(Resource, Default)]
-pub struct SystemTimings(pub HashMap<String, Duration>);
+pub struct SystemTimings {
+    pub current: HashMap<String, Duration>,
+    pub accumulated: HashMap<String, AccumulatedTiming>,
+}
 
 impl SystemTimings {
     pub fn record(&mut self, name: &str, duration: Duration) {
-        self.0.insert(name.to_string(), duration);
+        self.current.insert(name.to_string(), duration);
+        self.accumulated
+            .entry(name.to_string())
+            .or_default()
+            .add(duration);
+    }
+
+    /// Drain the accumulated timings and return them, resetting the accumulator.
+    pub fn take_accumulated(&mut self) -> HashMap<String, AccumulatedTiming> {
+        std::mem::take(&mut self.accumulated)
     }
 }
+
+/// Historical performance metrics. Sampled once per simulated second and
+/// written to `logs/performance.csv`. Each field is a TimeSeries so the data
+/// can be graphed in the charts window.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct PerformanceMetrics {
+    pub ups: crate::analytics::TimeSeries,
+    pub frame_time_ms: crate::analytics::TimeSeries,
+    pub total_entities: crate::analytics::TimeSeries,
+    pub creatures: crate::analytics::TimeSeries,
+    pub plants: crate::analytics::TimeSeries,
+    pub microbes: crate::analytics::TimeSeries,
+    pub food_buds: crate::analytics::TimeSeries,
+    pub stems: crate::analytics::TimeSeries,
+    pub sensor_ms: crate::analytics::TimeSeries,
+    pub motor_ms: crate::analytics::TimeSeries,
+    pub neural_ai_ms: crate::analytics::TimeSeries,
+    pub neural_ai_fixed_ms: crate::analytics::TimeSeries,
+    pub neural_ai_neat_ms: crate::analytics::TimeSeries,
+    pub movement_ms: crate::analytics::TimeSeries,
+    pub forage_ms: crate::analytics::TimeSeries,
+    pub metabolism_ms: crate::analytics::TimeSeries,
+    pub signal_ms: crate::analytics::TimeSeries,
+    pub neural_attack_ms: crate::analytics::TimeSeries,
+    pub attack_ms: crate::analytics::TimeSeries,
+    pub reproduction_ms: crate::analytics::TimeSeries,
+    pub death_ms: crate::analytics::TimeSeries,
+    pub microbe_ms: crate::analytics::TimeSeries,
+    pub stats_ms: crate::analytics::TimeSeries,
+    pub spatial_hash_ms: crate::analytics::TimeSeries,
+    pub light_grid_ms: crate::analytics::TimeSeries,
+    pub step_signals_ms: crate::analytics::TimeSeries,
+    pub world_physics_ms: crate::analytics::TimeSeries,
+    pub sync_transforms_ms: crate::analytics::TimeSeries,
+    pub avg_neat_nodes: crate::analytics::TimeSeries,
+    pub avg_neat_connections: crate::analytics::TimeSeries,
+    pub save_ms: crate::analytics::TimeSeries,
+    pub plant_ms: crate::analytics::TimeSeries,
+    pub ui_ms: crate::analytics::TimeSeries,
+}
+

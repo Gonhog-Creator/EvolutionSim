@@ -899,8 +899,11 @@ pub(crate) fn update_light_grid(
     mut light_grid: ResMut<LightGrid>,
     grid: Res<WorldGrid>,
     stats: Res<crate::state::SimStats>,
+    mut timings: ResMut<crate::state::SystemTimings>,
 ) {
+    let _start = std::time::Instant::now();
     if light_grid.levels.is_empty() {
+        timings.record("light_grid", _start.elapsed());
         return;
     }
 
@@ -942,6 +945,7 @@ pub(crate) fn update_light_grid(
                 light_grid.levels[y * w + x].spectrum = surface_spectrum;
             }
         }
+        timings.record("light_grid", _start.elapsed());
         return;
     }
 
@@ -979,6 +983,7 @@ pub(crate) fn update_light_grid(
             cur_x += dx_per_row;
         }
     }
+    timings.record("light_grid", _start.elapsed());
 }
 
 // ── Sky background: day/night color + stars ──
@@ -1173,7 +1178,9 @@ fn step_signals(
     mut signals: ResMut<SignalGrid>,
     grid: Res<WorldGrid>,
     mut solid_mask: Local<Vec<bool>>,
+    mut timings: ResMut<crate::state::SystemTimings>,
 ) {
+    let _start = std::time::Instant::now();
     let w = grid.width;
     let h = grid.height;
     solid_mask.resize(w * h, false);
@@ -1183,6 +1190,7 @@ fn step_signals(
         }
     }
     signals.step(solid_mask.as_ref());
+    timings.record("step_signals", _start.elapsed());
 }
 
 /// Marker for fluid tile sprites (for shimmer animation).
@@ -1423,8 +1431,15 @@ fn shimmer_water_tiles(time: Res<Time>, mut query: Query<(&mut Sprite, &Transfor
     }
 }
 
-fn step_world_physics(mut grid: ResMut<WorldGrid>, time: Res<Time>, sim_speed: Res<SimSpeed>) {
+fn step_world_physics(
+    mut grid: ResMut<WorldGrid>,
+    time: Res<Time>,
+    sim_speed: Res<SimSpeed>,
+    mut timings: ResMut<crate::state::SystemTimings>,
+) {
+    let _start = std::time::Instant::now();
     grid.physics_step(time.delta_secs() * sim_speed.0);
+    timings.record("world_physics", _start.elapsed());
 }
 
 #[cfg(test)]

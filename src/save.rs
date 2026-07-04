@@ -15,14 +15,19 @@ use crate::config::Settings;
 use crate::genome::{Genome, PlantGenome};
 use crate::neat::BrainLevelUnlock;
 use crate::plants::{self, BudTimer};
-use crate::state::{AppState, SimStats, sim_active};
+use crate::state::{
+    AppState, PerformanceMetrics, SimStats, SystemTimings, UpsTracker, sim_active,
+};
 use crate::world::{Tile, TileKind, WorldGrid};
 
 const SAVE_PATH: &str = "saves/save.ron";
 const LOG_PATH: &str = "logs/stats.csv";
+const PERFORMANCE_LOG_PATH: &str = "logs/performance.csv";
 const COMBINED_LOG_PATH: &str = "logs/sim_combined.txt";
 /// Simulated seconds between stat-log rows.
 const LOG_INTERVAL: f32 = 5.0;
+/// Simulated seconds between performance-log rows.
+const PERFORMANCE_LOG_INTERVAL: f32 = 1.0;
 /// Save format version for forward compatibility.
 const SAVE_VERSION: u32 = 5;
 
@@ -531,6 +536,12 @@ struct AutosaveTimer {
     last: f32,
 }
 
+/// Tracks the last elapsed time a performance row was written.
+#[derive(Resource, Default)]
+struct PerformanceLogTimer {
+    last: f32,
+}
+
 /// Tracks the next rotating autosave slot index.
 #[derive(Resource, Default)]
 struct AutosaveSlot {
@@ -577,6 +588,7 @@ impl Plugin for SavePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LogTimer>()
             .init_resource::<AutosaveTimer>()
+            .init_resource::<PerformanceLogTimer>()
             .init_resource::<AutosaveSlot>()
             .init_resource::<SaveRequest>()
             .init_resource::<SaveDialogState>()
@@ -587,6 +599,7 @@ impl Plugin for SavePlugin {
                 (
                     load_on_enter.before(crate::world::init_world),
                     init_log,
+                    init_performance_log,
                     init_autosave,
                     apply_world_gen_seed,
                 ),
@@ -597,11 +610,12 @@ impl Plugin for SavePlugin {
                     load_system,
                     handle_save_request,
                     autosave_system,
+                    handle_performance_export,
                     clear_loaded_from_save.after(load_system),
                 )
                     .run_if(in_state(AppState::InGame)),
             )
-            .add_systems(Update, log_system.run_if(sim_active));
+            .add_systems(Update, (log_system, performance_sampling_system).run_if(sim_active));
 
         install_panic_hook();
     }
@@ -805,6 +819,7 @@ fn autosave_system(
     analytics: Res<AnalyticsData>,
     brain_level_unlock: Res<BrainLevelUnlock>,
     grid: Res<WorldGrid>,
+    mut timings: ResMut<SystemTimings>,
     creature_query: Query<
         (
             &CreatureGenome,
@@ -846,6 +861,7 @@ fn autosave_system(
     }
     timer.last = elapsed;
 
+    let _start = std::time::Instant::now();
     let data = build_save_data(
         &rng,
         &stats,
@@ -862,6 +878,7 @@ fn autosave_system(
     let path = autosave_path(slot.index);
     write_save_data(&data, &path, &stats);
     slot.index = (slot.index + 1) % slots;
+    timings.record("save", _start.elapsed());
 
     // Update the global crash-hook state so a panic can copy the latest slot.
     AUTOSAVE_SLOT_COUNT.store(slots, Ordering::Relaxed);
@@ -878,6 +895,7 @@ fn handle_save_request(
     analytics: Res<AnalyticsData>,
     brain_level_unlock: Res<BrainLevelUnlock>,
     grid: Res<WorldGrid>,
+    mut timings: ResMut<SystemTimings>,
     creature_query: Query<
         (
             &CreatureGenome,
@@ -911,6 +929,7 @@ fn handle_save_request(
         return;
     }
 
+    let _start = std::time::Instant::now();
     let data = build_save_data(
         &rng,
         &stats,
@@ -932,6 +951,7 @@ fn handle_save_request(
     let safe_name = name.replace(|c: char| !c.is_alphanumeric() && c != '-' && c != '_', "_");
     let path = format!("saves/{safe_name}.ron");
     write_save_data(&data, &path, &stats);
+    timings.record("save", _start.elapsed());
 
     save_request.requested = false;
     save_request.name = None;
@@ -1284,6 +1304,25 @@ fn init_log(mut timer: ResMut<LogTimer>) {
     }
 }
 
+fn init_performance_log(mut timer: ResMut<PerformanceLogTimer>) {
+    timer.last = 0.0;
+    if let Err(e) = fs::create_dir_all("logs") {
+        error!("log: failed to create logs dir: {e}");
+        return;
+    }
+    let header = concat!(
+        "elapsed,ups,frame_time_ms,total_entities,creatures,plants,microbes,food_buds,stems,",
+        "sensor_ms,motor_ms,neural_ai_ms,neural_ai_fixed_ms,neural_ai_neat_ms,",
+        "movement_ms,forage_ms,metabolism_ms,signal_ms,neural_attack_ms,attack_ms,",
+        "reproduction_ms,death_ms,microbe_ms,stats_ms,",
+        "spatial_hash_ms,light_grid_ms,step_signals_ms,world_physics_ms,sync_transforms_ms,",
+        "avg_neat_nodes,avg_neat_connections,save_ms,plant_ms,ui_ms\n"
+    );
+    if let Err(e) = fs::write(PERFORMANCE_LOG_PATH, header) {
+        error!("log: failed to init {PERFORMANCE_LOG_PATH}: {e}");
+    }
+}
+
 fn init_autosave(mut timer: ResMut<AutosaveTimer>, settings: Res<Settings>) {
     timer.last = 0.0;
     AUTOSAVE_SLOT_COUNT.store(settings.simulation.autosave_slots.max(1), Ordering::Relaxed);
@@ -1341,6 +1380,168 @@ fn log_system(
         "[stats] t={:.0}s pop={} births={} deaths={} fixed={} neat={}",
         stats.elapsed, stats.population, stats.births, stats.deaths, fixed, neat
     );
+}
+
+/// Samples accumulated system timings and entity counts every simulated
+/// second, stores them in `PerformanceMetrics`, and appends to `performance.csv`.
+#[allow(clippy::too_many_arguments)]
+fn performance_sampling_system(
+    stats: Res<SimStats>,
+    ups: Res<UpsTracker>,
+    mut timer: ResMut<PerformanceLogTimer>,
+    mut timings: ResMut<SystemTimings>,
+    mut metrics: ResMut<PerformanceMetrics>,
+    creature_query: Query<(), With<Creature>>,
+    plant_query: Query<(), With<Plant>>,
+    microbe_query: Query<(), With<Microbe>>,
+    food_bud_query: Query<(), With<FoodBud>>,
+    stem_query: Query<(), With<StemSegment>>,
+    brain_query: Query<&CreatureBrain, With<Creature>>,
+) {
+    if stats.elapsed - timer.last < PERFORMANCE_LOG_INTERVAL {
+        return;
+    }
+    timer.last = stats.elapsed;
+    let t = stats.elapsed;
+
+    let accumulated = timings.take_accumulated();
+    let get_ms = |name: &str| -> f32 {
+        accumulated
+            .get(name)
+            .map(|a| a.mean().as_secs_f32() * 1000.0)
+            .unwrap_or(0.0)
+    };
+    // Save/autosave runs infrequently, so use the max duration within the window
+    // to expose lag spikes rather than the mean over the whole second.
+    let save_ms = accumulated
+        .get("save")
+        .map(|a| a.max.as_secs_f32() * 1000.0)
+        .unwrap_or(0.0);
+
+    let creatures = creature_query.iter().count();
+    let plants = plant_query.iter().count();
+    let microbes = microbe_query.iter().count();
+    let food_buds = food_bud_query.iter().count();
+    let stems = stem_query.iter().count();
+    let total_entities = creatures + plants + microbes + food_buds + stems;
+
+    let mut neat_nodes = 0usize;
+    let mut neat_connections = 0usize;
+    let mut neat_count = 0usize;
+    for brain in brain_query.iter() {
+        if let CreatureBrain::Neat(genome) = brain {
+            neat_count += 1;
+            neat_nodes += genome.node_count();
+            neat_connections += genome.connection_count();
+        }
+    }
+    let avg_neat_nodes = if neat_count > 0 {
+        neat_nodes as f32 / neat_count as f32
+    } else {
+        0.0
+    };
+    let avg_neat_connections = if neat_count > 0 {
+        neat_connections as f32 / neat_count as f32
+    } else {
+        0.0
+    };
+
+    // Push to in-memory time series.
+    let frame_time_ms = if ups.current > 0.0 {
+        1000.0 / ups.current
+    } else {
+        0.0
+    };
+    metrics.ups.push(t, ups.current);
+    metrics.frame_time_ms.push(t, frame_time_ms);
+    metrics.total_entities.push(t, total_entities as f32);
+    metrics.creatures.push(t, creatures as f32);
+    metrics.plants.push(t, plants as f32);
+    metrics.microbes.push(t, microbes as f32);
+    metrics.food_buds.push(t, food_buds as f32);
+    metrics.stems.push(t, stems as f32);
+    metrics.sensor_ms.push(t, get_ms("sensor"));
+    metrics.motor_ms.push(t, get_ms("motor"));
+    metrics.neural_ai_ms.push(t, get_ms("neural_ai"));
+    metrics.neural_ai_fixed_ms.push(t, get_ms("neural_ai_fixed"));
+    metrics.neural_ai_neat_ms.push(t, get_ms("neural_ai_neat"));
+    metrics.movement_ms.push(t, get_ms("movement"));
+    metrics.forage_ms.push(t, get_ms("forage"));
+    metrics.metabolism_ms.push(t, get_ms("metabolism"));
+    metrics.signal_ms.push(t, get_ms("signal"));
+    metrics.neural_attack_ms.push(t, get_ms("neural_attack"));
+    metrics.attack_ms.push(t, get_ms("attack"));
+    metrics.reproduction_ms.push(t, get_ms("reproduction"));
+    metrics.death_ms.push(t, get_ms("death"));
+    metrics.microbe_ms.push(t, get_ms("microbe"));
+    metrics.stats_ms.push(t, get_ms("stats"));
+    metrics.spatial_hash_ms.push(t, get_ms("spatial_hash"));
+    metrics.light_grid_ms.push(t, get_ms("light_grid"));
+    metrics.step_signals_ms.push(t, get_ms("step_signals"));
+    metrics.world_physics_ms.push(t, get_ms("world_physics"));
+    metrics.sync_transforms_ms.push(t, get_ms("sync_transforms"));
+    metrics.avg_neat_nodes.push(t, avg_neat_nodes);
+    metrics.avg_neat_connections.push(t, avg_neat_connections);
+    metrics.save_ms.push(t, save_ms);
+    let plant_ms = accumulated
+        .iter()
+        .filter(|(k, _)| k.starts_with("plant_"))
+        .map(|(_, a)| a.mean().as_secs_f32() * 1000.0)
+        .sum::<f32>();
+    let ui_ms = accumulated
+        .iter()
+        .filter(|(k, _)| k.starts_with("ui_"))
+        .map(|(_, a)| a.mean().as_secs_f32() * 1000.0)
+        .sum::<f32>();
+    metrics.plant_ms.push(t, plant_ms);
+    metrics.ui_ms.push(t, ui_ms);
+
+    let row = format!(
+        "{:.1},{:.2},{:.3},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}\n",
+        t,
+        ups.current,
+        frame_time_ms,
+        total_entities,
+        creatures,
+        plants,
+        microbes,
+        food_buds,
+        stems,
+        get_ms("sensor"),
+        get_ms("motor"),
+        get_ms("neural_ai"),
+        get_ms("neural_ai_fixed"),
+        get_ms("neural_ai_neat"),
+        get_ms("movement"),
+        get_ms("forage"),
+        get_ms("metabolism"),
+        get_ms("signal"),
+        get_ms("neural_attack"),
+        get_ms("attack"),
+        get_ms("reproduction"),
+        get_ms("death"),
+        get_ms("microbe"),
+        get_ms("stats"),
+        get_ms("spatial_hash"),
+        get_ms("light_grid"),
+        get_ms("step_signals"),
+        get_ms("world_physics"),
+        get_ms("sync_transforms"),
+        avg_neat_nodes,
+        avg_neat_connections,
+        save_ms,
+        plant_ms,
+        ui_ms
+    );
+
+    match fs::OpenOptions::new().append(true).open(PERFORMANCE_LOG_PATH) {
+        Ok(mut file) => {
+            if let Err(e) = file.write_all(row.as_bytes()) {
+                error!("performance: append failed: {e}");
+            }
+        }
+        Err(e) => error!("performance: open failed: {e}"),
+    }
 }
 
 /// Write a human-readable log of the world creation to `logs/world_creation.txt`.
@@ -1522,6 +1723,81 @@ pub fn write_genealogy_log(analytics: &AnalyticsData, elapsed: f32) {
         Ok(_) => bevy::log::info!("write_genealogy_log: wrote genealogy report to {path}"),
         Err(e) => bevy::log::error!("write_genealogy_log: write failed: {e}"),
     }
+}
+
+/// Copy the current `performance.csv` to a timestamped export file with a
+/// metadata header so you can share it for analysis.
+fn format_export_timestamp() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let secs_per_day = 86_400u64;
+    let days_since_epoch = now / secs_per_day;
+    let sec_of_day = now % secs_per_day;
+    let hour = sec_of_day / 3_600;
+    let minute = (sec_of_day % 3_600) / 60;
+    let second = sec_of_day % 60;
+    let year = 1970 + days_since_epoch / 365;
+    let day_of_year = days_since_epoch % 365;
+    let month = (day_of_year / 30).max(1).min(12);
+    let day = (day_of_year % 30).max(1).min(28);
+    format!("{year:04}-{month:02}-{day:02}_{hour:02}-{minute:02}-{second:02}")
+}
+
+pub fn export_performance_metrics(
+    settings: &Settings,
+    start_time: std::time::Instant,
+) -> Option<String> {
+    if let Err(e) = fs::create_dir_all("exports") {
+        error!("performance export: failed to create exports dir: {e}");
+        return None;
+    }
+    let path = format!(
+        "exports/performance_{}.csv",
+        format_export_timestamp()
+    );
+    let contents = match fs::read_to_string(PERFORMANCE_LOG_PATH) {
+        Ok(c) => c,
+        Err(e) => {
+            error!("performance export: failed to read {PERFORMANCE_LOG_PATH}: {e}");
+            return None;
+        }
+    };
+    let runtime = start_time.elapsed();
+    let header = format!(
+        "# EvolutionSim performance export\n# seed: {}\n# world: {}x{} tiles, {}x{} units\n# target_ups: {}\n# wall_runtime_s: {:.1}\n# save_version: {}\n",
+        settings.simulation.seed,
+        settings.simulation.world_tiles_width,
+        settings.simulation.world_tiles_height,
+        settings.simulation.world_width,
+        settings.simulation.world_height,
+        settings.simulation.target_ups,
+        runtime.as_secs_f32(),
+        SAVE_VERSION
+    );
+    match fs::write(&path, format!("{header}{contents}")) {
+        Ok(_) => {
+            info!("performance export: wrote {path}");
+            Some(path)
+        }
+        Err(e) => {
+            error!("performance export: failed to write {path}: {e}");
+            None
+        }
+    }
+}
+
+fn handle_performance_export(
+    mut lines: ResMut<crate::charts::PerformanceLines>,
+    settings: Res<Settings>,
+    start_time: Res<crate::ui::AppStartTime>,
+) {
+    if !lines.export_requested {
+        return;
+    }
+    lines.export_requested = false;
+    export_performance_metrics(&settings, start_time.0);
 }
 
 /// Install a global panic hook that copies the most recent autosave to an

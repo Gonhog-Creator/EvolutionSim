@@ -116,11 +116,22 @@ enum ZoneCheckboxAction {
     ShowLight,
 }
 
+/// Wall-clock time when the application started. Used for performance exports.
+#[derive(Resource)]
+pub struct AppStartTime(pub std::time::Instant);
+
+impl Default for AppStartTime {
+    fn default() -> Self {
+        Self(std::time::Instant::now())
+    }
+}
+
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<DebugZones>()
+        app.init_resource::<AppStartTime>()
+            .init_resource::<DebugZones>()
             .init_resource::<DebugMenuOpen>()
             .init_resource::<UpsTracker>()
             .init_resource::<SimSpeed>()
@@ -716,7 +727,9 @@ fn update_hud(
     paused: Res<Paused>,
     sim_speed: Res<SimSpeed>,
     mut query: Query<&mut Text, With<HudText>>,
+    mut timings: ResMut<SystemTimings>,
 ) {
+    let _start = std::time::Instant::now();
     let speed_label = match sim_speed.0 {
         1.0 => "1x",
         3.0 => "3x",
@@ -733,6 +746,7 @@ fn update_hud(
             if paused.0 { "\n\n[PAUSED]" } else { "" },
         );
     }
+    timings.record("ui_hud", _start.elapsed());
 }
 
 /// New games start paused at 1x so the player can inspect the world before
@@ -1011,7 +1025,9 @@ fn update_ups_display(
     debug_open: Res<DebugMenuOpen>,
     tracker: Res<UpsTracker>,
     mut text_query: Query<(&mut Text, &mut Visibility), With<UpsText>>,
+    mut timings: ResMut<SystemTimings>,
 ) {
+    let _start = std::time::Instant::now();
     for (mut text, mut vis) in text_query.iter_mut() {
         *vis = if debug_open.0 {
             Visibility::Visible
@@ -1030,15 +1046,17 @@ fn update_ups_display(
         };
         text.0 = format!("UPS: {:.1} / 60 {}", ups, color_tag);
     }
+    timings.record("ui_ups", _start.elapsed());
 }
 
 fn update_debug_info(
     debug_open: Res<DebugMenuOpen>,
     tracker: Res<UpsTracker>,
-    timings: Res<SystemTimings>,
+    mut timings: ResMut<SystemTimings>,
     mut text_query: Query<(&mut Text, Option<&ProfilerText>, Option<&UpsHistoryText>)>,
     mut vis_query: Query<&mut Visibility, With<DebugInfo>>,
 ) {
+    let _start = std::time::Instant::now();
     for mut vis in &mut vis_query {
         *vis = if debug_open.0 {
             Visibility::Visible
@@ -1048,6 +1066,7 @@ fn update_debug_info(
     }
 
     if !debug_open.0 {
+        timings.record("ui_debug", _start.elapsed());
         return;
     }
 
@@ -1062,7 +1081,7 @@ fn update_debug_info(
             let max = tracker.history.iter().cloned().fold(0.0f32, f32::max);
             text.0 = format!("Avg: {:.1}  Min: {:.1}  Max: {:.1}", avg, min, max);
         } else if profiler.is_some() {
-            let mut entries: Vec<(&String, &std::time::Duration)> = timings.0.iter().collect();
+            let mut entries: Vec<(&String, &std::time::Duration)> = timings.current.iter().collect();
             entries.sort_by(|a, b| b.1.cmp(a.1));
             let total_us: u128 = entries.iter().map(|(_, d)| d.as_micros()).sum();
             let mut lines = Vec::with_capacity(entries.len() + 2);
@@ -1090,6 +1109,7 @@ fn update_debug_info(
             text.0 = lines.join("\n");
         }
     }
+    timings.record("ui_debug", _start.elapsed());
 }
 
 fn keyboard_controls(
