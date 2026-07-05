@@ -38,7 +38,7 @@ pub(crate) fn genome_from_vec(v: &[u8]) -> Genome {
 }
 
 /// How many genome bytes must differ to create a new species.
-const SPECIES_SPLIT_THRESHOLD: usize = 18;
+const SPECIES_SPLIT_THRESHOLD: usize = 24;
 /// Sample interval for time-series data (simulation seconds).
 pub(crate) const SAMPLE_INTERVAL: f32 = 1.0;
 

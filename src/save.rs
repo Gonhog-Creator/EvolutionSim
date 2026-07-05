@@ -16,7 +16,7 @@ use crate::genome::{Genome, PlantGenome};
 use crate::neat::BrainLevelUnlock;
 use crate::plants::{self, BudTimer};
 use crate::state::{
-    AppState, PerformanceMetrics, SimStats, SystemTimings, UpsTracker, sim_active,
+    AppState, PerformanceMetrics, SimLog, SimStats, SystemTimings, UpsTracker, sim_active,
 };
 use crate::world::{Tile, TileKind, WorldGrid};
 
@@ -29,12 +29,38 @@ const LOG_INTERVAL: f32 = 5.0;
 /// Simulated seconds between performance-log rows.
 const PERFORMANCE_LOG_INTERVAL: f32 = 1.0;
 /// Save format version for forward compatibility.
-const SAVE_VERSION: u32 = 5;
+const SAVE_VERSION: u32 = 6;
 
 const AUTOSAVE_DIR: &str = "saves";
 const AUTOSAVE_PREFIX: &str = "autosave";
 const AUTOSAVE_EXTENSION: &str = "ron";
 const EMERGENCY_SAVE_PATH: &str = "saves/emergency-save.ron";
+
+/// Check whether a save's format version is compatible with the current build.
+/// Returns `true` if loading should proceed. Older versions are allowed to load
+/// with a warning (so breaking changes can drop data without breaking the UX);
+/// newer versions are rejected because we cannot safely parse unknown data.
+fn verify_save_version(data: &SaveData, log: &mut SimLog, elapsed: f32) -> bool {
+    if data.version == SAVE_VERSION {
+        return true;
+    }
+    if data.version < SAVE_VERSION {
+        let msg = format!(
+            "Save version {} is older than current {}. Some data may be dropped or migrated.",
+            data.version, SAVE_VERSION
+        );
+        warn!("load: {}", msg);
+        log.push(elapsed, &msg);
+        return true;
+    }
+    let msg = format!(
+        "Save version {} is newer than current {}. Cannot load.",
+        data.version, SAVE_VERSION
+    );
+    error!("load: {}", msg);
+    log.push(elapsed, &msg);
+    false
+}
 
 // ── Save record structs ─────────────────────────────────────────────────────
 
@@ -988,6 +1014,13 @@ pub(crate) fn load_on_enter(world: &mut World) {
         }
     };
 
+    let elapsed = world.resource::<SimStats>().elapsed;
+    let mut log = world.resource_mut::<SimLog>();
+    if !verify_save_version(&data, &mut log, elapsed) {
+        return;
+    }
+    drop(log);
+
     load_world(world, data);
     world.resource_mut::<LoadedFromSave>().0 = true;
 }
@@ -996,19 +1029,25 @@ fn load_system(
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
     mut stats: ResMut<SimStats>,
+    mut log: ResMut<SimLog>,
     mut analytics: ResMut<AnalyticsData>,
     mut rng: ResMut<crate::sim::SimRng>,
     mut pending_load: ResMut<PendingLoad>,
     mut loaded: ResMut<LoadedFromSave>,
     food_textures: Res<FoodTextures>,
-    existing_creatures: Query<Entity, With<Creature>>,
-    existing_plants: Query<Entity, With<Plant>>,
-    existing_stems: Query<Entity, With<StemSegment>>,
     existing_buds: Query<(Entity, Option<&Children>), With<FoodBud>>,
-    existing_microbes: Query<Entity, With<Microbe>>,
-    existing_plant_bases: Query<Entity, With<PlantBase>>,
-    existing_corpses: Query<Entity, With<Corpse>>,
-    existing_cluster_nodes: Query<Entity, With<ClusterNodesSpawned>>,
+    existing_entities: Query<
+        Entity,
+        Or<(
+            With<Creature>,
+            With<Plant>,
+            With<StemSegment>,
+            With<Microbe>,
+            With<PlantBase>,
+            With<Corpse>,
+            With<ClusterNodesSpawned>,
+        )>,
+    >,
 ) {
     // Trigger on F9 keypress or when a pending load is set from the LoadSave screen.
     let load_path = if let Some(path) = pending_load.path.take() {
@@ -1034,14 +1073,12 @@ fn load_system(
         }
     };
 
+    if !verify_save_version(&data, &mut log, stats.elapsed) {
+        return;
+    }
+
     // ── Clear all existing entities ──
-    for entity in existing_creatures.iter() {
-        commands.entity(entity).despawn();
-    }
-    for entity in existing_plants.iter() {
-        commands.entity(entity).despawn();
-    }
-    for entity in existing_stems.iter() {
+    for entity in existing_entities.iter() {
         commands.entity(entity).despawn();
     }
     for (entity, children) in existing_buds.iter() {
@@ -1050,18 +1087,6 @@ fn load_system(
                 commands.entity(child).despawn();
             }
         }
-        commands.entity(entity).despawn();
-    }
-    for entity in existing_microbes.iter() {
-        commands.entity(entity).despawn();
-    }
-    for entity in existing_plant_bases.iter() {
-        commands.entity(entity).despawn();
-    }
-    for entity in existing_corpses.iter() {
-        commands.entity(entity).despawn();
-    }
-    for entity in existing_cluster_nodes.iter() {
         commands.entity(entity).despawn();
     }
 
@@ -1353,6 +1378,7 @@ fn log_system(
         stats.elapsed, stats.population, stats.births, stats.deaths, fixed, neat
     );
 
+    let _ = fs::create_dir_all("logs");
     match fs::OpenOptions::new().append(true).open(LOG_PATH) {
         Ok(mut file) => {
             if let Err(e) = file.write_all(row.as_bytes()) {
@@ -1363,6 +1389,7 @@ fn log_system(
     }
 
     // Append human-readable stats to the combined log.
+    let _ = fs::create_dir_all("logs");
     let combined_row = format!(
         "[t={:.1}s] Population: {} | Births: {} | Deaths: {} | Biogenesis: {} | Fixed: {} | NEAT: {}\n",
         stats.elapsed, stats.population, stats.births, stats.deaths, stats.biogenesis, fixed, neat
@@ -1534,6 +1561,7 @@ fn performance_sampling_system(
         ui_ms
     );
 
+    let _ = fs::create_dir_all("logs");
     match fs::OpenOptions::new().append(true).open(PERFORMANCE_LOG_PATH) {
         Ok(mut file) => {
             if let Err(e) = file.write_all(row.as_bytes()) {
@@ -1870,6 +1898,40 @@ mod tests {
         assert_eq!(
             from_loaded, from_original,
             "Loaded RNG should resume from the same state"
+        );
+    }
+
+    #[test]
+    fn verify_save_version_accepts_matching_and_older_rejects_newer() {
+        let mut log = SimLog::default();
+        let make_data = |version: u32| SaveData {
+            version,
+            rng: crate::sim::SimRng(ChaCha8Rng::seed_from_u64(0)),
+            stats: SimStats::default(),
+            creatures: vec![],
+            plants: vec![],
+            stems: vec![],
+            food_buds: vec![],
+            microbes: vec![],
+            world: None,
+            analytics: AnalyticsData::default(),
+            brain_level_unlock: BrainLevelUnlock::default_progression(),
+        };
+
+        assert!(verify_save_version(&make_data(SAVE_VERSION), &mut log, 0.0));
+        assert!(log.entries.is_empty());
+
+        assert!(verify_save_version(&make_data(SAVE_VERSION - 1), &mut log, 0.0));
+        assert!(
+            log.entries.iter().any(|e| e.contains("older")),
+            "older save should produce a warning in the log"
+        );
+        log.entries.clear();
+
+        assert!(!verify_save_version(&make_data(SAVE_VERSION + 1), &mut log, 0.0));
+        assert!(
+            log.entries.iter().any(|e| e.contains("newer")),
+            "newer save should produce an error in the log"
         );
     }
 

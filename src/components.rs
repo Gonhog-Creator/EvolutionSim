@@ -272,18 +272,10 @@ pub struct LSystem {
 pub enum PlantSpecies {
     Kelp,
     Stalactite,
-    /// Coral polyp clusters that grow in coral reef biomes.
-    CoralPolyp,
     /// Tubeworms that thrive at hydrothermal vents.
     Tubeworm,
-    /// Cold-resistant ice plant in the frozen sea.
-    IcePlant,
-    /// Toxic slime mold growing in the slime biome.
-    SlimeMold,
     /// Bioluminescent fern of the abyssal plains and fossil caves.
     Glowfern,
-    /// Salt-tolerant bush in the salt flats.
-    Saltbush,
 }
 
 /// A stem segment of a plant.

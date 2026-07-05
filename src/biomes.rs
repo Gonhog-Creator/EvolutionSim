@@ -192,11 +192,7 @@ impl Biome {
     /// Plant species native to this biome (sampled with replacement when spawning).
     pub fn plants(self) -> &'static [PlantSpecies] {
         match self {
-            Biome::SunlitShallows => &[
-                PlantSpecies::Kelp,
-                PlantSpecies::Kelp,
-                PlantSpecies::CoralPolyp,
-            ],
+            Biome::SunlitShallows => &[PlantSpecies::Kelp, PlantSpecies::Kelp],
             Biome::OpenOcean => &[PlantSpecies::Kelp, PlantSpecies::Kelp],
             Biome::KelpForest => &[
                 PlantSpecies::Kelp,
@@ -204,8 +200,7 @@ impl Biome {
                 PlantSpecies::Glowfern,
             ],
             Biome::CoralReef => &[
-                PlantSpecies::CoralPolyp,
-                PlantSpecies::CoralPolyp,
+                PlantSpecies::Kelp,
                 PlantSpecies::Kelp,
                 PlantSpecies::Glowfern,
             ],
@@ -219,13 +214,9 @@ impl Biome {
                 PlantSpecies::Stalactite,
                 PlantSpecies::Kelp,
             ],
-            Biome::FrozenSea => &[PlantSpecies::IcePlant, PlantSpecies::Kelp],
-            Biome::SlimeBiome => &[
-                PlantSpecies::SlimeMold,
-                PlantSpecies::SlimeMold,
-                PlantSpecies::Kelp,
-            ],
-            Biome::SaltFlats => &[PlantSpecies::Saltbush, PlantSpecies::Kelp],
+            Biome::FrozenSea => &[PlantSpecies::Kelp, PlantSpecies::Glowfern],
+            Biome::SlimeBiome => &[PlantSpecies::Kelp, PlantSpecies::Glowfern],
+            Biome::SaltFlats => &[PlantSpecies::Kelp, PlantSpecies::Glowfern],
             Biome::FossilCave => &[
                 PlantSpecies::Stalactite,
                 PlantSpecies::Stalactite,

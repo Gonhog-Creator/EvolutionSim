@@ -574,7 +574,7 @@ impl NeatGenome {
                 }
             }
         }
-        debug_assert_eq!(
+        assert_eq!(
             order.len(),
             n,
             "NeatGenome topology must stay acyclic (feedforward-only design)"
@@ -696,6 +696,14 @@ impl NeatGenome {
         self.connections[conn_idx].enabled = false;
 
         let new_id = tracker.split_node_id(old_innovation);
+        // If the same connection is split twice in one genome (e.g. it was
+        // re-enabled after a prior split), the cached node ID would collide.
+        // Allocate a fresh ID instead so every node in this genome stays unique.
+        let new_id = if self.id_to_index.contains_key(&new_id) {
+            tracker.alloc_node_id()
+        } else {
+            new_id
+        };
         let activation = Activation::ALL[rng.random_range(0..Activation::ALL.len())];
         let new_index = self.nodes.len();
         self.nodes.push(NodeGene {
@@ -738,15 +746,38 @@ impl NeatGenome {
     }
 
     /// Randomly flip a small fraction of connections' enabled/disabled bit.
+    /// Re-enabling a connection is only allowed if it keeps the topology
+    /// acyclic, otherwise the toggle is skipped. Disabled connections may become
+    /// part of a cycle if the graph changed while they were off, so this is a
+    /// required safety check for feedforward-only NEAT.
     pub fn mutate_toggle_enabled(&mut self, rng: &mut impl RngExt, rate: f32) {
-        let mut changed = false;
-        for c in self.connections.iter_mut() {
+        // Decide which indices to toggle in a read-only pass, then apply them.
+        // This avoids borrowing `self` mutably and immutably at the same time
+        // while calling `would_create_cycle`.
+        let mut toggles = Vec::new();
+        for (i, c) in self.connections.iter().enumerate() {
             if rng.random_range(0.0..1.0_f32) < rate {
-                c.enabled = !c.enabled;
-                changed = true;
+                // Re-enabling a connection could create a cycle if the graph
+                // changed while the connection was disabled. Verify before
+                // allowing it.
+                if !c.enabled {
+                    let from_idx = self.id_to_index.get(&c.in_node).copied();
+                    let to_idx = self.id_to_index.get(&c.out_node).copied();
+                    if let (Some(from_idx), Some(to_idx)) = (from_idx, to_idx) {
+                        if self.would_create_cycle(from_idx, to_idx) {
+                            continue;
+                        }
+                    } else {
+                        continue;
+                    }
+                }
+                toggles.push(i);
             }
         }
-        if changed {
+        for &i in &toggles {
+            self.connections[i].enabled = !self.connections[i].enabled;
+        }
+        if !toggles.is_empty() {
             self.topo_cache = None;
         }
     }
@@ -1033,6 +1064,31 @@ mod tests {
         for c in genome.connections() {
             assert!(c.weight >= -3.0 && c.weight <= 3.0);
             assert!(c.weight.is_finite());
+        }
+    }
+
+    #[test]
+    fn toggle_enabled_preserves_acyclicity_under_mutation() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let mut genome = NeatGenome::new_minimal(3, 2, &mut tracker, &mut r);
+        for _ in 0..200 {
+            let coin: f32 = r.random_range(0.0..1.0);
+            if coin < 0.3 {
+                genome.mutate_add_node(&mut tracker, &mut r);
+            } else if coin < 0.6 {
+                genome.mutate_add_connection(&mut tracker, &mut r);
+            } else {
+                genome.mutate_toggle_enabled(&mut r, 0.2);
+            }
+            genome.mutate_weights(&mut r, 0.5, 0.3);
+            // forward() recomputes and validates the topological order, so a
+            // cyclic topology would panic here.
+            let inputs = [0.1_f32; 3];
+            let out = genome.forward(&inputs);
+            for v in out {
+                assert!(v.is_finite());
+            }
         }
     }
 }

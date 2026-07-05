@@ -176,6 +176,7 @@ pub struct BrainComplexityLines {
     pub level_4: bool,
     pub level_5: bool,
     pub avg_latch: bool,
+    pub avg_neat_connections: bool,
 }
 
 impl Default for BrainComplexityLines {
@@ -189,6 +190,7 @@ impl Default for BrainComplexityLines {
             level_4: true,
             level_5: true,
             avg_latch: true,
+            avg_neat_connections: true,
         }
     }
 }
@@ -203,6 +205,7 @@ impl BrainComplexityLines {
         self.level_4 = false;
         self.level_5 = false;
         self.avg_latch = false;
+        self.avg_neat_connections = false;
         match key {
             "Fixed" => self.fixed = true,
             "Level 0" => self.level_0 = true,
@@ -212,6 +215,7 @@ impl BrainComplexityLines {
             "Level 4" => self.level_4 = true,
             "Level 5" => self.level_5 = true,
             "Avg latch" => self.avg_latch = true,
+            "Avg NEAT connections" => self.avg_neat_connections = true,
             _ => {}
         }
     }
@@ -225,6 +229,7 @@ impl BrainComplexityLines {
         self.level_4 = value;
         self.level_5 = value;
         self.avg_latch = value;
+        self.avg_neat_connections = value;
     }
 }
 
@@ -233,7 +238,6 @@ impl BrainComplexityLines {
 pub struct PerformanceLines {
     pub ups: bool,
     pub frame_time_ms: bool,
-    pub total_entities: bool,
     pub creatures: bool,
     pub sensor_ms: bool,
     pub motor_ms: bool,
@@ -257,7 +261,6 @@ impl Default for PerformanceLines {
         Self {
             ups: true,
             frame_time_ms: true,
-            total_entities: true,
             creatures: false,
             sensor_ms: false,
             motor_ms: false,
@@ -282,7 +285,6 @@ impl PerformanceLines {
     fn set_only(&mut self, key: &str) {
         self.ups = false;
         self.frame_time_ms = false;
-        self.total_entities = false;
         self.creatures = false;
         self.sensor_ms = false;
         self.motor_ms = false;
@@ -301,7 +303,6 @@ impl PerformanceLines {
         match key {
             "UPS" => self.ups = true,
             "Frame ms" => self.frame_time_ms = true,
-            "Entities" => self.total_entities = true,
             "Creatures" => self.creatures = true,
             "Sensor" => self.sensor_ms = true,
             "Motor" => self.motor_ms = true,
@@ -324,7 +325,6 @@ impl PerformanceLines {
     fn set_all(&mut self, value: bool) {
         self.ups = value;
         self.frame_time_ms = value;
-        self.total_entities = value;
         self.creatures = value;
         self.sensor_ms = value;
         self.motor_ms = value;
@@ -515,7 +515,7 @@ fn charts_window_system(
                     render_death_causes_tab(ui, &analytics, &mut time_range, &mut dc_lines)
                 }
                 ChartTab::BrainComplexity => {
-                    render_brain_complexity_tab(ui, &analytics, &mut time_range, &mut bc_lines)
+                    render_brain_complexity_tab(ui, &analytics, &metrics, &mut time_range, &mut bc_lines)
                 }
                 ChartTab::Performance => {
                     render_performance_tab(
@@ -855,6 +855,7 @@ fn render_death_causes_tab(
 fn render_brain_complexity_tab(
     ui: &mut egui::Ui,
     analytics: &AnalyticsData,
+    metrics: &PerformanceMetrics,
     time_range: &mut TimeRange,
     lines: &mut BrainComplexityLines,
 ) {
@@ -926,6 +927,12 @@ fn render_brain_complexity_tab(
             if lines.avg_latch && series_has_data(&analytics.avg_latch_nodes) {
                 let latch = build_line_points(&analytics.avg_latch_nodes, start_time, end_time);
                 plot_ui.line(Line::new("Avg latch nodes", PlotPoints::new(latch)).color(BRAIN_COLOR_LATCH));
+            }
+            if lines.avg_neat_connections && series_has_data(&metrics.avg_neat_connections) {
+                let conns = build_line_points(&metrics.avg_neat_connections, start_time, end_time);
+                plot_ui.line(
+                    Line::new("Avg NEAT connections", PlotPoints::new(conns)).color(BRAIN_COLOR_NEAT_CONNECTIONS),
+                );
             }
         });
 
@@ -999,6 +1006,18 @@ fn render_brain_complexity_tab(
                     lines.avg_latch
                 )
             );
+            handle_legend_click!(
+                lines,
+                "Avg NEAT connections",
+                lines.avg_neat_connections,
+                legend_item(
+                    ui,
+                    "Avg NEAT connections",
+                    BRAIN_COLOR_NEAT_CONNECTIONS,
+                    &metrics.avg_neat_connections,
+                    lines.avg_neat_connections
+                )
+            );
         });
 }
 
@@ -1033,6 +1052,7 @@ const BRAIN_COLOR_L3: egui::Color32 = egui::Color32::from_rgb(228, 87, 46);
 const BRAIN_COLOR_L4: egui::Color32 = egui::Color32::from_rgb(152, 78, 163);
 const BRAIN_COLOR_L5: egui::Color32 = egui::Color32::from_rgb(222, 45, 38);
 const BRAIN_COLOR_LATCH: egui::Color32 = egui::Color32::from_rgb(23, 190, 207);
+const BRAIN_COLOR_NEAT_CONNECTIONS: egui::Color32 = egui::Color32::from_rgb(255, 127, 0);
 
 /// Draw a full-width clickable row with a colored square and the series name/value.
 /// Returns the pointer button that clicked the row, if any.
@@ -1089,7 +1109,6 @@ fn legend_item(
 /// Colors for the performance chart lines.
 const PERF_COLOR_UPS: egui::Color32 = egui::Color32::from_rgb(55, 126, 184);
 const PERF_COLOR_FRAME_TIME: egui::Color32 = egui::Color32::from_rgb(222, 45, 38);
-const PERF_COLOR_TOTAL_ENTITIES: egui::Color32 = egui::Color32::from_rgb(77, 175, 74);
 const PERF_COLOR_CREATURES: egui::Color32 = egui::Color32::from_rgb(152, 78, 163);
 const PERF_COLOR_SENSOR: egui::Color32 = egui::Color32::from_rgb(228, 87, 46);
 const PERF_COLOR_MOTOR: egui::Color32 = egui::Color32::from_rgb(255, 193, 7);
@@ -1154,7 +1173,6 @@ fn render_performance_tab(
             };
             draw(lines.ups, &metrics.ups, "UPS", PERF_COLOR_UPS);
             draw(lines.frame_time_ms, &metrics.frame_time_ms, "Frame time (ms)", PERF_COLOR_FRAME_TIME);
-            draw(lines.total_entities, &metrics.total_entities, "Total entities", PERF_COLOR_TOTAL_ENTITIES);
             draw(lines.creatures, &metrics.creatures, "Creatures", PERF_COLOR_CREATURES);
             draw(lines.sensor_ms, &metrics.sensor_ms, "Sensor (ms)", PERF_COLOR_SENSOR);
             draw(lines.motor_ms, &metrics.motor_ms, "Motor (ms)", PERF_COLOR_MOTOR);
@@ -1213,12 +1231,6 @@ fn render_performance_tab(
                 "Frame ms",
                 lines.frame_time_ms,
                 legend_item(ui, "Frame ms", PERF_COLOR_FRAME_TIME, &metrics.frame_time_ms, lines.frame_time_ms)
-            );
-            handle_legend_click!(
-                lines,
-                "Entities",
-                lines.total_entities,
-                legend_item(ui, "Entities", PERF_COLOR_TOTAL_ENTITIES, &metrics.total_entities, lines.total_entities)
             );
             handle_legend_click!(
                 lines,

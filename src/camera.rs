@@ -16,6 +16,51 @@ const DRAG_THRESHOLD_PX: f32 = 6.0;
 /// This prevents dragging the map when grabbing the OS window-resize handles.
 const WINDOW_RESIZE_MARGIN_PX: f32 = 8.0;
 
+/// Clamp the camera center so the visible viewport stays within the world
+/// bounds plus `VIEWPORT_MARGIN_TILES`. Keeps the "black box" border on screen
+/// even when zoomed or panned.
+fn clamp_camera_position(
+    transform: &mut Transform,
+    projection: &Projection,
+    settings: &Settings,
+    window: &Window,
+) {
+    let world_w = settings.simulation.world_width;
+    let world_h = settings.simulation.world_height;
+    let tile_w = world_w / settings.simulation.world_tiles_width as f32;
+    let tile_h = world_h / settings.simulation.world_tiles_height as f32;
+    let margin = VIEWPORT_MARGIN_TILES * tile_w.max(tile_h);
+
+    let half_world_w = world_w / 2.0 + margin;
+    let half_world_h = world_h / 2.0 + margin;
+
+    let scale = match projection {
+        Projection::Orthographic(ortho) => ortho.scale,
+        _ => 1.0,
+    };
+
+    let viewport_w = window.width();
+    let viewport_h = window.height();
+    let half_view_w = viewport_w / (2.0 * scale);
+    let half_view_h = viewport_h / (2.0 * scale);
+
+    let min_x = -half_world_w + half_view_w;
+    let max_x = half_world_w - half_view_w;
+    let min_y = -half_world_h + half_view_h;
+    let max_y = half_world_h - half_view_h;
+
+    if min_x <= max_x {
+        transform.translation.x = transform.translation.x.clamp(min_x, max_x);
+    } else {
+        transform.translation.x = 0.0;
+    }
+    if min_y <= max_y {
+        transform.translation.y = transform.translation.y.clamp(min_y, max_y);
+    } else {
+        transform.translation.y = 0.0;
+    }
+}
+
 /// Tracks whether the left mouse button is currently panning the camera.
 /// Other systems (e.g. creature/food selection) read `dragging` on the
 /// frame the button is released to decide whether to treat it as a click.
@@ -46,6 +91,7 @@ fn spawn_camera(mut commands: Commands) {
 pub fn drag_camera(
     mouse_input: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window>,
+    settings: Res<Settings>,
     mut egui_ctx: EguiContexts,
     mut drag_state: ResMut<CameraDragState>,
     mut query: Query<(&mut Transform, &Projection), With<Camera2d>>,
@@ -106,6 +152,7 @@ pub fn drag_camera(
             // Screen space is y-down; world space is y-up.
             transform.translation.x -= delta_screen.x * scale;
             transform.translation.y += delta_screen.y * scale;
+            clamp_camera_position(&mut transform, projection, &settings, window);
         }
         return;
     }
@@ -122,6 +169,8 @@ pub fn drag_camera(
 fn pan_camera(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
+    settings: Res<Settings>,
+    windows: Query<&Window>,
     mut query: Query<(&mut Transform, &Projection), With<Camera2d>>,
 ) {
     let mut dir = Vec2::ZERO;
@@ -141,6 +190,10 @@ fn pan_camera(
         return;
     }
 
+    let Ok(window) = windows.single() else {
+        return;
+    };
+
     for (mut transform, projection) in query.iter_mut() {
         let scale = match projection {
             Projection::Orthographic(ortho) => ortho.scale,
@@ -148,6 +201,7 @@ fn pan_camera(
         };
         let delta = dir.normalize() * PAN_SPEED * scale * time.delta_secs();
         transform.translation += delta.extend(0.0);
+        clamp_camera_position(&mut transform, projection, &settings, window);
     }
 }
 
@@ -225,6 +279,7 @@ fn zoom_camera(
             }
 
             ortho.scale = new_scale;
+            clamp_camera_position(&mut transform, &*projection, &settings, window);
         }
     }
 }

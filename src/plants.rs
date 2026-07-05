@@ -19,18 +19,12 @@ enum PlantStyle {
     Kelp,
     /// Downward-growing stalactite.
     Stalactite,
-    /// Static rooted plant with no stems (CoralPolyp, IcePlant, SlimeMold, etc.).
-    Static,
 }
 
 fn plant_style(species: PlantSpecies) -> PlantStyle {
     match species {
         PlantSpecies::Kelp | PlantSpecies::Glowfern | PlantSpecies::Tubeworm => PlantStyle::Kelp,
         PlantSpecies::Stalactite => PlantStyle::Stalactite,
-        PlantSpecies::SlimeMold
-        | PlantSpecies::IcePlant
-        | PlantSpecies::Saltbush
-        | PlantSpecies::CoralPolyp => PlantStyle::Static,
     }
 }
 
@@ -58,10 +52,6 @@ pub fn species_stem_color(species: PlantSpecies, p: &crate::genome::PlantPhenoty
             (0.42 + j(p.color[1])).clamp(0.0, 1.0),
             (0.37 + j(p.color[2])).clamp(0.0, 1.0),
         ),
-        PlantSpecies::SlimeMold => Color::srgb(0.55, 0.62, 0.20),
-        PlantSpecies::IcePlant => Color::srgb(0.78, 0.92, 0.96),
-        PlantSpecies::Saltbush => Color::srgb(0.85, 0.85, 0.78),
-        PlantSpecies::CoralPolyp => Color::srgb(0.92, 0.55, 0.62),
     }
 }
 
@@ -77,10 +67,6 @@ fn species_bud_color(species: PlantSpecies, p: &crate::genome::PlantPhenotype) -
         PlantSpecies::Glowfern => Color::srgb(0.82, 0.95, 1.00),
         PlantSpecies::Tubeworm => Color::srgb(1.00, 0.55, 0.35),
         PlantSpecies::Stalactite => Color::srgb(0.6, 0.9, 1.0),
-        PlantSpecies::SlimeMold => Color::srgb(0.70, 0.85, 0.30),
-        PlantSpecies::IcePlant => Color::srgb(0.90, 0.96, 1.00),
-        PlantSpecies::Saltbush => Color::srgb(0.95, 0.95, 0.90),
-        PlantSpecies::CoralPolyp => Color::srgb(1.00, 0.70, 0.78),
     }
 }
 
@@ -324,7 +310,6 @@ fn spawn_plant(
             spawn_kelp_style(commands, species, pos, tile_w, tile_h, rng, plant_texture)
         }
         PlantStyle::Stalactite => spawn_stalactite_style(commands, pos, tile_w, tile_h, rng),
-        PlantStyle::Static => spawn_static_style(commands, species, pos, tile_w, tile_h, rng),
     }
 }
 
@@ -461,56 +446,6 @@ fn spawn_stalactite_style(
             ..default()
         },
         Transform::from_translation(pos.extend(0.55)),
-        DespawnOnExit(AppState::InGame),
-    ));
-}
-
-/// Spawn a small static plant (CoralPolyp, IcePlant, SlimeMold, Saltbush).
-fn spawn_static_style(
-    commands: &mut Commands,
-    species: PlantSpecies,
-    pos: Vec2,
-    tile_w: f32,
-    tile_h: f32,
-    rng: &mut StdRng,
-) {
-    let genome = PlantGenome::from_rng(rng);
-    let phenotype = genome.decode();
-    let p = &phenotype;
-
-    let mut timer = BudTimer::new(3.0, 7.0, 3);
-    timer.next_interval = rng.random_range(3.0..=7.0);
-    timer.elapsed = rng.random_range(0.0..timer.next_interval);
-
-    let stem_color = species_stem_color(species, p);
-    let (size_w, size_h) = match species {
-        PlantSpecies::CoralPolyp => (tile_w * 0.85, tile_h * 0.55),
-        PlantSpecies::SlimeMold => (tile_w * 0.95, tile_h * 0.40),
-        PlantSpecies::IcePlant => (tile_w * 0.70, tile_h * 0.55),
-        PlantSpecies::Saltbush => (tile_w * 0.65, tile_h * 0.45),
-        _ => (tile_w * 0.95, tile_h * 0.45),
-    };
-
-    commands.spawn((
-        Plant,
-        species,
-        Position(pos),
-        PlantGrowth {
-            age: 0.0,
-            max_depth: 0,
-            current_depth: 0,
-            max_stems: 0,
-            stem_count: 0,
-        },
-        crate::components::PlantGenome(genome.clone()),
-        crate::components::PlantPhenotype(phenotype.clone()),
-        timer,
-        Sprite {
-            color: stem_color,
-            custom_size: Some(Vec2::new(size_w, size_h)),
-            ..default()
-        },
-        Transform::from_translation(pos.extend(0.52)),
         DespawnOnExit(AppState::InGame),
     ));
 }
@@ -947,45 +882,6 @@ fn continuous_budding(
                     }
                 }
             }
-            PlantSpecies::CoralPolyp
-            | PlantSpecies::IcePlant
-            | PlantSpecies::SlimeMold
-            | PlantSpecies::Saltbush => {
-                // Static-style plants spawn small static buds at their position.
-                let bud_color = species_bud_color(*species, p);
-                let bud_size = match species {
-                    PlantSpecies::CoralPolyp => 9.0,
-                    PlantSpecies::SlimeMold => 10.0,
-                    _ => 8.0,
-                };
-                for stem_pos in &stem_positions {
-                    let existing = buds
-                        .iter()
-                        .find(|(_, bud_pos)| bud_pos.distance(*stem_pos) < 10.0);
-                    if existing.is_none() && active_bud_count < timer.max_active_buds {
-                        commands.spawn((
-                            FoodBud {
-                                remaining: 15.0,
-                                max_energy: 15.0,
-                                base_size: bud_size,
-                                is_meat: false,
-                                growth_rate: 0.5,
-                            },
-                            Position(*stem_pos),
-                            Sprite {
-                                image: food_textures.plant.clone(),
-                                color: bud_color,
-                                custom_size: Some(Vec2::splat(bud_size)),
-                                ..default()
-                            },
-                            Transform::from_translation(stem_pos.extend(0.6)),
-                            DespawnOnExit(AppState::InGame),
-                        ));
-                        active_bud_count += 1;
-                        new_buds += 1;
-                    }
-                }
-            }
         }
 
         if new_buds > 0 {
@@ -998,12 +894,8 @@ fn continuous_budding(
                     match species {
                         PlantSpecies::Kelp => "kelp",
                         PlantSpecies::Stalactite => "stalactite",
-                        PlantSpecies::CoralPolyp => "coral polyp",
                         PlantSpecies::Tubeworm => "tubeworm",
-                        PlantSpecies::IcePlant => "ice plant",
-                        PlantSpecies::SlimeMold => "slime mold",
                         PlantSpecies::Glowfern => "glowfern",
-                        PlantSpecies::Saltbush => "saltbush",
                     }
                 ),
             );
@@ -1187,9 +1079,6 @@ fn spawn_plant_with_genome(
         PlantStyle::Stalactite => {
             spawn_stalactite_style_with_genome(commands, pos, tile_w, tile_h, rng, genome)
         }
-        PlantStyle::Static => {
-            spawn_static_style_with_genome(commands, species, pos, tile_w, tile_h, rng, genome)
-        }
     }
 }
 
@@ -1318,54 +1207,6 @@ fn spawn_stalactite_style_with_genome(
             ..default()
         },
         Transform::from_translation(pos.extend(0.55)),
-        DespawnOnExit(AppState::InGame),
-    ));
-}
-
-fn spawn_static_style_with_genome(
-    commands: &mut Commands,
-    species: PlantSpecies,
-    pos: Vec2,
-    tile_w: f32,
-    tile_h: f32,
-    rng: &mut StdRng,
-    genome: PlantGenome,
-) {
-    let phenotype = genome.decode();
-    let p = &phenotype;
-    let mut timer = BudTimer::new(3.0, 7.0, 3);
-    timer.next_interval = rng.random_range(3.0..=7.0);
-    timer.elapsed = rng.random_range(0.0..timer.next_interval);
-
-    let stem_color = species_stem_color(species, p);
-    let (size_w, size_h) = match species {
-        PlantSpecies::CoralPolyp => (tile_w * 0.85, tile_h * 0.55),
-        PlantSpecies::SlimeMold => (tile_w * 0.95, tile_h * 0.40),
-        PlantSpecies::IcePlant => (tile_w * 0.70, tile_h * 0.55),
-        PlantSpecies::Saltbush => (tile_w * 0.65, tile_h * 0.45),
-        _ => (tile_w * 0.95, tile_h * 0.45),
-    };
-
-    commands.spawn((
-        Plant,
-        species,
-        Position(pos),
-        PlantGrowth {
-            age: 0.0,
-            max_depth: 0,
-            current_depth: 0,
-            max_stems: 0,
-            stem_count: 0,
-        },
-        crate::components::PlantGenome(genome.clone()),
-        crate::components::PlantPhenotype(phenotype.clone()),
-        timer,
-        Sprite {
-            color: stem_color,
-            custom_size: Some(Vec2::new(size_w, size_h)),
-            ..default()
-        },
-        Transform::from_translation(pos.extend(0.52)),
         DespawnOnExit(AppState::InGame),
     ));
 }
