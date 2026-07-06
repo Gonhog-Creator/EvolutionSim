@@ -177,6 +177,7 @@ pub struct BrainComplexityLines {
     pub level_5: bool,
     pub avg_latch: bool,
     pub avg_neat_connections: bool,
+    pub neat_species_count: bool,
 }
 
 impl Default for BrainComplexityLines {
@@ -191,6 +192,7 @@ impl Default for BrainComplexityLines {
             level_5: true,
             avg_latch: true,
             avg_neat_connections: true,
+            neat_species_count: true,
         }
     }
 }
@@ -206,6 +208,7 @@ impl BrainComplexityLines {
         self.level_5 = false;
         self.avg_latch = false;
         self.avg_neat_connections = false;
+        self.neat_species_count = false;
         match key {
             "Fixed" => self.fixed = true,
             "Level 0" => self.level_0 = true,
@@ -216,6 +219,7 @@ impl BrainComplexityLines {
             "Level 5" => self.level_5 = true,
             "Avg latch" => self.avg_latch = true,
             "Avg NEAT connections" => self.avg_neat_connections = true,
+            "NEAT species" => self.neat_species_count = true,
             _ => {}
         }
     }
@@ -230,6 +234,7 @@ impl BrainComplexityLines {
         self.level_5 = value;
         self.avg_latch = value;
         self.avg_neat_connections = value;
+        self.neat_species_count = value;
     }
 }
 
@@ -934,6 +939,12 @@ fn render_brain_complexity_tab(
                     Line::new("Avg NEAT connections", PlotPoints::new(conns)).color(BRAIN_COLOR_NEAT_CONNECTIONS),
                 );
             }
+            if lines.neat_species_count && series_has_data(&metrics.neat_species_count) {
+                let species = build_line_points(&metrics.neat_species_count, start_time, end_time);
+                plot_ui.line(
+                    Line::new("NEAT species", PlotPoints::new(species)).color(BRAIN_COLOR_SPECIES_COUNT),
+                );
+            }
         });
 
     ui.add_space(4.0);
@@ -1018,6 +1029,18 @@ fn render_brain_complexity_tab(
                     lines.avg_neat_connections
                 )
             );
+            handle_legend_click!(
+                lines,
+                "NEAT species",
+                lines.neat_species_count,
+                legend_item(
+                    ui,
+                    "NEAT species",
+                    BRAIN_COLOR_SPECIES_COUNT,
+                    &metrics.neat_species_count,
+                    lines.neat_species_count
+                )
+            );
         });
 }
 
@@ -1053,6 +1076,7 @@ const BRAIN_COLOR_L4: egui::Color32 = egui::Color32::from_rgb(152, 78, 163);
 const BRAIN_COLOR_L5: egui::Color32 = egui::Color32::from_rgb(222, 45, 38);
 const BRAIN_COLOR_LATCH: egui::Color32 = egui::Color32::from_rgb(23, 190, 207);
 const BRAIN_COLOR_NEAT_CONNECTIONS: egui::Color32 = egui::Color32::from_rgb(255, 127, 0);
+const BRAIN_COLOR_SPECIES_COUNT: egui::Color32 = egui::Color32::from_rgb(128, 177, 211);
 
 /// Draw a full-width clickable row with a colored square and the series name/value.
 /// Returns the pointer button that clicked the row, if any.

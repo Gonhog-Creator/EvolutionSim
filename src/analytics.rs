@@ -43,7 +43,7 @@ const SPECIES_SPLIT_THRESHOLD: usize = 24;
 pub(crate) const SAMPLE_INTERVAL: f32 = 1.0;
 
 /// A single data point in a time series.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DataPoint {
     pub time: f32,
     pub value: f32,

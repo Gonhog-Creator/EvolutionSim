@@ -13,7 +13,7 @@ use crate::biomes::Biome;
 use crate::components::*;
 use crate::config::Settings;
 use crate::genome::{Genome, PlantGenome};
-use crate::neat::BrainLevelUnlock;
+use crate::neat::{BrainLevelUnlock, InnovationTracker, NeatSpeciation};
 use crate::plants::{self, BudTimer};
 use crate::state::{
     AppState, PerformanceMetrics, SimLog, SimStats, SystemTimings, UpsTracker, sim_active,
@@ -152,8 +152,17 @@ pub(crate) struct SaveData {
     microbes: Vec<MicrobeRecord>,
     world: Option<WorldRecord>,
     analytics: AnalyticsData,
+    #[serde(default)]
+    performance_metrics: PerformanceMetrics,
     #[serde(default = "BrainLevelUnlock::default_progression")]
     brain_level_unlock: BrainLevelUnlock,
+    /// Global NEAT node-ID/innovation allocator. Persisted so genomes loaded
+    /// from a save never collide with freshly allocated IDs (required for
+    /// historical-markings crossover to stay meaningful across sessions).
+    #[serde(default)]
+    innovation_tracker: InnovationTracker,
+    #[serde(default)]
+    neat_speciation: NeatSpeciation,
 }
 
 /// Capture the full simulation state into a `SaveData` without writing to disk.
@@ -163,7 +172,10 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
     let rng = (*world.resource::<crate::sim::SimRng>()).clone();
     let stats = (*world.resource::<SimStats>()).clone();
     let analytics = (*world.resource::<AnalyticsData>()).clone();
-    let brain_level_unlock = (*world.resource::<BrainLevelUnlock>()).clone();
+    let performance_metrics = (*world.resource::<PerformanceMetrics>()).clone();
+    let brain_level_unlock = *world.resource::<BrainLevelUnlock>();
+    let innovation_tracker = world.resource::<InnovationTracker>().clone();
+    let neat_speciation = world.resource::<NeatSpeciation>().clone();
     let world_record = {
         let grid = world.resource::<WorldGrid>();
         let (w, h, tiles) = grid.export_tiles();
@@ -299,7 +311,10 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         microbes,
         world: Some(world_record),
         analytics,
+        performance_metrics,
         brain_level_unlock,
+        innovation_tracker,
+        neat_speciation,
     }
 }
 
@@ -338,11 +353,14 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
         ));
     }
 
-    // Restore stats, analytics, the simulation RNG, and brain-level unlocks.
+    // Restore stats, analytics, performance metrics, the simulation RNG, and brain-level unlocks.
     world.insert_resource(data.stats.clone());
     world.insert_resource(data.analytics.clone());
+    world.insert_resource(data.performance_metrics.clone());
     world.insert_resource(data.rng.clone());
     world.insert_resource(data.brain_level_unlock);
+    world.insert_resource(data.innovation_tracker.clone());
+    world.insert_resource(data.neat_speciation.clone());
 
     // Restore creatures.
     let mut load_rng = StdRng::seed_from_u64(0);
@@ -632,13 +650,13 @@ impl Plugin for SavePlugin {
             )
             .add_systems(
                 Update,
-                (
-                    load_system,
-                    handle_save_request,
-                    autosave_system,
-                    handle_performance_export,
-                    clear_loaded_from_save.after(load_system),
-                )
+                (load_system, handle_save_request, autosave_system, handle_performance_export)
+                    .run_if(in_state(AppState::InGame)),
+            )
+            .add_systems(
+                Update,
+                clear_loaded_from_save
+                    .after(load_system)
                     .run_if(in_state(AppState::InGame)),
             )
             .add_systems(Update, (log_system, performance_sampling_system).run_if(sim_active));
@@ -664,7 +682,10 @@ fn build_save_data(
     rng: &crate::sim::SimRng,
     stats: &SimStats,
     analytics: &AnalyticsData,
+    performance_metrics: &PerformanceMetrics,
     brain_level_unlock: &BrainLevelUnlock,
+    innovation_tracker: &InnovationTracker,
+    neat_speciation: &NeatSpeciation,
     grid: &WorldGrid,
     creature_query: &Query<
         (
@@ -801,7 +822,10 @@ fn build_save_data(
         microbes,
         world: Some(world),
         analytics: analytics.clone(),
+        performance_metrics: performance_metrics.clone(),
         brain_level_unlock: *brain_level_unlock,
+        innovation_tracker: innovation_tracker.clone(),
+        neat_speciation: neat_speciation.clone(),
     }
 }
 
@@ -822,7 +846,7 @@ fn write_save_data(data: &SaveData, path: &str, stats: &SimStats) {
                     data.food_buds.len(),
                     data.microbes.len(),
                 );
-                write_genealogy_log(&data.analytics, stats.elapsed);
+                write_genealogy_log(&data.analytics, stats.elapsed, path);
             }
             Err(e) => error!("save: write failed: {e}"),
         },
@@ -843,11 +867,14 @@ fn autosave_system(
     mut slot: ResMut<AutosaveSlot>,
     rng: Res<crate::sim::SimRng>,
     analytics: Res<AnalyticsData>,
+    performance_metrics: Res<PerformanceMetrics>,
     brain_level_unlock: Res<BrainLevelUnlock>,
+    innovation_tracker: Res<InnovationTracker>,
+    neat_speciation: Res<NeatSpeciation>,
     grid: Res<WorldGrid>,
     mut timings: ResMut<SystemTimings>,
-    creature_query: Query<
-        (
+    queries: (
+        Query<(
             &CreatureGenome,
             &Position,
             &Energy,
@@ -855,11 +882,8 @@ fn autosave_system(
             &Health,
             &DietaryLock,
             &CreatureBrain,
-        ),
-        With<Creature>,
-    >,
-    plant_query: Query<
-        (
+        ), With<Creature>>,
+        Query<(
             Entity,
             &PlantSpecies,
             &Position,
@@ -867,13 +891,13 @@ fn autosave_system(
             &PlantGrowth,
             &BudTimer,
             Option<&LSystem>,
-        ),
-        With<Plant>,
-    >,
-    stem_query: Query<(&StemSegment, &Position, &Sprite)>,
-    bud_query: Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
-    microbe_query: Query<(&Position, &Energy), With<Microbe>>,
+        ), With<Plant>>,
+        Query<(&StemSegment, &Position, &Sprite)>,
+        Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
+        Query<(&Position, &Energy), With<Microbe>>,
+    ),
 ) {
+    let (creature_query, plant_query, stem_query, bud_query, microbe_query) = queries;
     if !settings.simulation.autosave_enabled {
         return;
     }
@@ -892,7 +916,10 @@ fn autosave_system(
         &rng,
         &stats,
         &analytics,
+        &performance_metrics,
         &brain_level_unlock,
+        &innovation_tracker,
+        &neat_speciation,
         &grid,
         &creature_query,
         &plant_query,
@@ -919,11 +946,14 @@ fn handle_save_request(
     rng: Res<crate::sim::SimRng>,
     stats: Res<SimStats>,
     analytics: Res<AnalyticsData>,
+    performance_metrics: Res<PerformanceMetrics>,
     brain_level_unlock: Res<BrainLevelUnlock>,
+    innovation_tracker: Res<InnovationTracker>,
+    neat_speciation: Res<NeatSpeciation>,
     grid: Res<WorldGrid>,
     mut timings: ResMut<SystemTimings>,
-    creature_query: Query<
-        (
+    queries: (
+        Query<(
             &CreatureGenome,
             &Position,
             &Energy,
@@ -931,11 +961,8 @@ fn handle_save_request(
             &Health,
             &DietaryLock,
             &CreatureBrain,
-        ),
-        With<Creature>,
-    >,
-    plant_query: Query<
-        (
+        ), With<Creature>>,
+        Query<(
             Entity,
             &PlantSpecies,
             &Position,
@@ -943,13 +970,13 @@ fn handle_save_request(
             &PlantGrowth,
             &BudTimer,
             Option<&LSystem>,
-        ),
-        With<Plant>,
-    >,
-    stem_query: Query<(&StemSegment, &Position, &Sprite)>,
-    bud_query: Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
-    microbe_query: Query<(&Position, &Energy), With<Microbe>>,
+        ), With<Plant>>,
+        Query<(&StemSegment, &Position, &Sprite)>,
+        Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
+        Query<(&Position, &Energy), With<Microbe>>,
+    ),
 ) {
+    let (creature_query, plant_query, stem_query, bud_query, microbe_query) = queries;
     let triggered = save_request.requested || keys.just_pressed(KeyCode::F5);
     if !triggered {
         return;
@@ -960,7 +987,10 @@ fn handle_save_request(
         &rng,
         &stats,
         &analytics,
+        &performance_metrics,
         &brain_level_unlock,
+        &innovation_tracker,
+        &neat_speciation,
         &grid,
         &creature_query,
         &plant_query,
@@ -1096,6 +1126,9 @@ fn load_system(
             WorldGrid::from_tiles(world_rec.width, world_rec.height, world_rec.tiles.clone());
         commands.insert_resource(grid);
     }
+
+    // ── Restore performance metrics ──
+    commands.insert_resource(data.performance_metrics.clone());
 
     // ── Restore creatures ──
     let creature_count = data.creatures.len();
@@ -1341,7 +1374,7 @@ fn init_performance_log(mut timer: ResMut<PerformanceLogTimer>) {
         "movement_ms,forage_ms,metabolism_ms,signal_ms,neural_attack_ms,attack_ms,",
         "reproduction_ms,death_ms,microbe_ms,stats_ms,",
         "spatial_hash_ms,light_grid_ms,step_signals_ms,world_physics_ms,sync_transforms_ms,",
-        "avg_neat_nodes,avg_neat_connections,save_ms,plant_ms,ui_ms\n"
+        "avg_neat_nodes,avg_neat_connections,neat_species_count,save_ms,plant_ms,ui_ms\n"
     );
     if let Err(e) = fs::write(PERFORMANCE_LOG_PATH, header) {
         error!("log: failed to init {PERFORMANCE_LOG_PATH}: {e}");
@@ -1418,6 +1451,7 @@ fn performance_sampling_system(
     mut timer: ResMut<PerformanceLogTimer>,
     mut timings: ResMut<SystemTimings>,
     mut metrics: ResMut<PerformanceMetrics>,
+    speciation: Res<NeatSpeciation>,
     creature_query: Query<(), With<Creature>>,
     plant_query: Query<(), With<Plant>>,
     microbe_query: Query<(), With<Microbe>>,
@@ -1507,8 +1541,10 @@ fn performance_sampling_system(
     metrics.step_signals_ms.push(t, get_ms("step_signals"));
     metrics.world_physics_ms.push(t, get_ms("world_physics"));
     metrics.sync_transforms_ms.push(t, get_ms("sync_transforms"));
+    let species_count = speciation.species_count();
     metrics.avg_neat_nodes.push(t, avg_neat_nodes);
     metrics.avg_neat_connections.push(t, avg_neat_connections);
+    metrics.neat_species_count.push(t, species_count as f32);
     metrics.save_ms.push(t, save_ms);
     let plant_ms = accumulated
         .iter()
@@ -1524,7 +1560,7 @@ fn performance_sampling_system(
     metrics.ui_ms.push(t, ui_ms);
 
     let row = format!(
-        "{:.1},{:.2},{:.3},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}\n",
+        "{:.1},{:.2},{:.3},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{}\n",
         t,
         ups.current,
         frame_time_ms,
@@ -1556,6 +1592,7 @@ fn performance_sampling_system(
         get_ms("sync_transforms"),
         avg_neat_nodes,
         avg_neat_connections,
+        species_count,
         save_ms,
         plant_ms,
         ui_ms
@@ -1665,9 +1702,22 @@ pub fn write_world_log(grid: &WorldGrid, settings: &Settings) {
     }
 }
 
-/// Write a human-readable genealogy report to `logs/genealogy_{timestamp}.txt`.
-/// Includes every species with lineage, stats, and population.
-pub fn write_genealogy_log(analytics: &AnalyticsData, elapsed: f32) {
+/// Directory for genealogy reports, grouped by the save file that produced them.
+/// e.g. `saves/autosave-0.ron` -> `logs/genealogy/autosave-0`.
+fn genealogy_log_dir(save_path: &str) -> String {
+    let path = std::path::Path::new(save_path);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unknown");
+    format!("logs/genealogy/{stem}")
+}
+
+/// Write a human-readable genealogy report into a folder derived from the
+/// save file that triggered it. Includes every species with lineage, stats,
+/// and population.
+pub fn write_genealogy_log(analytics: &AnalyticsData, elapsed: f32, save_path: &str) {
+    let dir = genealogy_log_dir(save_path);
     let mut contents = String::new();
     contents.push_str("=== Genealogy Report ===\n\n");
     contents.push_str(&format!("Simulation time: {:.1}s\n", elapsed));
@@ -1742,11 +1792,11 @@ pub fn write_genealogy_log(analytics: &AnalyticsData, elapsed: f32) {
 
     contents.push_str("=== End Genealogy Report ===\n");
 
-    if let Err(e) = fs::create_dir_all("logs") {
-        bevy::log::error!("write_genealogy_log: failed to create logs dir: {e}");
+    if let Err(e) = fs::create_dir_all(&dir) {
+        bevy::log::error!("write_genealogy_log: failed to create logs dir {dir}: {e}");
         return;
     }
-    let path = format!("logs/genealogy_{:.0}.txt", elapsed);
+    let path = format!("{dir}/genealogy_{:.0}.txt", elapsed);
     match fs::write(&path, contents) {
         Ok(_) => bevy::log::info!("write_genealogy_log: wrote genealogy report to {path}"),
         Err(e) => bevy::log::error!("write_genealogy_log: write failed: {e}"),
@@ -1886,7 +1936,10 @@ mod tests {
             microbes: vec![],
             world: None,
             analytics: AnalyticsData::default(),
+            performance_metrics: PerformanceMetrics::default(),
             brain_level_unlock: BrainLevelUnlock::default_progression(),
+            innovation_tracker: InnovationTracker::default(),
+            neat_speciation: NeatSpeciation::default(),
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -1898,6 +1951,54 @@ mod tests {
         assert_eq!(
             from_loaded, from_original,
             "Loaded RNG should resume from the same state"
+        );
+    }
+
+    #[test]
+    fn performance_metrics_roundtrips_through_ron() {
+        let mut metrics = PerformanceMetrics::default();
+        metrics.ups.push(1.0, 60.0);
+        metrics.frame_time_ms.push(1.0, 16.5);
+        metrics.creatures.push(1.0, 42.0);
+        metrics.neat_species_count.push(1.0, 5.0);
+
+        let data = SaveData {
+            version: SAVE_VERSION,
+            rng: crate::sim::SimRng(ChaCha8Rng::seed_from_u64(0)),
+            stats: SimStats::default(),
+            creatures: vec![],
+            plants: vec![],
+            stems: vec![],
+            food_buds: vec![],
+            microbes: vec![],
+            world: None,
+            analytics: AnalyticsData::default(),
+            performance_metrics: metrics.clone(),
+            brain_level_unlock: BrainLevelUnlock::default_progression(),
+            innovation_tracker: InnovationTracker::default(),
+            neat_speciation: NeatSpeciation::default(),
+        };
+
+        let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
+        let loaded: SaveData = ron::from_str(&text).unwrap();
+
+        assert_eq!(
+            loaded.performance_metrics.ups.points, metrics.ups.points,
+            "UPS time series should survive round-trip"
+        );
+        assert_eq!(
+            loaded.performance_metrics.frame_time_ms.points,
+            metrics.frame_time_ms.points,
+            "frame time series should survive round-trip"
+        );
+        assert_eq!(
+            loaded.performance_metrics.creatures.points, metrics.creatures.points,
+            "creatures time series should survive round-trip"
+        );
+        assert_eq!(
+            loaded.performance_metrics.neat_species_count.points,
+            metrics.neat_species_count.points,
+            "NEAT species count time series should survive round-trip"
         );
     }
 
@@ -1915,7 +2016,10 @@ mod tests {
             microbes: vec![],
             world: None,
             analytics: AnalyticsData::default(),
+            performance_metrics: PerformanceMetrics::default(),
             brain_level_unlock: BrainLevelUnlock::default_progression(),
+            innovation_tracker: InnovationTracker::default(),
+            neat_speciation: NeatSpeciation::default(),
         };
 
         assert!(verify_save_version(&make_data(SAVE_VERSION), &mut log, 0.0));

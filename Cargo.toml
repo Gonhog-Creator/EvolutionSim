@@ -24,6 +24,10 @@ tempfile = "3.14"
 name = "spatial_hash"
 harness = false
 
+[[bench]]
+name = "neat_forward"
+harness = false
+
 # Bevy-recommended: optimize dependencies even in dev builds,
 # otherwise debug performance is unusable.
 [profile.dev]

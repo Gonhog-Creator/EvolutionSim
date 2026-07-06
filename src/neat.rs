@@ -36,7 +36,7 @@ use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 
-use crate::neural::{Activation, Brain, gaussian_f32};
+use crate::neural::{Activation, Brain, N_INPUTS, N_OUTPUTS, gaussian_f32};
 
 pub type NodeId = u32;
 
@@ -57,14 +57,14 @@ pub struct BrainLevelUnlock {
 }
 
 impl BrainLevelUnlock {
-    /// Default progression: Level 2 and Level 3 are available from the start,
-    /// matching the previous always-unlocked NEAT behavior while enabling the
-    /// new size-class system.
+    /// Default progression: Levels 2-4 are available from the start. Level 4
+    /// (Topology NEAT: speciation-gated crossover + structural mutation) went
+    /// live in NEAT phase 4; Level 5 (Recurrent NEAT) is still future work.
     pub fn default_progression() -> Self {
         Self {
             variable_fixed: true,
             simple_neat: true,
-            topology_neat: false,
+            topology_neat: true,
             recurrent_neat: false,
         }
     }
@@ -100,18 +100,20 @@ pub struct ConnectionGene {
 }
 
 /// Global, shared allocator for node IDs and connection innovation numbers.
-/// Meant to be a single `Resource` shared by the whole population once this
-/// is wired into the simulation.
-#[derive(Resource, Debug)]
+/// A single `Resource` shared by the whole population. Serialized into saves
+/// so loaded genomes never collide with freshly allocated IDs/innovations.
+#[derive(Resource, Debug, Clone, Serialize, Deserialize)]
 pub struct InnovationTracker {
     next_node_id: NodeId,
     next_innovation: u64,
     /// Dedup cache: two genomes independently adding the same (in, out) edge
     /// within the current window get the same innovation number.
+    #[serde(default)]
     recent_connections: HashMap<(NodeId, NodeId), u64>,
     /// Dedup cache: two genomes independently splitting the same connection
     /// (identified by its innovation number) within the current window
     /// create the same new node ID.
+    #[serde(default)]
     recent_splits: HashMap<u64, NodeId>,
 }
 
@@ -162,15 +164,23 @@ impl InnovationTracker {
         id
     }
 
-    /// Clear the dedup caches. Call periodically (e.g. every few seconds of
-    /// sim time) to keep memory bounded — does not affect already-assigned
+    /// Clear the dedup caches. Called periodically by the speciation system
+    /// to keep memory bounded — does not affect already-assigned
     /// IDs/innovation numbers, only whether *future* identical mutations get
     /// deduplicated against *past* ones.
-    #[allow(dead_code)] // public API for future periodic cleanup
     pub fn clear_recent_window(&mut self) {
         self.recent_connections.clear();
         self.recent_splits.clear();
     }
+}
+
+/// Precomputed incoming edge for a destination node. Stored as a cache
+/// (invalidated with the topological order) so the forward pass can sum
+/// contributions without scanning all connections or doing HashMap lookups.
+#[derive(Clone, Debug)]
+struct IncomingEdge {
+    src_idx: usize,
+    conn_idx: usize,
 }
 
 /// A single evolvable NEAT brain. Feedforward-only (see module docs).
@@ -185,6 +195,14 @@ pub struct NeatGenome {
     /// Cached evaluation order (indices into `nodes`), invalidated whenever
     /// topology changes.
     topo_cache: Option<Vec<usize>>,
+    /// Per-destination-node incoming edges, parallel to `nodes`. Rebuilt
+    /// together with `topo_cache` so forward passes are O(connections).
+    #[serde(skip)]
+    incoming_edges: Vec<Vec<IncomingEdge>>,
+    /// Reusable scratch buffer for node values during the forward pass.
+    /// Avoids allocating a fresh Vec every tick for every creature.
+    #[serde(skip)]
+    values_scratch: Vec<f32>,
     n_inputs: usize,
     /// Indices into `nodes` of the output nodes, in output order. Needed
     /// because output nodes aren't always at a fixed position range (e.g.
@@ -263,6 +281,8 @@ impl NeatGenome {
             connections,
             node_state,
             topo_cache: None,
+            incoming_edges: Vec::new(),
+            values_scratch: Vec::new(),
             n_inputs,
             output_indices,
         }
@@ -389,6 +409,8 @@ impl NeatGenome {
             connections,
             node_state,
             topo_cache: None,
+            incoming_edges: Vec::new(),
+            values_scratch: Vec::new(),
             n_inputs: N_INPUTS,
             output_indices,
         }
@@ -453,23 +475,28 @@ impl NeatGenome {
 
     /// Forward pass. `&mut self` because `Activation::Latch` nodes persist
     /// state across calls (same rationale as `neural::Brain::forward`).
-    pub fn forward(&mut self, inputs: &[f32]) -> Vec<f32> {
+    pub fn forward(&mut self, inputs: &[f32; N_INPUTS]) -> [f32; N_OUTPUTS] {
         debug_assert_eq!(
-            inputs.len(),
-            self.n_inputs,
+            self.n_inputs, N_INPUTS,
             "NeatGenome input length mismatch"
         );
         self.ensure_topo_order();
-        let order = self.topo_cache.clone().unwrap_or_default();
-        let values = Self::compute_values(
+        let order = self.topo_cache.as_deref().unwrap_or(&[]);
+        self.values_scratch.resize(self.nodes.len(), 0.0);
+        Self::compute_values_into(
             &self.nodes,
             &self.connections,
-            &self.id_to_index,
-            &order,
+            &self.incoming_edges,
+            order,
             inputs,
             &mut self.node_state,
+            &mut self.values_scratch,
         );
-        self.output_indices.iter().map(|&idx| values[idx]).collect()
+        let mut outputs = [0.0f32; N_OUTPUTS];
+        for (i, &idx) in self.output_indices.iter().enumerate() {
+            outputs[i] = self.values_scratch[idx];
+        }
+        outputs
     }
 
     /// Side-effect-free preview forward pass: returns every node's value, but
@@ -482,13 +509,13 @@ impl NeatGenome {
             "NeatGenome input length mismatch"
         );
         self.ensure_topo_order();
-        let order = self.topo_cache.clone().unwrap_or_default();
+        let order = self.topo_cache.as_deref().unwrap_or(&[]);
         let mut scratch = self.node_state.clone();
         Self::compute_values(
             &self.nodes,
             &self.connections,
-            &self.id_to_index,
-            &order,
+            &self.incoming_edges,
+            order,
             inputs,
             &mut scratch,
         )
@@ -497,16 +524,31 @@ impl NeatGenome {
     fn compute_values(
         nodes: &[NodeGene],
         connections: &[ConnectionGene],
-        id_to_index: &HashMap<NodeId, usize>,
+        incoming_edges: &[Vec<IncomingEdge>],
         order: &[usize],
         inputs: &[f32],
         node_state: &mut [f32],
     ) -> Vec<f32> {
         let mut values = vec![0.0f32; nodes.len()];
+        Self::compute_values_into(
+            nodes, connections, incoming_edges, order, inputs, node_state, &mut values,
+        );
+        values
+    }
+
+    fn compute_values_into(
+        nodes: &[NodeGene],
+        connections: &[ConnectionGene],
+        incoming_edges: &[Vec<IncomingEdge>],
+        order: &[usize],
+        inputs: &[f32],
+        node_state: &mut [f32],
+        values: &mut [f32],
+    ) {
         for &idx in order {
-            let (id, kind, activation) = {
+            let (kind, activation) = {
                 let node = &nodes[idx];
-                (node.id, node.kind, node.activation)
+                (node.kind, node.activation)
             };
             match kind {
                 NodeKind::Input => {
@@ -519,10 +561,9 @@ impl NeatGenome {
                 }
                 NodeKind::Hidden | NodeKind::Output => {
                     let mut sum = 0.0f32;
-                    for conn in connections.iter().filter(|c| c.enabled && c.out_node == id) {
-                        if let Some(&src_idx) = id_to_index.get(&conn.in_node) {
-                            sum += conn.weight * values[src_idx];
-                        }
+                    for edge in &incoming_edges[idx] {
+                        let conn = &connections[edge.conn_idx];
+                        sum += conn.weight * values[edge.src_idx];
                     }
                     let act = if kind == NodeKind::Output {
                         Activation::Tanh
@@ -533,7 +574,6 @@ impl NeatGenome {
                 }
             }
         }
-        values
     }
 
     /// Clear all `Latch` node memory. Call at birth, mirroring
@@ -545,6 +585,25 @@ impl NeatGenome {
     fn ensure_topo_order(&mut self) {
         if self.topo_cache.is_none() {
             self.topo_cache = Some(self.compute_topo_order());
+            self.rebuild_incoming_edges();
+        }
+    }
+
+    fn rebuild_incoming_edges(&mut self) {
+        let n = self.nodes.len();
+        self.incoming_edges = vec![Vec::new(); n];
+        for (ci, c) in self.connections.iter().enumerate() {
+            if !c.enabled {
+                continue;
+            }
+            if let (Some(&src_idx), Some(&dst_idx)) =
+                (self.id_to_index.get(&c.in_node), self.id_to_index.get(&c.out_node))
+            {
+                self.incoming_edges[dst_idx].push(IncomingEdge {
+                    src_idx,
+                    conn_idx: ci,
+                });
+            }
         }
     }
 
@@ -781,6 +840,157 @@ impl NeatGenome {
             self.topo_cache = None;
         }
     }
+
+    /// Compact, sorted `(innovation, weight)` list over all connection genes
+    /// (enabled and disabled). Used for compatibility comparisons without
+    /// keeping full genome clones around as species representatives.
+    pub fn compatibility_key(&self) -> Vec<(u64, f32)> {
+        let mut key: Vec<(u64, f32)> = self
+            .connections
+            .iter()
+            .map(|c| (c.innovation, c.weight))
+            .collect();
+        key.sort_unstable_by_key(|&(inn, _)| inn);
+        key
+    }
+
+    /// Classic NEAT compatibility distance between two `compatibility_key`s:
+    /// `c1 * (E + D) / N + c3 * W` where `E + D` counts excess + disjoint
+    /// genes, `W` is the mean weight difference of matching genes, and `N`
+    /// is the gene count of the larger genome. Single sorted-merge pass,
+    /// O(len_a + len_b), no allocation.
+    pub fn compatibility_distance(a: &[(u64, f32)], b: &[(u64, f32)]) -> f32 {
+        let mut i = 0;
+        let mut j = 0;
+        let mut mismatched = 0usize;
+        let mut matching = 0usize;
+        let mut weight_diff_sum = 0.0f32;
+        while i < a.len() && j < b.len() {
+            match a[i].0.cmp(&b[j].0) {
+                std::cmp::Ordering::Equal => {
+                    weight_diff_sum += (a[i].1 - b[j].1).abs();
+                    matching += 1;
+                    i += 1;
+                    j += 1;
+                }
+                std::cmp::Ordering::Less => {
+                    mismatched += 1;
+                    i += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    mismatched += 1;
+                    j += 1;
+                }
+            }
+        }
+        mismatched += (a.len() - i) + (b.len() - j);
+        let n = a.len().max(b.len()).max(1) as f32;
+        let avg_weight_diff = if matching > 0 {
+            weight_diff_sum / matching as f32
+        } else {
+            0.0
+        };
+        NEAT_COMPAT_GENE_COEFF * mismatched as f32 / n
+            + NEAT_COMPAT_WEIGHT_COEFF * avg_weight_diff
+    }
+
+    /// Historical-markings crossover. The child inherits the *fitter*
+    /// parent's full topology (nodes, connections, enabled flags — so the
+    /// feedforward/acyclic invariant is preserved with zero repair cost,
+    /// important at 10k-creature scale); for genes whose innovation numbers
+    /// match in both parents, the weight is taken from either parent at
+    /// random. Disjoint/excess genes come from the fitter parent, per the
+    /// standard NEAT formulation. Latch state is reset for birth.
+    pub fn crossover(fitter: &Self, other: &Self, rng: &mut impl RngExt) -> Self {
+        let mut child = fitter.clone();
+        let other_weights: HashMap<u64, f32> = other
+            .connections
+            .iter()
+            .map(|c| (c.innovation, c.weight))
+            .collect();
+        for conn in child.connections.iter_mut() {
+            if let Some(&w) = other_weights.get(&conn.innovation)
+                && rng.random_range(0.0..1.0_f32) < 0.5
+            {
+                conn.weight = w;
+            }
+        }
+        child.reset_state();
+        child
+    }
+}
+
+/// Coefficient on the excess+disjoint gene term of the compatibility distance.
+pub const NEAT_COMPAT_GENE_COEFF: f32 = 1.0;
+/// Coefficient on the average matching-weight-difference term.
+pub const NEAT_COMPAT_WEIGHT_COEFF: f32 = 0.4;
+/// Two genomes at or below this distance count as the same species (and are
+/// allowed to produce a crossover child in `sim::reproduction_system`).
+pub const NEAT_COMPATIBILITY_THRESHOLD: f32 = 1.5;
+
+/// One NEAT species: a stable ID plus a compact representative key and the
+/// member count from the most recent assignment pass.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NeatSpecies {
+    pub id: u32,
+    pub representative: Vec<(u64, f32)>,
+    pub member_count: usize,
+}
+
+/// Population-level NEAT speciation bookkeeping. Purely observational (used
+/// for analytics and charts); reproduction gates crossover on direct
+/// parent-vs-mate compatibility instead of species membership so the hot
+/// path never depends on this resource being fresh.
+#[derive(Resource, Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NeatSpeciation {
+    pub species: Vec<NeatSpecies>,
+    pub next_species_id: u32,
+    /// Sim-time (seconds) of the last assignment pass.
+    pub last_update: f32,
+}
+
+impl NeatSpeciation {
+    /// Assign every genome key to the first species whose representative is
+    /// within `NEAT_COMPATIBILITY_THRESHOLD`, creating new species for
+    /// outliers. Representatives are refreshed to the first member assigned
+    /// this pass; species that end the pass empty are retired.
+    pub fn assign(&mut self, keys: impl Iterator<Item = Vec<(u64, f32)>>) {
+        for s in self.species.iter_mut() {
+            s.member_count = 0;
+        }
+        // Representatives refresh lazily: the first member matched to a
+        // species this pass becomes its new representative.
+        let mut refreshed = vec![false; self.species.len()];
+        for key in keys {
+            let found = self.species.iter().position(|s| {
+                NeatGenome::compatibility_distance(&key, &s.representative)
+                    <= NEAT_COMPATIBILITY_THRESHOLD
+            });
+            match found {
+                Some(idx) => {
+                    self.species[idx].member_count += 1;
+                    if idx < refreshed.len() && !refreshed[idx] {
+                        self.species[idx].representative = key;
+                        refreshed[idx] = true;
+                    }
+                }
+                None => {
+                    let id = self.next_species_id;
+                    self.next_species_id += 1;
+                    self.species.push(NeatSpecies {
+                        id,
+                        representative: key,
+                        member_count: 1,
+                    });
+                }
+            }
+        }
+        self.species.retain(|s| s.member_count > 0);
+    }
+
+    pub fn species_count(&self) -> usize {
+        self.species.len()
+    }
 }
 
 /// Keep only the `max_incoming` strongest (by `|weight|`) entries in
@@ -863,10 +1073,9 @@ mod tests {
     fn forward_produces_finite_bounded_outputs() {
         let mut tracker = InnovationTracker::new();
         let mut r = rng();
-        let mut genome = NeatGenome::new_minimal(5, 2, &mut tracker, &mut r);
-        let inputs = [0.5_f32; 5];
+        let mut genome = NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
+        let inputs = [0.5_f32; N_INPUTS];
         let out = genome.forward(&inputs);
-        assert_eq!(out.len(), 2);
         for v in out {
             assert!(v.is_finite());
             assert!(
@@ -899,7 +1108,7 @@ mod tests {
     fn mutate_add_connection_never_creates_a_cycle() {
         let mut tracker = InnovationTracker::new();
         let mut r = rng();
-        let mut genome = NeatGenome::new_minimal(3, 2, &mut tracker, &mut r);
+        let mut genome = NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
         for _ in 0..100 {
             let coin: f32 = r.random_range(0.0..1.0);
             if coin < 0.5 {
@@ -909,7 +1118,7 @@ mod tests {
             }
             // Forward pass internally recomputes/validates the topo order via
             // debug_assert; also exercise it directly to be sure.
-            let inputs = [0.1_f32; 3];
+            let inputs = [0.1_f32; N_INPUTS];
             let out = genome.forward(&inputs);
             for v in out {
                 assert!(v.is_finite());
@@ -968,7 +1177,7 @@ mod tests {
     fn latch_node_persists_state_across_forward_calls() {
         let mut tracker = InnovationTracker::new();
         let mut r = rng();
-        let mut genome = NeatGenome::new_minimal(2, 1, &mut tracker, &mut r);
+        let mut genome = NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
         genome.mutate_add_node(&mut tracker, &mut r);
         // Force the new hidden node to use Latch.
         let hidden_idx = genome
@@ -978,7 +1187,7 @@ mod tests {
             .unwrap();
         genome.nodes[hidden_idx].activation = Activation::Latch;
 
-        let inputs = [1.0_f32, 1.0];
+        let inputs = [1.0_f32; N_INPUTS];
         let _ = genome.forward(&inputs);
         let state_after_first = genome.node_state[hidden_idx];
         let _ = genome.forward(&inputs);
@@ -994,7 +1203,7 @@ mod tests {
     fn reset_state_clears_latch_memory() {
         let mut tracker = InnovationTracker::new();
         let mut r = rng();
-        let mut genome = NeatGenome::new_minimal(2, 1, &mut tracker, &mut r);
+        let mut genome = NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
         genome.mutate_add_node(&mut tracker, &mut r);
         let hidden_idx = genome
             .nodes()
@@ -1003,7 +1212,7 @@ mod tests {
             .unwrap();
         genome.nodes[hidden_idx].activation = Activation::Latch;
 
-        let inputs = [1.0_f32, 1.0];
+        let inputs = [1.0_f32; N_INPUTS];
         let _ = genome.forward(&inputs);
         assert_ne!(genome.node_state[hidden_idx], 0.0);
         genome.reset_state();
@@ -1012,7 +1221,7 @@ mod tests {
 
     #[test]
     fn from_brain_pruned_has_expected_topology_and_stays_bounded() {
-        use crate::neural::{Brain, N_INPUTS, N_OUTPUTS};
+        use crate::neural::Brain;
         let brain = Brain::from_seed(0xBEEF);
         let mut tracker = InnovationTracker::new();
         let mut genome = NeatGenome::from_brain_pruned(&brain, 4, &mut tracker);
@@ -1028,7 +1237,6 @@ mod tests {
 
         let inputs = [0.3_f32; N_INPUTS];
         let out = genome.forward(&inputs);
-        assert_eq!(out.len(), N_OUTPUTS);
         for v in out {
             assert!(v.is_finite());
             assert!((-1.0..=1.0).contains(&v));
@@ -1039,14 +1247,12 @@ mod tests {
     fn from_brain_pruned_random_brain_produces_valid_outputs() {
         // The new seed_survival returns a random brain; pruning should still
         // preserve the input/output topology and produce bounded outputs.
-        use crate::neural::Brain;
         let brain = Brain::seed_survival();
         let mut tracker = InnovationTracker::new();
         let mut genome = NeatGenome::from_brain_pruned(&brain, 4, &mut tracker);
 
-        let inputs = [0.3_f32; crate::neural::N_INPUTS];
+        let inputs = [0.3_f32; N_INPUTS];
         let out = genome.forward(&inputs);
-        assert_eq!(out.len(), crate::neural::N_OUTPUTS);
         for v in out {
             assert!(v.is_finite());
             assert!((-1.0..=1.0).contains(&v));
@@ -1071,7 +1277,7 @@ mod tests {
     fn toggle_enabled_preserves_acyclicity_under_mutation() {
         let mut tracker = InnovationTracker::new();
         let mut r = rng();
-        let mut genome = NeatGenome::new_minimal(3, 2, &mut tracker, &mut r);
+        let mut genome = NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
         for _ in 0..200 {
             let coin: f32 = r.random_range(0.0..1.0);
             if coin < 0.3 {
@@ -1084,11 +1290,75 @@ mod tests {
             genome.mutate_weights(&mut r, 0.5, 0.3);
             // forward() recomputes and validates the topological order, so a
             // cyclic topology would panic here.
-            let inputs = [0.1_f32; 3];
+            let inputs = [0.1_f32; N_INPUTS];
             let out = genome.forward(&inputs);
             for v in out {
                 assert!(v.is_finite());
             }
         }
+    }
+
+    #[test]
+    fn compatibility_distance_zero_for_identical_keys() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let genome = NeatGenome::new_minimal(2, 1, &mut tracker, &mut r);
+        let key = genome.compatibility_key();
+        assert_eq!(NeatGenome::compatibility_distance(&key, &key), 0.0);
+    }
+
+    #[test]
+    fn compatibility_distance_reflects_weight_differences() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let parent = NeatGenome::new_minimal(2, 1, &mut tracker, &mut r);
+        let mut child = parent.clone();
+        child.mutate_weights(&mut r, 1.0, 5.0);
+        let key_a = parent.compatibility_key();
+        let key_b = child.compatibility_key();
+        let dist = NeatGenome::compatibility_distance(&key_a, &key_b);
+        assert!(dist > 0.0, "different weights should produce a positive distance");
+        assert!(
+            dist < NEAT_COMPATIBILITY_THRESHOLD,
+            "identical topology with only weight drift should stay within species threshold"
+        );
+    }
+
+    #[test]
+    fn crossover_preserves_fitter_topology_and_stays_acyclic() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let fitter = NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
+        let mut other = fitter.clone();
+        other.mutate_weights(&mut r, 1.0, 5.0);
+
+        let mut child = NeatGenome::crossover(&fitter, &other, &mut r);
+        assert_eq!(child.node_count(), fitter.node_count());
+        assert_eq!(child.connection_count(), fitter.connection_count());
+
+        // forward() validates the topological order, so a cyclic child would panic.
+        let inputs = [0.5_f32; N_INPUTS];
+        let out = child.forward(&inputs);
+        for v in out {
+            assert!(v.is_finite());
+        }
+    }
+
+    #[test]
+    fn speciation_groups_identical_keys_into_one_species() {
+        let mut speciation = NeatSpeciation::default();
+        let key = vec![(1, 0.5), (2, 0.5)];
+        speciation.assign(vec![key.clone(), key].into_iter());
+        assert_eq!(speciation.species_count(), 1);
+        assert_eq!(speciation.species[0].member_count, 2);
+    }
+
+    #[test]
+    fn speciation_creates_distinct_species_for_distant_keys() {
+        let mut speciation = NeatSpeciation::default();
+        let key_a = vec![(1, 0.5), (2, 0.5)];
+        let key_b = vec![(100, 0.5), (200, 0.5)];
+        speciation.assign(vec![key_a, key_b].into_iter());
+        assert_eq!(speciation.species_count(), 2);
     }
 }

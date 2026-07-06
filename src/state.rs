@@ -167,7 +167,8 @@ impl SystemTimings {
 /// Historical performance metrics. Sampled once per simulated second and
 /// written to `logs/performance.csv`. Each field is a TimeSeries so the data
 /// can be graphed in the charts window.
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Resource, Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PerformanceMetrics {
     pub ups: crate::analytics::TimeSeries,
     pub frame_time_ms: crate::analytics::TimeSeries,
@@ -199,6 +200,7 @@ pub struct PerformanceMetrics {
     pub sync_transforms_ms: crate::analytics::TimeSeries,
     pub avg_neat_nodes: crate::analytics::TimeSeries,
     pub avg_neat_connections: crate::analytics::TimeSeries,
+    pub neat_species_count: crate::analytics::TimeSeries,
     pub save_ms: crate::analytics::TimeSeries,
     pub plant_ms: crate::analytics::TimeSeries,
     pub ui_ms: crate::analytics::TimeSeries,

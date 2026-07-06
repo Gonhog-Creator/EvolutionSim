@@ -14,7 +14,9 @@ use crate::creature_ai::{
     signal_emission_system, NeuralActions,
 };
 use crate::genome::{FoodType, Genome, MutationParams, SpeciesId};
-use crate::neat::{BrainLevelUnlock, InnovationTracker, NeatGenome};
+use crate::neat::{
+    BrainLevelUnlock, InnovationTracker, NEAT_COMPATIBILITY_THRESHOLD, NeatGenome, NeatSpeciation,
+};
 use crate::neural::{Brain, BrainSize};
 use crate::spatial::{SpatialHash, rebuild_spatial_hash};
 use crate::state::{AppState, SimLog, SimSpeed, SimStats, SystemTimings, sim_active};
@@ -81,6 +83,11 @@ const NEAT_ADD_CONNECTION_RATE: f32 = 0.08;
 const NEAT_ADD_NODE_RATE: f32 = 0.03;
 /// Per-connection probability of flipping enabled/disabled for a NEAT child.
 const NEAT_TOGGLE_MUTATION_RATE: f32 = 0.02;
+/// Seconds of sim time between NEAT speciation passes. Speciation is
+/// observational (analytics) and also drives the periodic
+/// `InnovationTracker` dedup-window cleanup, so it runs on a coarse
+/// interval rather than every tick — essential at 10k creatures.
+const NEAT_SPECIATION_INTERVAL: f32 = 30.0;
 
 // --- Microbe constants ---
 /// Maximum microbe population.
@@ -137,6 +144,7 @@ impl Plugin for SimulationPlugin {
         app.insert_resource(SpatialHash::new(SPATIAL_CELL_SIZE))
             .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
             .init_resource::<InnovationTracker>()
+            .init_resource::<NeatSpeciation>()
             .insert_resource(crate::neat::BrainLevelUnlock::default_progression())
             .add_systems(
                 OnEnter(AppState::InGame),
@@ -171,6 +179,7 @@ impl Plugin for SimulationPlugin {
                     corpse_system,
                     meat_fall_system,
                     meat_decay_system,
+                    neat_speciation_system.after(reproduction_system),
                     stats_system,
                 )
                     .run_if(sim_active),
@@ -739,6 +748,36 @@ fn metabolism_system(
     timings.record("metabolism", _start.elapsed());
 }
 
+/// Periodic NEAT speciation pass (Level 4). Every `NEAT_SPECIATION_INTERVAL`
+/// seconds of sim time, cluster all live NEAT genomes into species by
+/// compatibility distance (for analytics/charts) and clear the
+/// `InnovationTracker` dedup window so its memory stays bounded. Interval-
+/// based rather than per-tick: at 10k creatures a full compatibility pass
+/// every tick would dominate the frame budget for no behavioral gain.
+fn neat_speciation_system(
+    stats: Res<SimStats>,
+    level_unlock: Res<BrainLevelUnlock>,
+    mut speciation: ResMut<NeatSpeciation>,
+    mut tracker: ResMut<InnovationTracker>,
+    mut timings: ResMut<SystemTimings>,
+    brains: Query<&CreatureBrain, With<Creature>>,
+) {
+    if !level_unlock.topology_neat {
+        return;
+    }
+    if stats.elapsed - speciation.last_update < NEAT_SPECIATION_INTERVAL {
+        return;
+    }
+    let _start = std::time::Instant::now();
+    speciation.last_update = stats.elapsed;
+    speciation.assign(brains.iter().filter_map(|b| match b {
+        CreatureBrain::Neat(g) => Some(g.compatibility_key()),
+        _ => None,
+    }));
+    tracker.clear_recent_window();
+    timings.record("neat_speciation", _start.elapsed());
+}
+
 /// Apply NEAT-style mutation to a child genome in-place: weight perturbation
 /// always, structural mutations (add connection / add node / toggle enabled)
 /// each with a small independent probability so topology grows gradually.
@@ -951,16 +990,57 @@ fn reproduction_system(
                 .mutate(&mut rng.0, MutationParams::default())
         };
 
-        // Brain reproduction: a Neat parent always mutates asexually (no
-        // crossover between NEAT genomes yet); a Fixed parent crosses over
-        // with a Fixed mate if one was found, otherwise mutates alone, then
-        // may "graduate" the child to a NEAT genome if the parent was
-        // complex enough (see finalize_fixed_child_brain). Size classes are
-        // inherited from the fixed parent(s) and can mutate when Level 2 is
-        // unlocked.
+        // Brain reproduction: a Neat parent crosses over with a compatible
+        // NEAT mate when Level 4 is unlocked (asexual mutation otherwise); a
+        // Fixed parent crosses over with a Fixed mate if one was found,
+        // otherwise mutates alone, then may "graduate" the child to a NEAT
+        // genome if the parent was complex enough (see
+        // finalize_fixed_child_brain). Size classes are inherited from the
+        // fixed parent(s) and can mutate when Level 2 is unlocked.
         let child_brain: CreatureBrain = match parent_brain {
             CreatureBrain::Neat(parent_genome_brain) => {
-                let mut cg = parent_genome_brain.as_ref().clone();
+                // Level 4 (Topology NEAT): if the mate is also NEAT and
+                // compatible (same species by NEAT distance), the child is a
+                // historical-markings crossover of both parents; otherwise
+                // the parent reproduces asexually as before.
+                let mate_neat = mate_snapshot.as_ref().and_then(|(e, _, _, _, brain)| {
+                    match brain {
+                        CreatureBrain::Neat(g) => Some((*e, g.as_ref())),
+                        _ => None,
+                    }
+                });
+                let mut cg = match mate_neat {
+                    Some((mate_entity, mate_genome)) if level_unlock.topology_neat => {
+                        let pk = parent_genome_brain.compatibility_key();
+                        let mk = mate_genome.compatibility_key();
+                        if NeatGenome::compatibility_distance(&pk, &mk)
+                            <= NEAT_COMPATIBILITY_THRESHOLD
+                        {
+                            let parent_fit = mate_fitness
+                                .get(&action.parent_entity)
+                                .copied()
+                                .unwrap_or(0.0);
+                            let mate_fit =
+                                mate_fitness.get(&mate_entity).copied().unwrap_or(0.0);
+                            if parent_fit >= mate_fit {
+                                NeatGenome::crossover(
+                                    parent_genome_brain,
+                                    mate_genome,
+                                    &mut rng.0,
+                                )
+                            } else {
+                                NeatGenome::crossover(
+                                    mate_genome,
+                                    parent_genome_brain,
+                                    &mut rng.0,
+                                )
+                            }
+                        } else {
+                            parent_genome_brain.as_ref().clone()
+                        }
+                    }
+                    _ => parent_genome_brain.as_ref().clone(),
+                };
                 mutate_neat_genome(&mut cg, &mut tracker, &mut rng.0);
                 CreatureBrain::Neat(Box::new(cg))
             }
@@ -2139,8 +2219,10 @@ mod tests {
             .insert_resource(SimLog::default())
             .insert_resource(AnalyticsData::default())
             .insert_resource(SystemTimings::default())
+            .insert_resource(crate::state::PerformanceMetrics::default())
             .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))
             .init_resource::<InnovationTracker>()
+            .init_resource::<NeatSpeciation>()
             .init_resource::<BrainLevelUnlock>()
             .insert_resource(WorldGrid::new(120, 120))
             .insert_resource(LightGrid::new(120, 120))

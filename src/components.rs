@@ -60,13 +60,7 @@ impl CreatureBrain {
     ) -> [f32; crate::neural::N_OUTPUTS] {
         match self {
             CreatureBrain::Fixed(b) => b.forward(inputs),
-            CreatureBrain::Neat(g) => {
-                let values = g.forward(inputs);
-                let mut out = [0.0f32; crate::neural::N_OUTPUTS];
-                let n = crate::neural::N_OUTPUTS.min(values.len());
-                out[..n].copy_from_slice(&values[..n]);
-                out
-            }
+            CreatureBrain::Neat(g) => g.forward(inputs),
         }
     }
 
