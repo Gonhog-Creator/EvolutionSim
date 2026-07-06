@@ -469,7 +469,7 @@ pub const CORPSE_FLOAT_THRESHOLD: f32 = 8.0;
 /// Seconds before a corpse decays into meat. Short so scavengers can find food quickly.
 pub const CORPSE_DECAY_TIME: f32 = 2.0;
 /// Seconds before uneaten meat despawns.
-pub const MEAT_DECAY_TIME: f32 = 30.0;
+pub const MEAT_DECAY_TIME: f32 = 60.0;
 /// Maximum number of meat entities allowed at once.
 pub const MEAT_MAX_COUNT: usize = 200;
 

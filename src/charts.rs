@@ -386,14 +386,16 @@ impl TimeRange {
         &self,
     ) -> impl Fn(egui_plot::GridMark, &std::ops::RangeInclusive<f64>) -> String + Copy {
         match self {
-            TimeRange::OneMinute => |mark: egui_plot::GridMark, _: &std::ops::RangeInclusive<f64>| {
-                format!("{:.0}s", mark.value)
-            },
+            TimeRange::OneMinute => {
+                |mark: egui_plot::GridMark, _: &std::ops::RangeInclusive<f64>| {
+                    format!("{:.0}s", mark.value)
+                }
+            }
             TimeRange::FiveMinutes | TimeRange::TenMinutes => {
                 |mark: egui_plot::GridMark, _: &std::ops::RangeInclusive<f64>| {
                     format!("{:.1}m", mark.value / 60.0)
                 }
-            },
+            }
             TimeRange::OneHour => |mark: egui_plot::GridMark, _: &std::ops::RangeInclusive<f64>| {
                 format!("{:.0}m", mark.value / 60.0)
             },
@@ -519,16 +521,15 @@ fn charts_window_system(
                 ChartTab::DeathCauses => {
                     render_death_causes_tab(ui, &analytics, &mut time_range, &mut dc_lines)
                 }
-                ChartTab::BrainComplexity => {
-                    render_brain_complexity_tab(ui, &analytics, &metrics, &mut time_range, &mut bc_lines)
-                }
+                ChartTab::BrainComplexity => render_brain_complexity_tab(
+                    ui,
+                    &analytics,
+                    &metrics,
+                    &mut time_range,
+                    &mut bc_lines,
+                ),
                 ChartTab::Performance => {
-                    render_performance_tab(
-                        ui,
-                        &metrics,
-                        &mut time_range,
-                        &mut perf_lines,
-                    )
+                    render_performance_tab(ui, &metrics, &mut time_range, &mut perf_lines)
                 }
                 ChartTab::Genealogy => render_genealogy_tab(
                     ui,
@@ -592,9 +593,8 @@ fn render_population_tab(
             }
             if lines.omnivores {
                 let omni = build_line_points(&analytics.omnivore_pop, start_time, end_time);
-                plot_ui.line(
-                    Line::new("Omnivores", PlotPoints::new(omni)).color(POP_COLOR_OMNIVORE),
-                );
+                plot_ui
+                    .line(Line::new("Omnivores", PlotPoints::new(omni)).color(POP_COLOR_OMNIVORE));
             }
             if lines.carnivores {
                 let carn = build_line_points(&analytics.carnivore_pop, start_time, end_time);
@@ -604,9 +604,8 @@ fn render_population_tab(
             }
             if lines.microbes {
                 let microbe = build_line_points(&analytics.microbe_pop, start_time, end_time);
-                plot_ui.line(
-                    Line::new("Microbes", PlotPoints::new(microbe)).color(POP_COLOR_MICROBE),
-                );
+                plot_ui
+                    .line(Line::new("Microbes", PlotPoints::new(microbe)).color(POP_COLOR_MICROBE));
             }
         });
 
@@ -624,7 +623,13 @@ fn render_population_tab(
                 lines,
                 "Total",
                 lines.total,
-                legend_item(ui, "Total", POP_COLOR_TOTAL, &analytics.population, lines.total)
+                legend_item(
+                    ui,
+                    "Total",
+                    POP_COLOR_TOTAL,
+                    &analytics.population,
+                    lines.total
+                )
             );
             handle_legend_click!(
                 lines,
@@ -716,11 +721,15 @@ fn render_births_deaths_tab(
         .show(ui, |plot_ui| {
             if lines.births {
                 let birth_points = build_line_points(&analytics.births, start_time, end_time);
-                plot_ui.line(Line::new("Births", PlotPoints::new(birth_points)).color(BD_COLOR_BIRTHS));
+                plot_ui.line(
+                    Line::new("Births", PlotPoints::new(birth_points)).color(BD_COLOR_BIRTHS),
+                );
             }
             if lines.deaths {
                 let death_points = build_line_points(&analytics.deaths, start_time, end_time);
-                plot_ui.line(Line::new("Deaths", PlotPoints::new(death_points)).color(BD_COLOR_DEATHS));
+                plot_ui.line(
+                    Line::new("Deaths", PlotPoints::new(death_points)).color(BD_COLOR_DEATHS),
+                );
             }
             if lines.biogenesis {
                 let bio_points = build_line_points(&analytics.biogenesis, start_time, end_time);
@@ -744,13 +753,25 @@ fn render_births_deaths_tab(
                 lines,
                 "Births",
                 lines.births,
-                legend_item(ui, "Births", BD_COLOR_BIRTHS, &analytics.births, lines.births)
+                legend_item(
+                    ui,
+                    "Births",
+                    BD_COLOR_BIRTHS,
+                    &analytics.births,
+                    lines.births
+                )
             );
             handle_legend_click!(
                 lines,
                 "Deaths",
                 lines.deaths,
-                legend_item(ui, "Deaths", BD_COLOR_DEATHS, &analytics.deaths, lines.deaths)
+                legend_item(
+                    ui,
+                    "Deaths",
+                    BD_COLOR_DEATHS,
+                    &analytics.deaths,
+                    lines.deaths
+                )
             );
             handle_legend_click!(
                 lines,
@@ -852,7 +873,13 @@ fn render_death_causes_tab(
                 lines,
                 "Combat",
                 lines.combat,
-                legend_item(ui, "Combat", DC_COLOR_COMBAT, &analytics.combat_deaths, lines.combat)
+                legend_item(
+                    ui,
+                    "Combat",
+                    DC_COLOR_COMBAT,
+                    &analytics.combat_deaths,
+                    lines.combat
+                )
             );
         });
 }
@@ -907,42 +934,57 @@ fn render_brain_complexity_tab(
             }
             if lines.level_0 && series_has_data(&analytics.level_0_count) {
                 let v = build_line_points(&analytics.level_0_count, start_time, end_time);
-                plot_ui.line(Line::new("Level 0 (Microbe)", PlotPoints::new(v)).color(BRAIN_COLOR_L0));
+                plot_ui
+                    .line(Line::new("Level 0 (Microbe)", PlotPoints::new(v)).color(BRAIN_COLOR_L0));
             }
             if lines.level_1 && series_has_data(&analytics.level_1_count) {
                 let v = build_line_points(&analytics.level_1_count, start_time, end_time);
-                plot_ui.line(Line::new("Level 1 (Simple Fixed)", PlotPoints::new(v)).color(BRAIN_COLOR_L1));
+                plot_ui.line(
+                    Line::new("Level 1 (Simple Fixed)", PlotPoints::new(v)).color(BRAIN_COLOR_L1),
+                );
             }
             if lines.level_2 && series_has_data(&analytics.level_2_count) {
                 let v = build_line_points(&analytics.level_2_count, start_time, end_time);
-                plot_ui.line(Line::new("Level 2 (Variable Fixed)", PlotPoints::new(v)).color(BRAIN_COLOR_L2));
+                plot_ui.line(
+                    Line::new("Level 2 (Variable Fixed)", PlotPoints::new(v)).color(BRAIN_COLOR_L2),
+                );
             }
             if lines.level_3 && series_has_data(&analytics.level_3_count) {
                 let v = build_line_points(&analytics.level_3_count, start_time, end_time);
-                plot_ui.line(Line::new("Level 3 (Simple NEAT)", PlotPoints::new(v)).color(BRAIN_COLOR_L3));
+                plot_ui.line(
+                    Line::new("Level 3 (Simple NEAT)", PlotPoints::new(v)).color(BRAIN_COLOR_L3),
+                );
             }
             if lines.level_4 && series_has_data(&analytics.level_4_count) {
                 let v = build_line_points(&analytics.level_4_count, start_time, end_time);
-                plot_ui.line(Line::new("Level 4 (Topology NEAT)", PlotPoints::new(v)).color(BRAIN_COLOR_L4));
+                plot_ui.line(
+                    Line::new("Level 4 (Topology NEAT)", PlotPoints::new(v)).color(BRAIN_COLOR_L4),
+                );
             }
             if lines.level_5 && series_has_data(&analytics.level_5_count) {
                 let v = build_line_points(&analytics.level_5_count, start_time, end_time);
-                plot_ui.line(Line::new("Level 5 (Recurrent NEAT)", PlotPoints::new(v)).color(BRAIN_COLOR_L5));
+                plot_ui.line(
+                    Line::new("Level 5 (Recurrent NEAT)", PlotPoints::new(v)).color(BRAIN_COLOR_L5),
+                );
             }
             if lines.avg_latch && series_has_data(&analytics.avg_latch_nodes) {
                 let latch = build_line_points(&analytics.avg_latch_nodes, start_time, end_time);
-                plot_ui.line(Line::new("Avg latch nodes", PlotPoints::new(latch)).color(BRAIN_COLOR_LATCH));
+                plot_ui.line(
+                    Line::new("Avg latch nodes", PlotPoints::new(latch)).color(BRAIN_COLOR_LATCH),
+                );
             }
             if lines.avg_neat_connections && series_has_data(&metrics.avg_neat_connections) {
                 let conns = build_line_points(&metrics.avg_neat_connections, start_time, end_time);
                 plot_ui.line(
-                    Line::new("Avg NEAT connections", PlotPoints::new(conns)).color(BRAIN_COLOR_NEAT_CONNECTIONS),
+                    Line::new("Avg NEAT connections", PlotPoints::new(conns))
+                        .color(BRAIN_COLOR_NEAT_CONNECTIONS),
                 );
             }
             if lines.neat_species_count && series_has_data(&metrics.neat_species_count) {
                 let species = build_line_points(&metrics.neat_species_count, start_time, end_time);
                 plot_ui.line(
-                    Line::new("NEAT species", PlotPoints::new(species)).color(BRAIN_COLOR_SPECIES_COUNT),
+                    Line::new("NEAT species", PlotPoints::new(species))
+                        .color(BRAIN_COLOR_SPECIES_COUNT),
                 );
             }
         });
@@ -973,37 +1015,73 @@ fn render_brain_complexity_tab(
                 lines,
                 "Level 0",
                 lines.level_0,
-                legend_item(ui, "Level 0", BRAIN_COLOR_L0, &analytics.level_0_count, lines.level_0)
+                legend_item(
+                    ui,
+                    "Level 0",
+                    BRAIN_COLOR_L0,
+                    &analytics.level_0_count,
+                    lines.level_0
+                )
             );
             handle_legend_click!(
                 lines,
                 "Level 1",
                 lines.level_1,
-                legend_item(ui, "Level 1", BRAIN_COLOR_L1, &analytics.level_1_count, lines.level_1)
+                legend_item(
+                    ui,
+                    "Level 1",
+                    BRAIN_COLOR_L1,
+                    &analytics.level_1_count,
+                    lines.level_1
+                )
             );
             handle_legend_click!(
                 lines,
                 "Level 2",
                 lines.level_2,
-                legend_item(ui, "Level 2", BRAIN_COLOR_L2, &analytics.level_2_count, lines.level_2)
+                legend_item(
+                    ui,
+                    "Level 2",
+                    BRAIN_COLOR_L2,
+                    &analytics.level_2_count,
+                    lines.level_2
+                )
             );
             handle_legend_click!(
                 lines,
                 "Level 3",
                 lines.level_3,
-                legend_item(ui, "Level 3", BRAIN_COLOR_L3, &analytics.level_3_count, lines.level_3)
+                legend_item(
+                    ui,
+                    "Level 3",
+                    BRAIN_COLOR_L3,
+                    &analytics.level_3_count,
+                    lines.level_3
+                )
             );
             handle_legend_click!(
                 lines,
                 "Level 4",
                 lines.level_4,
-                legend_item(ui, "Level 4", BRAIN_COLOR_L4, &analytics.level_4_count, lines.level_4)
+                legend_item(
+                    ui,
+                    "Level 4",
+                    BRAIN_COLOR_L4,
+                    &analytics.level_4_count,
+                    lines.level_4
+                )
             );
             handle_legend_click!(
                 lines,
                 "Level 5",
                 lines.level_5,
-                legend_item(ui, "Level 5", BRAIN_COLOR_L5, &analytics.level_5_count, lines.level_5)
+                legend_item(
+                    ui,
+                    "Level 5",
+                    BRAIN_COLOR_L5,
+                    &analytics.level_5_count,
+                    lines.level_5
+                )
             );
             handle_legend_click!(
                 lines,
@@ -1094,8 +1172,10 @@ fn legend_item(
     let display_color = if enabled { color } else { egui::Color32::GRAY };
 
     let row_height = ui.text_style_height(&egui::TextStyle::Body).max(16.0);
-    let (rect, response) =
-        ui.allocate_at_least(egui::vec2(ui.available_width(), row_height), egui::Sense::click());
+    let (rect, response) = ui.allocate_at_least(
+        egui::vec2(ui.available_width(), row_height),
+        egui::Sense::click(),
+    );
 
     let clicked = if response.clicked_by(egui::PointerButton::Primary) {
         Some(egui::PointerButton::Primary)
@@ -1189,27 +1269,68 @@ fn render_performance_tab(
         .allow_boxed_zoom(false)
         .x_axis_formatter(time_range.x_axis_formatter())
         .show(ui, |plot_ui| {
-            let mut draw = |enabled: bool, series: &TimeSeries, label: &str, color: egui::Color32| {
-                if enabled && series_has_data(series) {
-                    let pts = build_line_points(series, start_time, end_time);
-                    plot_ui.line(Line::new(label, PlotPoints::new(pts)).color(color));
-                }
-            };
+            let mut draw =
+                |enabled: bool, series: &TimeSeries, label: &str, color: egui::Color32| {
+                    if enabled && series_has_data(series) {
+                        let pts = build_line_points(series, start_time, end_time);
+                        plot_ui.line(Line::new(label, PlotPoints::new(pts)).color(color));
+                    }
+                };
             draw(lines.ups, &metrics.ups, "UPS", PERF_COLOR_UPS);
-            draw(lines.frame_time_ms, &metrics.frame_time_ms, "Frame time (ms)", PERF_COLOR_FRAME_TIME);
-            draw(lines.creatures, &metrics.creatures, "Creatures", PERF_COLOR_CREATURES);
-            draw(lines.sensor_ms, &metrics.sensor_ms, "Sensor (ms)", PERF_COLOR_SENSOR);
-            draw(lines.motor_ms, &metrics.motor_ms, "Motor (ms)", PERF_COLOR_MOTOR);
-            draw(lines.neural_ai_ms, &metrics.neural_ai_ms, "Neural AI (ms)", PERF_COLOR_NEURAL_AI);
+            draw(
+                lines.frame_time_ms,
+                &metrics.frame_time_ms,
+                "Frame time (ms)",
+                PERF_COLOR_FRAME_TIME,
+            );
+            draw(
+                lines.creatures,
+                &metrics.creatures,
+                "Creatures",
+                PERF_COLOR_CREATURES,
+            );
+            draw(
+                lines.sensor_ms,
+                &metrics.sensor_ms,
+                "Sensor (ms)",
+                PERF_COLOR_SENSOR,
+            );
+            draw(
+                lines.motor_ms,
+                &metrics.motor_ms,
+                "Motor (ms)",
+                PERF_COLOR_MOTOR,
+            );
+            draw(
+                lines.neural_ai_ms,
+                &metrics.neural_ai_ms,
+                "Neural AI (ms)",
+                PERF_COLOR_NEURAL_AI,
+            );
             draw(
                 lines.neural_ai_neat_ms,
                 &metrics.neural_ai_neat_ms,
                 "Neural AI NEAT (ms)",
                 PERF_COLOR_NEURAL_AI_NEAT,
             );
-            draw(lines.movement_ms, &metrics.movement_ms, "Movement (ms)", PERF_COLOR_MOVEMENT);
-            draw(lines.forage_ms, &metrics.forage_ms, "Forage (ms)", PERF_COLOR_FORAGE);
-            draw(lines.metabolism_ms, &metrics.metabolism_ms, "Metabolism (ms)", PERF_COLOR_METABOLISM);
+            draw(
+                lines.movement_ms,
+                &metrics.movement_ms,
+                "Movement (ms)",
+                PERF_COLOR_MOVEMENT,
+            );
+            draw(
+                lines.forage_ms,
+                &metrics.forage_ms,
+                "Forage (ms)",
+                PERF_COLOR_FORAGE,
+            );
+            draw(
+                lines.metabolism_ms,
+                &metrics.metabolism_ms,
+                "Metabolism (ms)",
+                PERF_COLOR_METABOLISM,
+            );
             draw(
                 lines.reproduction_ms,
                 &metrics.reproduction_ms,
@@ -1222,15 +1343,30 @@ fn render_performance_tab(
                 "Spatial hash (ms)",
                 PERF_COLOR_SPATIAL_HASH,
             );
-            draw(lines.light_grid_ms, &metrics.light_grid_ms, "Light grid (ms)", PERF_COLOR_LIGHT_GRID);
+            draw(
+                lines.light_grid_ms,
+                &metrics.light_grid_ms,
+                "Light grid (ms)",
+                PERF_COLOR_LIGHT_GRID,
+            );
             draw(
                 lines.sync_transforms_ms,
                 &metrics.sync_transforms_ms,
                 "Sync transforms (ms)",
                 PERF_COLOR_SYNC_TRANSFORMS,
             );
-            draw(lines.save_ms, &metrics.save_ms, "Save (ms)", PERF_COLOR_SAVE);
-            draw(lines.plant_ms, &metrics.plant_ms, "Plants (ms)", PERF_COLOR_PLANT);
+            draw(
+                lines.save_ms,
+                &metrics.save_ms,
+                "Save (ms)",
+                PERF_COLOR_SAVE,
+            );
+            draw(
+                lines.plant_ms,
+                &metrics.plant_ms,
+                "Plants (ms)",
+                PERF_COLOR_PLANT,
+            );
             draw(lines.ui_ms, &metrics.ui_ms, "UI (ms)", PERF_COLOR_UI);
         });
 
@@ -1254,79 +1390,157 @@ fn render_performance_tab(
                 lines,
                 "Frame ms",
                 lines.frame_time_ms,
-                legend_item(ui, "Frame ms", PERF_COLOR_FRAME_TIME, &metrics.frame_time_ms, lines.frame_time_ms)
+                legend_item(
+                    ui,
+                    "Frame ms",
+                    PERF_COLOR_FRAME_TIME,
+                    &metrics.frame_time_ms,
+                    lines.frame_time_ms
+                )
             );
             handle_legend_click!(
                 lines,
                 "Creatures",
                 lines.creatures,
-                legend_item(ui, "Creatures", PERF_COLOR_CREATURES, &metrics.creatures, lines.creatures)
+                legend_item(
+                    ui,
+                    "Creatures",
+                    PERF_COLOR_CREATURES,
+                    &metrics.creatures,
+                    lines.creatures
+                )
             );
             handle_legend_click!(
                 lines,
                 "Sensor",
                 lines.sensor_ms,
-                legend_item(ui, "Sensor", PERF_COLOR_SENSOR, &metrics.sensor_ms, lines.sensor_ms)
+                legend_item(
+                    ui,
+                    "Sensor",
+                    PERF_COLOR_SENSOR,
+                    &metrics.sensor_ms,
+                    lines.sensor_ms
+                )
             );
             handle_legend_click!(
                 lines,
                 "Motor",
                 lines.motor_ms,
-                legend_item(ui, "Motor", PERF_COLOR_MOTOR, &metrics.motor_ms, lines.motor_ms)
+                legend_item(
+                    ui,
+                    "Motor",
+                    PERF_COLOR_MOTOR,
+                    &metrics.motor_ms,
+                    lines.motor_ms
+                )
             );
             handle_legend_click!(
                 lines,
                 "Neural AI",
                 lines.neural_ai_ms,
-                legend_item(ui, "Neural AI", PERF_COLOR_NEURAL_AI, &metrics.neural_ai_ms, lines.neural_ai_ms)
+                legend_item(
+                    ui,
+                    "Neural AI",
+                    PERF_COLOR_NEURAL_AI,
+                    &metrics.neural_ai_ms,
+                    lines.neural_ai_ms
+                )
             );
             handle_legend_click!(
                 lines,
                 "Neural NEAT",
                 lines.neural_ai_neat_ms,
-                legend_item(ui, "Neural NEAT", PERF_COLOR_NEURAL_AI_NEAT, &metrics.neural_ai_neat_ms, lines.neural_ai_neat_ms)
+                legend_item(
+                    ui,
+                    "Neural NEAT",
+                    PERF_COLOR_NEURAL_AI_NEAT,
+                    &metrics.neural_ai_neat_ms,
+                    lines.neural_ai_neat_ms
+                )
             );
             handle_legend_click!(
                 lines,
                 "Movement",
                 lines.movement_ms,
-                legend_item(ui, "Movement", PERF_COLOR_MOVEMENT, &metrics.movement_ms, lines.movement_ms)
+                legend_item(
+                    ui,
+                    "Movement",
+                    PERF_COLOR_MOVEMENT,
+                    &metrics.movement_ms,
+                    lines.movement_ms
+                )
             );
             handle_legend_click!(
                 lines,
                 "Forage",
                 lines.forage_ms,
-                legend_item(ui, "Forage", PERF_COLOR_FORAGE, &metrics.forage_ms, lines.forage_ms)
+                legend_item(
+                    ui,
+                    "Forage",
+                    PERF_COLOR_FORAGE,
+                    &metrics.forage_ms,
+                    lines.forage_ms
+                )
             );
             handle_legend_click!(
                 lines,
                 "Metabolism",
                 lines.metabolism_ms,
-                legend_item(ui, "Metabolism", PERF_COLOR_METABOLISM, &metrics.metabolism_ms, lines.metabolism_ms)
+                legend_item(
+                    ui,
+                    "Metabolism",
+                    PERF_COLOR_METABOLISM,
+                    &metrics.metabolism_ms,
+                    lines.metabolism_ms
+                )
             );
             handle_legend_click!(
                 lines,
                 "Reproduction",
                 lines.reproduction_ms,
-                legend_item(ui, "Reproduction", PERF_COLOR_REPRODUCTION, &metrics.reproduction_ms, lines.reproduction_ms)
+                legend_item(
+                    ui,
+                    "Reproduction",
+                    PERF_COLOR_REPRODUCTION,
+                    &metrics.reproduction_ms,
+                    lines.reproduction_ms
+                )
             );
             handle_legend_click!(
                 lines,
                 "Spatial hash",
                 lines.spatial_hash_ms,
-                legend_item(ui, "Spatial hash", PERF_COLOR_SPATIAL_HASH, &metrics.spatial_hash_ms, lines.spatial_hash_ms)
+                legend_item(
+                    ui,
+                    "Spatial hash",
+                    PERF_COLOR_SPATIAL_HASH,
+                    &metrics.spatial_hash_ms,
+                    lines.spatial_hash_ms
+                )
             );
             handle_legend_click!(
                 lines,
                 "Light grid",
                 lines.light_grid_ms,
-                legend_item(ui, "Light grid", PERF_COLOR_LIGHT_GRID, &metrics.light_grid_ms, lines.light_grid_ms)
+                legend_item(
+                    ui,
+                    "Light grid",
+                    PERF_COLOR_LIGHT_GRID,
+                    &metrics.light_grid_ms,
+                    lines.light_grid_ms
+                )
             );
             handle_legend_click!(
                 lines,
                 "Sync transforms",
                 lines.sync_transforms_ms,
-                legend_item(ui, "Sync transforms", PERF_COLOR_SYNC_TRANSFORMS, &metrics.sync_transforms_ms, lines.sync_transforms_ms)
+                legend_item(
+                    ui,
+                    "Sync transforms",
+                    PERF_COLOR_SYNC_TRANSFORMS,
+                    &metrics.sync_transforms_ms,
+                    lines.sync_transforms_ms
+                )
             );
             handle_legend_click!(
                 lines,
@@ -1338,7 +1552,13 @@ fn render_performance_tab(
                 lines,
                 "Plants",
                 lines.plant_ms,
-                legend_item(ui, "Plants", PERF_COLOR_PLANT, &metrics.plant_ms, lines.plant_ms)
+                legend_item(
+                    ui,
+                    "Plants",
+                    PERF_COLOR_PLANT,
+                    &metrics.plant_ms,
+                    lines.plant_ms
+                )
             );
             handle_legend_click!(
                 lines,
@@ -2105,30 +2325,49 @@ fn draw_ellipse(
 
 const SENSOR_LABELS: [&str; N_INPUTS] = [
     // Proprioception
-    "Energy", "Health", "Age", "Hunger", "Temp",
-    "Momentum", "Ang Vel", "Oscillator",
+    "Energy",
+    "Health",
+    "Age",
+    "Hunger",
+    "Temp",
+    "Momentum",
+    "Ang Vel",
+    "Oscillator",
     // Tactile
-    "Touch F", "Touch L", "Touch R", "Touch B",
+    "Touch F",
+    "Touch L",
+    "Touch R",
+    "Touch B",
     // Chemoreception
-    "Food F", "Food LR", "Pher F", "Pher LR", "Nutrient",
+    "Food F",
+    "Food LR",
+    "Pher F",
+    "Pher LR",
+    "Nutrient",
     // Vision (2 eyes x 5)
-    "E0 Int", "E0 Hue", "E0 Mov", "E0 Cr", "E0 Food",
-    "E1 Int", "E1 Hue", "E1 Mov", "E1 Cr", "E1 Food",
+    "E0 Int",
+    "E0 Hue",
+    "E0 Mov",
+    "E0 Cr",
+    "E0 Food",
+    "E1 Int",
+    "E1 Hue",
+    "E1 Mov",
+    "E1 Cr",
+    "E1 Food",
     // Vibration
-    "Sound Dir", "Sound Int",
+    "Sound Dir",
+    "Sound Int",
     // Social
-    "Kin F", "Kin LR", "Gen Sim",
+    "Kin F",
+    "Kin LR",
+    "Gen Sim",
     // World
-    "Pressure", "Light",
+    "Pressure",
+    "Light",
 ];
 
-const OUTPUT_LABELS: [&str; N_OUTPUTS] = [
-    "Left Motor",
-    "Right Motor",
-    "Eat",
-    "Attack",
-    "Emit",
-];
+const OUTPUT_LABELS: [&str; N_OUTPUTS] = ["Left Motor", "Right Motor", "Eat", "Attack", "Emit"];
 
 fn creature_info_window_system(
     mut contexts: EguiContexts,
@@ -2203,10 +2442,7 @@ fn creature_info_window_system(
                         b.size.h1_count() + b.size.h2_count()
                     ));
                 }
-                ui.label(format!(
-                    "Latch neurons: {}",
-                    brain.latch_neuron_count()
-                ));
+                ui.label(format!("Latch neurons: {}", brain.latch_neuron_count()));
                 ui.add_space(4.0);
 
                 ui.label("Vitals:");

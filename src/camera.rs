@@ -279,7 +279,7 @@ fn zoom_camera(
             }
 
             ortho.scale = new_scale;
-            clamp_camera_position(&mut transform, &*projection, &settings, window);
+            clamp_camera_position(&mut transform, &projection, &settings, window);
         }
     }
 }

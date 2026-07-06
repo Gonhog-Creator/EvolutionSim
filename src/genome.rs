@@ -104,13 +104,39 @@ impl BodyPlan {
     /// brain or basal metabolism). Scales with organ size so unused organs
     /// are free.
     pub fn organ_metabolic_cost(&self) -> f32 {
-        let mouth_cost = if self.mouth_size > 0.01 { self.mouth_size * 0.3 } else { 0.0 };
-        let jaw_cost = if self.jaw_size > 0.01 { self.jaw_size * 0.5 } else { 0.0 };
-        let gland_cost = if self.gland_size > 0.01 { self.gland_size * 0.4 } else { 0.0 };
+        let mouth_cost = if self.mouth_size > 0.01 {
+            self.mouth_size * 0.3
+        } else {
+            0.0
+        };
+        let jaw_cost = if self.jaw_size > 0.01 {
+            self.jaw_size * 0.5
+        } else {
+            0.0
+        };
+        let gland_cost = if self.gland_size > 0.01 {
+            self.gland_size * 0.4
+        } else {
+            0.0
+        };
         let eye_cost = 0.0; // charged per active eye in the phenotype/sensor system
-        let tail_cost = if self.tail_len > 0.05 { self.tail_len * 0.2 } else { 0.0 };
-        let fin_cost = if self.fin_size > 0.05 { self.fin_size * 0.2 } else { 0.0 };
-        self.segment_metabolic_cost + mouth_cost + jaw_cost + gland_cost + eye_cost + tail_cost + fin_cost
+        let tail_cost = if self.tail_len > 0.05 {
+            self.tail_len * 0.2
+        } else {
+            0.0
+        };
+        let fin_cost = if self.fin_size > 0.05 {
+            self.fin_size * 0.2
+        } else {
+            0.0
+        };
+        self.segment_metabolic_cost
+            + mouth_cost
+            + jaw_cost
+            + gland_cost
+            + eye_cost
+            + tail_cost
+            + fin_cost
     }
 }
 
@@ -181,7 +207,23 @@ pub const FOOD_PLANT: FoodMask = 1 << FoodType::Plant as u8;
 pub const FOOD_MEAT: FoodMask = 1 << FoodType::Meat as u8;
 pub const FOOD_NUTRIENT: FoodMask = 1 << FoodType::Nutrient as u8;
 
+/// Random food mask that is always viable, biased toward meat so the
+/// ecosystem starts with more omnivores/carnivores than pure herbivores.
+pub fn random_viable_food_mask(rng: &mut impl RngExt) -> FoodMask {
+    let mut mask = rng.random::<u8>() & 0b111;
+    if mask == 0 {
+        mask = FOOD_NUTRIENT;
+    }
+    // If the random mask has no meat, give it a chance to pick up meat so
+    // carnivores and omnivores appear more often at spawn.
+    if mask & FOOD_MEAT == 0 && rng.random_range(0.0..1.0_f32) < 0.5 {
+        mask |= FOOD_MEAT;
+    }
+    mask
+}
+
 impl FoodType {
+    #[allow(dead_code)] // public API for future use
     pub const ALL: &'static [FoodType] = &[FoodType::Plant, FoodType::Meat, FoodType::Nutrient];
 
     pub fn mask(self) -> FoodMask {
@@ -291,8 +333,9 @@ impl Genome {
             *b = rng.random::<u8>();
         }
         bytes[OFF_VERSION] = 1;
-        // Start as simple nutrient-absorbing creatures with no eyes.
-        bytes[OFF_FOOD_MASK] = FOOD_NUTRIENT;
+        // Start with a random viable diet, biased toward meat so the population
+        // is not exclusively herbivores at spawn.
+        bytes[OFF_FOOD_MASK] = random_viable_food_mask(rng);
         bytes[OFF_EYE_COUNT] = 0;
         // Neutral buoyancy — creatures start neutrally buoyant and evolve
         // depth preference through mutation.
@@ -434,12 +477,29 @@ impl Genome {
         // Controlled food-preference mutation: flip a random food bit with
         // probability scaled by dietary_flexibility. If the creature would
         // be left with no food source, restore one bit so it stays viable.
+        //
+        // Gradual-transition rule: pure herbivores may only add meat, and pure
+        // carnivores may only add plant/nutrient, so a diet switch always goes
+        // through an omnivore intermediate. Only omnivores can flip any bit.
         let parent_phenotype = self.decode();
         if rng.random_range(0.0..1.0_f32)
             < parent_phenotype.dietary_flexibility * params.diet_mutation_prob
         {
-            let idx = rng.random_range(0..FoodType::ALL.len());
-            let food = FoodType::ALL[idx];
+            let current_mask = child.bytes[OFF_FOOD_MASK];
+            let has_meat = current_mask & FOOD_MEAT != 0;
+            let has_plant_or_nutrient = current_mask & (FOOD_PLANT | FOOD_NUTRIENT) != 0;
+            let allowed: &[FoodType] = if has_meat && has_plant_or_nutrient {
+                // Omnivore: free to add or remove any food type.
+                &[FoodType::Plant, FoodType::Meat, FoodType::Nutrient]
+            } else if has_meat {
+                // Carnivore: may only add plant/nutrient to become omnivore.
+                &[FoodType::Plant, FoodType::Nutrient]
+            } else {
+                // Herbivore: may only add meat to become omnivore.
+                &[FoodType::Meat]
+            };
+            let idx = rng.random_range(0..allowed.len());
+            let food = allowed[idx];
             child.bytes[OFF_FOOD_MASK] ^= food.mask();
             if child.bytes[OFF_FOOD_MASK] == 0 {
                 child.bytes[OFF_FOOD_MASK] = FOOD_NUTRIENT;
@@ -498,7 +558,7 @@ impl Default for MutationParams {
             bit_flips: 2,
             field_gauss_prob: 0.3,
             field_sigma: 10.0,
-            diet_mutation_prob: 0.15,
+            diet_mutation_prob: 0.3,
         }
     }
 }
@@ -579,7 +639,7 @@ impl PlantGenome {
             base_thickness: map_byte(self.bytes[PG_BASE_THICKNESS], 2.0, 12.0),
             bud_interval: map_byte(self.bytes[PG_BUD_INTERVAL], 1.0, 10.0),
             bud_energy_min: map_byte(self.bytes[PG_BUD_ENERGY_MIN], 2.0, 20.0),
-            bud_energy_max: map_byte(self.bytes[PG_BUD_ENERGY_MAX], 10.0, 80.0),
+            bud_energy_max: map_byte(self.bytes[PG_BUD_ENERGY_MAX], 10.0, 50.0),
             bud_growth_rate: map_byte(self.bytes[PG_BUD_GROWTH_RATE], 0.05, 0.5),
             branch_spread: map_byte(self.bytes[PG_BRANCH_SPREAD], 0.3, 2.0),
             color: [
@@ -616,7 +676,10 @@ mod tests {
         let genome = Genome::from_rng(&mut rng);
         let pheno = genome.decode();
         assert_eq!(pheno.eye_count, 0);
-        assert_eq!(genome.bytes[OFF_FOOD_MASK], FOOD_NUTRIENT);
+        assert!(
+            genome.bytes[OFF_FOOD_MASK] != 0,
+            "spawn must have a viable diet"
+        );
         assert_eq!(genome.bytes[OFF_BP_SEGMENT_COUNT] % 5, 0);
     }
 

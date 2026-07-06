@@ -420,6 +420,7 @@ impl NeatGenome {
     pub fn node_count(&self) -> usize {
         self.nodes.len()
     }
+    #[allow(dead_code)] // public API for future visualization / tests
     pub fn hidden_node_count(&self) -> usize {
         self.nodes
             .iter()
@@ -430,6 +431,7 @@ impl NeatGenome {
     pub fn connection_count(&self) -> usize {
         self.connections.len()
     }
+    #[allow(dead_code)] // public API for future visualization / tests
     pub fn enabled_connection_count(&self) -> usize {
         self.connections.iter().filter(|c| c.enabled).count()
     }
@@ -476,10 +478,7 @@ impl NeatGenome {
     /// Forward pass. `&mut self` because `Activation::Latch` nodes persist
     /// state across calls (same rationale as `neural::Brain::forward`).
     pub fn forward(&mut self, inputs: &[f32; N_INPUTS]) -> [f32; N_OUTPUTS] {
-        debug_assert_eq!(
-            self.n_inputs, N_INPUTS,
-            "NeatGenome input length mismatch"
-        );
+        debug_assert_eq!(self.n_inputs, N_INPUTS, "NeatGenome input length mismatch");
         self.ensure_topo_order();
         let order = self.topo_cache.as_deref().unwrap_or(&[]);
         self.values_scratch.resize(self.nodes.len(), 0.0);
@@ -531,7 +530,13 @@ impl NeatGenome {
     ) -> Vec<f32> {
         let mut values = vec![0.0f32; nodes.len()];
         Self::compute_values_into(
-            nodes, connections, incoming_edges, order, inputs, node_state, &mut values,
+            nodes,
+            connections,
+            incoming_edges,
+            order,
+            inputs,
+            node_state,
+            &mut values,
         );
         values
     }
@@ -596,9 +601,10 @@ impl NeatGenome {
             if !c.enabled {
                 continue;
             }
-            if let (Some(&src_idx), Some(&dst_idx)) =
-                (self.id_to_index.get(&c.in_node), self.id_to_index.get(&c.out_node))
-            {
+            if let (Some(&src_idx), Some(&dst_idx)) = (
+                self.id_to_index.get(&c.in_node),
+                self.id_to_index.get(&c.out_node),
+            ) {
                 self.incoming_edges[dst_idx].push(IncomingEdge {
                     src_idx,
                     conn_idx: ci,
@@ -890,8 +896,7 @@ impl NeatGenome {
         } else {
             0.0
         };
-        NEAT_COMPAT_GENE_COEFF * mismatched as f32 / n
-            + NEAT_COMPAT_WEIGHT_COEFF * avg_weight_diff
+        NEAT_COMPAT_GENE_COEFF * mismatched as f32 / n + NEAT_COMPAT_WEIGHT_COEFF * avg_weight_diff
     }
 
     /// Historical-markings crossover. The child inherits the *fitter*
@@ -1228,7 +1233,10 @@ mod tests {
 
         let expected_hidden = brain.size.h1_count() + brain.size.h2_count();
         // Same node layout as the fixed brain: inputs + bias + h1 + h2 + outputs.
-        assert_eq!(genome.node_count(), N_INPUTS + 1 + expected_hidden + N_OUTPUTS);
+        assert_eq!(
+            genome.node_count(),
+            N_INPUTS + 1 + expected_hidden + N_OUTPUTS
+        );
         assert_eq!(genome.hidden_node_count(), expected_hidden);
 
         // At most (max_incoming + 1 bias) connections feed each non-input node.
@@ -1317,7 +1325,10 @@ mod tests {
         let key_a = parent.compatibility_key();
         let key_b = child.compatibility_key();
         let dist = NeatGenome::compatibility_distance(&key_a, &key_b);
-        assert!(dist > 0.0, "different weights should produce a positive distance");
+        assert!(
+            dist > 0.0,
+            "different weights should produce a positive distance"
+        );
         assert!(
             dist < NEAT_COMPATIBILITY_THRESHOLD,
             "identical topology with only weight drift should stay within species threshold"

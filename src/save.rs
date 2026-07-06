@@ -197,19 +197,21 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
     )>();
     let creatures: Vec<CreatureRecord> = creatures_query
         .iter(world)
-        .map(|(genome, pos, energy, age, health, diet, brain)| CreatureRecord {
-            genome: genome.0.bytes.to_vec(),
-            x: pos.0.x,
-            y: pos.0.y,
-            energy: energy.current,
-            energy_max: energy.max,
-            age: age.0,
-            health: health.current,
-            health_max: health.max,
-            diet_spec: diet.specialization,
-            diet_dominant: diet.dominant_type.map(|t| t as u8),
-            brain: Some(brain.clone()),
-        })
+        .map(
+            |(genome, pos, energy, age, health, diet, brain)| CreatureRecord {
+                genome: genome.0.bytes.to_vec(),
+                x: pos.0.x,
+                y: pos.0.y,
+                energy: energy.current,
+                energy_max: energy.max,
+                age: age.0,
+                health: health.current,
+                health_max: health.max,
+                diet_spec: diet.specialization,
+                diet_dominant: diet.dominant_type.map(|t| t as u8),
+                brain: Some(brain.clone()),
+            },
+        )
         .collect();
     drop(creatures_query);
 
@@ -592,10 +594,10 @@ struct AutosaveSlot {
     index: usize,
 }
 
+use std::sync::OnceLock;
 /// Global state for the crash hook: the directory where autosaves live and the
 /// total slot count so the panic handler can copy the most recent slot.
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
 
 static AUTOSAVE_SLOT_COUNT: AtomicUsize = AtomicUsize::new(0);
 static AUTOSAVE_DIR_GLOBAL: OnceLock<String> = OnceLock::new();
@@ -650,7 +652,12 @@ impl Plugin for SavePlugin {
             )
             .add_systems(
                 Update,
-                (load_system, handle_save_request, autosave_system, handle_performance_export)
+                (
+                    load_system,
+                    handle_save_request,
+                    autosave_system,
+                    handle_performance_export,
+                )
                     .run_if(in_state(AppState::InGame)),
             )
             .add_systems(
@@ -659,7 +666,10 @@ impl Plugin for SavePlugin {
                     .after(load_system)
                     .run_if(in_state(AppState::InGame)),
             )
-            .add_systems(Update, (log_system, performance_sampling_system).run_if(sim_active));
+            .add_systems(
+                Update,
+                (log_system, performance_sampling_system).run_if(sim_active),
+            );
 
         install_panic_hook();
     }
@@ -717,19 +727,21 @@ fn build_save_data(
 ) -> SaveData {
     let creatures: Vec<CreatureRecord> = creature_query
         .iter()
-        .map(|(genome, pos, energy, age, health, diet, brain)| CreatureRecord {
-            genome: genome.0.bytes.to_vec(),
-            x: pos.0.x,
-            y: pos.0.y,
-            energy: energy.current,
-            energy_max: energy.max,
-            age: age.0,
-            health: health.current,
-            health_max: health.max,
-            diet_spec: diet.specialization,
-            diet_dominant: diet.dominant_type.map(|t| t as u8),
-            brain: Some(brain.clone()),
-        })
+        .map(
+            |(genome, pos, energy, age, health, diet, brain)| CreatureRecord {
+                genome: genome.0.bytes.to_vec(),
+                x: pos.0.x,
+                y: pos.0.y,
+                energy: energy.current,
+                energy_max: energy.max,
+                age: age.0,
+                health: health.current,
+                health_max: health.max,
+                diet_spec: diet.specialization,
+                diet_dominant: diet.dominant_type.map(|t| t as u8),
+                brain: Some(brain.clone()),
+            },
+        )
         .collect();
 
     let plant_entities: Vec<Entity> = plant_query.iter().map(|(e, ..)| e).collect();
@@ -874,24 +886,30 @@ fn autosave_system(
     grid: Res<WorldGrid>,
     mut timings: ResMut<SystemTimings>,
     queries: (
-        Query<(
-            &CreatureGenome,
-            &Position,
-            &Energy,
-            &Age,
-            &Health,
-            &DietaryLock,
-            &CreatureBrain,
-        ), With<Creature>>,
-        Query<(
-            Entity,
-            &PlantSpecies,
-            &Position,
-            &crate::components::PlantGenome,
-            &PlantGrowth,
-            &BudTimer,
-            Option<&LSystem>,
-        ), With<Plant>>,
+        Query<
+            (
+                &CreatureGenome,
+                &Position,
+                &Energy,
+                &Age,
+                &Health,
+                &DietaryLock,
+                &CreatureBrain,
+            ),
+            With<Creature>,
+        >,
+        Query<
+            (
+                Entity,
+                &PlantSpecies,
+                &Position,
+                &crate::components::PlantGenome,
+                &PlantGrowth,
+                &BudTimer,
+                Option<&LSystem>,
+            ),
+            With<Plant>,
+        >,
         Query<(&StemSegment, &Position, &Sprite)>,
         Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
         Query<(&Position, &Energy), With<Microbe>>,
@@ -953,24 +971,30 @@ fn handle_save_request(
     grid: Res<WorldGrid>,
     mut timings: ResMut<SystemTimings>,
     queries: (
-        Query<(
-            &CreatureGenome,
-            &Position,
-            &Energy,
-            &Age,
-            &Health,
-            &DietaryLock,
-            &CreatureBrain,
-        ), With<Creature>>,
-        Query<(
-            Entity,
-            &PlantSpecies,
-            &Position,
-            &crate::components::PlantGenome,
-            &PlantGrowth,
-            &BudTimer,
-            Option<&LSystem>,
-        ), With<Plant>>,
+        Query<
+            (
+                &CreatureGenome,
+                &Position,
+                &Energy,
+                &Age,
+                &Health,
+                &DietaryLock,
+                &CreatureBrain,
+            ),
+            With<Creature>,
+        >,
+        Query<
+            (
+                Entity,
+                &PlantSpecies,
+                &Position,
+                &crate::components::PlantGenome,
+                &PlantGrowth,
+                &BudTimer,
+                Option<&LSystem>,
+            ),
+            With<Plant>,
+        >,
         Query<(&StemSegment, &Position, &Sprite)>,
         Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
         Query<(&Position, &Energy), With<Microbe>>,
@@ -1049,7 +1073,6 @@ pub(crate) fn load_on_enter(world: &mut World) {
     if !verify_save_version(&data, &mut log, elapsed) {
         return;
     }
-    drop(log);
 
     load_world(world, data);
     world.resource_mut::<LoadedFromSave>().0 = true;
@@ -1524,7 +1547,9 @@ fn performance_sampling_system(
     metrics.sensor_ms.push(t, get_ms("sensor"));
     metrics.motor_ms.push(t, get_ms("motor"));
     metrics.neural_ai_ms.push(t, get_ms("neural_ai"));
-    metrics.neural_ai_fixed_ms.push(t, get_ms("neural_ai_fixed"));
+    metrics
+        .neural_ai_fixed_ms
+        .push(t, get_ms("neural_ai_fixed"));
     metrics.neural_ai_neat_ms.push(t, get_ms("neural_ai_neat"));
     metrics.movement_ms.push(t, get_ms("movement"));
     metrics.forage_ms.push(t, get_ms("forage"));
@@ -1540,7 +1565,9 @@ fn performance_sampling_system(
     metrics.light_grid_ms.push(t, get_ms("light_grid"));
     metrics.step_signals_ms.push(t, get_ms("step_signals"));
     metrics.world_physics_ms.push(t, get_ms("world_physics"));
-    metrics.sync_transforms_ms.push(t, get_ms("sync_transforms"));
+    metrics
+        .sync_transforms_ms
+        .push(t, get_ms("sync_transforms"));
     let species_count = speciation.species_count();
     metrics.avg_neat_nodes.push(t, avg_neat_nodes);
     metrics.avg_neat_connections.push(t, avg_neat_connections);
@@ -1599,7 +1626,10 @@ fn performance_sampling_system(
     );
 
     let _ = fs::create_dir_all("logs");
-    match fs::OpenOptions::new().append(true).open(PERFORMANCE_LOG_PATH) {
+    match fs::OpenOptions::new()
+        .append(true)
+        .open(PERFORMANCE_LOG_PATH)
+    {
         Ok(mut file) => {
             if let Err(e) = file.write_all(row.as_bytes()) {
                 error!("performance: append failed: {e}");
@@ -1818,8 +1848,8 @@ fn format_export_timestamp() -> String {
     let second = sec_of_day % 60;
     let year = 1970 + days_since_epoch / 365;
     let day_of_year = days_since_epoch % 365;
-    let month = (day_of_year / 30).max(1).min(12);
-    let day = (day_of_year % 30).max(1).min(28);
+    let month = (day_of_year / 30).clamp(1, 12);
+    let day = (day_of_year % 30).clamp(1, 28);
     format!("{year:04}-{month:02}-{day:02}_{hour:02}-{minute:02}-{second:02}")
 }
 
@@ -1831,10 +1861,7 @@ pub fn export_performance_metrics(
         error!("performance export: failed to create exports dir: {e}");
         return None;
     }
-    let path = format!(
-        "exports/performance_{}.csv",
-        format_export_timestamp()
-    );
+    let path = format!("exports/performance_{}.csv", format_export_timestamp());
     let contents = match fs::read_to_string(PERFORMANCE_LOG_PATH) {
         Ok(c) => c,
         Err(e) => {
@@ -1892,20 +1919,22 @@ fn install_panic_hook() {
         let slots = AUTOSAVE_SLOT_COUNT.load(Ordering::Relaxed).max(1);
         let mut latest: Option<(std::path::PathBuf, std::time::SystemTime)> = None;
         for i in 0..slots {
-            let path = std::path::Path::new(dir).join(format!("{AUTOSAVE_PREFIX}-{i}.{AUTOSAVE_EXTENSION}"));
-            if let Ok(meta) = fs::metadata(&path) {
-                if let Ok(modified) = meta.modified() {
-                    if latest.as_ref().map(|(_, t)| modified > *t).unwrap_or(true) {
-                        latest = Some((path, modified));
-                    }
-                }
+            let path = std::path::Path::new(dir)
+                .join(format!("{AUTOSAVE_PREFIX}-{i}.{AUTOSAVE_EXTENSION}"));
+            if let Ok(meta) = fs::metadata(&path)
+                && let Ok(modified) = meta.modified()
+                && latest.as_ref().map(|(_, t)| modified > *t).unwrap_or(true)
+            {
+                latest = Some((path, modified));
             }
         }
         if let Some((src, _)) = latest {
             if let Err(e) = fs::copy(&src, EMERGENCY_SAVE_PATH) {
                 eprintln!("panic hook: failed to copy {src:?} to {EMERGENCY_SAVE_PATH}: {e}");
             } else {
-                eprintln!("panic hook: emergency save copied from {src:?} to {EMERGENCY_SAVE_PATH}");
+                eprintln!(
+                    "panic hook: emergency save copied from {src:?} to {EMERGENCY_SAVE_PATH}"
+                );
             }
         }
         default_hook(info);
@@ -1987,8 +2016,7 @@ mod tests {
             "UPS time series should survive round-trip"
         );
         assert_eq!(
-            loaded.performance_metrics.frame_time_ms.points,
-            metrics.frame_time_ms.points,
+            loaded.performance_metrics.frame_time_ms.points, metrics.frame_time_ms.points,
             "frame time series should survive round-trip"
         );
         assert_eq!(
@@ -1996,8 +2024,7 @@ mod tests {
             "creatures time series should survive round-trip"
         );
         assert_eq!(
-            loaded.performance_metrics.neat_species_count.points,
-            metrics.neat_species_count.points,
+            loaded.performance_metrics.neat_species_count.points, metrics.neat_species_count.points,
             "NEAT species count time series should survive round-trip"
         );
     }
@@ -2025,14 +2052,22 @@ mod tests {
         assert!(verify_save_version(&make_data(SAVE_VERSION), &mut log, 0.0));
         assert!(log.entries.is_empty());
 
-        assert!(verify_save_version(&make_data(SAVE_VERSION - 1), &mut log, 0.0));
+        assert!(verify_save_version(
+            &make_data(SAVE_VERSION - 1),
+            &mut log,
+            0.0
+        ));
         assert!(
             log.entries.iter().any(|e| e.contains("older")),
             "older save should produce a warning in the log"
         );
         log.entries.clear();
 
-        assert!(!verify_save_version(&make_data(SAVE_VERSION + 1), &mut log, 0.0));
+        assert!(!verify_save_version(
+            &make_data(SAVE_VERSION + 1),
+            &mut log,
+            0.0
+        ));
         assert!(
             log.entries.iter().any(|e| e.contains("newer")),
             "newer save should produce an error in the log"
@@ -2058,9 +2093,12 @@ mod tests {
             health_max: 100.0,
             diet_spec: 0.0,
             diet_dominant: None,
-            brain: Some(crate::components::CreatureBrain::Fixed(Box::new(fixed.clone()))),
+            brain: Some(crate::components::CreatureBrain::Fixed(Box::new(
+                fixed.clone(),
+            ))),
         };
-        let text = ron::ser::to_string_pretty(&fixed_record, ron::ser::PrettyConfig::default()).unwrap();
+        let text =
+            ron::ser::to_string_pretty(&fixed_record, ron::ser::PrettyConfig::default()).unwrap();
         let loaded: CreatureRecord = ron::from_str(&text).unwrap();
         assert!(loaded.brain.is_some());
         let inputs = [0.5f32; crate::neural::N_INPUTS];
@@ -2086,9 +2124,12 @@ mod tests {
             health_max: 100.0,
             diet_spec: 0.0,
             diet_dominant: None,
-            brain: Some(crate::components::CreatureBrain::Neat(Box::new(neat.clone()))),
+            brain: Some(crate::components::CreatureBrain::Neat(Box::new(
+                neat.clone(),
+            ))),
         };
-        let text = ron::ser::to_string_pretty(&neat_record, ron::ser::PrettyConfig::default()).unwrap();
+        let text =
+            ron::ser::to_string_pretty(&neat_record, ron::ser::PrettyConfig::default()).unwrap();
         let loaded: CreatureRecord = ron::from_str(&text).unwrap();
         assert!(loaded.brain.is_some());
         match loaded.brain.unwrap() {

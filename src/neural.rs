@@ -58,17 +58,27 @@ impl BrainLevel {
         }
     }
 
+    #[allow(dead_code)] // public API for future use
     pub const fn description(&self) -> &'static str {
         match self {
             BrainLevel::Microbe => "Single-celled organism with no neural network.",
             BrainLevel::SimpleFixed => "Fixed 10/8 feedforward MLP — the baseline creature brain.",
-            BrainLevel::VariableFixed => "Genome-chosen size class from a fixed menu — pre-evolvable topology.",
-            BrainLevel::SimpleNeat => "NEAT genome with structural mutation but no speciation or crossover.",
-            BrainLevel::TopologyNeat => "NEAT with speciation, historical markings, and crossover (Level 4).",
-            BrainLevel::RecurrentNeat => "NEAT with recurrence, lifetime learning, and HyperNEAT (Level 5).",
+            BrainLevel::VariableFixed => {
+                "Genome-chosen size class from a fixed menu — pre-evolvable topology."
+            }
+            BrainLevel::SimpleNeat => {
+                "NEAT genome with structural mutation but no speciation or crossover."
+            }
+            BrainLevel::TopologyNeat => {
+                "NEAT with speciation, historical markings, and crossover (Level 4)."
+            }
+            BrainLevel::RecurrentNeat => {
+                "NEAT with recurrence, lifetime learning, and HyperNEAT (Level 5)."
+            }
         }
     }
 
+    #[allow(dead_code)] // public API for future use
     pub const fn from_usize(v: usize) -> Option<Self> {
         match v {
             0 => Some(BrainLevel::Microbe),
@@ -137,7 +147,12 @@ impl BrainSize {
     }
 
     pub const fn all() -> &'static [BrainSize] {
-        &[BrainSize::Small, BrainSize::Medium, BrainSize::Large, BrainSize::ExtraLarge]
+        &[
+            BrainSize::Small,
+            BrainSize::Medium,
+            BrainSize::Large,
+            BrainSize::ExtraLarge,
+        ]
     }
 
     /// Inherit a size class from one or two parents. With two parents, pick one
@@ -149,7 +164,11 @@ impl BrainSize {
         rng: &mut impl RngExt,
     ) -> BrainSize {
         let mut size = if let Some(m) = mate {
-            if rng.random_range(0.0..1.0_f32) < 0.5 { m } else { parent }
+            if rng.random_range(0.0..1.0_f32) < 0.5 {
+                m
+            } else {
+                parent
+            }
         } else {
             parent
         };
@@ -532,9 +551,17 @@ impl Brain {
 
         // Crossover only within the active region (or the overlap with the mate
         // if the mate is smaller). Regions unique to the primary parent are kept.
-        crossover_slice(&mut child.w1[..h1 * N_INPUTS], &secondary.w1[..sec_h1 * N_INPUTS], rng);
+        crossover_slice(
+            &mut child.w1[..h1 * N_INPUTS],
+            &secondary.w1[..sec_h1 * N_INPUTS],
+            rng,
+        );
         crossover_slice(&mut child.b1[..h1], &secondary.b1[..sec_h1], rng);
-        crossover_slice(&mut child.w2[..h2 * MAX_H1], &secondary.w2[..sec_h2 * MAX_H1], rng);
+        crossover_slice(
+            &mut child.w2[..h2 * MAX_H1],
+            &secondary.w2[..sec_h2 * MAX_H1],
+            rng,
+        );
         crossover_slice(&mut child.b2[..h2], &secondary.b2[..sec_h2], rng);
         for i in 0..N_OUTPUTS {
             let start = i * MAX_H2;
@@ -593,12 +620,7 @@ fn layer_forward_per_neuron<const MAX_OUT: usize>(
 
 /// Output layer: every output neuron is active, but the input stride is the
 /// max hidden size (only the first `stride_in` values are meaningful).
-fn layer_forward_output(
-    w: &[f32],
-    b: &[f32],
-    x: &[f32],
-    stride_in: usize,
-) -> [f32; N_OUTPUTS] {
+fn layer_forward_output(w: &[f32], b: &[f32], x: &[f32], stride_in: usize) -> [f32; N_OUTPUTS] {
     let mut out = [0.0f32; N_OUTPUTS];
     for i in 0..N_OUTPUTS {
         let mut sum = b[i];

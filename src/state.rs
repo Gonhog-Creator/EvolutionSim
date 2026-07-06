@@ -205,4 +205,3 @@ pub struct PerformanceMetrics {
     pub plant_ms: crate::analytics::TimeSeries,
     pub ui_ms: crate::analytics::TimeSeries,
 }
-

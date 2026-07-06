@@ -172,6 +172,8 @@ pub fn sensor_system(
         let mut nearest_creature_entity: Option<Entity> = None;
         let mut nearest_food_dist = f32::INFINITY;
         let mut nearest_food_dir = Vec2::ZERO;
+        let mut nearest_meat_dist = f32::INFINITY;
+        let mut nearest_meat_dir = Vec2::ZERO;
 
         let mut pop_fwd = 0u32;
         let mut pop_lr = 0u32;
@@ -244,6 +246,18 @@ pub fn sensor_system(
                         eye_food_dist[best_eye] = dist;
                     }
                 }
+            } else if can_eat_meat && entry.is_meat {
+                if dist < nearest_meat_dist {
+                    nearest_meat_dist = dist;
+                    nearest_meat_dir = delta / dist;
+                }
+                if dist < nearest_food_dist {
+                    nearest_food_dist = dist;
+                    nearest_food_dir = delta / dist;
+                }
+                if dist < eye_food_dist[best_eye] {
+                    eye_food_dist[best_eye] = dist;
+                }
             } else if can_eat_plants {
                 if dist < nearest_food_dist {
                     nearest_food_dist = dist;
@@ -268,8 +282,7 @@ pub fn sensor_system(
                 && let Ok((_, other_pos, other_pheno, _, _)) = all_creature_query.get(other_entity)
             {
                 eye_creature_color[i] = rgb_dist(my_color, other_pheno.0.color);
-                let (otx, oty) =
-                    grid.world_to_tile(other_pos.0, world_width, world_height);
+                let (otx, oty) = grid.world_to_tile(other_pos.0, world_width, world_height);
                 let other_tile = grid.tile(otx, oty);
                 let tile_color = other_tile.kind.color().to_linear();
                 let tile_rgb = [tile_color.red, tile_color.green, tile_color.blue];
@@ -312,10 +325,29 @@ pub fn sensor_system(
         sensor.data[11] = ray_solid(-facing);
 
         // === Chemoreception (12-16) ===
-        if nearest_food_dist.is_finite() {
-            let intensity = (1.0 / (1.0 + nearest_food_dist / 100.0)).clamp(0.0, 1.0);
-            sensor.data[12] = (nearest_food_dir.dot(facing) * intensity).clamp(-1.0, 1.0);
-            sensor.data[13] = (nearest_food_dir.dot(left_vec) * intensity).clamp(-1.0, 1.0);
+        // Meat scent is boosted so it dominates the chemoreception channels when
+        // nearby, making it easier for predators to track down ephemeral corpses.
+        const MEAT_SCENT_MULTIPLIER: f32 = 3.0;
+        if nearest_food_dist.is_finite() || nearest_meat_dist.is_finite() {
+            let food_intensity = if nearest_food_dist.is_finite() {
+                (1.0 / (1.0 + nearest_food_dist / 100.0)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let meat_intensity = if nearest_meat_dist.is_finite() {
+                (MEAT_SCENT_MULTIPLIER / (1.0 + nearest_meat_dist / 100.0)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            if meat_intensity > food_intensity {
+                sensor.data[12] = (nearest_meat_dir.dot(facing) * meat_intensity).clamp(-1.0, 1.0);
+                sensor.data[13] =
+                    (nearest_meat_dir.dot(left_vec) * meat_intensity).clamp(-1.0, 1.0);
+            } else {
+                sensor.data[12] = (nearest_food_dir.dot(facing) * food_intensity).clamp(-1.0, 1.0);
+                sensor.data[13] =
+                    (nearest_food_dir.dot(left_vec) * food_intensity).clamp(-1.0, 1.0);
+            }
         }
         let sig_here = signal_grid.get(tx, ty);
         let sig_fwd = {
@@ -351,8 +383,7 @@ pub fn sensor_system(
             // Movement channel not tracked yet; reserved for future optic-flow.
             sensor.data[base + 2] = 0.0;
             sensor.data[base + 3] = if creature_dist.is_finite() {
-                (1.0 / (1.0 + creature_dist / 100.0))
-                    .clamp(0.0, 1.0)
+                (1.0 / (1.0 + creature_dist / 100.0)).clamp(0.0, 1.0)
                     * eye_creature_contrast[i].clamp(0.0, 1.0)
             } else {
                 0.0
@@ -367,10 +398,9 @@ pub fn sensor_system(
         // === Vibration (27-28) ===
         if nearest_creature_dist.is_finite() {
             let sound_angle = nearest_creature_dir.y.atan2(nearest_creature_dir.x);
-            sensor.data[27] = (wrap_angle(sound_angle - facing_angle) / std::f32::consts::PI)
-                .clamp(-1.0, 1.0);
-            sensor.data[28] =
-                (1.0 / (1.0 + nearest_creature_dist / 100.0)).clamp(0.0, 1.0);
+            sensor.data[27] =
+                (wrap_angle(sound_angle - facing_angle) / std::f32::consts::PI).clamp(-1.0, 1.0);
+            sensor.data[28] = (1.0 / (1.0 + nearest_creature_dist / 100.0)).clamp(0.0, 1.0);
         }
 
         // === Social (29-31) ===

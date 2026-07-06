@@ -1081,7 +1081,8 @@ fn update_debug_info(
             let max = tracker.history.iter().cloned().fold(0.0f32, f32::max);
             text.0 = format!("Avg: {:.1}  Min: {:.1}  Max: {:.1}", avg, min, max);
         } else if profiler.is_some() {
-            let mut entries: Vec<(&String, &std::time::Duration)> = timings.current.iter().collect();
+            let mut entries: Vec<(&String, &std::time::Duration)> =
+                timings.current.iter().collect();
             entries.sort_by(|a, b| b.1.cmp(a.1));
             let total_us: u128 = entries.iter().map(|(_, d)| d.as_micros()).sum();
             let mut lines = Vec::with_capacity(entries.len() + 2);

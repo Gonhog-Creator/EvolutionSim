@@ -110,6 +110,9 @@ pub struct SensorEntry {
     pub entity: Entity,
     pub pos: Vec2,
     pub is_creature: bool,
+    /// True for meat food buds, false for plants and creatures. Used to boost
+    /// chemoreception so predators can find meat from farther away.
+    pub is_meat: bool,
 }
 
 /// Typed spatial hash for the sensor system. Stores positions inline so the
@@ -223,7 +226,7 @@ pub fn rebuild_spatial_hash(
     mut removed_positions: RemovedComponents<Position>,
     query: Query<(Entity, &Position)>,
     creature_query: Query<(Entity, &Position), With<Creature>>,
-    food_query: Query<(Entity, &Position), With<FoodBud>>,
+    food_query: Query<(Entity, &Position, &FoodBud)>,
 ) {
     let _start = std::time::Instant::now();
 
@@ -242,13 +245,15 @@ pub fn rebuild_spatial_hash(
             entity,
             pos: pos.0,
             is_creature: true,
+            is_meat: false,
         });
     }
-    for (entity, pos) in food_query.iter() {
+    for (entity, pos, bud) in food_query.iter() {
         sensor_spatial.insert(SensorEntry {
             entity,
             pos: pos.0,
             is_creature: false,
+            is_meat: bud.is_meat,
         });
     }
     sensor_spatial.prune_empty_buckets();
