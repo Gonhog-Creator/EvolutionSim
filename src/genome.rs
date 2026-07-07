@@ -68,10 +68,6 @@ pub struct Phenotype {
     pub oscillator_period: f32,   // internal clock period in seconds (2..20)
     pub attack_power: f32,        // neural attack damage multiplier (0.5..3.0)
     pub turn_rate: f32,           // max turn speed in rad/s (derived from size)
-    /// Maximum shell integrity (hp absorbed by armor before body takes damage).
-    pub shell_strength: f32, // 0..60
-    /// Shell repair rate (hp/s) when well fed. Energy cost scales with rate.
-    pub shell_repair: f32, // 0..1.5
     /// Seconds from birth to full maturity. Juveniles deal less damage and
     /// take more damage until they finish maturing. (5..60)
     pub maturation_period: f32,
@@ -310,13 +306,11 @@ const OFF_BP_FIN_SIZE: usize = 39; // lateral fin/wing size
 const OFF_BP_GRADIENT: usize = 40; // color gradient direction (0=head bright, 255=tail bright)
 const OFF_OSC_PERIOD: usize = 41; // oscillator period (2..20 seconds)
 const OFF_ATTACK_POWER: usize = 42; // neural attack power multiplier (0.5..3.0)
-const OFF_SHELL_STRENGTH: usize = 43; // max shell integrity (0..60 hp)
-const OFF_SHELL_REPAIR: usize = 44; // shell repair rate (0..1.5 hp/s)
-const OFF_MATURATION: usize = 45; // seconds from birth to maturity (5..60)
+const OFF_MATURATION: usize = 43; // seconds from birth to maturity (5..60)
 // Organ sizes (0..1, where 0 means the organ is absent).
-const OFF_MOUTH_SIZE: usize = 46; // mouth size controls eat effectiveness
-const OFF_JAW_SIZE: usize = 47; // jaw size controls attack effectiveness
-const OFF_GLAND_SIZE: usize = 48; // gland size controls pheromone emission effectiveness
+const OFF_MOUTH_SIZE: usize = 44; // mouth size controls eat effectiveness
+const OFF_JAW_SIZE: usize = 45; // jaw size controls attack effectiveness
+const OFF_GLAND_SIZE: usize = 46; // gland size controls pheromone emission effectiveness
 
 fn map_byte(b: u8, lo: f32, hi: f32) -> f32 {
     lo + (b as f32 / 255.0) * (hi - lo)
@@ -411,8 +405,6 @@ impl Genome {
             oscillator_period: map_byte(self.bytes[OFF_OSC_PERIOD], 2.0, 20.0),
             attack_power: map_byte(self.bytes[OFF_ATTACK_POWER], 0.5, 3.0),
             turn_rate: 3.0 / size.max(0.1),
-            shell_strength: map_byte(self.bytes[OFF_SHELL_STRENGTH], 0.0, 60.0),
-            shell_repair: map_byte(self.bytes[OFF_SHELL_REPAIR], 0.0, 1.5),
             maturation_period: map_byte(self.bytes[OFF_MATURATION], 5.0, 60.0),
         }
     }
@@ -461,8 +453,6 @@ impl Genome {
             OFF_BP_GRADIENT,
             OFF_OSC_PERIOD,
             OFF_ATTACK_POWER,
-            OFF_SHELL_STRENGTH,
-            OFF_SHELL_REPAIR,
             OFF_MATURATION,
             OFF_MOUTH_SIZE,
             OFF_JAW_SIZE,
@@ -856,11 +846,9 @@ mod tests {
     }
 
     #[test]
-    fn shell_and_maturation_decode_in_range() {
+    fn maturation_decode_in_range() {
         let g = Genome::from_rng(&mut StdRng::seed_from_u64(7));
         let p = g.decode();
-        assert!(p.shell_strength >= 0.0 && p.shell_strength <= 60.0);
-        assert!(p.shell_repair >= 0.0 && p.shell_repair <= 1.5);
         assert!(p.maturation_period >= 5.0 && p.maturation_period <= 60.0);
     }
 

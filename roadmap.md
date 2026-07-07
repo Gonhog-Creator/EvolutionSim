@@ -35,7 +35,7 @@ From `game_2.0_goals.md` and `game_2.0_execution_checklist.md`.
 - [x] **Benchmark tooling** — `criterion` + `proptest` dev-deps, first benchmark `benches/spatial_hash.rs`.
 - [x] **Library facade** — `src/lib.rs` exposes modules for benches and integration tests.
 - [x] **Spatial hash backing store** — switched to `bevy::platform::collections::HashMap` (foldhash) for faster cell lookups.
-- [ ] **Spatial hash incremental updates** — still a full rebuild every tick; pending in `spatial.rs`.
+- [x] **Spatial hash incremental updates** — already implemented: entities that stay in same cell are O(1) no-op, only cell-crossing triggers bucket mutation.
 - [ ] **Replay / snapshot system** — deterministic RNG and fixed timestep are ready, but no replay viewer yet.
 
 ---
@@ -46,8 +46,7 @@ From `game_2.0_goals.md` and `game_2.0_execution_checklist.md`.
 - [ ] **NEAT topology evolution** — innovation numbers, speciation, historical-markings crossover. Partially started with Level 3 NEAT graduation.
 - [ ] **Diverse activation functions** — Latch exists; still missing Sine, Gaussian, Differential, Multiply, Integrator, Inhibitory for general nodes.
 - [ ] **Plant evolution / spore reproduction** — plants have genomes but do not mutate or evolve via spores yet.
-- [ ] **Shell / armor defense system** — damageable integrity, repair at energy cost, blocks weak jaws.
-- [ ] **Juvenile development** — newborns develop over childhood rather than being tiny adults.
+- [x] **Juvenile development** — newborns develop over childhood rather than being tiny adults.
 - [ ] **Map builder / editor** — paint tile kinds, biomes, vents, nutrients; save/load custom maps.
 - [ ] **Chemical building-blocks system** — per-tile sulfide, methane, iron, etc., chemically directed abiogenesis.
 

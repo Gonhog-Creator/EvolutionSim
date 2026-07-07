@@ -161,15 +161,6 @@ pub struct AttackState {
     pub cooldown_elapsed: f32,
 }
 
-/// Damageable armor that absorbs incoming attacks before any body damage is
-/// dealt. Slowly repairs while the creature is well-fed (see `shell_repair`
-/// system in `sim.rs`). A `max == 0` creature has effectively no shell.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct Shell {
-    pub current: f32,
-    pub max: f32,
-}
-
 /// Tracks a creature's juvenile development. `elapsed` ticks up each fixed
 /// step; the mature factor `elapsed / period` is clamped to 1.0. Juveniles
 /// deal less damage and take more damage until they finish maturing.
@@ -196,28 +187,15 @@ impl JuvenileState {
 /// pressure during early life is the main evolutionary lever this exposes.
 pub const JUVENILE_FLOOR: f32 = 0.35;
 
-/// Fraction of incoming damage absorbed by the shell before reaching the body.
-/// The remaining `1.0 - SHELL_ABSORB_FRACTION` always leaks to body damage so
-/// shells are damage mitigation rather than a hard wall.
-pub const SHELL_ABSORB_FRACTION: f32 = 0.7;
-
-/// Apply juvenile and shell modifiers to a raw `damage` value and return the
+/// Apply juvenile modifier to a raw `damage` value and return the
 /// body damage that should be subtracted from the victim's `Health.current`.
-/// Mutates the victim's `Shell` in place when armor absorbs part of the hit.
 pub fn apply_attack_modifiers(
     raw_damage: f32,
     attacker_mature: f32,
-    victim_shell: &mut Shell,
     victim_mature: f32,
 ) -> f32 {
     // Juvenile attacker hits softer.
-    let mut outgoing = raw_damage * attacker_mature;
-    // Shell absorbs up to its remaining integrity, capped at the absorb fraction.
-    if victim_shell.current > 0.0 && outgoing > 0.0 {
-        let absorbable = (outgoing * SHELL_ABSORB_FRACTION).min(victim_shell.current);
-        victim_shell.current -= absorbable;
-        outgoing -= absorbable;
-    }
+    let outgoing = raw_damage * attacker_mature;
     // Juvenile victims take more damage (inverse of their mature factor).
     if victim_mature > 0.0 {
         outgoing / victim_mature
@@ -371,56 +349,17 @@ mod tests {
     }
 
     #[test]
-    fn shell_absorbs_damage_before_body() {
-        let mut shell = Shell {
-            current: 20.0,
-            max: 20.0,
-        };
-        // Adult attacker hitting adult victim for 10 damage.
-        let body = apply_attack_modifiers(10.0, 1.0, &mut shell, 1.0);
-        // 70% (7.0) absorbed by shell, 30% (3.0) reaches body.
-        assert!((shell.current - 13.0).abs() < 1e-5);
-        assert!((body - 3.0).abs() < 1e-5);
-    }
-
-    #[test]
     fn juvenile_attacker_does_less_damage() {
-        let mut adult_shell = Shell {
-            current: 0.0,
-            max: 0.0,
-        };
-        let baseline = apply_attack_modifiers(10.0, 1.0, &mut adult_shell, 1.0);
-        let mut adult_shell2 = Shell {
-            current: 0.0,
-            max: 0.0,
-        };
-        let juvenile = apply_attack_modifiers(10.0, JUVENILE_FLOOR, &mut adult_shell2, 1.0);
+        let baseline = apply_attack_modifiers(10.0, 1.0, 1.0);
+        let juvenile = apply_attack_modifiers(10.0, JUVENILE_FLOOR, 1.0);
         assert!(juvenile < baseline);
     }
 
     #[test]
     fn juvenile_victim_takes_more_damage() {
-        let mut s = Shell {
-            current: 0.0,
-            max: 0.0,
-        };
-        let baseline = apply_attack_modifiers(10.0, 1.0, &mut s, 1.0);
-        let mut s2 = Shell {
-            current: 0.0,
-            max: 0.0,
-        };
-        let to_juvenile = apply_attack_modifiers(10.0, 1.0, &mut s2, JUVENILE_FLOOR);
+        let baseline = apply_attack_modifiers(10.0, 1.0, 1.0);
+        let to_juvenile = apply_attack_modifiers(10.0, 1.0, JUVENILE_FLOOR);
         assert!(to_juvenile > baseline);
-    }
-
-    #[test]
-    fn depleted_shell_lets_full_damage_through() {
-        let mut shell = Shell {
-            current: 0.0,
-            max: 20.0,
-        };
-        let body = apply_attack_modifiers(10.0, 1.0, &mut shell, 1.0);
-        assert!((body - 10.0).abs() < 1e-5);
     }
 }
 
@@ -505,7 +444,6 @@ pub struct CreatureBundle {
     pub attack_state: AttackState,
     pub species_id: crate::genome::SpeciesId,
     pub body_plan: CreatureBodyPlan,
-    pub shell: Shell,
     pub juvenile: JuvenileState,
 }
 
@@ -573,10 +511,6 @@ impl CreatureBundle {
                 cooldown_elapsed: 1.0,
             },
             species_id,
-            shell: Shell {
-                current: phenotype.shell_strength,
-                max: phenotype.shell_strength,
-            },
             juvenile: JuvenileState {
                 elapsed: 0.0,
                 period: phenotype.maturation_period,

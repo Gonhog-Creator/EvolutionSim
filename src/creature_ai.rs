@@ -569,7 +569,7 @@ pub fn neural_attack_system(
         ),
         With<Creature>,
     >,
-    mut victim_query: Query<(&mut Health, &mut Shell, &JuvenileState), With<Creature>>,
+    mut victim_query: Query<(&mut Health, &JuvenileState), With<Creature>>,
     mut attacker_energy: Query<&mut Energy, With<Creature>>,
     mut nearby_buf: Local<Vec<Entity>>,
 ) {
@@ -596,7 +596,7 @@ pub fn neural_attack_system(
             if other == entity {
                 continue;
             }
-            let Ok((mut victim_health, mut victim_shell, victim_juv)) = victim_query.get_mut(other)
+            let Ok((mut victim_health, victim_juv)) = victim_query.get_mut(other)
             else {
                 continue;
             };
@@ -605,12 +605,11 @@ pub fn neural_attack_system(
             }
 
             // Raw damage scales with attack_power and neural output, then
-            // juvenile/shell modifiers reduce what actually reaches the body.
+            // juvenile modifiers reduce what actually reaches the body.
             let raw = phenotype.0.attack_power * actions.attack * 3.0;
             let body = apply_attack_modifiers(
                 raw,
                 juv.mature_factor(),
-                &mut victim_shell,
                 victim_juv.mature_factor(),
             );
             victim_health.current -= body;
