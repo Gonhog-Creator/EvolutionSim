@@ -1,4 +1,5 @@
 use crate::config::Settings;
+use crate::state::DisableCameraDrag;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use bevy_egui::EguiContexts;
@@ -6,7 +7,7 @@ use bevy_egui::EguiContexts;
 const PAN_SPEED: f32 = 500.0; // world units per second at scale 1.0
 const ZOOM_STEP: f32 = 0.03; // lowered for trackpad smoothness
 const KEY_ZOOM_STEP: f32 = 0.1;
-const MAX_SCALE: f32 = 10.0;
+const MAX_SCALE: f32 = 25.0;
 /// How many tiles of margin beyond the world border the camera can show.
 const VIEWPORT_MARGIN_TILES: f32 = 10.0;
 /// Screen-space pixel distance the mouse must travel while held down before
@@ -94,11 +95,19 @@ pub fn drag_camera(
     settings: Res<Settings>,
     mut egui_ctx: EguiContexts,
     mut drag_state: ResMut<CameraDragState>,
+    disable_drag: Res<DisableCameraDrag>,
     mut query: Query<(&mut Transform, &Projection), With<Camera2d>>,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
+
+    if disable_drag.0 {
+        drag_state.dragging = false;
+        drag_state.press_pos = None;
+        drag_state.last_pos = None;
+        return;
+    }
 
     if mouse_input.just_pressed(MouseButton::Left) {
         let egui_wants_pointer = egui_ctx

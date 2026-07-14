@@ -1,3 +1,4 @@
+#![allow(clippy::type_complexity, clippy::too_many_arguments)]
 use bevy::prelude::*;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -15,6 +16,40 @@ pub struct TerrainMesh;
 /// Each tile is a perfect square quad; the visual edge detail comes from
 /// the seamless texture, not from vertex deformation.
 pub fn spawn_terrain_meshes(
+    commands: Commands,
+    meshes: ResMut<Assets<Mesh>>,
+    materials: ResMut<Assets<ColorMaterial>>,
+    asset_server: Res<AssetServer>,
+    settings: Res<Settings>,
+    grid: Res<WorldGrid>,
+) {
+    spawn_terrain_meshes_impl(commands, meshes, materials, asset_server, settings, grid);
+}
+
+/// Despawn existing terrain meshes and edge overlays, then rebuild them from
+/// the current grid. Called after the debug tile creator modifies tiles.
+pub(crate) fn rebuild_terrain_meshes(
+    mut commands: Commands,
+    meshes: ResMut<Assets<Mesh>>,
+    materials: ResMut<Assets<ColorMaterial>>,
+    asset_server: Res<AssetServer>,
+    settings: Res<Settings>,
+    grid: Res<WorldGrid>,
+    existing: Query<Entity, Or<(With<TerrainMesh>, With<EdgeOverlay>)>>,
+    mut dirty: ResMut<crate::state::TerrainMeshDirty>,
+) {
+    if !dirty.0 {
+        return;
+    }
+    dirty.0 = false;
+
+    for entity in existing.iter() {
+        commands.entity(entity).despawn();
+    }
+    spawn_terrain_meshes_impl(commands, meshes, materials, asset_server, settings, grid);
+}
+
+fn spawn_terrain_meshes_impl(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
@@ -48,6 +83,8 @@ pub fn spawn_terrain_meshes(
         TileKind::PollutedWater,
         TileKind::BrineWater,
         TileKind::Insulation,
+        TileKind::HeatSource,
+        TileKind::HeatSink,
     ];
 
     for kind in all_kinds {
@@ -66,6 +103,8 @@ pub fn spawn_terrain_meshes(
             TileKind::PollutedWater => "tiles/polluted.png",
             TileKind::BrineWater => "tiles/brine.png",
             TileKind::Insulation => "tiles/stone.png",
+            TileKind::HeatSource => "tiles/magma.png",
+            TileKind::HeatSink => "tiles/ice.png",
             _ => continue,
         };
 
@@ -84,6 +123,10 @@ pub fn spawn_terrain_meshes(
 
             let mat_color = if kind == TileKind::Insulation {
                 Color::srgba(0.45, 0.42, 0.38, 1.0) // darker stone tint
+            } else if kind == TileKind::HeatSource {
+                Color::srgba(1.0, 0.55, 0.15, 1.0) // bright orange tint
+            } else if kind == TileKind::HeatSink {
+                Color::srgba(0.35, 0.75, 1.0, 1.0) // icy blue tint
             } else {
                 Color::WHITE
             };
@@ -249,7 +292,7 @@ fn build_region_mesh(
 
 /// Marker for edge/corner overlay sprites.
 #[derive(Component)]
-struct EdgeOverlay;
+pub(crate) struct EdgeOverlay;
 
 /// Spawn thin edge overlays and small corner overlays at material
 /// boundaries.  Each overlay uses `edge_transition.png` tinted to the

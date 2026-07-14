@@ -270,7 +270,7 @@ pub fn genetic_complexity(ph: &Phenotype, bp: &BodyPlan) -> f32 {
 const OFF_VERSION: usize = 0;
 const OFF_SPEED: usize = 1;
 const OFF_SIZE: usize = 2;
-const OFF_METABOLISM: usize = 3;
+pub(crate) const OFF_METABOLISM: usize = 3;
 const OFF_GILL_EFF: usize = 4;
 const OFF_BUOYANCY: usize = 5;
 const OFF_THERMAL_PREF: usize = 6;
@@ -344,7 +344,7 @@ impl Genome {
     pub fn decode(&self) -> Phenotype {
         let size = map_byte(self.bytes[OFF_SIZE], 0.3, 2.5);
         Phenotype {
-            speed: map_byte(self.bytes[OFF_SPEED], 10.0, 120.0),
+            speed: map_byte(self.bytes[OFF_SPEED], 0.5, 2.0),
             size,
             metabolism: map_byte(self.bytes[OFF_METABOLISM], 0.5, 5.0),
             gill_efficiency: map_byte(self.bytes[OFF_GILL_EFF], 0.5, 3.0),
@@ -555,16 +555,18 @@ impl Default for MutationParams {
 
 // ─── Plant Genome ────────────────────────────────────────────────────────────
 
-/// 32-byte plant genome. Controls growth, shape, color, and food traits.
+/// 40-byte plant genome. Controls growth, shape, color, food traits, and
+/// reproduction. Expanded from 32 bytes in Phase 9 to accommodate energy source,
+/// growth pattern, and environmental tolerance traits.
+/// Uses Vec<u8> for serde compatibility.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlantGenome {
-    pub bytes: [u8; 32],
+    pub bytes: Vec<u8>,
 }
 
 /// Decoded plant phenotype — all values in natural units.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlantPhenotype {
-    #[allow(dead_code)]
     pub max_age: f32,
     pub growth_rate: f32,
     pub max_depth: usize,
@@ -578,26 +580,95 @@ pub struct PlantPhenotype {
     pub branch_spread: f32,
     pub color: [f32; 3],
     pub nutrient_drip: f32,
+    // Spore / ecological traits (new in Phase 1).
+    pub spore_emission_rate: f32, // spores per second
+    pub spore_energy: f32,        // energy invested in each spore
+    pub spore_drift_speed: f32,   // pixels per second while drifting
+    pub toxicity: f32,            // damage to creatures that eat the plant
+    pub light_preference: f32,    // 0 = shade, 1 = full sun
+    pub nutrient_preference: f32, // 0 = oligotrophic, 1 = nutrient-rich
+    pub temperature_preference: f32, // °C
+    pub reproductive_maturity: f32, // age (seconds) before spore emission begins
+    // Energy source traits (new in Phase 9).
+    pub photosynthesis_efficiency: f32, // 0 = none, 1 = high (sunlight-driven)
+    pub chemosynthesis_efficiency: f32, // 0 = none, 1 = high (H2S/CH4-driven)
+    pub bioluminescence: f32, // 0 = none, 1 = bright (self-generated light)
+    pub chemosynthesis_preference: f32, // 0 = H2S preference, 1 = CH4 preference
+    // Growth pattern traits (new in Phase 9).
+    pub branching_angle: f32, // 0 = narrow, 1 = wide branching
+    pub growth_speed: f32, // 0 = slow, 1 = fast segment addition
+    pub flexibility: f32, // 0 = rigid, 1 = flexible (swaying)
+    pub max_branch_depth: usize, // Maximum branching depth
+    // Environmental tolerance traits (new in Phase 9).
+    pub temperature_tolerance: f32, // 0 = narrow, 1 = wide temperature range
+    pub pressure_tolerance: f32, // 0 = shallow only, 1 = deep-adapted
+    pub salinity_tolerance: f32, // 0 = freshwater, 1 = marine
 }
 
-const PG_VERSION: usize = 0;
-const PG_MAX_AGE: usize = 1;
-const PG_GROWTH_RATE: usize = 2;
-const PG_MAX_DEPTH: usize = 3;
-const PG_MAX_STEMS: usize = 4;
-const PG_SEGMENT_LEN: usize = 5;
-const PG_BASE_THICKNESS: usize = 6;
-const PG_BUD_INTERVAL: usize = 7;
-const PG_BUD_ENERGY_MIN: usize = 16;
-const PG_BUD_ENERGY_MAX: usize = 17;
-const PG_BUD_GROWTH_RATE: usize = 18;
-const PG_BRANCH_SPREAD: usize = 10;
-const PG_COLOR: usize = 11; // 3 bytes
-const PG_NUTRIENT_DRIP: usize = 14;
+pub const PG_VERSION: usize = 0;
+pub const PG_MAX_AGE: usize = 1;
+pub const PG_GROWTH_RATE: usize = 2;
+pub const PG_MAX_DEPTH: usize = 3;
+pub const PG_MAX_STEMS: usize = 4;
+pub const PG_SEGMENT_LEN: usize = 5;
+pub const PG_BASE_THICKNESS: usize = 6;
+pub const PG_BUD_INTERVAL: usize = 7;
+pub const PG_BRANCH_SPREAD: usize = 10;
+pub const PG_COLOR: usize = 11; // 3 bytes
+pub const PG_NUTRIENT_DRIP: usize = 14;
+pub const PG_BUD_ENERGY_MIN: usize = 16;
+pub const PG_BUD_ENERGY_MAX: usize = 17;
+pub const PG_BUD_GROWTH_RATE: usize = 18;
+pub const PG_SPORE_EMISSION_RATE: usize = 19;
+pub const PG_SPORE_ENERGY: usize = 20;
+pub const PG_SPORE_DRIFT_SPEED: usize = 21;
+pub const PG_TOXICITY: usize = 22;
+pub const PG_LIGHT_PREF: usize = 23;
+pub const PG_NUTRIENT_PREF: usize = 24;
+pub const PG_TEMP_PREF: usize = 25;
+pub const PG_REPRODUCTIVE_MATURITY: usize = 26;
+pub const PG_PHOTO_EFFICIENCY: usize = 27;
+pub const PG_CHEMO_EFFICIENCY: usize = 28;
+pub const PG_BIOLUMINESCENCE: usize = 29;
+pub const PG_CHEMO_PREFERENCE: usize = 30;
+pub const PG_BRANCHING_ANGLE: usize = 31;
+pub const PG_GROWTH_SPEED: usize = 32;
+pub const PG_FLEXIBILITY: usize = 33;
+pub const PG_MAX_BRANCH_DEPTH: usize = 34;
+pub const PG_TEMP_TOLERANCE: usize = 35;
+pub const PG_PRESSURE_TOLERANCE: usize = 36;
+pub const PG_SALINITY_TOLERANCE: usize = 37;
+
+/// Species identifier for plants, derived from a hash of the plant genome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bevy::prelude::Component, Serialize, Deserialize)]
+pub struct PlantSpeciesId(pub u64);
+
+impl PlantSpeciesId {
+    /// Compute a species hash from the plant genome bytes.
+    pub fn from_genome(genome: &PlantGenome) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(&genome.bytes);
+        let result = hasher.finalize();
+        let mut bytes = [0u8; 8];
+        bytes.copy_from_slice(&result[..8]);
+        Self(u64::from_ne_bytes(bytes))
+    }
+
+    /// Compute Hamming distance between two plant genomes.
+    #[allow(dead_code)] // used by speciation system in Phase 3
+    pub fn genome_distance(a: &PlantGenome, b: &PlantGenome) -> usize {
+        a.bytes
+            .iter()
+            .zip(b.bytes.iter())
+            .filter(|(a, b)| a != b)
+            .count()
+    }
+}
 
 impl PlantGenome {
+    #[cfg(test)]
     pub fn from_rng(rng: &mut impl RngExt) -> Self {
-        let mut bytes = [0u8; 32];
+        let mut bytes = vec![0u8; 40];
         for b in bytes.iter_mut() {
             *b = rng.random::<u8>();
         }
@@ -619,25 +690,62 @@ impl PlantGenome {
         child
     }
 
+    /// Uniform crossover between two plant genomes. Each byte is taken from
+    /// either parent with equal probability, then the child is lightly mutated
+    /// so sexually produced offspring still diverge.
+    #[allow(dead_code)] // used by spore reproduction in Phase 3
+    pub fn crossover(&self, other: &PlantGenome, rng: &mut impl RngExt) -> PlantGenome {
+        let mut child = self.clone();
+        for i in 1..child.bytes.len() {
+            if rng.random::<bool>() {
+                child.bytes[i] = other.bytes[i];
+            }
+        }
+        child.mutate(rng, 2.0, 0.05)
+    }
+
     pub fn decode(&self) -> PlantPhenotype {
+        let get_byte = |idx: usize| -> u8 {
+            self.bytes.get(idx).copied().unwrap_or(0)
+        };
+
         PlantPhenotype {
-            max_age: map_byte(self.bytes[PG_MAX_AGE], 10.0, 100.0),
-            growth_rate: map_byte(self.bytes[PG_GROWTH_RATE], 0.3, 2.0),
-            max_depth: map_byte(self.bytes[PG_MAX_DEPTH], 2.0, 10.0) as usize,
-            max_stems: map_byte(self.bytes[PG_MAX_STEMS], 5.0, 80.0) as usize,
-            segment_length: map_byte(self.bytes[PG_SEGMENT_LEN], 20.0, 60.0),
-            base_thickness: map_byte(self.bytes[PG_BASE_THICKNESS], 2.0, 12.0),
-            bud_interval: map_byte(self.bytes[PG_BUD_INTERVAL], 1.0, 10.0),
-            bud_energy_min: map_byte(self.bytes[PG_BUD_ENERGY_MIN], 2.0, 20.0),
-            bud_energy_max: map_byte(self.bytes[PG_BUD_ENERGY_MAX], 10.0, 50.0),
-            bud_growth_rate: map_byte(self.bytes[PG_BUD_GROWTH_RATE], 0.05, 0.5),
-            branch_spread: map_byte(self.bytes[PG_BRANCH_SPREAD], 0.3, 2.0),
+            max_age: map_byte(get_byte(PG_MAX_AGE), 10.0, 100.0),
+            growth_rate: map_byte(get_byte(PG_GROWTH_RATE), 0.3, 2.0),
+            max_depth: map_byte(get_byte(PG_MAX_DEPTH), 2.0, 10.0) as usize,
+            max_stems: map_byte(get_byte(PG_MAX_STEMS), 5.0, 80.0) as usize,
+            segment_length: map_byte(get_byte(PG_SEGMENT_LEN), 20.0, 60.0),
+            base_thickness: map_byte(get_byte(PG_BASE_THICKNESS), 2.0, 12.0),
+            bud_interval: map_byte(get_byte(PG_BUD_INTERVAL), 1.0, 10.0),
+            bud_energy_min: map_byte(get_byte(PG_BUD_ENERGY_MIN), 2.0, 20.0),
+            bud_energy_max: map_byte(get_byte(PG_BUD_ENERGY_MAX), 10.0, 50.0),
+            bud_growth_rate: map_byte(get_byte(PG_BUD_GROWTH_RATE), 0.05, 0.5),
+            branch_spread: map_byte(get_byte(PG_BRANCH_SPREAD), 0.3, 2.0),
             color: [
-                self.bytes[PG_COLOR] as f32 / 255.0,
-                self.bytes[PG_COLOR + 1] as f32 / 255.0,
-                self.bytes[PG_COLOR + 2] as f32 / 255.0,
+                get_byte(PG_COLOR) as f32 / 255.0,
+                get_byte(PG_COLOR + 1) as f32 / 255.0,
+                get_byte(PG_COLOR + 2) as f32 / 255.0,
             ],
-            nutrient_drip: map_byte(self.bytes[PG_NUTRIENT_DRIP], 0.02, 0.15),
+            nutrient_drip: map_byte(get_byte(PG_NUTRIENT_DRIP), 0.02, 0.15),
+            spore_emission_rate: map_byte(get_byte(PG_SPORE_EMISSION_RATE), 0.0, 2.0),
+            spore_energy: map_byte(get_byte(PG_SPORE_ENERGY), 5.0, 60.0),
+            spore_drift_speed: map_byte(get_byte(PG_SPORE_DRIFT_SPEED), 5.0, 50.0),
+            toxicity: map_byte(get_byte(PG_TOXICITY), 0.0, 1.0),
+            light_preference: map_byte(get_byte(PG_LIGHT_PREF), 0.0, 1.0),
+            nutrient_preference: map_byte(get_byte(PG_NUTRIENT_PREF), 0.0, 1.0),
+            temperature_preference: map_byte(get_byte(PG_TEMP_PREF), 0.0, 40.0),
+            reproductive_maturity: map_byte(get_byte(PG_REPRODUCTIVE_MATURITY), 1.0, 20.0),
+            photosynthesis_efficiency: map_byte(get_byte(PG_PHOTO_EFFICIENCY), 0.0, 1.0),
+            chemosynthesis_efficiency: map_byte(get_byte(PG_CHEMO_EFFICIENCY), 0.0, 1.0),
+            bioluminescence: map_byte(get_byte(PG_BIOLUMINESCENCE), 0.0, 1.0),
+            chemosynthesis_preference: map_byte(get_byte(PG_CHEMO_PREFERENCE), 0.0, 1.0),
+            branching_angle: map_byte(get_byte(PG_BRANCHING_ANGLE), 0.0, 1.0),
+            growth_speed: map_byte(get_byte(PG_GROWTH_SPEED), 0.0, 1.0),
+            flexibility: map_byte(get_byte(PG_FLEXIBILITY), 0.0, 1.0),
+            max_branch_depth: map_byte(get_byte(PG_MAX_BRANCH_DEPTH), 2.0, 8.0) as usize,
+            temperature_tolerance: map_byte(get_byte(PG_TEMP_TOLERANCE), 0.0, 1.0),
+            pressure_tolerance: map_byte(get_byte(PG_PRESSURE_TOLERANCE), 0.0, 1.0),
+            salinity_tolerance: map_byte(get_byte(PG_SALINITY_TOLERANCE), 0.0, 1.0),
         }
     }
 }
@@ -653,7 +761,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(123);
         let genome = Genome::from_rng(&mut rng);
         let pheno = genome.decode();
-        assert!(pheno.speed >= 10.0 && pheno.speed <= 120.0);
+        assert!(pheno.speed >= 0.5 && pheno.speed <= 2.0);
         assert!(pheno.size >= 0.3 && pheno.size <= 2.5);
         assert!(pheno.metabolism >= 0.5 && pheno.metabolism <= 5.0);
         assert!(pheno.max_health >= 80.0 && pheno.max_health <= 200.0);
@@ -863,6 +971,53 @@ mod tests {
             "plant mutation must change something"
         );
         assert_eq!(a.bytes[0], parent.bytes[0], "version byte preserved");
+    }
+
+    #[test]
+    fn plant_phenotype_decodes_spore_and_ecological_traits() {
+        let genome = PlantGenome::from_rng(&mut StdRng::seed_from_u64(33));
+        let p = genome.decode();
+        assert!(p.spore_emission_rate >= 0.0 && p.spore_emission_rate <= 2.0);
+        assert!(p.spore_energy >= 5.0 && p.spore_energy <= 60.0);
+        assert!(p.spore_drift_speed >= 5.0 && p.spore_drift_speed <= 50.0);
+        assert!(p.toxicity >= 0.0 && p.toxicity <= 1.0);
+        assert!(p.light_preference >= 0.0 && p.light_preference <= 1.0);
+        assert!(p.nutrient_preference >= 0.0 && p.nutrient_preference <= 1.0);
+        assert!(p.temperature_preference >= 0.0 && p.temperature_preference <= 40.0);
+        assert!(p.reproductive_maturity >= 1.0 && p.reproductive_maturity <= 20.0);
+    }
+
+    #[test]
+    fn plant_genome_crossover_is_deterministic_and_different_from_parents() {
+        let parent_a = PlantGenome::from_rng(&mut StdRng::seed_from_u64(11));
+        let parent_b = PlantGenome::from_rng(&mut StdRng::seed_from_u64(22));
+        let child1 = parent_a.crossover(&parent_b, &mut StdRng::seed_from_u64(99));
+        let child2 = parent_a.crossover(&parent_b, &mut StdRng::seed_from_u64(99));
+        assert_eq!(child1.bytes, child2.bytes, "plant crossover must be deterministic");
+        assert_ne!(child1.bytes, parent_a.bytes, "child should differ from parent A");
+        assert_ne!(child1.bytes, parent_b.bytes, "child should differ from parent B");
+        assert_eq!(child1.bytes[0], parent_a.bytes[0], "version byte preserved");
+    }
+
+    #[test]
+    fn plant_species_id_is_deterministic_and_differentiating() {
+        let g1 = PlantGenome::from_rng(&mut StdRng::seed_from_u64(11));
+        let g2 = PlantGenome::from_rng(&mut StdRng::seed_from_u64(22));
+        let id1_a = PlantSpeciesId::from_genome(&g1);
+        let id1_b = PlantSpeciesId::from_genome(&g1);
+        let id2 = PlantSpeciesId::from_genome(&g2);
+        assert_eq!(id1_a, id1_b, "same genome yields same species id");
+        assert_ne!(id1_a, id2, "different genomes yield different species ids");
+    }
+
+    #[test]
+    fn plant_genome_distance_is_symmetric() {
+        let g1 = PlantGenome::from_rng(&mut StdRng::seed_from_u64(11));
+        let g2 = PlantGenome::from_rng(&mut StdRng::seed_from_u64(22));
+        let d12 = PlantSpeciesId::genome_distance(&g1, &g2);
+        let d21 = PlantSpeciesId::genome_distance(&g2, &g1);
+        assert_eq!(d12, d21);
+        assert!(d12 > 0, "different random genomes should differ");
     }
 
     #[test]

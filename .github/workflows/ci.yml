@@ -5,6 +5,10 @@ on:
     branches: [main, master]
   pull_request:
     branches: [main, master]
+  workflow_dispatch:
+  schedule:
+    # Nightly long-soak at 03:00 UTC.
+    - cron: "0 3 * * *"
 
 env:
   CARGO_TERM_COLOR: always
@@ -12,7 +16,7 @@ env:
 
 jobs:
   check:
-    name: fmt + clippy + test
+    name: fmt + clippy + deterministic tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +42,41 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --all-features -- -D warnings
 
-      - name: Tests (excluding long soak)
-        # The soak test is gated behind STEPS env in the existing harness;
-        # CI runs the default fast scenarios only.
+      - name: Deterministic test suite + golden snapshot regression
+        # `golden_snapshot_regression` compares seed-based outcomes against
+        # committed files in `golden_snapshots/`. Any change that alters
+        # deterministic behavior fails this step. Run locally with
+        # `REGENERATE_GOLDEN=1 cargo test golden_snapshot_regression -- --nocapture`
+        # to update snapshots when the change is intentional.
         run: cargo test --all-features --lib --tests
+
+  long-soak:
+    name: Deterministic long soak
+    runs-on: ubuntu-latest
+    # Only run the long soak on manual trigger or nightly schedule, not on
+    # every PR, so normal CI stays fast.
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: System deps for Bevy (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev pkg-config
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run 30-minute deterministic soak
+        # 30 simulated minutes at 60 Hz. Adjust DETERMINISTIC_SOAK_MINUTES
+        # in the workflow or run locally for longer durations.
+        env:
+          DETERMINISTIC_SOAK_MINUTES: "30"
+        run: cargo test --all-features --lib --tests deterministic_long_soak_regression -- --ignored --nocapture

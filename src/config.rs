@@ -25,6 +25,11 @@ pub struct SimulationSettings {
     pub autosave_interval_seconds: f32,
     #[serde(default = "default_autosave_slots")]
     pub autosave_slots: usize,
+    /// If true, creatures that evolve from microbes start with a minimal
+    /// NEAT brain (inputs + bias + outputs, no hidden nodes) instead of the
+    /// default fixed MLP.
+    #[serde(default)]
+    pub start_with_neat_brains: bool,
 }
 
 fn default_autosave_enabled() -> bool {
@@ -61,6 +66,7 @@ impl Default for Settings {
                 autosave_enabled: true,
                 autosave_interval_seconds: 300.0,
                 autosave_slots: 3,
+                start_with_neat_brains: false,
             },
             graphics: GraphicsSettings {
                 width: 1280.0,

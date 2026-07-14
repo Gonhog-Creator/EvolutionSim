@@ -902,6 +902,8 @@ fn tile_color(kind: &TileKind, biome: Biome) -> (u8, u8, u8) {
         TileKind::PollutedWater => (50, 70, 40),
         TileKind::BrineWater => (70, 120, 130),
         TileKind::Insulation => (55, 50, 48),
+        TileKind::HeatSource => (240, 65, 15),
+        TileKind::HeatSink => (15, 115, 220),
     }
 }
 

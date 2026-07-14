@@ -1,0 +1,15 @@
+(
+    population: 2,
+    births: 3,
+    deaths: 2,
+    starvation_deaths: 2,
+    age_deaths: 0,
+    combat_deaths: 0,
+    food_eaten_milli: 0,
+    meat_eaten_milli: 0,
+    nutrients_eaten_milli: 1222,
+    living_species: 1,
+    avg_speed_milli: 1806,
+    avg_size_milli: 1266,
+    avg_metabolism_milli: 4241,
+)

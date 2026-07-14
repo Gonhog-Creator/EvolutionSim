@@ -5,7 +5,7 @@ use rand::{RngExt, SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Settings;
-use crate::state::{AppState, DebugZones, SimSpeed, sim_active};
+use crate::state::{AppState, DebugZones, SimSpeed, TestScenarioMode, sim_active};
 
 /// Maximum thickness (in tiles) of the random stone border.
 const MAX_BORDER_THICKNESS: usize = 5;
@@ -114,15 +114,18 @@ impl LightGrid {
 }
 
 /// Physical constants
-const P_ATM: f32 = 101_325.0; // Pa
-const RHO_WATER: f32 = 1025.0; // kg/m³
-const G: f32 = 9.806_65; // m/s²
+pub const P_ATM: f32 = 101_325.0; // Pa
+pub const RHO_WATER: f32 = 1025.0; // kg/m³
+pub const G: f32 = 9.806_65; // m/s²
 const ALPHA_THERMAL: f32 = 2.1e-4; // 1/°C thermal expansion coefficient for water
 
 /// Physics tuning constants — match spec defaults
 const D_TEMP: f32 = 0.5; // m²/s thermal diffusivity (boosted for gameplay so hot/cold tiles equalize visibly)
 const D_O2: f32 = 1.5e-5; // m²/s oxygen diffusivity
+const D_CO2: f32 = 1.9e-5; // m²/s CO2 diffusivity (slightly higher than O2)
 const D_NUTRIENTS: f32 = 0.01; // m²/s nutrient diffusivity (boosted for gameplay)
+const D_H2S: f32 = 1.0e-5; // m²/s hydrogen sulfide diffusivity
+const D_CH4: f32 = 1.2e-5; // m²/s methane diffusivity
 const DX: f32 = 1.0; // tile size in metres
 const GAS_TRANSFER_K: f32 = 0.01; // surface reaeration rate
 const CONVECT_DAMPING: f32 = 0.5; // 1/s vertical velocity damping
@@ -174,6 +177,10 @@ pub enum TileKind {
     BrineWater,
     /// Dark stone-like thermal barrier between biomes.
     Insulation,
+    /// Debug tile that continuously adds heat to its surroundings.
+    HeatSource,
+    /// Debug tile that continuously removes heat from its surroundings.
+    HeatSink,
 }
 
 impl TileKind {
@@ -191,6 +198,8 @@ impl TileKind {
                 | TileKind::Salt
                 | TileKind::Glowstone
                 | TileKind::Insulation
+                | TileKind::HeatSource
+                | TileKind::HeatSink
         )
     }
 
@@ -233,6 +242,17 @@ impl TileKind {
             TileKind::PollutedWater => Color::srgb(0.22, 0.32, 0.18),
             TileKind::BrineWater => Color::srgb(0.30, 0.55, 0.62),
             TileKind::Insulation => Color::srgb(0.22, 0.20, 0.18),
+            TileKind::HeatSource => Color::srgb(0.95, 0.25, 0.05),
+            TileKind::HeatSink => Color::srgb(0.05, 0.45, 0.85),
+        }
+    }
+
+    /// Intrinsic thermal source strength for this kind (degrees C per second).
+    pub fn heat_source_value(self) -> f32 {
+        match self {
+            TileKind::HeatSource => 2.0,
+            TileKind::HeatSink => -2.0,
+            _ => 0.0,
         }
     }
 }
@@ -241,6 +261,9 @@ impl TileKind {
 pub struct Tile {
     pub temperature: f32, // °C
     pub oxygen: f32,      // mg/L dissolved O₂
+    pub co2: f32,         // mg/L dissolved CO₂
+    pub h2s: f32,         // mg/L dissolved hydrogen sulfide (chemosynthesis)
+    pub ch4: f32,         // mg/L dissolved methane (chemosynthesis)
     pub pressure: f32,    // Pa (hydrostatic + dynamic)
     pub depth: f32,       // m
     pub nutrients: f32,   // arbitrary food energy [0, 1]
@@ -259,6 +282,9 @@ impl Tile {
         Self {
             temperature: 20.0,
             oxygen: 0.0,
+            co2: 0.0,
+            h2s: 0.0,
+            ch4: 0.0,
             pressure: P_ATM,
             depth: 0.0,
             nutrients: 0.0,
@@ -272,10 +298,13 @@ impl Tile {
         }
     }
 
-    fn default_water(depth: f32) -> Self {
+    pub(crate) fn default_water(depth: f32) -> Self {
         Self {
             temperature: 4.0,
             oxygen: do_saturation(4.0) * 0.7,
+            co2: 0.5, // Baseline CO2 in mg/L
+            h2s: 0.0, // Baseline H2S in mg/L (vents will increase this)
+            ch4: 0.0, // Baseline CH4 in mg/L (cold seeps will increase this)
             pressure: P_ATM + RHO_WATER * G * depth,
             depth,
             nutrients: 0.0,
@@ -634,13 +663,16 @@ impl WorldGrid {
                 }
 
                 // Gather neighbor values (clamp boundary = reflective)
-                let t_n = |nx: i32, ny: i32| -> (f32, f32, f32, f32) {
+                let t_n = |nx: i32, ny: i32| -> (f32, f32, f32, f32, f32, f32, f32) {
                     let cx = nx.clamp(0, w as i32 - 1) as usize;
                     let cy = ny.clamp(0, h as i32 - 1) as usize;
                     let j = cy * w + cx;
                     (
                         tiles[j].temperature,
                         tiles[j].oxygen,
+                        tiles[j].co2,
+                        tiles[j].h2s,
+                        tiles[j].ch4,
                         tiles[j].nutrients,
                         tiles[j].vertical_velocity,
                     )
@@ -648,16 +680,22 @@ impl WorldGrid {
 
                 let tt = tiles[i].temperature;
                 let to = tiles[i].oxygen;
+                let tc = tiles[i].co2;
+                let th = tiles[i].h2s;
+                let tm = tiles[i].ch4;
                 let tn = tiles[i].nutrients;
                 let tw = tiles[i].vertical_velocity;
 
-                let (tl, ol, nl, _wl) = t_n(x as i32 - 1, y as i32);
-                let (tr, or_, nr, _wr) = t_n(x as i32 + 1, y as i32);
-                let (td, od, nd, _wd) = t_n(x as i32, y as i32 - 1);
-                let (tu, ou, nu, _wu) = t_n(x as i32, y as i32 + 1);
+                let (tl, ol, cl, hl, ml, nl, _wl) = t_n(x as i32 - 1, y as i32);
+                let (tr, or_, cr, hr, mr, nr, _wr) = t_n(x as i32 + 1, y as i32);
+                let (td, od, cd, hd, md, nd, _wd) = t_n(x as i32, y as i32 - 1);
+                let (tu, ou, cu, hu, mu, nu, _wu) = t_n(x as i32, y as i32 + 1);
 
                 let lap_t = (tl + tr + td + tu - 4.0 * tt) / dx2;
                 let lap_o = (ol + or_ + od + ou - 4.0 * to) / dx2;
+                let lap_c = (cl + cr + cd + cu - 4.0 * tc) / dx2;
+                let lap_h = (hl + hr + hd + hu - 4.0 * th) / dx2;
+                let lap_m = (ml + mr + md + mu - 4.0 * tm) / dx2;
                 let lap_n = (nl + nr + nd + nu - 4.0 * tn) / dx2;
 
                 // ---- Convection: buoyancy drives vertical velocity ----
@@ -677,18 +715,36 @@ impl WorldGrid {
                 } else {
                     new_w * (to - od) * inv_dx
                 };
+                let adv_c = if new_w > 0.0 {
+                    new_w * (cu - tc) * inv_dx
+                } else {
+                    new_w * (tc - cd) * inv_dx
+                };
                 let adv_n = if new_w > 0.0 {
                     new_w * (nu - tn) * inv_dx
                 } else {
                     new_w * (tn - nd) * inv_dx
                 };
+                let adv_h = if new_w > 0.0 {
+                    new_w * (hu - th) * inv_dx
+                } else {
+                    new_w * (th - hd) * inv_dx
+                };
+                let adv_m = if new_w > 0.0 {
+                    new_w * (mu - tm) * inv_dx
+                } else {
+                    new_w * (tm - md) * inv_dx
+                };
 
                 let mut new_temp = tt + dt * (D_TEMP * lap_t + tiles[i].heat_source - adv_t);
                 let sat = do_saturation(new_temp).max(0.001);
                 let new_o2 = (to + dt * (D_O2 * lap_o - adv_o)).clamp(0.0, sat * 1.2);
+                let new_co2 = (tc + dt * (D_CO2 * lap_c - adv_c)).clamp(0.0, 5.0);
+                let new_h2s = (th + dt * (D_H2S * lap_h - adv_h)).clamp(0.0, 10.0);
+                let new_ch4 = (tm + dt * (D_CH4 * lap_m - adv_m)).clamp(0.0, 10.0);
                 new_temp = new_temp.clamp(-2.0, 80.0);
 
-                // Reaeration at surface tiles
+                // Reaeration at surface tiles (O2 in, CO2 out)
                 let sat = do_saturation(new_temp).max(0.001);
                 let reaeration = if tiles[i].terrain_flags & flags::SURFACE != 0 {
                     GAS_TRANSFER_K * (sat - to)
@@ -697,9 +753,31 @@ impl WorldGrid {
                 };
                 let new_o2 = (new_o2 + dt * reaeration).clamp(0.0, sat * 1.2);
 
+                // CO2 outgassing at surface tiles
+                let co2_outgassing = if tiles[i].terrain_flags & flags::SURFACE != 0 {
+                    GAS_TRANSFER_K * (tc - 0.4) // Equilibrium with atmosphere ~0.4 mg/L
+                } else {
+                    0.0
+                };
+                let new_co2 = (new_co2 - dt * co2_outgassing).clamp(0.0, 5.0);
+
                 let new_nutrients = (tn
                     + dt * (D_NUTRIENTS * lap_n + tiles[i].nutrient_regen - adv_n))
                     .clamp(0.0, 1.0);
+
+                // Chemical emission at vents (H2S at hot vents, CH4 at cold seeps)
+                let h2s_emission = if tiles[i].terrain_flags & (flags::VENT | flags::HOT_VENT) != 0 {
+                    0.1 // H2S emission rate at vents
+                } else {
+                    0.0
+                };
+                let ch4_emission = if tiles[i].terrain_flags & flags::COLD_VENT != 0 {
+                    0.1 // CH4 emission rate at cold seeps
+                } else {
+                    0.0
+                };
+                let new_h2s = (new_h2s + dt * h2s_emission).clamp(0.0, 10.0);
+                let new_ch4 = (new_ch4 + dt * ch4_emission).clamp(0.0, 10.0);
 
                 // ---- Dynamic pressure ----
                 let rho_local = RHO_WATER * (1.0 - ALPHA_THERMAL * (tt - 4.0));
@@ -711,6 +789,9 @@ impl WorldGrid {
                     let n = next.add(i);
                     (*n).temperature = new_temp;
                     (*n).oxygen = new_o2;
+                    (*n).co2 = new_co2;
+                    (*n).h2s = new_h2s;
+                    (*n).ch4 = new_ch4;
                     (*n).vertical_velocity = new_w;
                     (*n).pressure = p_hydro + p_dyn;
                     (*n).dynamic_pressure = p_dyn;
@@ -1140,6 +1221,7 @@ pub fn init_world(
     settings: Res<Settings>,
     _asset_server: Res<AssetServer>,
     loaded: Res<crate::save::LoadedFromSave>,
+    test_mode: Res<TestScenarioMode>,
 ) {
     let w = settings.simulation.world_tiles_width;
     let h = settings.simulation.world_tiles_height;
@@ -1147,23 +1229,29 @@ pub fn init_world(
     // When loading a save, the WorldGrid is restored from the save file before
     // this system runs. Skip procedural generation so we don't overwrite it.
     if !loaded.0 {
-        let mut grid = WorldGrid::new(w, h);
+        let grid = match *test_mode {
+            TestScenarioMode::PlantDiversity => crate::test_scenarios::generate_plant_diversity_grid(),
+            TestScenarioMode::None => {
+                let mut grid = WorldGrid::new(w, h);
 
-        // ── Multi-biome generation: assigns biomes (Voronoi-style),
-        // applies ambient (fluid + temperature + oxygen), scatters
-        // biome-specific solids, places features (vents, magma pockets,
-        // nutrient seeps), and marks BIOME_PLANT_ZONE flags. ──
-        let mut biome_rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0xB10E_5EED);
-        crate::biomes::generate_world_biomes(&mut grid, &mut biome_rng, settings.simulation.seed);
+                // ── Multi-biome generation: assigns biomes (Voronoi-style),
+                // applies ambient (fluid + temperature + oxygen), scatters
+                // biome-specific solids, places features (vents, magma pockets,
+                // nutrient seeps), and marks BIOME_PLANT_ZONE flags. ──
+                let mut biome_rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0xB10E_5EED);
+                crate::biomes::generate_world_biomes(&mut grid, &mut biome_rng, settings.simulation.seed);
 
-        // Hard stone border around the map for confinement (overlays biomes at edges).
-        let mut rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0x5701_4E20);
-        grid.generate_stone_border(&mut rng);
+                // Hard stone border around the map for confinement (overlays biomes at edges).
+                let mut rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0x5701_4E20);
+                grid.generate_stone_border(&mut rng);
 
-        // Legacy zone flags for debug overlays and the existing kelp/stalactite logic.
-        grid.detect_plant_zones();
-        grid.detect_stalactite_zones();
+                // Legacy zone flags for debug overlays and the existing kelp/stalactite logic.
+                grid.detect_plant_zones();
+                grid.detect_stalactite_zones();
 
+                grid
+            }
+        };
         commands.insert_resource(grid);
     }
 

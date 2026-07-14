@@ -49,6 +49,8 @@ pub struct PopulationLines {
     pub omnivores: bool,
     pub carnivores: bool,
     pub microbes: bool,
+    pub plant_species: bool,
+    pub plant_population: bool,
 }
 
 impl Default for PopulationLines {
@@ -59,6 +61,8 @@ impl Default for PopulationLines {
             omnivores: true,
             carnivores: true,
             microbes: true,
+            plant_species: false,
+            plant_population: false,
         }
     }
 }
@@ -70,12 +74,16 @@ impl PopulationLines {
         self.omnivores = false;
         self.carnivores = false;
         self.microbes = false;
+        self.plant_species = false;
+        self.plant_population = false;
         match key {
             "Total" => self.total = true,
             "Herbivores" => self.herbivores = true,
             "Omnivores" => self.omnivores = true,
             "Carnivores" => self.carnivores = true,
             "Microbes" => self.microbes = true,
+            "Plant Species" => self.plant_species = true,
+            "Plant Population" => self.plant_population = true,
             _ => {}
         }
     }
@@ -86,6 +94,8 @@ impl PopulationLines {
         self.omnivores = value;
         self.carnivores = value;
         self.microbes = value;
+        self.plant_species = value;
+        self.plant_population = value;
     }
 }
 
@@ -607,6 +617,16 @@ fn render_population_tab(
                 plot_ui
                     .line(Line::new("Microbes", PlotPoints::new(microbe)).color(POP_COLOR_MICROBE));
             }
+            if lines.plant_species {
+                let plant_sp = build_line_points(&analytics.plant_species, start_time, end_time);
+                plot_ui
+                    .line(Line::new("Plant Species", PlotPoints::new(plant_sp)).color(POP_COLOR_PLANT_SPECIES));
+            }
+            if lines.plant_population {
+                let plant_pop = build_line_points(&analytics.plant_population, start_time, end_time);
+                plot_ui
+                    .line(Line::new("Plant Population", PlotPoints::new(plant_pop)).color(POP_COLOR_PLANT_POP));
+            }
         });
 
     ui.add_space(4.0);
@@ -677,6 +697,30 @@ fn render_population_tab(
                     POP_COLOR_MICROBE,
                     &analytics.microbe_pop,
                     lines.microbes
+                )
+            );
+            handle_legend_click!(
+                lines,
+                "Plant Species",
+                lines.plant_species,
+                legend_item(
+                    ui,
+                    "Plant Species",
+                    POP_COLOR_PLANT_SPECIES,
+                    &analytics.plant_species,
+                    lines.plant_species
+                )
+            );
+            handle_legend_click!(
+                lines,
+                "Plant Population",
+                lines.plant_population,
+                legend_item(
+                    ui,
+                    "Plant Population",
+                    POP_COLOR_PLANT_POP,
+                    &analytics.plant_population,
+                    lines.plant_population
                 )
             );
         });
@@ -1133,6 +1177,8 @@ const POP_COLOR_HERBIVORE: egui::Color32 = egui::Color32::from_rgb(77, 175, 74);
 const POP_COLOR_OMNIVORE: egui::Color32 = egui::Color32::from_rgb(255, 193, 7);
 const POP_COLOR_CARNIVORE: egui::Color32 = egui::Color32::from_rgb(222, 45, 38);
 const POP_COLOR_MICROBE: egui::Color32 = egui::Color32::from_rgb(152, 78, 163);
+const POP_COLOR_PLANT_SPECIES: egui::Color32 = egui::Color32::from_rgb(34, 139, 34);
+const POP_COLOR_PLANT_POP: egui::Color32 = egui::Color32::from_rgb(107, 142, 35);
 
 /// Colors used for the Births/Deaths chart lines and their matching legend.
 const BD_COLOR_BIRTHS: egui::Color32 = egui::Color32::from_rgb(77, 175, 74);

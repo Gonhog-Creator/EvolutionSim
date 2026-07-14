@@ -1,0 +1,15 @@
+(
+    population: 24,
+    births: 12,
+    deaths: 0,
+    starvation_deaths: 0,
+    age_deaths: 0,
+    combat_deaths: 0,
+    food_eaten_milli: 0,
+    meat_eaten_milli: 0,
+    nutrients_eaten_milli: 0,
+    living_species: 1,
+    avg_speed_milli: 1081,
+    avg_size_milli: 1383,
+    avg_metabolism_milli: 837,
+)

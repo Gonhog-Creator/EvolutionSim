@@ -3,12 +3,13 @@ use bevy::app::AppExit;
 use bevy::prelude::*;
 
 use crate::charts::ChartsOpen;
+use crate::config::Settings;
 use crate::save::LoadedFromSave;
 use crate::state::{
-    AppState, DebugMenuOpen, DebugZones, PauseMenuOpen, Paused, SimLog, SimSpeed, SimStats,
-    SystemTimings, UpsTracker,
+    AppState, DebugMenuOpen, DebugZones, DisableCameraDrag, PauseMenuOpen, Paused, SimLog,
+    SimSpeed, SimStats, SystemTimings, TerrainMeshDirty, TestScenarioMode, UpsTracker,
 };
-use crate::world::{N_SPECTRAL_BANDS, SelectedLightBand, SpectralConfig, format_time_of_day};
+use crate::world::{N_SPECTRAL_BANDS, SelectedLightBand, SpectralConfig, TileKind, WorldGrid, format_time_of_day};
 
 const NORMAL_BUTTON: Color = Color::srgb(0.15, 0.17, 0.20);
 const HOVERED_BUTTON: Color = Color::srgb(0.25, 0.30, 0.35);
@@ -20,6 +21,12 @@ enum MenuButtonAction {
     NewWorld,
     LoadSave,
     Quit,
+}
+
+/// Action dispatched when a test scenario button is pressed.
+#[derive(Component, Clone, Copy)]
+enum TestScenarioAction {
+    PlantDiversity,
 }
 
 /// Action dispatched when a pause-menu button is pressed.
@@ -39,6 +46,10 @@ struct HudText;
 /// Marker for the full-screen pause overlay.
 #[derive(Component)]
 struct PauseOverlay;
+
+/// Marker for the test scenarios overlay.
+#[derive(Component)]
+struct TestScenariosOverlay;
 
 /// Marker for the debug options panel.
 #[derive(Component)]
@@ -114,6 +125,77 @@ enum ZoneCheckboxAction {
     ShowNutrients,
     ShowTemperature,
     ShowLight,
+    TileCreator,
+}
+
+/// Marker for the tile creator options panel.
+#[derive(Component)]
+struct TileCreatorPanel;
+
+/// Marker for the tile creator selection label.
+#[derive(Component)]
+struct TileCreatorSelectedLabel;
+
+const SELECTED_BUTTON: Color = Color::srgb(0.9, 0.85, 0.2);
+
+/// Button that selects a tile type to paint.
+#[derive(Component, Clone, Copy)]
+struct TileTypeButton {
+    kind: TileKind,
+}
+
+/// Button that selects a brush shape/size.
+#[derive(Component, Clone, Copy)]
+struct TileBrushButton {
+    brush: TileBrush,
+}
+
+/// Brush sizes for the debug tile painter.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum TileBrush {
+    #[default]
+    Single,
+    Small,
+    Medium,
+    Large,
+}
+
+impl TileBrush {
+    fn radius(self) -> i32 {
+        match self {
+            TileBrush::Single => 0,
+            TileBrush::Small => 1,
+            TileBrush::Medium => 2,
+            TileBrush::Large => 3,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            TileBrush::Single => "1x1",
+            TileBrush::Small => "3x3",
+            TileBrush::Medium => "5x5",
+            TileBrush::Large => "7x7",
+        }
+    }
+}
+
+/// State for the debug tile creator UI.
+#[derive(Resource)]
+struct DebugTileCreator {
+    active: bool,
+    selected_tile: TileKind,
+    selected_brush: TileBrush,
+}
+
+impl Default for DebugTileCreator {
+    fn default() -> Self {
+        Self {
+            active: false,
+            selected_tile: TileKind::Water,
+            selected_brush: TileBrush::default(),
+        }
+    }
 }
 
 /// Wall-clock time when the application started. Used for performance exports.
@@ -133,15 +215,20 @@ impl Plugin for UiPlugin {
         app.init_resource::<AppStartTime>()
             .init_resource::<DebugZones>()
             .init_resource::<DebugMenuOpen>()
+            .init_resource::<DebugTileCreator>()
+            .init_resource::<DisableCameraDrag>()
+            .init_resource::<TerrainMeshDirty>()
             .init_resource::<UpsTracker>()
             .init_resource::<SimSpeed>()
             .init_resource::<PauseMenuOpen>()
+            .init_resource::<TestScenarioMode>()
             .add_systems(OnEnter(AppState::Menu), setup_menu)
             .add_systems(OnEnter(AppState::InGame), (setup_hud, start_paused))
             .add_systems(
                 Update,
                 (
                     menu_interaction.run_if(in_state(AppState::Menu)),
+                    test_scenario_interaction.run_if(in_state(AppState::Menu)),
                     (
                         update_hud,
                         track_frame_time,
@@ -158,6 +245,16 @@ impl Plugin for UiPlugin {
                         save_dialog_system,
                         save_dialog_interaction,
                         save_dialog_input,
+                    )
+                        .run_if(in_state(AppState::InGame)),
+                    (
+                        tile_creator_panel_system,
+                        update_tile_creator_highlights,
+                        sync_disable_camera_drag,
+                        tile_type_button_interaction,
+                        tile_brush_button_interaction,
+                        tile_creator_paint,
+                        crate::world_mesh::rebuild_terrain_meshes.after(tile_creator_paint),
                     )
                         .run_if(in_state(AppState::InGame)),
                     keyboard_controls,
@@ -182,6 +279,29 @@ fn menu_button(label: &str, action: MenuButtonAction) -> impl Bundle {
             Text::new(label),
             TextFont {
                 font_size: 28.0,
+                ..default()
+            },
+            TextColor(Color::srgb(0.9, 0.9, 0.9)),
+        )],
+    )
+}
+
+fn test_scenario_button(label: &str, action: TestScenarioAction) -> impl Bundle {
+    (
+        Button,
+        Node {
+            width: px(300),
+            height: px(60),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(NORMAL_BUTTON),
+        action,
+        children![(
+            Text::new(label),
+            TextFont {
+                font_size: 24.0,
                 ..default()
             },
             TextColor(Color::srgb(0.9, 0.9, 0.9)),
@@ -249,15 +369,53 @@ fn setup_menu(mut commands: Commands) {
     ));
 }
 
+fn spawn_test_scenarios_menu(commands: &mut Commands) {
+    commands.spawn((
+        Node {
+            width: percent(100),
+            height: percent(100),
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            row_gap: px(24),
+            ..default()
+        },
+        BackgroundColor(Color::srgb(0.04, 0.06, 0.09)),
+        TestScenariosOverlay,
+        DespawnOnExit(AppState::Menu),
+        children![
+            (
+                Text::new("Test Scenarios"),
+                TextFont {
+                    font_size: 64.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.4, 0.9, 0.55)),
+            ),
+            (
+                Text::new("Ctrl+Click Load Save to open this menu"),
+                TextFont {
+                    font_size: 16.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.6, 0.65, 0.7)),
+            ),
+            test_scenario_button("Plant Diversity Test (20x20)", TestScenarioAction::PlantDiversity),
+        ],
+    ));
+}
+
 fn menu_interaction(
     mut interaction_query: Query<
         (&Interaction, &mut BackgroundColor, &MenuButtonAction),
         (Changed<Interaction>, With<Button>),
     >,
+    keyboard: Res<ButtonInput<KeyCode>>,
     mut next_state: ResMut<NextState<AppState>>,
     mut exit: MessageWriter<AppExit>,
+    mut commands: Commands,
 ) {
-    for (interaction, mut color, action) in &mut interaction_query {
+    for (interaction, mut color, action) in interaction_query.iter_mut() {
         match *interaction {
             Interaction::Pressed => {
                 *color = PRESSED_BUTTON.into();
@@ -266,7 +424,12 @@ fn menu_interaction(
                         next_state.set(AppState::WorldGen);
                     }
                     MenuButtonAction::LoadSave => {
-                        next_state.set(AppState::LoadSave);
+                        if keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight) ||
+                           keyboard.pressed(KeyCode::SuperLeft) || keyboard.pressed(KeyCode::SuperRight) {
+                            spawn_test_scenarios_menu(&mut commands);
+                        } else {
+                            next_state.set(AppState::LoadSave);
+                        }
                     }
                     MenuButtonAction::Quit => {
                         exit.write(AppExit::Success);
@@ -574,6 +737,48 @@ fn setup_hud(mut commands: Commands) {
                 Node {
                     flex_direction: FlexDirection::Row,
                     align_items: AlignItems::Center,
+                    column_gap: px(8),
+                    ..default()
+                },
+                children![
+                    (
+                        Text::new("Tile Creator"),
+                        TextFont {
+                            font_size: 16.0,
+                            ..default()
+                        },
+                        TextColor(Color::WHITE),
+                    ),
+                    (
+                        Name::new("tile_creator_checkbox"),
+                        Button,
+                        Checkbox,
+                        ZoneCheckboxAction::TileCreator,
+                        Node {
+                            width: px(20),
+                            height: px(20),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.3, 0.3, 0.3)),
+                        children![(
+                            Node {
+                                width: px(14),
+                                height: px(14),
+                                margin: UiRect::all(Val::Auto),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.4, 0.9, 0.55)),
+                            Visibility::Hidden,
+                            Checkmark,
+                            Name::new("tile_creator_checkmark"),
+                        )],
+                    ),
+                ],
+            ),
+            (
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
                     column_gap: px(4),
                     margin: UiRect::top(px(8)),
                     ..default()
@@ -778,9 +983,41 @@ fn update_pause_overlay(
     }
 }
 
+fn test_scenario_interaction(
+    mut interaction_query: Query<
+        (&Interaction, &mut BackgroundColor, &TestScenarioAction),
+        (Changed<Interaction>, With<Button>),
+    >,
+    mut test_mode: ResMut<TestScenarioMode>,
+    mut next_state: ResMut<NextState<AppState>>,
+    mut settings: ResMut<Settings>,
+) {
+    for (interaction, mut color, action) in interaction_query.iter_mut() {
+        match *interaction {
+            Interaction::Pressed => {
+                *color = PRESSED_BUTTON.into();
+                match action {
+                    TestScenarioAction::PlantDiversity => {
+                        *test_mode = TestScenarioMode::PlantDiversity;
+                        settings.simulation.seed = 0xDEADBEEF;
+                        settings.simulation.world_width = 990.0;
+                        settings.simulation.world_height = 810.0;
+                        settings.simulation.world_tiles_width = crate::test_scenarios::TEST_MAP_WIDTH;
+                        settings.simulation.world_tiles_height = crate::test_scenarios::TEST_MAP_HEIGHT;
+                        next_state.set(AppState::InGame);
+                    }
+                }
+            }
+            Interaction::Hovered => *color = HOVERED_BUTTON.into(),
+            Interaction::None => *color = NORMAL_BUTTON.into(),
+        }
+    }
+}
+
 fn update_debug_checkmarks(
     debug_open: Res<DebugMenuOpen>,
     debug_zones: Res<DebugZones>,
+    tile_creator: Res<DebugTileCreator>,
     mut checkmark_query: Query<(&Name, &mut Visibility), With<Checkmark>>,
     mut debug_options_query: Query<&mut Visibility, (With<DebugOptions>, Without<Checkmark>)>,
 ) {
@@ -814,6 +1051,13 @@ fn update_debug_checkmarks(
                     Visibility::Hidden
                 };
             }
+            "tile_creator_checkmark" => {
+                *vis = if tile_creator.active {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                };
+            }
             _ => {}
         }
     }
@@ -829,6 +1073,8 @@ fn update_debug_checkmarks(
 
 fn update_debug_zone_checkbox(
     mut debug_zones: ResMut<DebugZones>,
+    mut tile_creator: ResMut<DebugTileCreator>,
+    mut disable_drag: ResMut<DisableCameraDrag>,
     mut query: Query<
         (&Interaction, &mut BackgroundColor, &ZoneCheckboxAction),
         (Changed<Interaction>, With<Button>, With<Checkbox>),
@@ -850,6 +1096,10 @@ fn update_debug_zone_checkbox(
                     }
                     ZoneCheckboxAction::ShowLight => {
                         debug_zones.show_light = !debug_zones.show_light;
+                    }
+                    ZoneCheckboxAction::TileCreator => {
+                        tile_creator.active = !tile_creator.active;
+                        disable_drag.0 = tile_creator.active;
                     }
                 }
             }
@@ -1173,6 +1423,355 @@ fn keyboard_controls(
                 }
             }
         }
+    }
+}
+
+// ── Tile Creator ─────────────────────────────────────────────────────────────
+
+fn tile_kind_name(kind: TileKind) -> &'static str {
+    match kind {
+        TileKind::Air => "Air",
+        TileKind::Water => "Water",
+        TileKind::Stone => "Stone",
+        TileKind::Dirt => "Dirt",
+        TileKind::Sand => "Sand",
+        TileKind::Coral => "Coral",
+        TileKind::Ice => "Ice",
+        TileKind::Basalt => "Basalt",
+        TileKind::Slime => "Slime",
+        TileKind::Salt => "Salt",
+        TileKind::Glowstone => "Glow",
+        TileKind::Magma => "Magma",
+        TileKind::PollutedWater => "Polluted",
+        TileKind::BrineWater => "Brine",
+        TileKind::Insulation => "Insul",
+        TileKind::HeatSource => "Heater",
+        TileKind::HeatSink => "Cooler",
+    }
+}
+
+fn tile_type_button(kind: TileKind) -> impl Bundle {
+    (
+        Button,
+        TileTypeButton { kind },
+        Node {
+            width: px(74),
+            height: px(28),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            margin: UiRect::all(px(2)),
+            ..default()
+        },
+        BackgroundColor(kind.color()),
+        children![(
+            Text::new(tile_kind_name(kind)),
+            TextFont {
+                font_size: 10.0,
+                ..default()
+            },
+            TextColor(Color::WHITE),
+        )],
+    )
+}
+
+fn tile_brush_button(brush: TileBrush) -> impl Bundle {
+    (
+        Button,
+        TileBrushButton { brush },
+        Node {
+            width: px(46),
+            height: px(28),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(NORMAL_BUTTON),
+        children![(
+            Text::new(brush.label()),
+            TextFont {
+                font_size: 12.0,
+                ..default()
+            },
+            TextColor(Color::WHITE),
+        )],
+    )
+}
+
+fn tile_creator_panel_system(
+    mut commands: Commands,
+    debug_open: Res<DebugMenuOpen>,
+    tile_creator: Res<DebugTileCreator>,
+    existing: Query<Entity, With<TileCreatorPanel>>,
+) {
+    let should_show = debug_open.0 && tile_creator.active;
+    let exists = existing.iter().next();
+
+    if !should_show {
+        if let Some(entity) = exists {
+            commands.entity(entity).despawn();
+        }
+        return;
+    }
+
+    if exists.is_some() {
+        return;
+    }
+
+    let tile_kinds = [
+        TileKind::Air,
+        TileKind::Water,
+        TileKind::Stone,
+        TileKind::Dirt,
+        TileKind::Sand,
+        TileKind::Coral,
+        TileKind::Ice,
+        TileKind::Basalt,
+        TileKind::Slime,
+        TileKind::Salt,
+        TileKind::Glowstone,
+        TileKind::Magma,
+        TileKind::PollutedWater,
+        TileKind::BrineWater,
+        TileKind::Insulation,
+        TileKind::HeatSource,
+        TileKind::HeatSink,
+    ];
+
+    let panel = commands
+        .spawn((
+            TileCreatorPanel,
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(340),
+                right: px(10),
+                width: px(260),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(6),
+                padding: UiRect::all(px(10)),
+                max_height: px(500),
+                overflow: Overflow::scroll_y(),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.85)),
+            DespawnOnExit(AppState::InGame),
+        ))
+        .id();
+
+    let title = commands
+        .spawn((
+            Text::new("Tile Creator"),
+            TextFont {
+                font_size: 16.0,
+                ..default()
+            },
+            TextColor(Color::WHITE),
+        ))
+        .id();
+    commands.entity(panel).add_child(title);
+
+    let label = commands
+        .spawn((
+            Text::new(format!(
+                "{} | {}",
+                tile_kind_name(tile_creator.selected_tile),
+                tile_creator.selected_brush.label()
+            )),
+            TextFont {
+                font_size: 12.0,
+                ..default()
+            },
+            TextColor(Color::srgb(0.8, 0.8, 0.8)),
+            TileCreatorSelectedLabel,
+        ))
+        .id();
+    commands.entity(panel).add_child(label);
+
+    let tile_grid = commands
+        .spawn((Node {
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            column_gap: px(2),
+            row_gap: px(2),
+            ..default()
+        },))
+        .id();
+    commands.entity(panel).add_child(tile_grid);
+
+    for kind in tile_kinds {
+        let btn = commands.spawn(tile_type_button(kind)).id();
+        commands.entity(tile_grid).add_child(btn);
+    }
+
+    let brush_label = commands
+        .spawn((
+            Text::new("Brush"),
+            TextFont {
+                font_size: 14.0,
+                ..default()
+            },
+            TextColor(Color::WHITE),
+            Node {
+                margin: UiRect::top(px(6)),
+                ..default()
+            },
+        ))
+        .id();
+    commands.entity(panel).add_child(brush_label);
+
+    let brush_row = commands
+        .spawn((Node {
+            flex_direction: FlexDirection::Row,
+            column_gap: px(4),
+            ..default()
+        },))
+        .id();
+    commands.entity(panel).add_child(brush_row);
+
+    for brush in [
+        TileBrush::Single,
+        TileBrush::Small,
+        TileBrush::Medium,
+        TileBrush::Large,
+    ] {
+        let btn = commands.spawn(tile_brush_button(brush)).id();
+        commands.entity(brush_row).add_child(btn);
+    }
+}
+
+fn update_tile_creator_highlights(
+    tile_creator: Res<DebugTileCreator>,
+    mut type_buttons: Query<(&TileTypeButton, &mut BackgroundColor), Without<TileBrushButton>>,
+    mut brush_buttons: Query<(&TileBrushButton, &mut BackgroundColor), Without<TileTypeButton>>,
+    mut label: Query<&mut Text, With<TileCreatorSelectedLabel>>,
+) {
+    if !tile_creator.is_changed() {
+        return;
+    }
+
+    for (btn, mut bg) in type_buttons.iter_mut() {
+        *bg = if btn.kind == tile_creator.selected_tile {
+            SELECTED_BUTTON
+        } else {
+            btn.kind.color()
+        }
+        .into();
+    }
+
+    for (btn, mut bg) in brush_buttons.iter_mut() {
+        *bg = if btn.brush == tile_creator.selected_brush {
+            SELECTED_BUTTON
+        } else {
+            NORMAL_BUTTON
+        }
+        .into();
+    }
+
+    for mut text in label.iter_mut() {
+        text.0 = format!(
+            "{} | {}",
+            tile_kind_name(tile_creator.selected_tile),
+            tile_creator.selected_brush.label()
+        );
+    }
+}
+
+fn sync_disable_camera_drag(
+    debug_open: Res<DebugMenuOpen>,
+    tile_creator: Res<DebugTileCreator>,
+    mut disable_drag: ResMut<DisableCameraDrag>,
+) {
+    disable_drag.0 = debug_open.0 && tile_creator.active;
+}
+
+fn tile_type_button_interaction(
+    mut tile_creator: ResMut<DebugTileCreator>,
+    mut query: Query<(&Interaction, &TileTypeButton), Changed<Interaction>>,
+) {
+    for (interaction, button) in query.iter_mut() {
+        if *interaction == Interaction::Pressed {
+            tile_creator.selected_tile = button.kind;
+        }
+    }
+}
+
+fn tile_brush_button_interaction(
+    mut tile_creator: ResMut<DebugTileCreator>,
+    mut query: Query<(&Interaction, &TileBrushButton), Changed<Interaction>>,
+) {
+    for (interaction, button) in query.iter_mut() {
+        if *interaction == Interaction::Pressed {
+            tile_creator.selected_brush = button.brush;
+        }
+    }
+}
+
+fn tile_creator_paint(
+    mouse_input: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window>,
+    camera_query: Query<(&Camera, &GlobalTransform)>,
+    tile_creator: Res<DebugTileCreator>,
+    settings: Res<Settings>,
+    mut grid: ResMut<WorldGrid>,
+    mut dirty: ResMut<TerrainMeshDirty>,
+) {
+    if !tile_creator.active || !mouse_input.just_pressed(MouseButton::Left) {
+        return;
+    }
+
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let Some(cursor_pos) = window.cursor_position() else {
+        return;
+    };
+
+    // Ignore clicks inside the right-side debug UI panels.
+    let win_w = window.width();
+    let win_h = window.height();
+    if cursor_pos.x > win_w - 280.0 && cursor_pos.y < (win_h * 0.75).min(860.0) {
+        return;
+    }
+
+    let Ok((camera, cam_transform)) = camera_query.single() else {
+        return;
+    };
+    let Ok(world_pos) = camera.viewport_to_world_2d(cam_transform, cursor_pos) else {
+        return;
+    };
+
+    let (tx, ty) = grid.world_to_tile(
+        world_pos,
+        settings.simulation.world_width,
+        settings.simulation.world_height,
+    );
+    let radius = tile_creator.selected_brush.radius();
+
+    let mut changed = false;
+    for dy in -radius..=radius {
+        for dx in -radius..=radius {
+            let nx = tx as i32 + dx;
+            let ny = ty as i32 + dy;
+            if nx < 0 || nx >= grid.width as i32 || ny < 0 || ny >= grid.height as i32 {
+                continue;
+            }
+            paint_tile(&mut grid, nx as usize, ny as usize, tile_creator.selected_tile);
+            changed = true;
+        }
+    }
+
+    if changed {
+        dirty.0 = true;
+    }
+}
+
+fn paint_tile(grid: &mut WorldGrid, x: usize, y: usize, kind: TileKind) {
+    let tile = grid.tile_mut(x, y);
+    tile.kind = kind;
+    tile.heat_source = kind.heat_source_value();
+    match kind {
+        TileKind::HeatSource => tile.temperature = 80.0,
+        TileKind::HeatSink => tile.temperature = -2.0,
+        _ => {}
     }
 }
 

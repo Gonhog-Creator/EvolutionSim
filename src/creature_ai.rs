@@ -476,6 +476,8 @@ pub fn motor_system(
             &NeuralOutputs,
             &CreaturePhenotype,
             &CreatureBodyPlan,
+            &Position,
+            &MemoryTarget,
             &mut Velocity,
             &mut SteeringOutput,
             &mut NeuralActions,
@@ -486,8 +488,13 @@ pub fn motor_system(
     let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
 
-    for (outputs, phenotype, body_plan, mut vel, mut steering, mut actions) in query.iter_mut() {
-        let max_speed = phenotype.0.speed;
+    for (outputs, phenotype, body_plan, pos, memory_target, mut vel, mut steering, mut actions) in
+        query.iter_mut()
+    {
+        // Size-based speed cap: larger creatures are slower (drag-limited)
+        // max_speed ∝ size^(-0.42) from balancing drag power with metabolic power
+        let size_speed_cap = phenotype.0.speed * phenotype.0.size.powf(-0.42);
+        let max_speed = size_speed_cap;
         let max_turn = phenotype.0.turn_rate * (1.0 + body_plan.0.fin_size * 0.5);
         let tail_boost = 1.0 + body_plan.0.tail_len * 0.5;
 
@@ -495,8 +502,31 @@ pub fn motor_system(
         let right = outputs.values[motor::RIGHT].clamp(-1.0, 1.0);
 
         // Differential drive: average = forward thrust, difference = rotation.
-        let target_speed = (left + right) * 0.5 * max_speed * tail_boost;
-        let target_turn = (right - left) * 0.5 * max_turn;
+        let mut target_speed = (left + right) * 0.5 * max_speed * tail_boost;
+        let mut target_turn = (right - left) * 0.5 * max_turn;
+
+        // Blend in a small memory-based steering bias. The neural network keeps
+        // primary control; memory only nudles the creature toward remembered
+        // food, mates, or away from predators.
+        const MEMORY_STEERING_GAIN: f32 = 0.25;
+        if let Some(target) = memory_target.target {
+            let to_target = target.position - pos.0;
+            let target_angle = to_target.y.atan2(to_target.x);
+            let speed = vel.0.length();
+            let current_angle = if speed > 0.001 {
+                vel.0.y.atan2(vel.0.x)
+            } else {
+                std::f32::consts::FRAC_PI_2
+            };
+            let mut angle_diff = wrap_angle(target_angle - current_angle);
+            if target.memory_type == MemoryType::Predator {
+                // Flee: turn away from the predator.
+                angle_diff = wrap_angle(angle_diff + std::f32::consts::PI);
+                target_speed = target_speed.max(max_speed * 0.6);
+            }
+            target_turn += angle_diff.clamp(-max_turn, max_turn) * MEMORY_STEERING_GAIN;
+        }
+
         steering.turn = (target_turn / max_turn).clamp(-1.0, 1.0);
 
         let speed = vel.0.length();
@@ -663,11 +693,11 @@ mod tests {
     #[test]
     fn motor_indices_cover_neural_outputs() {
         // Differential drive + three action outputs must exactly fill the 5 outputs.
-        assert!(motor::LEFT < crate::neural::N_OUTPUTS);
-        assert!(motor::RIGHT < crate::neural::N_OUTPUTS);
-        assert!(motor::EAT < crate::neural::N_OUTPUTS);
-        assert!(motor::ATTACK < crate::neural::N_OUTPUTS);
-        assert!(motor::EMIT < crate::neural::N_OUTPUTS);
+        const { assert!(motor::LEFT < crate::neural::N_OUTPUTS) };
+        const { assert!(motor::RIGHT < crate::neural::N_OUTPUTS) };
+        const { assert!(motor::EAT < crate::neural::N_OUTPUTS) };
+        const { assert!(motor::ATTACK < crate::neural::N_OUTPUTS) };
+        const { assert!(motor::EMIT < crate::neural::N_OUTPUTS) };
         assert_eq!(crate::neural::N_OUTPUTS, 5);
     }
 

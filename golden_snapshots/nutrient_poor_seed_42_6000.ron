@@ -1,0 +1,15 @@
+(
+    population: 0,
+    births: 0,
+    deaths: 1,
+    starvation_deaths: 1,
+    age_deaths: 0,
+    combat_deaths: 0,
+    food_eaten_milli: 0,
+    meat_eaten_milli: 0,
+    nutrients_eaten_milli: 0,
+    living_species: 0,
+    avg_speed_milli: 0,
+    avg_size_milli: 0,
+    avg_metabolism_milli: 0,
+)

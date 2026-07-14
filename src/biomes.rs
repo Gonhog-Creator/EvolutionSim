@@ -128,6 +128,22 @@ impl Biome {
         }
     }
 
+    /// Baseline CO2 concentration in mg/L. Higher in oxygen-poor biomes.
+    pub fn co2_baseline(self) -> f32 {
+        match self {
+            Biome::SunlitShallows => 0.4,
+            Biome::OpenOcean => 0.5,
+            Biome::KelpForest => 0.45,
+            Biome::CoralReef => 0.4,
+            Biome::HydrothermalVent => 1.2,
+            Biome::AbyssalPlain => 0.8,
+            Biome::FrozenSea => 0.5,
+            Biome::SlimeBiome => 1.5,
+            Biome::SaltFlats => 0.7,
+            Biome::FossilCave => 0.9,
+        }
+    }
+
     /// Solid materials that may appear inside this biome (random pick per clump).
     pub fn floor_tiles(self) -> &'static [TileKind] {
         match self {
@@ -539,7 +555,7 @@ fn place_insulation_borders(grid: &mut WorldGrid, _rng: &mut StdRng) {
     }
 }
 
-/// Apply biome ambient: fluid kind, temperature, oxygen baseline.
+/// Apply biome ambient: fluid kind, temperature, oxygen baseline, CO2 baseline.
 fn apply_biome_ambient(grid: &mut WorldGrid) {
     let w = grid.width;
     let h = grid.height;
@@ -554,6 +570,7 @@ fn apply_biome_ambient(grid: &mut WorldGrid) {
             let temp = top_t + frac * (bot_t - top_t);
 
             let oxygen_baseline = (do_saturation(temp).max(0.0)) * biome.oxygen_factor();
+            let co2_baseline = biome.co2_baseline();
 
             let tile = grid.tile_mut(x, y);
             // Don't overwrite solid tiles or air tiles.
@@ -563,6 +580,7 @@ fn apply_biome_ambient(grid: &mut WorldGrid) {
             if tile.kind != TileKind::Air {
                 tile.temperature = temp;
                 tile.oxygen = oxygen_baseline;
+                tile.co2 = co2_baseline;
             }
         }
     }

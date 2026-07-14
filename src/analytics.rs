@@ -13,6 +13,14 @@ pub struct DietCounts {
     pub microbes: usize,
 }
 
+/// Plant analytics counts, sampled each interval.
+pub struct PlantCounts {
+    pub plant_species: usize,
+    pub plant_population: usize,
+    pub avg_bud_growth_rate: f32,
+    pub avg_spore_emission_rate: f32,
+}
+
 /// Brain-complexity counts, sampled each interval.
 /// The `level_*` counts track how many creatures are at each evolutionary
 /// brain level (see `neural::BrainLevel`). `fixed_brains` is the sum of
@@ -502,6 +510,10 @@ pub struct AnalyticsData {
     pub omnivore_pop: TimeSeries,
     pub carnivore_pop: TimeSeries,
     pub microbe_pop: TimeSeries,
+    pub plant_species: TimeSeries,
+    pub plant_population: TimeSeries,
+    pub avg_bud_growth_rate: TimeSeries,
+    pub avg_spore_emission_rate: TimeSeries,
     pub fixed_brain_count: TimeSeries,
     pub level_0_count: TimeSeries,
     pub level_1_count: TimeSeries,
@@ -526,6 +538,7 @@ impl AnalyticsData {
         stats: &SimStats,
         diet_counts: DietCounts,
         brain_counts: BrainComplexityCounts,
+        plant_counts: PlantCounts,
     ) {
         let t = stats.elapsed;
         if t - self.last_sample_time < SAMPLE_INTERVAL {
@@ -545,6 +558,10 @@ impl AnalyticsData {
         self.omnivore_pop.push(t, diet_counts.omnivores as f32);
         self.carnivore_pop.push(t, diet_counts.carnivores as f32);
         self.microbe_pop.push(t, diet_counts.microbes as f32);
+        self.plant_species.push(t, plant_counts.plant_species as f32);
+        self.plant_population.push(t, plant_counts.plant_population as f32);
+        self.avg_bud_growth_rate.push(t, plant_counts.avg_bud_growth_rate);
+        self.avg_spore_emission_rate.push(t, plant_counts.avg_spore_emission_rate);
         self.fixed_brain_count
             .push(t, brain_counts.fixed_brains as f32);
         self.level_0_count.push(t, brain_counts.level_0 as f32);

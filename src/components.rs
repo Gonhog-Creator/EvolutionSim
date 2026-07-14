@@ -187,6 +187,229 @@ impl JuvenileState {
 /// pressure during early life is the main evolutionary lever this exposes.
 pub const JUVENILE_FLOOR: f32 = 0.35;
 
+/// Categories of memory a creature can retain about its environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryType {
+    FoodPlant,
+    FoodMeat,
+    FoodNutrient,
+    Mate,
+    Predator,
+}
+
+/// A single remembered entity: its position, priority, and freshness.
+#[derive(Debug, Clone, Copy)]
+pub struct MemoryEntry {
+    /// Entity being remembered. On save/load this must be resolved against the
+    /// new world because entities are not stable across sessions.
+    pub entity: Entity,
+    /// Last known position in simulation space.
+    pub position: Vec2,
+    /// Priority in [0, 1]. Used to decide which memories to keep when the
+    /// creature's memory is full.
+    pub priority: f32,
+    /// Seconds since this memory was last refreshed by direct observation.
+    pub age: f32,
+    /// How many seconds this memory should persist before decaying away.
+    pub lifetime: f32,
+    /// Category of the remembered thing.
+    pub memory_type: MemoryType,
+}
+
+impl MemoryEntry {
+    /// Construct a fresh memory entry with zero age.
+    pub fn new(entity: Entity, position: Vec2, priority: f32, memory_type: MemoryType) -> Self {
+        let lifetime = match memory_type {
+            MemoryType::FoodPlant | MemoryType::FoodNutrient => 45.0,
+            MemoryType::FoodMeat => 90.0,
+            MemoryType::Mate => 90.0,
+            MemoryType::Predator => 180.0,
+        };
+        Self {
+            entity,
+            position,
+            priority: priority.clamp(0.0, 1.0),
+            age: 0.0,
+            lifetime,
+            memory_type,
+        }
+    }
+
+    /// Update a memory when the entity is observed again.
+    pub fn refresh(&mut self, position: Vec2, priority: f32) {
+        self.position = position;
+        self.priority = priority.clamp(0.0, 1.0);
+        self.age = 0.0;
+    }
+
+    /// True when this memory has expired and should be removed.
+    pub fn expired(&self) -> bool {
+        self.age >= self.lifetime
+    }
+
+    /// Effective priority accounting for age decay. Older memories are less
+    /// trustworthy, so their priority drops toward zero.
+    pub fn effective_priority(&self) -> f32 {
+        let t = (self.age / self.lifetime).clamp(0.0, 1.0);
+        self.priority * (1.0 - t)
+    }
+}
+
+/// Stores what a creature remembers about its environment. Food, mates, and
+/// predators are kept in separate lists so that AI queries can select the
+/// most relevant category quickly.
+#[derive(Component, Debug, Clone)]
+pub struct CreatureMemory {
+    pub food: Vec<MemoryEntry>,
+    pub mates: Vec<MemoryEntry>,
+    pub predators: Vec<MemoryEntry>,
+    /// Maximum entries per category. When full, the lowest-priority entry is
+    /// evicted before a new one is inserted.
+    pub max_per_category: usize,
+}
+
+impl Default for CreatureMemory {
+    fn default() -> Self {
+        Self::new(8)
+    }
+}
+
+impl CreatureMemory {
+    /// Create an empty memory store.
+    pub fn new(max_per_category: usize) -> Self {
+        Self {
+            food: Vec::new(),
+            mates: Vec::new(),
+            predators: Vec::new(),
+            max_per_category: max_per_category.max(1),
+        }
+    }
+
+    fn category_mut(&mut self, memory_type: MemoryType) -> &mut Vec<MemoryEntry> {
+        match memory_type {
+            MemoryType::FoodPlant | MemoryType::FoodMeat | MemoryType::FoodNutrient => {
+                &mut self.food
+            }
+            MemoryType::Mate => &mut self.mates,
+            MemoryType::Predator => &mut self.predators,
+        }
+    }
+
+    /// Insert or refresh a memory entry. If the entity is already remembered
+    /// in the same category, its position and priority are refreshed. If not,
+    /// it is inserted, possibly evicting the lowest-priority entry when the
+    /// category is full.
+    pub fn remember(&mut self, entry: MemoryEntry) {
+        let max_per_category = self.max_per_category;
+        let category = self.category_mut(entry.memory_type);
+        if let Some(existing) = category.iter_mut().find(|e| e.entity == entry.entity) {
+            existing.refresh(entry.position, entry.priority);
+            return;
+        }
+        if category.len() >= max_per_category {
+            // Evict the entry with the lowest effective priority.
+            if let Some(idx) = category
+                .iter()
+                .enumerate()
+                .min_by(|a, b| {
+                    a.1.effective_priority()
+                        .partial_cmp(&b.1.effective_priority())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .map(|(idx, _)| idx)
+            {
+                category.swap_remove(idx);
+            }
+        }
+        category.push(entry);
+    }
+
+    /// Remove a specific entity from all categories (e.g., when it despawns).
+    pub fn forget(&mut self, entity: Entity) {
+        for category in [&mut self.food, &mut self.mates, &mut self.predators] {
+            if let Some(idx) = category.iter().position(|e| e.entity == entity) {
+                category.swap_remove(idx);
+            }
+        }
+    }
+
+    /// Advance all memories by `dt` seconds and remove expired ones.
+    pub fn decay(&mut self, dt: f32) {
+        for category in [&mut self.food, &mut self.mates, &mut self.predators] {
+            for entry in category.iter_mut() {
+                entry.age += dt;
+            }
+            category.retain(|entry| !entry.expired());
+        }
+    }
+
+    /// Rebuild a memory store from saved records. Entity IDs are not stable
+    /// across sessions, so each record gets a fresh placeholder entity that is
+    /// replaced the next time the remembered object is observed.
+    pub fn from_records(records: &[crate::save::MemoryRecord], placeholder: &mut u64) -> Self {
+        let mut memory = Self::default();
+        for rec in records {
+            let entity = Entity::from_bits(*placeholder);
+            *placeholder += 1;
+            let entry = MemoryEntry {
+                entity,
+                position: Vec2::new(rec.x, rec.y),
+                priority: rec.priority.clamp(0.0, 1.0),
+                age: rec.age.max(0.0),
+                lifetime: rec.lifetime.max(0.0),
+                memory_type: rec.memory_type,
+            };
+            memory.remember(entry);
+        }
+        memory
+    }
+
+    /// Find the nearest remembered entry in a given category to `position`.
+    /// Returns `None` if the category is empty.
+    #[allow(dead_code)] // used by AI/navigation systems in follow-up work
+    pub fn nearest(&self, memory_type: MemoryType, position: Vec2) -> Option<MemoryEntry> {
+        let category: &Vec<MemoryEntry> = match memory_type {
+            MemoryType::FoodPlant | MemoryType::FoodMeat | MemoryType::FoodNutrient => &self.food,
+            MemoryType::Mate => &self.mates,
+            MemoryType::Predator => &self.predators,
+        };
+        category
+            .iter()
+            .min_by(|a, b| {
+                a.position
+                    .distance_squared(position)
+                    .partial_cmp(&b.position.distance_squared(position))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .copied()
+    }
+
+    /// Find the highest-priority entry in a given category.
+    #[allow(dead_code)] // used by AI/navigation systems in follow-up work
+    pub fn highest_priority(&self, memory_type: MemoryType) -> Option<MemoryEntry> {
+        let category: &Vec<MemoryEntry> = match memory_type {
+            MemoryType::FoodPlant | MemoryType::FoodMeat | MemoryType::FoodNutrient => &self.food,
+            MemoryType::Mate => &self.mates,
+            MemoryType::Predator => &self.predators,
+        };
+        category
+            .iter()
+            .max_by(|a, b| {
+                a.effective_priority()
+                    .partial_cmp(&b.effective_priority())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .copied()
+    }
+}
+
+/// Navigation target derived from a creature's memory. If set, the motor system
+/// applies a small steering bias toward the remembered position.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct MemoryTarget {
+    pub target: Option<MemoryEntry>,
+}
+
 /// Apply juvenile modifier to a raw `damage` value and return the
 /// body damage that should be subtracted from the victim's `Health.current`.
 pub fn apply_attack_modifiers(
@@ -204,13 +427,19 @@ pub fn apply_attack_modifiers(
     }
 }
 
-/// Plant entity marker.
+/// Plant entity marker (rooted, mature plant).
 #[derive(Component, Debug, Clone, Copy)]
 pub struct Plant;
 
-/// Marker for plant base block sprites (despawned on load).
+/// Marker for rooted plants that are anchored to a tile and produce buds/spores.
+/// Distinct from `Plant` so future systems can distinguish rooted plants from
+/// floating plant fragments or spores.
 #[derive(Component, Debug, Clone, Copy)]
-pub struct PlantBase;
+pub struct RootedPlant;
+
+/// Marker for plant base block sprites, with a reference to the owning plant.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct PlantBase(pub Entity);
 
 /// 32-byte plant genome component.
 #[derive(Component, Debug, Clone)]
@@ -221,26 +450,71 @@ pub struct PlantGenome(pub crate::genome::PlantGenome);
 #[derive(Component, Debug, Clone)]
 pub struct PlantPhenotype(pub crate::genome::PlantPhenotype);
 
-/// Pre-computed L-system segment (start/end positions, angle, thickness).
-#[derive(Clone, Debug)]
-pub struct LSystemSegment {
-    pub start: Vec2,
-    pub end: Vec2,
-    pub angle: f32,
-    pub thickness: f32,
-    pub depth: usize,
+/// Plant maturity: age and whether the plant has reached reproductive age.
+#[derive(Component, Debug, Clone, Copy)]
+#[allow(dead_code)] // fields read by Phase 3 maturity system
+pub struct PlantMaturity {
+    pub age: f32,
+    pub mature: bool,
 }
 
-/// L-system growth plan — expanded string interpreted into segments.
+/// Per-plant visual orientation offsets so each plant looks unique.
+#[derive(Component, Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct PlantOrientation {
+    /// Initial whole-plant rotation around the root (radians).
+    pub base_angle: f32,
+    /// Amplitude of random angle perturbation applied to each branch split (radians).
+    pub branch_angle_noise: f32,
+    /// Tiny per-plant z offset that keeps overlapping plants from clipping.
+    pub z_offset: f32,
+}
+
+/// A drifting plant spore. Carries the parent genome and a maturity timer.
+/// When it lands on a suitable tile it germinates into a young rooted plant.
 #[derive(Component, Debug, Clone)]
-pub struct LSystem {
-    pub segments: Vec<LSystemSegment>,
-    pub spawned_count: usize,
+pub struct Spore {
+    pub genome: crate::genome::PlantGenome,
+    pub age: f32,
+    #[allow(dead_code)] // reserved for future spore competition/energy mechanics
+    pub energy: f32,
+}
+
+/// Spore dispersal parameters inherited from the parent plant genome.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct SporeDispersal {
+    #[allow(dead_code)] // reserved for future drift scaling
+    pub drift_speed: f32,
+    pub lifetime: f32,
+}
+
+/// One node in a plant's stem skeleton. A node is a joint where segments meet,
+/// branches split, and food buds can attach. The segment leading *to* this node
+/// is stored implicitly through the parent/child links in `StemSkeleton`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StemNode {
+    /// Angle of the segment leading to this node, relative to the parent segment.
+    pub local_angle: f32,
+    /// Length of the segment leading to this node.
+    pub length: f32,
+    pub thickness: f32,
+    pub depth: usize,
+    pub parent: Option<usize>,
+    pub children: Vec<usize>,
+    pub is_tip: bool,
+}
+
+/// Full stem structure for a plant. Nodes are stored in pre-order so parents
+/// always appear before their children. `grown_nodes` controls how many nodes
+/// have actually been spawned/revealed for growing plants.
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
+pub struct StemSkeleton {
+    pub nodes: Vec<StemNode>,
+    pub grown_nodes: usize,
 }
 
 /// Species of a plant (determines growth pattern and food type).
 /// Each species is associated with one or more biomes.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PlantSpecies {
     Kelp,
     Stalactite,
@@ -250,16 +524,34 @@ pub enum PlantSpecies {
     Glowfern,
 }
 
-/// A stem segment of a plant.
+/// Runtime marker for an entity that represents one segment (internode) of a
+/// plant stem. The segment is parented to its parent segment in the Bevy
+/// hierarchy so branches can bend and sway as a chain.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct StemSegment {
     pub plant: Entity,
-    pub length: f32,
+    /// Index of the child node at the tip of this segment in `StemSkeleton`.
+    pub node_index: usize,
+    /// Base local angle of this segment (before sway/bending).
     pub angle: f32,
+    pub length: f32,
     pub depth: usize,
+    pub thickness: f32,
 }
 
-/// A food bud at the end of a stem.
+/// Render colors for a stem segment, used for save/load and regrowth.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct StemColor {
+    pub base: Color,
+    pub tip: Color,
+}
+
+/// Runtime mapping from `StemSkeleton` node index to the entity that renders
+/// the segment leading to that node. Index 0 is the plant root entity itself.
+#[derive(Component, Debug)]
+pub struct StemNodeEntities(pub Vec<Entity>);
+
+/// A food bud attached to a stem node or floating freely (meat).
 #[derive(Component, Debug, Clone, Copy)]
 pub struct FoodBud {
     /// Current remaining energy in this bud.
@@ -271,6 +563,13 @@ pub struct FoodBud {
     pub is_meat: bool,
     /// Energy per second added back to remaining (0 = no regrowth).
     pub growth_rate: f32,
+    /// Owning plant, if this bud is a plant (meat has none).
+    pub plant: Option<Entity>,
+    /// Stem skeleton node this bud is attached to, for plants.
+    pub attached_node: Option<usize>,
+    /// Normalized position along the segment leading to `attached_node`
+    /// (0.0 = base/node, 1.0 = tip/child node).
+    pub offset_along: f32,
 }
 
 impl FoodBud {
@@ -361,6 +660,96 @@ mod tests {
         let to_juvenile = apply_attack_modifiers(10.0, 1.0, JUVENILE_FLOOR);
         assert!(to_juvenile > baseline);
     }
+
+    #[test]
+    fn memory_entry_refresh_resets_age() {
+        let mut entry = MemoryEntry::new(Entity::from_bits(1), Vec2::new(10.0, 0.0), 0.5, MemoryType::FoodPlant);
+        entry.age = 10.0;
+        entry.refresh(Vec2::new(20.0, 0.0), 0.9);
+        assert_eq!(entry.age, 0.0);
+        assert_eq!(entry.position, Vec2::new(20.0, 0.0));
+        assert!((entry.priority - 0.9).abs() < 1e-5);
+    }
+
+    #[test]
+    fn memory_expires_after_lifetime() {
+        let mut entry = MemoryEntry::new(Entity::from_bits(1), Vec2::ZERO, 0.5, MemoryType::FoodPlant);
+        entry.age = entry.lifetime - 0.1;
+        assert!(!entry.expired());
+        entry.age = entry.lifetime;
+        assert!(entry.expired());
+    }
+
+    #[test]
+    fn memory_remembers_and_refreshes() {
+        let mut memory = CreatureMemory::new(2);
+        let e1 = Entity::from_bits(1);
+        let e2 = Entity::from_bits(2);
+        memory.remember(MemoryEntry::new(e1, Vec2::new(10.0, 0.0), 0.5, MemoryType::FoodPlant));
+        memory.remember(MemoryEntry::new(e2, Vec2::new(20.0, 0.0), 0.6, MemoryType::FoodPlant));
+        assert_eq!(memory.food.len(), 2);
+        memory.remember(MemoryEntry::new(e1, Vec2::new(11.0, 0.0), 0.7, MemoryType::FoodPlant));
+        assert_eq!(memory.food.len(), 2);
+        let entry = memory.food.iter().find(|e| e.entity == e1).unwrap();
+        assert_eq!(entry.position, Vec2::new(11.0, 0.0));
+        assert!((entry.priority - 0.7).abs() < 1e-5);
+    }
+
+    #[test]
+    fn memory_prunes_lowest_priority_when_full() {
+        let mut memory = CreatureMemory::new(2);
+        let e1 = Entity::from_bits(1);
+        let e2 = Entity::from_bits(2);
+        let e3 = Entity::from_bits(3);
+        memory.remember(MemoryEntry::new(e1, Vec2::new(10.0, 0.0), 0.9, MemoryType::FoodPlant));
+        memory.remember(MemoryEntry::new(e2, Vec2::new(20.0, 0.0), 0.1, MemoryType::FoodPlant));
+        // Insert a higher-priority entry; the low-priority one should be evicted.
+        memory.remember(MemoryEntry::new(e3, Vec2::new(30.0, 0.0), 0.95, MemoryType::FoodPlant));
+        assert_eq!(memory.food.len(), 2);
+        assert!(memory.food.iter().any(|e| e.entity == e1));
+        assert!(memory.food.iter().any(|e| e.entity == e3));
+        assert!(!memory.food.iter().any(|e| e.entity == e2));
+    }
+
+    #[test]
+    fn memory_decay_removes_expired_entries() {
+        let mut memory = CreatureMemory::new(4);
+        let e1 = Entity::from_bits(1);
+        let e2 = Entity::from_bits(2);
+        memory.remember(MemoryEntry::new(e1, Vec2::ZERO, 0.5, MemoryType::FoodPlant));
+        memory.remember(MemoryEntry::new(e2, Vec2::ZERO, 0.5, MemoryType::Predator));
+        // Expire the food memory but leave the predator memory intact.
+        for entry in memory.food.iter_mut() {
+            entry.age = entry.lifetime;
+        }
+        memory.decay(0.0);
+        assert!(memory.food.is_empty());
+        assert_eq!(memory.predators.len(), 1);
+    }
+
+    #[test]
+    fn memory_forget_removes_entity_from_all_categories() {
+        let mut memory = CreatureMemory::new(4);
+        let e1 = Entity::from_bits(1);
+        memory.remember(MemoryEntry::new(e1, Vec2::ZERO, 0.5, MemoryType::FoodPlant));
+        memory.remember(MemoryEntry::new(e1, Vec2::ZERO, 0.5, MemoryType::Mate));
+        memory.remember(MemoryEntry::new(e1, Vec2::ZERO, 0.5, MemoryType::Predator));
+        memory.forget(e1);
+        assert!(memory.food.is_empty());
+        assert!(memory.mates.is_empty());
+        assert!(memory.predators.is_empty());
+    }
+
+    #[test]
+    fn memory_nearest_finds_closest_entry() {
+        let mut memory = CreatureMemory::new(4);
+        let e1 = Entity::from_bits(1);
+        let e2 = Entity::from_bits(2);
+        memory.remember(MemoryEntry::new(e1, Vec2::new(10.0, 0.0), 0.5, MemoryType::FoodPlant));
+        memory.remember(MemoryEntry::new(e2, Vec2::new(20.0, 0.0), 0.5, MemoryType::FoodPlant));
+        let nearest = memory.nearest(MemoryType::FoodPlant, Vec2::new(12.0, 0.0));
+        assert_eq!(nearest.unwrap().entity, e1);
+    }
 }
 
 /// Create a FoodCluster component for large food items.
@@ -420,6 +809,8 @@ pub struct PlantGrowth {
     pub current_depth: usize,
     pub max_stems: usize,
     pub stem_count: usize,
+    /// Growth multiplier from environmental stress (0.1-1.0)
+    pub growth_multiplier: f32,
 }
 
 #[derive(Bundle)]
@@ -445,6 +836,8 @@ pub struct CreatureBundle {
     pub species_id: crate::genome::SpeciesId,
     pub body_plan: CreatureBodyPlan,
     pub juvenile: JuvenileState,
+    pub memory: CreatureMemory,
+    pub memory_target: MemoryTarget,
 }
 
 impl CreatureBundle {
@@ -515,6 +908,8 @@ impl CreatureBundle {
                 elapsed: 0.0,
                 period: phenotype.maturation_period,
             },
+            memory: CreatureMemory::default(),
+            memory_target: MemoryTarget::default(),
         }
     }
 }

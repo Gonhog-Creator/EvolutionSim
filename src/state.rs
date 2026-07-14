@@ -23,6 +23,14 @@ pub struct Paused(pub bool);
 #[derive(Resource, Default)]
 pub struct PauseMenuOpen(pub bool);
 
+/// Whether we're in test scenario mode and which scenario is active.
+#[derive(Resource, Default, Clone, Copy)]
+pub enum TestScenarioMode {
+    #[default]
+    None,
+    PlantDiversity,
+}
+
 /// Live simulation statistics, surfaced by the HUD and the save logger.
 #[derive(Resource, Default, Clone, Serialize, Deserialize)]
 pub struct SimStats {
@@ -78,6 +86,14 @@ pub struct DebugZones {
 /// Debug menu open state.
 #[derive(Resource, Default)]
 pub struct DebugMenuOpen(pub bool);
+
+/// Flag raised by the tile creator to request a terrain mesh rebuild.
+#[derive(Resource, Default)]
+pub struct TerrainMeshDirty(pub bool);
+
+/// Set to true while the tile creator is active so left-drag pans the camera.
+#[derive(Resource, Default)]
+pub struct DisableCameraDrag(pub bool);
 
 /// Real-time UPS tracker based on actual frame delta times (like Factorio).
 /// Measures the simulation's ability to keep up, not just FixedUpdate step count.
