@@ -155,7 +155,7 @@ pub fn sensor_system(
         let eye_fov = phenotype.0.eye_fov;
         let vision_range = phenotype.0.vision_range;
         let vision_range_sq = vision_range * vision_range;
-        let probe_range = (vision_range * 2.0).min(300.0);
+        let probe_range = vision_range.max(80.0);
         let my_color = phenotype.0.color;
 
         sensor_spatial.query_nearby(pos.0, probe_range, &mut nearby_buf);

@@ -111,6 +111,9 @@ pub(crate) struct PlantRecord {
     bud_timer_max_active_buds: usize,
     /// How many nodes of the plant's stem skeleton were revealed when saved.
     skeleton_grown_nodes: usize,
+    /// Full stem skeleton so plants restore exactly as saved.
+    #[serde(default)]
+    skeleton: Option<StemSkeleton>,
     #[serde(default)]
     base_angle: f32,
     #[serde(default)]
@@ -161,6 +164,22 @@ pub(crate) struct MicrobeRecord {
     energy: f32,
 }
 
+/// A drifting plant spore. Persisted so in-flight plant reproduction is not
+/// silently lost across a save/load boundary.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct SporeRecord {
+    species: PlantSpecies,
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    genome_bytes: Vec<u8>,
+    age: f32,
+    energy: f32,
+    drift_speed: f32,
+    lifetime: f32,
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct WorldRecord {
     width: usize,
@@ -179,6 +198,8 @@ pub(crate) struct SaveData {
     stems: Vec<StemRecord>,
     food_buds: Vec<FoodBudRecord>,
     microbes: Vec<MicrobeRecord>,
+    #[serde(default)]
+    spores: Vec<SporeRecord>,
     world: Option<WorldRecord>,
     analytics: AnalyticsData,
     #[serde(default)]
@@ -290,6 +311,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
                 bud_timer_max_interval: timer.max_interval,
                 bud_timer_max_active_buds: timer.max_active_buds,
                 skeleton_grown_nodes: skeleton.map(|s| s.grown_nodes).unwrap_or(0),
+                skeleton: skeleton.cloned(),
                 base_angle: orient.map(|o| o.base_angle).unwrap_or(0.0),
                 branch_angle_noise: orient.map(|o| o.branch_angle_noise).unwrap_or(0.0),
                 z_offset: orient.map(|o| o.z_offset).unwrap_or(0.0),
@@ -329,9 +351,9 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         .iter(world)
         .map(|(bud, pos, sprite, cluster)| {
             let color = sprite.color.to_srgba();
-            let plant_index = bud.plant.and_then(|plant| {
-                plant_entities.iter().position(|&e| e == plant)
-            });
+            let plant_index = bud
+                .plant
+                .and_then(|plant| plant_entities.iter().position(|&e| e == plant));
             FoodBudRecord {
                 x: pos.0.x,
                 y: pos.0.y,
@@ -360,6 +382,24 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         })
         .collect();
 
+    let mut spores_query =
+        world.query::<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>();
+    let spores: Vec<SporeRecord> = spores_query
+        .iter(world)
+        .map(|(spore, dispersal, species, pos, vel)| SporeRecord {
+            species: *species,
+            x: pos.0.x,
+            y: pos.0.y,
+            vx: vel.0.x,
+            vy: vel.0.y,
+            genome_bytes: spore.genome.bytes.clone(),
+            age: spore.age,
+            energy: spore.energy,
+            drift_speed: dispersal.drift_speed,
+            lifetime: dispersal.lifetime,
+        })
+        .collect();
+
     SaveData {
         version: SAVE_VERSION,
         rng,
@@ -369,6 +409,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         stems,
         food_buds,
         microbes,
+        spores,
         world: Some(world_record),
         analytics,
         performance_metrics,
@@ -387,20 +428,10 @@ fn build_stem_bundle(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
     z_offset: f32,
+    world_angle: f32,
 ) -> impl Bundle + use<> {
     let mid = Vec2::new(rec.x, rec.y);
-    let dir = Vec2::from_angle(rec.angle);
-    let start = mid - dir * rec.length * 0.5;
-    let end = mid + dir * rec.length * 0.5;
-    let tip_thickness = (rec.thickness * 0.6).max(1.0);
-    let mesh = crate::plants::build_branch_mesh(
-        start,
-        end,
-        rec.thickness,
-        tip_thickness,
-        base_color,
-        tip_color,
-    );
+    let mesh = crate::plants::build_stem_mesh(rec.length, rec.thickness, base_color, tip_color);
     let mesh_handle = meshes.add(mesh);
     let material_handle = materials.add(ColorMaterial::default());
     let render_z = 0.52 + z_offset + rec.depth as f32 * 0.0001;
@@ -420,7 +451,37 @@ fn build_stem_bundle(
         Position(mid),
         Mesh2d(mesh_handle),
         MeshMaterial2d(material_handle),
-        Transform::from_translation(mid.extend(render_z)),
+        Transform::from_translation(mid.extend(render_z))
+            .with_rotation(Quat::from_rotation_z(world_angle)),
+        DespawnOnExit(AppState::InGame),
+    )
+}
+
+/// Build a drifting spore bundle from a saved record.
+fn build_spore_bundle(rec: &SporeRecord, texture: Handle<Image>) -> impl Bundle + use<> {
+    let pos = Vec2::new(rec.x, rec.y);
+    (
+        Spore {
+            genome: crate::genome::PlantGenome {
+                bytes: rec.genome_bytes.clone(),
+            },
+            age: rec.age,
+            energy: rec.energy,
+        },
+        SporeDispersal {
+            drift_speed: rec.drift_speed,
+            lifetime: rec.lifetime,
+        },
+        rec.species,
+        Position(pos),
+        Velocity(Vec2::new(rec.vx, rec.vy)),
+        Sprite {
+            image: texture,
+            color: Color::srgb(0.9, 0.9, 0.6),
+            custom_size: Some(Vec2::splat(2.0)),
+            ..default()
+        },
+        Transform::from_translation(pos.extend(0.55)),
         DespawnOnExit(AppState::InGame),
     )
 }
@@ -447,6 +508,7 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
     clear_category!(With<StemSegment>);
     clear_category!(With<FoodBud>);
     clear_category!(With<Microbe>);
+    clear_category!(With<Spore>);
     clear_category!(With<PlantBase>);
     clear_category!(With<Corpse>);
     clear_category!(With<ClusterNodesSpawned>);
@@ -526,6 +588,8 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
         Vec::with_capacity(data.plants.len());
     let mut plant_z_offsets: Vec<f32> = Vec::with_capacity(data.plants.len());
     let mut plant_node_counts: Vec<usize> = Vec::with_capacity(data.plants.len());
+    let mut plant_positions: Vec<Vec2> = Vec::with_capacity(data.plants.len());
+    let mut plant_skeletons: Vec<StemSkeleton> = Vec::with_capacity(data.plants.len());
     let mut orientation_rng = crate::plants::RngWrapper::ChaCha(data.rng.0.clone());
     for rec in &data.plants {
         let pgenome = PlantGenome {
@@ -574,17 +638,26 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
 
         let id = entity_cmd.id();
 
-        // Rebuild the stem skeleton for all dynamic plant styles.
-        let mut skeleton = match rec.species {
-            PlantSpecies::Stalactite => {
-                crate::plants::build_stalactite_skeleton(&phenotype, &orientation, &mut orientation_rng)
-            }
-            _ => crate::plants::build_fan_l_system(&phenotype, &orientation, &mut orientation_rng),
-        };
+        // Restore the saved skeleton if available; otherwise regenerate from the
+        // phenotype and orientation. Resize blocked_nodes to match the node count
+        // in case this save predates per-node blocking.
+        let mut skeleton = rec.skeleton.clone().unwrap_or_else(|| match rec.species {
+            PlantSpecies::Stalactite => crate::plants::build_stalactite_skeleton(
+                &phenotype,
+                &orientation,
+                &mut orientation_rng,
+            ),
+            _ => crate::plants::build_fan_l_system(rec.species, &phenotype, &orientation, &mut orientation_rng),
+        });
         skeleton.grown_nodes = rec
             .skeleton_grown_nodes
             .min(skeleton.nodes.len().saturating_sub(1));
+        if skeleton.blocked_nodes.len() != skeleton.nodes.len() {
+            skeleton.blocked_nodes.resize(skeleton.nodes.len(), false);
+        }
         plant_node_counts.push(skeleton.nodes.len());
+        plant_positions.push(pos);
+        plant_skeletons.push(skeleton.clone());
         entity_cmd.insert((skeleton, StemNodeEntities(vec![id])));
 
         plant_entities.push(id);
@@ -626,6 +699,21 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
                 );
 
                 let z_offset = plant_z_offsets.get(rec.plant_index).copied().unwrap_or(0.0);
+                let world_angle = if let Some(skeleton) = plant_skeletons.get(rec.plant_index) {
+                    if rec.node_index < skeleton.nodes.len() {
+                        let root_pos = plant_positions
+                            .get(rec.plant_index)
+                            .copied()
+                            .unwrap_or(Vec2::ZERO);
+                        let (_, angles) =
+                            crate::plants::compute_node_world_transforms(root_pos, skeleton);
+                        angles.get(rec.node_index).copied().unwrap_or(rec.angle)
+                    } else {
+                        rec.angle
+                    }
+                } else {
+                    rec.angle
+                };
                 let bundle = build_stem_bundle(
                     rec,
                     plant,
@@ -634,6 +722,7 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
                     &mut *meshes,
                     &mut *materials,
                     z_offset,
+                    world_angle,
                 );
                 let entity = world.spawn(bundle).id();
                 restored_stem_entries.push((rec.plant_index, rec.node_index, entity));
@@ -675,7 +764,9 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
         } else {
             plant_texture.clone()
         };
-        let plant = rec.plant_index.and_then(|idx| plant_entities.get(idx).copied());
+        let plant = rec
+            .plant_index
+            .and_then(|idx| plant_entities.get(idx).copied());
         let z_offset = rec
             .plant_index
             .and_then(|idx| plant_z_offsets.get(idx).copied())
@@ -733,6 +824,11 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
             },
             DespawnOnExit(AppState::InGame),
         ));
+    }
+
+    // Restore drifting spores.
+    for rec in &data.spores {
+        world.spawn(build_spore_bundle(rec, plant_texture.clone()));
     }
 }
 
@@ -892,6 +988,7 @@ fn build_save_data(
     stem_query: &Query<(&StemSegment, &Position, &StemColor)>,
     bud_query: &Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
     microbe_query: &Query<(&Position, &Energy), With<Microbe>>,
+    spore_query: &Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
 ) -> SaveData {
     let creatures: Vec<CreatureRecord> = creature_query
         .iter()
@@ -947,6 +1044,7 @@ fn build_save_data(
                 bud_timer_max_interval: timer.max_interval,
                 bud_timer_max_active_buds: timer.max_active_buds,
                 skeleton_grown_nodes: skeleton.map(|s| s.grown_nodes).unwrap_or(0),
+                skeleton: skeleton.cloned(),
                 base_angle: orient.map(|o| o.base_angle).unwrap_or(0.0),
                 branch_angle_noise: orient.map(|o| o.branch_angle_noise).unwrap_or(0.0),
                 z_offset: orient.map(|o| o.z_offset).unwrap_or(0.0),
@@ -982,9 +1080,9 @@ fn build_save_data(
         .iter()
         .map(|(bud, pos, sprite, cluster)| {
             let color = sprite.color.to_srgba();
-            let plant_index = bud.plant.and_then(|plant| {
-                plant_entities.iter().position(|&e| e == plant)
-            });
+            let plant_index = bud
+                .plant
+                .and_then(|plant| plant_entities.iter().position(|&e| e == plant));
             FoodBudRecord {
                 x: pos.0.x,
                 y: pos.0.y,
@@ -1011,6 +1109,22 @@ fn build_save_data(
         })
         .collect();
 
+    let spores: Vec<SporeRecord> = spore_query
+        .iter()
+        .map(|(spore, dispersal, species, pos, vel)| SporeRecord {
+            species: *species,
+            x: pos.0.x,
+            y: pos.0.y,
+            vx: vel.0.x,
+            vy: vel.0.y,
+            genome_bytes: spore.genome.bytes.clone(),
+            age: spore.age,
+            energy: spore.energy,
+            drift_speed: dispersal.drift_speed,
+            lifetime: dispersal.lifetime,
+        })
+        .collect();
+
     let (w, h, tiles_slice) = grid.export_tiles();
     let world = WorldRecord {
         width: w,
@@ -1027,6 +1141,7 @@ fn build_save_data(
         stems,
         food_buds,
         microbes,
+        spores,
         world: Some(world),
         analytics: analytics.clone(),
         performance_metrics: performance_metrics.clone(),
@@ -1110,9 +1225,10 @@ fn autosave_system(
         Query<(&StemSegment, &Position, &StemColor)>,
         Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
         Query<(&Position, &Energy), With<Microbe>>,
+        Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
     ),
 ) {
-    let (creature_query, plant_query, stem_query, bud_query, microbe_query) = queries;
+    let (creature_query, plant_query, stem_query, bud_query, microbe_query, spore_query) = queries;
     if !settings.simulation.autosave_enabled {
         return;
     }
@@ -1141,6 +1257,7 @@ fn autosave_system(
         &stem_query,
         &bud_query,
         &microbe_query,
+        &spore_query,
     );
     let slots = settings.simulation.autosave_slots.max(1);
     let path = autosave_path(slot.index);
@@ -1197,9 +1314,10 @@ fn handle_save_request(
         Query<(&StemSegment, &Position, &StemColor)>,
         Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
         Query<(&Position, &Energy), With<Microbe>>,
+        Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
     ),
 ) {
-    let (creature_query, plant_query, stem_query, bud_query, microbe_query) = queries;
+    let (creature_query, plant_query, stem_query, bud_query, microbe_query, spore_query) = queries;
     let triggered = save_request.requested || keys.just_pressed(KeyCode::F5);
     if !triggered {
         return;
@@ -1220,6 +1338,7 @@ fn handle_save_request(
         &stem_query,
         &bud_query,
         &microbe_query,
+        &spore_query,
     );
 
     let name = save_request
@@ -1297,6 +1416,7 @@ fn load_system(
             With<Plant>,
             With<StemSegment>,
             With<Microbe>,
+            With<Spore>,
             With<PlantBase>,
             With<Corpse>,
             With<ClusterNodesSpawned>,
@@ -1428,30 +1548,34 @@ fn load_system(
             z_offset: rec.z_offset,
         };
 
-        let id = commands.spawn((
-            Plant,
-            RootedPlant,
-            rec.species,
-            PlantSpeciesId::from_genome(&pgenome),
-            Position(pos),
-            growth,
-            PlantMaturity {
-                age: rec.growth_age,
-                mature: rec.growth_age >= phenotype.reproductive_maturity,
-            },
-            crate::components::PlantGenome(pgenome.clone()),
-            PlantPhenotype(phenotype.clone()),
-            timer,
-            orientation,
-            DespawnOnExit(AppState::InGame),
-        )).id();
+        let id = commands
+            .spawn((
+                Plant,
+                RootedPlant,
+                rec.species,
+                PlantSpeciesId::from_genome(&pgenome),
+                Position(pos),
+                growth,
+                PlantMaturity {
+                    age: rec.growth_age,
+                    mature: rec.growth_age >= phenotype.reproductive_maturity,
+                },
+                crate::components::PlantGenome(pgenome.clone()),
+                PlantPhenotype(phenotype.clone()),
+                timer,
+                orientation,
+                DespawnOnExit(AppState::InGame),
+            ))
+            .id();
 
         // Rebuild the full skeleton and reveal up to the saved progress.
         let mut skeleton = match rec.species {
-            PlantSpecies::Stalactite => {
-                crate::plants::build_stalactite_skeleton(&phenotype, &orientation, &mut orientation_rng)
-            }
-            _ => crate::plants::build_fan_l_system(&phenotype, &orientation, &mut orientation_rng),
+            PlantSpecies::Stalactite => crate::plants::build_stalactite_skeleton(
+                &phenotype,
+                &orientation,
+                &mut orientation_rng,
+            ),
+            _ => crate::plants::build_fan_l_system(rec.species, &phenotype, &orientation, &mut orientation_rng),
         };
         skeleton.grown_nodes = rec
             .skeleton_grown_nodes
@@ -1469,7 +1593,9 @@ fn load_system(
             tip_color,
             orientation.z_offset,
         );
-        commands.entity(id).insert((skeleton, StemNodeEntities(node_entities)));
+        commands
+            .entity(id)
+            .insert((skeleton, StemNodeEntities(node_entities)));
 
         plant_entities.push(id);
         plant_phenotypes.push((rec.species, phenotype.clone()));
@@ -1497,7 +1623,9 @@ fn load_system(
         } else {
             food_textures.plant.clone()
         };
-        let plant = rec.plant_index.and_then(|idx| plant_entities.get(idx).copied());
+        let plant = rec
+            .plant_index
+            .and_then(|idx| plant_entities.get(idx).copied());
         let z_offset = rec
             .plant_index
             .and_then(|idx| plant_z_offsets.get(idx).copied())
@@ -1558,6 +1686,12 @@ fn load_system(
         ));
     }
 
+    // ── Restore drifting spores ──
+    let spore_count = data.spores.len();
+    for rec in &data.spores {
+        commands.spawn(build_spore_bundle(rec, food_textures.plant.clone()));
+    }
+
     // ── Restore stats, analytics, and simulation RNG ──
     *stats = data.stats.clone();
     *analytics = data.analytics.clone();
@@ -1565,7 +1699,7 @@ fn load_system(
     loaded.0 = true;
     let stem_count = data.stems.len();
     info!(
-        "load: restored {creature_count} creatures, {plant_count} plants, {stem_count} stems, {bud_count} buds, {microbe_count} microbes from {load_path}"
+        "load: restored {creature_count} creatures, {plant_count} plants, {stem_count} stems, {bud_count} buds, {microbe_count} microbes, {spore_count} spores from {load_path}"
     );
 }
 
@@ -1599,7 +1733,8 @@ fn init_performance_log(mut timer: ResMut<PerformanceLogTimer>) {
         "movement_ms,forage_ms,metabolism_ms,signal_ms,neural_attack_ms,attack_ms,",
         "reproduction_ms,death_ms,microbe_ms,stats_ms,",
         "spatial_hash_ms,light_grid_ms,step_signals_ms,world_physics_ms,sync_transforms_ms,",
-        "avg_neat_nodes,avg_neat_connections,neat_species_count,save_ms,plant_ms,ui_ms\n"
+        "avg_neat_nodes,avg_neat_connections,neat_species_count,save_ms,plant_ms,ui_ms,",
+        "memory_formation_ms,memory_decay_ms\n"
     );
     if let Err(e) = fs::write(PERFORMANCE_LOG_PATH, header) {
         error!("log: failed to init {PERFORMANCE_LOG_PATH}: {e}");
@@ -1787,9 +1922,13 @@ fn performance_sampling_system(
         .sum::<f32>();
     metrics.plant_ms.push(t, plant_ms);
     metrics.ui_ms.push(t, ui_ms);
+    let memory_formation_ms = get_ms("memory_formation");
+    let memory_decay_ms = get_ms("memory_decay");
+    metrics.memory_formation_ms.push(t, memory_formation_ms);
+    metrics.memory_decay_ms.push(t, memory_decay_ms);
 
     let row = format!(
-        "{:.1},{:.2},{:.3},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{}\n",
+        "{:.1},{:.2},{:.3},{},{},{},{},{},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{},{:.3},{:.3}\n",
         t,
         ups.current,
         frame_time_ms,
@@ -1824,7 +1963,9 @@ fn performance_sampling_system(
         species_count,
         save_ms,
         plant_ms,
-        ui_ms
+        ui_ms,
+        memory_formation_ms,
+        memory_decay_ms
     );
 
     let _ = fs::create_dir_all("logs");
@@ -2165,6 +2306,7 @@ mod tests {
             stems: vec![],
             food_buds: vec![],
             microbes: vec![],
+            spores: vec![],
             world: None,
             analytics: AnalyticsData::default(),
             performance_metrics: PerformanceMetrics::default(),
@@ -2186,6 +2328,51 @@ mod tests {
     }
 
     #[test]
+    fn spores_roundtrip_through_ron() {
+        let data = SaveData {
+            version: SAVE_VERSION,
+            rng: crate::sim::SimRng(ChaCha8Rng::seed_from_u64(0)),
+            stats: SimStats::default(),
+            creatures: vec![],
+            plants: vec![],
+            stems: vec![],
+            food_buds: vec![],
+            microbes: vec![],
+            spores: vec![SporeRecord {
+                species: PlantSpecies::Kelp,
+                x: 12.0,
+                y: -3.5,
+                vx: 1.5,
+                vy: -0.25,
+                genome_bytes: vec![1, 2, 3, 4],
+                age: 2.5,
+                energy: 17.0,
+                drift_speed: 8.0,
+                lifetime: 3.4,
+            }],
+            world: None,
+            analytics: AnalyticsData::default(),
+            performance_metrics: PerformanceMetrics::default(),
+            brain_level_unlock: BrainLevelUnlock::default_progression(),
+            innovation_tracker: InnovationTracker::default(),
+            neat_speciation: NeatSpeciation::default(),
+        };
+
+        let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
+        let loaded: SaveData = ron::from_str(&text).unwrap();
+
+        assert_eq!(loaded.spores.len(), 1);
+        let spore = &loaded.spores[0];
+        assert_eq!(spore.species, PlantSpecies::Kelp);
+        assert_eq!(spore.genome_bytes, vec![1, 2, 3, 4]);
+        assert_eq!(spore.age, 2.5);
+        assert_eq!(spore.energy, 17.0);
+        assert_eq!(spore.lifetime, 3.4);
+        assert_eq!(spore.vx, 1.5);
+        assert_eq!(spore.vy, -0.25);
+    }
+
+    #[test]
     fn performance_metrics_roundtrips_through_ron() {
         let mut metrics = PerformanceMetrics::default();
         metrics.ups.push(1.0, 60.0);
@@ -2202,6 +2389,7 @@ mod tests {
             stems: vec![],
             food_buds: vec![],
             microbes: vec![],
+            spores: vec![],
             world: None,
             analytics: AnalyticsData::default(),
             performance_metrics: metrics.clone(),
@@ -2243,6 +2431,7 @@ mod tests {
             stems: vec![],
             food_buds: vec![],
             microbes: vec![],
+            spores: vec![],
             world: None,
             analytics: AnalyticsData::default(),
             performance_metrics: PerformanceMetrics::default(),

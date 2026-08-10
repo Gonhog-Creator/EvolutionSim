@@ -220,7 +220,7 @@ From `neat-tier2.md`.
 - [x] **Historical-markings crossover** — `NeatGenome::crossover` aligns genes by innovation number.
 - [x] **Structural mutation rates** — `NEAT_ADD_CONNECTION_RATE`, `NEAT_ADD_NODE_RATE`, `NEAT_TOGGLE_MUTATION_RATE`.
 - [x] **NEAT metabolic cost** — topology-specific `NEAT_COST_PER_NEURON` / `NEAT_COST_PER_CONNECTION` (`sim.rs`).
-- [x] **Optional start-with-NEAT config** — `start_with_neat_brains` setting; microbe-evolved creatures spawn with a minimal NEAT brain.
+- [x] **NEAT brains only via evolution** — NEAT brains emerge exclusively through graduation from Fixed-brained parents during reproduction and NEAT parent reproduction. Abiogenesis (microbe-to-creature) always produces Fixed-brain creatures; the `start_with_neat_brains` config was removed.
 - [x] **NEAT topology analytics** — brain-level counts, avg NEAT connections, NEAT species count charts (`charts.rs`).
 - [x] **Tests** — speciation, crossover, structural mutation, acyclicity, graduation tests; CI-scale soak test (1-hour manual soak still open under Tier 3).
 

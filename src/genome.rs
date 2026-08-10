@@ -710,7 +710,7 @@ impl PlantGenome {
         };
 
         PlantPhenotype {
-            max_age: map_byte(get_byte(PG_MAX_AGE), 10.0, 100.0),
+            max_age: map_byte(get_byte(PG_MAX_AGE), 100.0, 800.0),
             growth_rate: map_byte(get_byte(PG_GROWTH_RATE), 0.3, 2.0),
             max_depth: map_byte(get_byte(PG_MAX_DEPTH), 2.0, 10.0) as usize,
             max_stems: map_byte(get_byte(PG_MAX_STEMS), 5.0, 80.0) as usize,

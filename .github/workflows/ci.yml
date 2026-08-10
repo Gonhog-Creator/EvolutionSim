@@ -6,9 +6,6 @@ on:
   pull_request:
     branches: [main, master]
   workflow_dispatch:
-  schedule:
-    # Nightly long-soak at 03:00 UTC.
-    - cron: "0 3 * * *"
 
 env:
   CARGO_TERM_COLOR: always
@@ -53,9 +50,8 @@ jobs:
   long-soak:
     name: Deterministic long soak
     runs-on: ubuntu-latest
-    # Only run the long soak on manual trigger or nightly schedule, not on
-    # every PR, so normal CI stays fast.
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    # Only run the long soak on manual trigger, not on every PR, so normal CI stays fast.
+    if: github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4
 

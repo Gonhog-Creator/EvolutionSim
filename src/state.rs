@@ -220,4 +220,6 @@ pub struct PerformanceMetrics {
     pub save_ms: crate::analytics::TimeSeries,
     pub plant_ms: crate::analytics::TimeSeries,
     pub ui_ms: crate::analytics::TimeSeries,
+    pub memory_formation_ms: crate::analytics::TimeSeries,
+    pub memory_decay_ms: crate::analytics::TimeSeries,
 }

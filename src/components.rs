@@ -510,6 +510,10 @@ pub struct StemNode {
 pub struct StemSkeleton {
     pub nodes: Vec<StemNode>,
     pub grown_nodes: usize,
+    /// Per-node growth blocking. A blocked node (and its descendants) will never
+    /// be revealed, so a rejected branch does not halt the rest of the plant.
+    #[serde(default)]
+    pub blocked_nodes: Vec<bool>,
 }
 
 /// Species of a plant (determines growth pattern and food type).
@@ -544,6 +548,13 @@ pub struct StemSegment {
 pub struct StemColor {
     pub base: Color,
     pub tip: Color,
+}
+
+/// Growth animation component for stem segments.
+/// Progress goes from 0.0 to 1.0; the segment scales up from its base.
+#[derive(Component, Debug)]
+pub struct StemGrowth {
+    pub progress: f32,
 }
 
 /// Runtime mapping from `StemSkeleton` node index to the entity that renders

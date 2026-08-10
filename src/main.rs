@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use bevy::window::{PresentMode, WindowResolution};
+use std::time::Duration;
 
 mod analytics;
 mod biomes;
@@ -45,6 +46,13 @@ fn main() {
             ..default()
         }))
         .insert_resource(Time::<Fixed>::from_hz(settings.simulation.target_ups))
+        .insert_resource({
+            let mut virtual_time = Time::<bevy::time::Virtual>::default();
+            virtual_time.set_max_delta(Duration::from_secs_f32(
+                2.0 / settings.simulation.target_ups as f32,
+            ));
+            virtual_time
+        })
         .insert_resource(settings)
         .init_state::<state::AppState>()
         .init_resource::<state::Paused>()

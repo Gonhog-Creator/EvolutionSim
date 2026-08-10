@@ -36,7 +36,7 @@ const EAT_RATE: f32 = 25.0;
 /// meat is a rare, ephemeral resource and predators need a large payoff.
 const MEAT_ENERGY_MULTIPLIER: f32 = 4.0;
 /// Maximum lifespan in seconds (creature dies of old age).
-const MAX_AGE: f32 = 210.0;
+const MAX_AGE: f32 = 450.0;
 /// Movement drag coefficient — larger/faster creatures burn more energy.
 const DRAG_COEFF: f32 = 0.025;
 /// Buoyancy force strength — controls how strongly buoyancy affects vertical drift.
@@ -122,9 +122,12 @@ const EVOLUTION_POP_THRESHOLD: usize = 20;
 const MICROBE_RESPAWN_RATE: f32 = 0.5;
 /// Nutrient level above which a tile can spawn microbes. The tile is drained when a microbe spawns.
 const MICROBE_SPAWN_NUTRIENT_THRESHOLD: f32 = 0.3;
+/// Lower nutrient threshold for photosynthetic microbes: they need minerals
+/// but can grow with much less than chemotrophs (like real phytoplankton).
+const MICROBE_SPAWN_PHOTO_NUTRIENT_THRESHOLD: f32 = 0.05;
 /// Light intensity above which a tile can spawn photosynthetic microbes.
 /// Surface sum is ~8.0; this limits spawning to the top few rows.
-const MICROBE_SPAWN_LIGHT_THRESHOLD: f32 = 5.0;
+const MICROBE_SPAWN_LIGHT_THRESHOLD: f32 = 3.0;
 /// Energy gained per unit of light absorbed by photosynthetic microbes.
 const PHOTOSYNTHESIS_RATE: f32 = 0.8;
 
@@ -257,12 +260,11 @@ fn spawn_initial_microbes(
 
             // Determine microbe type based on tile conditions.
             // Nutrient microbes spawn on nutrient-rich tiles (chemotrophs).
-            // Photosynthetic microbes require BOTH light AND nutrients (phototrophs
-            // still need mineral nutrients to grow, not just open water).
-            // Only spawn on a fraction of qualifying tiles for sparsity.
+            // Photosynthetic microbes need light + minimal nutrients (like real
+            // phytoplankton that grow in sunlit surface waters with trace minerals).
             let light: f32 = light_grid.light(tx, ty).spectrum.bands.iter().sum();
             let microbe_type = if tile.kind.is_water()
-                && tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD
+                && tile.nutrients >= MICROBE_SPAWN_PHOTO_NUTRIENT_THRESHOLD
                 && light >= MICROBE_SPAWN_LIGHT_THRESHOLD
                 && rng.random::<f32>() < 0.15
             {
@@ -404,9 +406,9 @@ fn forage_system(
     sim_speed: Res<SimSpeed>,
     mut stats: ResMut<SimStats>,
     mut timings: ResMut<SystemTimings>,
-    creature_query: Query<(Entity, &Position), With<Creature>>,
     mut creature_forage: Query<
         (
+            Entity,
             &Position,
             &mut Energy,
             &CreaturePhenotype,
@@ -420,6 +422,9 @@ fn forage_system(
     mut bud_query: Query<(Entity, &Position, &mut FoodBud, Option<&FoodCluster>)>,
     mut microbe_query: Query<(Entity, &Position, &mut Energy), (With<Microbe>, Without<Creature>)>,
     mut nearby_buf: Local<Vec<Entity>>,
+    mut eating_entities: Local<HashSet<Entity>>,
+    mut all_creatures: Local<Vec<Entity>>,
+    mut already_eating: Local<HashSet<Entity>>,
 ) {
     let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
@@ -427,26 +432,18 @@ fn forage_system(
     let world_height = settings.simulation.world_height;
 
     // Collect creature entities that are eating this frame for Eating component management.
-    let mut eating_entities: HashSet<Entity> = HashSet::new();
-    let mut all_creatures: Vec<Entity> = Vec::new();
-    let mut already_eating: HashSet<Entity> = HashSet::new();
+    eating_entities.clear();
+    all_creatures.clear();
+    already_eating.clear();
 
-    for (creature_entity, pos) in creature_query.iter() {
-        // Get creature phenotype and body plan for jaw size calculation
-        let Ok((_, _, phenotype, body_plan, _, _, _)) = creature_forage.get(creature_entity) else {
-            continue;
-        };
+    for (creature_entity, pos, mut energy, phenotype, body_plan, mut lock, actions, eating_opt) in
+        creature_forage.iter_mut()
+    {
         let creature_visual = 8.0 * phenotype.0.size;
         let jaw_radius = body_plan.0.jaw_size * creature_visual;
         let eat_radius = jaw_radius.min(creature_visual).max(5.0); // Min 5.0, max creature size
         spatial.query_nearby_to_vec(pos.0, eat_radius, &mut nearby_buf);
 
-        // Get mutable access to this creature's forage components.
-        let Ok((_, mut energy, phenotype, _body_plan, mut lock, actions, eating_opt)) =
-            creature_forage.get_mut(creature_entity)
-        else {
-            continue;
-        };
         all_creatures.push(creature_entity);
 
         let eat_effort = actions.eat.clamp(0.0, 1.0);
@@ -687,7 +684,7 @@ fn forage_system(
     }
 
     // Manage Eating components: insert on creatures that started eating, remove from those that stopped.
-    for entity in all_creatures {
+    for &entity in all_creatures.iter() {
         if eating_entities.contains(&entity) {
             if !already_eating.contains(&entity) {
                 commands.entity(entity).insert(Eating { elapsed: 0.0 });
@@ -936,7 +933,7 @@ fn reproduction_system(
     {
         let mut query = queries.p0();
         for (entity, pos, mut energy, phenotype, parent_species) in query.iter_mut() {
-            if energy.current < energy.max * 0.85 {
+            if energy.current < energy.max * 0.65 {
                 continue;
             }
 
@@ -1301,7 +1298,7 @@ fn microbe_system(
     light_grid: Res<LightGrid>,
     settings: Res<Settings>,
     sim_speed: Res<SimSpeed>,
-    (mut rng, mut tracker): (ResMut<SimRng>, ResMut<InnovationTracker>),
+    mut rng: ResMut<SimRng>,
     spatial: Res<SpatialHash>,
     mut stats: ResMut<SimStats>,
     mut log: ResMut<SimLog>,
@@ -1506,20 +1503,10 @@ fn microbe_system(
         genome.bytes[crate::genome::OFF_FOOD_MASK] = food_mask;
         let phenotype = genome.decode();
         let species = analytics.register_birth(stats.elapsed, &genome, &phenotype, None);
-        let mut spawned = commands.spawn((
+        commands.spawn((
             CreatureBundle::new(pos, genome, &mut rng.0, Some(species)),
             DespawnOnExit(AppState::InGame),
         ));
-        if settings.simulation.start_with_neat_brains {
-            spawned.insert(crate::components::CreatureBrain::Neat(Box::new(
-                NeatGenome::new_minimal(
-                    crate::neural::N_INPUTS,
-                    crate::neural::N_OUTPUTS,
-                    &mut tracker,
-                    &mut rng.0,
-                ),
-            )));
-        }
         stats.births += 1;
         log.push(
             stats.elapsed,
@@ -1556,7 +1543,7 @@ fn microbe_system(
                 // Determine microbe type based on tile conditions.
                 let light: f32 = light_grid.light(tx, ty).spectrum.bands.iter().sum();
                 let microbe_type = if tile.kind.is_water()
-                    && tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD
+                    && tile.nutrients >= MICROBE_SPAWN_PHOTO_NUTRIENT_THRESHOLD
                     && light >= MICROBE_SPAWN_LIGHT_THRESHOLD
                 {
                     grid.tile_mut(tx, ty).nutrients = 0.0;
@@ -2056,7 +2043,9 @@ fn memory_decay_system(
     mut removed_creatures: RemovedComponents<Creature>,
     mut removed_food: RemovedComponents<FoodBud>,
     mut query: Query<&mut CreatureMemory, With<Creature>>,
+    mut timings: ResMut<SystemTimings>,
 ) {
+    let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
 
     // Collect all entities removed since the last tick. A single entity may
@@ -2073,6 +2062,7 @@ fn memory_decay_system(
             memory.forget(entity);
         }
     }
+    timings.record("memory_decay", _start.elapsed());
 }
 
 fn stats_system(
@@ -2868,7 +2858,7 @@ mod tests {
             .0
             .buoyancy = 0.0;
 
-        // 3600 steps = 60s sim time, well under MAX_AGE (210s).
+        // 3600 steps = 60s sim time, well under MAX_AGE (450s).
         // Reduced from 100s due to higher metabolic costs from size scaling.
         step(&mut app_with, 3600);
         step(&mut app_without, 3600);
@@ -4191,5 +4181,123 @@ mod tests {
         if regenerate || golden_path(&name).exists() {
             compare_or_bless_golden(&name, &final_snap);
         }
+    }
+
+    /// Full-ecosystem stresstest: seed a nutrient-rich world with microbes,
+    /// run the complete simulation pipeline (microbes → abiogenesis → creatures
+    /// → reproduction), and verify that herbivore population establishes.
+    ///
+    /// This catches regressions where creatures can't bootstrap from microbes
+    /// or can't sustain a population due to metabolism/reproduction imbalances.
+    ///
+    /// Run with ECOSYSTEM_STRESS_MINUTES=N cargo test -- --ignored for longer runs.
+    #[test]
+    #[ignore = "run with ECOSYSTEM_STRESS_MINUTES=N cargo test -- --ignored"]
+    fn ecosystem_herbivore_bootstrap_stresstest() {
+        let minutes: usize = std::env::var("ECOSYSTEM_STRESS_MINUTES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3); // default 3 min for quick manual runs
+        let steps = minutes * 60 * 60; // 60 Hz
+        let check_every = 60 * 60; // check every simulated minute
+        const POP_CAP: usize = 300;
+
+        let mut app = test_app_with_seed(777);
+        app.world_mut()
+            .resource_mut::<Settings>()
+            .simulation
+            .population_cap = POP_CAP;
+
+        // Seed nutrient-rich world with moderate regen so creatures can forage.
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (w, h) = (grid.width, grid.height);
+            for y in 0..h {
+                for x in 0..w {
+                    let tile = grid.tile_mut(x, y);
+                    if !tile.kind.is_solid() {
+                        tile.temperature = 20.0;
+                        tile.nutrients = 0.5;
+                        tile.nutrient_regen = 0.02;
+                    }
+                }
+            }
+        }
+
+        // Spawn a cluster of photosynthetic microbes to bootstrap abiogenesis.
+        let world_height = app.world().resource::<Settings>().simulation.world_height;
+        let surface_y = world_height / 2.0 - (crate::world::AIR_ROWS as f32 * 20.0) - 10.0;
+        for i in 0..20 {
+            let x = (i as f32 % 5.0) * 200.0 - 400.0;
+            let y = surface_y - (i as f32 / 5.0).floor() * 50.0;
+            spawn_microbe(&mut app, Vec2::new(x, y), MicrobeType::Photosynthetic, 30.0);
+        }
+        // Also spawn some nutrient microbes deeper.
+        for i in 0..10 {
+            let x = (i as f32 % 5.0) * 200.0 - 400.0;
+            let y = -200.0 - (i as f32 / 5.0).floor() * 50.0;
+            spawn_microbe(&mut app, Vec2::new(x, y), MicrobeType::Nutrient, 30.0);
+        }
+
+        let mut last_creature_count = 0usize;
+        let mut peak_creatures = 0usize;
+        let mut peak_herbivores = 0usize;
+
+        for chunk_start in (0..steps).step_by(check_every) {
+            let n = check_every.min(steps - chunk_start);
+            step(&mut app, n);
+            assert_world_finite(&mut app, chunk_start + n);
+
+            // Count creatures by diet.
+            let mut herbivores = 0usize;
+            let mut omnivores = 0usize;
+            let mut carnivores = 0usize;
+            let mut query = app.world_mut().query::<&CreaturePhenotype>();
+            for phenotype in query.iter(app.world()) {
+                match crate::genome::derive_diet(phenotype.0.food_mask) {
+                    crate::genome::Diet::Herbivore => herbivores += 1,
+                    crate::genome::Diet::Carnivore => carnivores += 1,
+                    crate::genome::Diet::Omnivore => omnivores += 1,
+                }
+            }
+            let total_creatures = herbivores + omnivores + carnivores;
+            peak_creatures = peak_creatures.max(total_creatures);
+            peak_herbivores = peak_herbivores.max(herbivores);
+
+            // Log progress for debugging.
+            eprintln!(
+                "[ecosystem stresstest] t={:.0}s creatures={} (herb={}, omni={}, carn={}) peak_creatures={} peak_herb={}",
+                (chunk_start + n) as f32 / 60.0,
+                total_creatures,
+                herbivores,
+                omnivores,
+                carnivores,
+                peak_creatures,
+                peak_herbivores,
+            );
+
+            // After 2+ sim-minutes, creatures should have appeared from abiogenesis.
+            if chunk_start + n >= 2 * 60 * 60 {
+                assert!(
+                    total_creatures > 0,
+                    "No creatures evolved after {} sim-seconds. Abiogenesis may be broken.",
+                    (chunk_start + n) / 60
+                );
+            }
+
+            last_creature_count = total_creatures;
+        }
+
+        // Final assertions: the ecosystem should have established a creature population.
+        assert!(
+            last_creature_count >= 5,
+            "Creature population collapsed to {} at end of run. Expected >= 5.",
+            last_creature_count
+        );
+        assert!(
+            peak_herbivores >= 3,
+            "Herbivore population never reached 3 (peak={}). Herbivores are not establishing.",
+            peak_herbivores
+        );
     }
 }
