@@ -161,7 +161,27 @@ pub(crate) struct FoodBudRecord {
 pub(crate) struct MicrobeRecord {
     x: f32,
     y: f32,
+    #[serde(default)]
+    vx: f32,
+    #[serde(default)]
+    vy: f32,
     energy: f32,
+    /// Metabolic strategy. Defaults to Photosynthetic for saves that predate
+    /// this field (they were rendered green, matching the phototroph color).
+    #[serde(default = "default_microbe_type")]
+    microbe_type: MicrobeType,
+}
+
+fn default_microbe_type() -> MicrobeType {
+    MicrobeType::Photosynthetic
+}
+
+/// Display color for a microbe type — single source of truth for save/load.
+fn microbe_color(microbe_type: MicrobeType) -> Color {
+    match microbe_type {
+        MicrobeType::Nutrient => Color::srgb(0.85, 0.55, 0.15),
+        MicrobeType::Photosynthetic => Color::srgb(0.2, 0.8, 0.2),
+    }
 }
 
 /// A drifting plant spore. Persisted so in-flight plant reproduction is not
@@ -372,13 +392,17 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         .collect();
     drop(buds_query);
 
-    let mut microbes_query = world.query_filtered::<(&Position, &Energy), With<Microbe>>();
+    let mut microbes_query =
+        world.query_filtered::<(&Position, &Velocity, &Energy, &MicrobeType), With<Microbe>>();
     let microbes: Vec<MicrobeRecord> = microbes_query
         .iter(world)
-        .map(|(pos, energy)| MicrobeRecord {
+        .map(|(pos, vel, energy, microbe_type)| MicrobeRecord {
             x: pos.0.x,
             y: pos.0.y,
+            vx: vel.0.x,
+            vy: vel.0.y,
             energy: energy.current,
+            microbe_type: *microbe_type,
         })
         .collect();
 
@@ -806,14 +830,15 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
         let pos = Vec2::new(rec.x, rec.y);
         world.spawn((
             Microbe,
+            rec.microbe_type,
             Position(pos),
-            Velocity(Vec2::ZERO),
+            Velocity(Vec2::new(rec.vx, rec.vy)),
             Energy {
                 current: rec.energy,
                 max: 60.0,
             },
             Sprite {
-                color: Color::srgb(0.3, 0.8, 0.2),
+                color: microbe_color(rec.microbe_type),
                 custom_size: Some(Vec2::splat(3.0)),
                 ..Default::default()
             },
@@ -987,7 +1012,7 @@ fn build_save_data(
     >,
     stem_query: &Query<(&StemSegment, &Position, &StemColor)>,
     bud_query: &Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
-    microbe_query: &Query<(&Position, &Energy), With<Microbe>>,
+    microbe_query: &Query<(&Position, &Velocity, &Energy, &MicrobeType), With<Microbe>>,
     spore_query: &Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
 ) -> SaveData {
     let creatures: Vec<CreatureRecord> = creature_query
@@ -1102,10 +1127,13 @@ fn build_save_data(
 
     let microbes: Vec<MicrobeRecord> = microbe_query
         .iter()
-        .map(|(pos, energy)| MicrobeRecord {
+        .map(|(pos, vel, energy, microbe_type)| MicrobeRecord {
             x: pos.0.x,
             y: pos.0.y,
+            vx: vel.0.x,
+            vy: vel.0.y,
             energy: energy.current,
+            microbe_type: *microbe_type,
         })
         .collect();
 
@@ -1224,7 +1252,7 @@ fn autosave_system(
         >,
         Query<(&StemSegment, &Position, &StemColor)>,
         Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
-        Query<(&Position, &Energy), With<Microbe>>,
+        Query<(&Position, &Velocity, &Energy, &MicrobeType), With<Microbe>>,
         Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
     ),
 ) {
@@ -1313,7 +1341,7 @@ fn handle_save_request(
         >,
         Query<(&StemSegment, &Position, &StemColor)>,
         Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
-        Query<(&Position, &Energy), With<Microbe>>,
+        Query<(&Position, &Velocity, &Energy, &MicrobeType), With<Microbe>>,
         Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
     ),
 ) {
@@ -1666,14 +1694,15 @@ fn load_system(
         let pos = Vec2::new(rec.x, rec.y);
         commands.spawn((
             Microbe,
+            rec.microbe_type,
             Position(pos),
-            Velocity(Vec2::ZERO),
+            Velocity(Vec2::new(rec.vx, rec.vy)),
             Energy {
                 current: rec.energy,
                 max: 60.0,
             },
             Sprite {
-                color: Color::srgb(0.3, 0.8, 0.2),
+                color: microbe_color(rec.microbe_type),
                 custom_size: Some(Vec2::splat(3.0)),
                 ..Default::default()
             },

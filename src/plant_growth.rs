@@ -1,15 +1,15 @@
-/// Space Colonization Algorithm for procedural plant growth
-///
-/// This module implements the Space Colonization Algorithm (SCA) for generating
-/// realistic plant structures that adapt to their environment. The algorithm
-/// simulates branch competition for space, producing natural-looking growth patterns.
-///
-/// Performance optimizations:
-/// - Octree spatial partitioning for attraction point queries
-/// - Incremental growth (few segments per tick)
-/// - Configurable attraction point density
-///
-/// Based on: Runions, A., Lane, B., & Prusinkiewicz, P. (2007). Modeling trees with a space colonization algorithm.
+//! Space Colonization Algorithm for procedural plant growth
+//!
+//! This module implements the Space Colonization Algorithm (SCA) for generating
+//! realistic plant structures that adapt to their environment. The algorithm
+//! simulates branch competition for space, producing natural-looking growth patterns.
+//!
+//! Performance optimizations:
+//! - Octree spatial partitioning for attraction point queries
+//! - Incremental growth (few segments per tick)
+//! - Configurable attraction point density
+//!
+//! Based on: Runions, A., Lane, B., & Prusinkiewicz, P. (2007). Modeling trees with a space colonization algorithm.
 
 use bevy::math::Vec3;
 use rand::RngExt;
@@ -140,37 +140,37 @@ impl SpaceColonization {
         let mut node_point_counts: Vec<usize> = vec![0; self.nodes.len()];
 
         for (point_idx, point) in self.attraction_points.iter().enumerate() {
-            if let Some(node_idx) = point.associated_node {
-                if !points_to_remove.contains(&point_idx) {
-                    let node = &self.nodes[node_idx];
-                    let direction = (point.position - node.position).normalize();
+            if let Some(node_idx) = point.associated_node
+                && !points_to_remove.contains(&point_idx)
+            {
+                let node = &self.nodes[node_idx];
+                let direction = (point.position - node.position).normalize();
 
-                    if let Some(existing_dir) = node_directions[node_idx] {
-                        node_directions[node_idx] = Some((existing_dir + direction).normalize());
-                    } else {
-                        node_directions[node_idx] = Some(direction);
-                    }
-                    node_point_counts[node_idx] += 1;
+                if let Some(existing_dir) = node_directions[node_idx] {
+                    node_directions[node_idx] = Some((existing_dir + direction).normalize());
+                } else {
+                    node_directions[node_idx] = Some(direction);
                 }
+                node_point_counts[node_idx] += 1;
             }
         }
         
         // Step 3: Create new nodes in the calculated directions
         for (node_idx, direction) in node_directions.iter().enumerate() {
-            if let Some(dir) = direction {
-                if node_point_counts[node_idx] > 0 {
-                    let parent = &self.nodes[node_idx];
-                    let new_position = parent.position + dir * self.parameters.segment_length;
-                    
-                    // Decrease thickness with distance from root
-                    let thickness = parent.thickness * 0.95;
-                    
-                    new_nodes.push(BranchNode {
-                        position: new_position,
-                        parent: Some(node_idx),
-                        thickness: thickness.max(0.5),
-                    });
-                }
+            if let Some(dir) = direction
+                && node_point_counts[node_idx] > 0
+            {
+                let parent = &self.nodes[node_idx];
+                let new_position = parent.position + dir * self.parameters.segment_length;
+
+                // Decrease thickness with distance from root
+                let thickness = parent.thickness * 0.95;
+
+                new_nodes.push(BranchNode {
+                    position: new_position,
+                    parent: Some(node_idx),
+                    thickness: thickness.max(0.5),
+                });
             }
         }
         
@@ -214,10 +214,10 @@ impl SpaceColonization {
         let mut segments = Vec::new();
 
         for node in self.nodes.iter() {
-            if let Some(parent_idx) = node.parent {
-                if let Some(parent) = self.nodes.get(parent_idx) {
-                    segments.push((parent.position, node.position, node.thickness));
-                }
+            if let Some(parent_idx) = node.parent
+                && let Some(parent) = self.nodes.get(parent_idx)
+            {
+                segments.push((parent.position, node.position, node.thickness));
             }
         }
 

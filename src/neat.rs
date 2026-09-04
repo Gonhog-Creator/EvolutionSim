@@ -214,6 +214,7 @@ impl NeatGenome {
     /// Build a minimal starting genome: `n_inputs` input nodes, one bias
     /// node, `n_outputs` output nodes, fully connected input+bias -> output
     /// with small random weights, no hidden nodes.
+    #[allow(dead_code)]
     pub fn new_minimal(
         n_inputs: usize,
         n_outputs: usize,

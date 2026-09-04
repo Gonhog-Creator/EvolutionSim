@@ -124,7 +124,7 @@ pub struct Microbe;
 
 /// Metabolic strategy of a microbe, determining how it gains energy.
 /// Influences the diet of creatures that emerge from it via abiogenesis.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MicrobeType {
     /// Chemotroph — absorbs dissolved nutrients from the tile (like early Earth chemotrophs).
     Nutrient,
@@ -624,6 +624,28 @@ pub struct ClusterNodesSpawned;
 pub struct FoodTextures {
     pub plant: Handle<Image>,
     pub meat: Handle<Image>,
+}
+
+/// Loaded texture handles for creature sprites (white silhouettes tinted by sprite color).
+#[derive(Resource, Clone, Default)]
+pub struct CreatureTextures {
+    pub body: Handle<Image>,
+    pub segment: Handle<Image>,
+    pub tail: Handle<Image>,
+    pub fin: Handle<Image>,
+    pub microbe: Handle<Image>,
+}
+
+/// Loaded texture handles for plant sprites (white silhouettes tinted by sprite color).
+#[derive(Resource, Clone, Default)]
+pub struct PlantTextures {
+    pub stem: Handle<Image>,
+    pub base: Handle<Image>,
+    pub leaf: Handle<Image>,
+    pub kelp_leaf: Handle<Image>,
+    pub glowfern_frond: Handle<Image>,
+    pub tubeworm_tentacle: Handle<Image>,
+    pub stalactite_tip: Handle<Image>,
 }
 
 /// Threshold above which food gets multi-node cluster visuals.

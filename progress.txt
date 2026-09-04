@@ -1,0 +1,28 @@
+# EvolutionSim — Fix Progress & Attempt Log
+
+## Fixes Applied (verified, tests pass)
+
+1. **Spore resource leak** — `plants.rs:spore_germination_system`: Mature spores that landed too close to existing plants did `continue` instead of despawning, causing inert entity accumulation. Fixed to `try_despawn()` + `continue`.
+
+2. **Microbe type lost on save/load** — `save.rs` + `components.rs`: `MicrobeRecord` didn't persist `MicrobeType`, so loaded microbes were missing the component and became completely inert (excluded from `microbe_system` query). Added `microbe_type` field with `#[serde(default)]` for backward compat, updated all 4 query sites and both restore sites, extracted `microbe_color()` helper. Also added `Serialize/Deserialize` derives to `MicrobeType`.
+
+3. **Inconsistent nutrient microbe spawn** — `sim.rs:spawn_initial_microbes`: Initial spawn didn't check `tile.kind.is_water()` for nutrient microbes, but respawn logic did. Added the `is_water()` guard to initial spawn for consistency.
+
+4. **`new_minimal` dead code warning** — `neat.rs`: `NeatGenome::new_minimal` is no longer used in production code (after `start_with_neat_brains` removal) but is used in tests. Added `#[allow(dead_code)]`.
+
+5. **`build_stem_mesh_is_centered_at_origin` test failure** — `plants.rs` test: The test asserted the mesh was centered at origin on both axes, but the mesh is intentionally x-asymmetric due to the base-to-tip taper (base cap uses `half * bulb`, tip cap uses `tip_half * bulb` where `tip_half = 0.75 * half`). Fixed test to only assert y-centering.
+
+6. **Microbe velocity lost on save/load** — `save.rs`: `MicrobeRecord` didn't save `vx`/`vy`, so loaded microbes got `Velocity::ZERO`. Added `vx`/`vy` fields with `#[serde(default)]` for backward compat, updated all query and restore sites.
+
+7. **Spore lifetime not enforced in drift system** — `plants.rs:spore_drift_system`: Spores drifting over open water past their `lifetime` were never despawned (only `spore_germination_system` checked lifetime, and only for spores on valid plant-zone tiles). Added `SporeDispersal` to the query and despawn when `age >= lifetime`.
+
+8. **P0-1: `microbe_system` build break (SystemParam limit)** — `src/sim.rs` + `src/components.rs`: `microbe_system` had 17 system parameters, exceeding Bevy's 16-element `SystemParam` tuple limit, causing `error[E0599]: no method named after found`. Fixed by: (a) adding `microbe: Handle<Image>` to `CreatureTextures` and loading it in `load_creature_textures` (removing the wasteful `asset_server.load()` inside `FixedUpdate`), (b) grouping `light_grid` and `spatial` into a `#[derive(SystemParam)] struct MicrobeEnv<'w>` to reduce param count by 1, (c) replacing `asset_server: Res<AssetServer>` with `creature_textures: Res<CreatureTextures>` in both `microbe_system` and `spawn_initial_microbes`, (d) adding `CreatureTextures` with default handles to the test app. All 136 tests pass.
+
+## Fixes Attempted But Not Applied
+
+(none)
+
+## Pre-existing Issues Noted (not fixed, lower priority)
+
+- **Camera clamping removed** — `clamp_camera_position` and `VIEWPORT_MARGIN_TILES` were removed in this commit. Camera can pan/zoom without world-bound limits. Appears deliberate but worth confirming.
+- **`initial_creatures` config unused** — `SimulationSettings.initial_creatures` is set to 200 in settings.ron but never read. Creatures come exclusively from abiogenesis. The field has `#[allow(dead_code)]`.

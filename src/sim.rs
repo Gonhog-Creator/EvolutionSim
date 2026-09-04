@@ -1,4 +1,5 @@
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -139,6 +140,14 @@ struct MicrobeLocal {
     respawn_accum: f32,
 }
 
+/// Read-only environmental resources grouped to keep microbe_system under the
+/// 16-element SystemParam tuple limit.
+#[derive(SystemParam)]
+struct MicrobeEnv<'w> {
+    light_grid: Res<'w, LightGrid>,
+    spatial: Res<'w, SpatialHash>,
+}
+
 /// Seeded RNG resource; sole randomness source for the simulation.
 /// Uses ChaCha8Rng so the internal state can be cloned and restored.
 #[derive(Resource, Clone, Serialize, Deserialize)]
@@ -163,6 +172,8 @@ impl Plugin for SimulationPlugin {
                 OnEnter(AppState::InGame),
                 (
                     load_food_textures.before(crate::save::load_on_enter),
+                    load_creature_textures.before(crate::save::load_on_enter),
+                    load_plant_textures.before(crate::save::load_on_enter),
                     spawn_initial_microbes.after(crate::world::init_world),
                 ),
             )
@@ -229,6 +240,28 @@ fn load_food_textures(mut commands: Commands, asset_server: Res<AssetServer>) {
     });
 }
 
+fn load_creature_textures(mut commands: Commands, asset_server: Res<AssetServer>) {
+    commands.insert_resource(CreatureTextures {
+        body: asset_server.load("creatures/creature_body.png"),
+        segment: asset_server.load("creatures/segment.png"),
+        tail: asset_server.load("creatures/tail.png"),
+        fin: asset_server.load("creatures/fin.png"),
+        microbe: asset_server.load("creatures/microbe_base.png"),
+    });
+}
+
+fn load_plant_textures(mut commands: Commands, asset_server: Res<AssetServer>) {
+    commands.insert_resource(PlantTextures {
+        stem: asset_server.load("plants/stem_texture.png"),
+        base: asset_server.load("plants/base_block.png"),
+        leaf: asset_server.load("plants/leaf.png"),
+        kelp_leaf: asset_server.load("plants/kelp_leaf.png"),
+        glowfern_frond: asset_server.load("plants/glowfern_frond.png"),
+        tubeworm_tentacle: asset_server.load("plants/tubeworm_tentacle.png"),
+        stalactite_tip: asset_server.load("plants/stalactite_tip.png"),
+    });
+}
+
 fn spawn_initial_microbes(
     mut commands: Commands,
     settings: Res<Settings>,
@@ -236,6 +269,7 @@ fn spawn_initial_microbes(
     light_grid: Res<LightGrid>,
     mut stats: ResMut<SimStats>,
     loaded: Res<crate::save::LoadedFromSave>,
+    creature_textures: Res<CreatureTextures>,
 ) {
     if loaded.0 {
         return;
@@ -250,6 +284,7 @@ fn spawn_initial_microbes(
     let half_h = world_height / 2.0;
 
     let mut rng = ChaCha8Rng::seed_from_u64(settings.simulation.seed);
+    let microbe_texture = creature_textures.microbe.clone();
     let mut spawned = 0;
     for ty in 0..h {
         for tx in 0..w {
@@ -270,7 +305,8 @@ fn spawn_initial_microbes(
             {
                 grid.tile_mut(tx, ty).nutrients = 0.0;
                 Some(MicrobeType::Photosynthetic)
-            } else if tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD
+            } else if tile.kind.is_water()
+                && tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD
                 && rng.random::<f32>() < 0.15
             {
                 grid.tile_mut(tx, ty).nutrients = 0.0;
@@ -298,6 +334,7 @@ fn spawn_initial_microbes(
                         max: MICROBE_MAX_ENERGY,
                     },
                     Sprite {
+                        image: microbe_texture.clone(),
                         color,
                         custom_size: Some(Vec2::splat(MICROBE_SIZE)),
                         ..Default::default()
@@ -1295,15 +1332,15 @@ fn microbe_system(
     mut commands: Commands,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
-    light_grid: Res<LightGrid>,
+    env: MicrobeEnv,
     settings: Res<Settings>,
     sim_speed: Res<SimSpeed>,
     mut rng: ResMut<SimRng>,
-    spatial: Res<SpatialHash>,
     mut stats: ResMut<SimStats>,
     mut log: ResMut<SimLog>,
     mut analytics: ResMut<AnalyticsData>,
     mut timings: ResMut<SystemTimings>,
+    creature_textures: Res<CreatureTextures>,
     creature_query: Query<(&Position, &Creature), (With<Creature>, Without<Microbe>)>,
     food_bud_query: Query<&Position, With<FoodBud>>,
     mut query: Query<
@@ -1325,6 +1362,7 @@ fn microbe_system(
     } = &mut *local;
     let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
+    let microbe_texture = creature_textures.microbe.clone();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
@@ -1354,7 +1392,7 @@ fn microbe_system(
                     energy.current = (energy.current + absorbed).min(energy.max);
                 }
                 MicrobeType::Photosynthetic => {
-                    let light: f32 = light_grid.light(tx, ty).spectrum.bands.iter().sum();
+                    let light: f32 = env.light_grid.light(tx, ty).spectrum.bands.iter().sum();
                     let gained = light * PHOTOSYNTHESIS_RATE * dt;
                     energy.current = (energy.current + gained).min(energy.max);
                 }
@@ -1391,7 +1429,7 @@ fn microbe_system(
         if energy.current >= MICROBE_CLONE_THRESHOLD
             && population + clone_positions.len() < MICROBE_MAX_POPULATION
         {
-            spatial.query_nearby_to_vec(pos.0, 20.0, nearby_buf);
+            env.spatial.query_nearby_to_vec(pos.0, 20.0, nearby_buf);
             if nearby_buf.len() < 5 {
                 energy.current -= MICROBE_CLONE_COST;
                 clone_positions.push((pos.0, *microbe_type));
@@ -1410,7 +1448,7 @@ fn microbe_system(
             // Sample local food availability to guide the evolved diet.
             let mut nearby_creatures = 0u32;
             let mut nearby_plants = 0u32;
-            spatial.query_nearby_to_vec(pos.0, 150.0, nearby_buf);
+            env.spatial.query_nearby_to_vec(pos.0, 150.0, nearby_buf);
             for &other in nearby_buf.iter() {
                 if creature_query.contains(other) {
                     nearby_creatures += 1;
@@ -1447,6 +1485,7 @@ fn microbe_system(
                 max: MICROBE_MAX_ENERGY,
             },
             Sprite {
+                image: microbe_texture.clone(),
                 color,
                 custom_size: Some(Vec2::splat(MICROBE_SIZE)),
                 ..Default::default()
@@ -1541,7 +1580,7 @@ fn microbe_system(
                     continue;
                 }
                 // Determine microbe type based on tile conditions.
-                let light: f32 = light_grid.light(tx, ty).spectrum.bands.iter().sum();
+                let light: f32 = env.light_grid.light(tx, ty).spectrum.bands.iter().sum();
                 let microbe_type = if tile.kind.is_water()
                     && tile.nutrients >= MICROBE_SPAWN_PHOTO_NUTRIENT_THRESHOLD
                     && light >= MICROBE_SPAWN_LIGHT_THRESHOLD
@@ -1574,6 +1613,7 @@ fn microbe_system(
                             max: MICROBE_MAX_ENERGY,
                         },
                         Sprite {
+                            image: microbe_texture.clone(),
                             color,
                             custom_size: Some(Vec2::splat(MICROBE_SIZE)),
                             ..Default::default()
@@ -2327,13 +2367,29 @@ fn eating_animation_system(
 /// Segments, tail, and fins are children of the creature entity and move with it.
 fn spawn_body_plan_segments(
     mut commands: Commands,
+    creature_textures: Option<Res<CreatureTextures>>,
     query: Query<(Entity, &CreatureBodyPlan, &Sprite), (With<Creature>, Without<BodyPlanSpawned>)>,
 ) {
+    let body_tex = creature_textures.as_ref().map(|t| t.body.clone());
+    let seg_tex = creature_textures.as_ref().map(|t| t.segment.clone());
+    let tail_tex = creature_textures.as_ref().map(|t| t.tail.clone());
+    let fin_tex = creature_textures.as_ref().map(|t| t.fin.clone());
+
     for (entity, body_plan, sprite) in query.iter() {
         let base_size = sprite.custom_size.unwrap_or(Vec2::splat(8.0));
         let base_color = sprite.color;
         let bp = &body_plan.0;
         let n_segs = bp.segments.len();
+
+        // Apply body texture to the main creature sprite (Factorio-style tint).
+        if let Some(tex) = &body_tex {
+            commands.entity(entity).insert(Sprite {
+                image: tex.clone(),
+                color: base_color,
+                custom_size: Some(base_size),
+                ..default()
+            });
+        }
 
         commands.entity(entity).with_children(|parent| {
             // Body segments behind the main body
@@ -2362,6 +2418,7 @@ fn spawn_body_plan_segments(
 
                 parent.spawn((
                     Sprite {
+                        image: seg_tex.clone().unwrap_or_default(),
                         color: seg_color,
                         custom_size: Some(seg_size),
                         ..default()
@@ -2381,6 +2438,7 @@ fn spawn_body_plan_segments(
                 };
                 parent.spawn((
                     Sprite {
+                        image: tail_tex.clone().unwrap_or_default(),
                         color: base_color,
                         custom_size: Some(Vec2::new(tail_len, tail_thickness)),
                         ..default()
@@ -2396,6 +2454,7 @@ fn spawn_body_plan_segments(
                 let fin_y = base_size.y * 0.5;
                 parent.spawn((
                     Sprite {
+                        image: fin_tex.clone().unwrap_or_default(),
                         color: base_color,
                         custom_size: Some(Vec2::new(fin_len, fin_thickness)),
                         ..default()
@@ -2404,6 +2463,7 @@ fn spawn_body_plan_segments(
                 ));
                 parent.spawn((
                     Sprite {
+                        image: fin_tex.clone().unwrap_or_default(),
                         color: base_color,
                         custom_size: Some(Vec2::new(fin_len, fin_thickness)),
                         ..default()
@@ -2454,6 +2514,13 @@ mod tests {
             .insert_resource(FoodTextures {
                 plant: Handle::<Image>::default(),
                 meat: Handle::<Image>::default(),
+            })
+            .insert_resource(CreatureTextures {
+                body: Handle::<Image>::default(),
+                segment: Handle::<Image>::default(),
+                tail: Handle::<Image>::default(),
+                fin: Handle::<Image>::default(),
+                microbe: Handle::<Image>::default(),
             })
             .insert_resource(Time::<()>::default())
             .add_systems(First, advance_test_time)

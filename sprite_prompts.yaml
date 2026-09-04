@@ -1,0 +1,215 @@
+# Sprite generation prompts for EvolutionSim
+# Each entry maps an output file to a prompt + seed for reproducibility.
+# Run: python generate_sprites.py --all
+# Or:  python generate_sprites.py --only creatures/microbe_base
+
+# ── Creature sprites (white silhouettes, transparent background) ──
+creatures/microbe_base:
+  prompt: "white silhouette of a simple single-celled microbe organism, round blobby shape, top-down view, game sprite, transparent background, greyscale white"
+  size: 64
+  seed: 1001
+
+creatures/creature_body:
+  prompt: "white silhouette of an aquatic creature body, oval shape, top-down view, game sprite, transparent background, greyscale white"
+  size: 128
+  seed: 1002
+
+creatures/segment:
+  prompt: "white silhouette of a creature body segment, small oval, top-down view, game sprite, transparent background, greyscale white"
+  size: 64
+  seed: 1003
+
+creatures/tail:
+  prompt: "white silhouette of an aquatic creature tail fin, horizontal elongated shape, top-down view, game sprite, transparent background, greyscale white"
+  size: 64
+  seed: 1004
+
+creatures/fin:
+  prompt: "white silhouette of a small lateral fin, paddle shape, top-down view, game sprite, transparent background, greyscale white"
+  size: 64
+  seed: 1005
+
+# ── Tile textures (seamless tileable, full color) ──
+# Variants: _v0, _v1, _v2, _v3 for atlas variety
+tiles/stone_v0:
+  prompt: "seamless tileable texture, dark grey underwater stone, rough rocky surface, top-down game tile, 512x512"
+  size: 512
+  seed: 2001
+
+tiles/stone_v1:
+  prompt: "seamless tileable texture, dark grey underwater stone with cracks, rough rocky surface, top-down game tile, 512x512"
+  size: 512
+  seed: 2002
+
+tiles/stone_v2:
+  prompt: "seamless tileable texture, dark grey underwater stone with pebbles, rough rocky surface, top-down game tile, 512x512"
+  size: 512
+  seed: 2003
+
+tiles/dirt_v0:
+  prompt: "seamless tileable texture, brown underwater dirt sediment, grainy soft surface, top-down game tile, 512x512"
+  size: 512
+  seed: 2011
+
+tiles/dirt_v1:
+  prompt: "seamless tileable texture, brown underwater dirt with small rocks, grainy surface, top-down game tile, 512x512"
+  size: 512
+  seed: 2012
+
+tiles/sand_v0:
+  prompt: "seamless tileable texture, light tan underwater sand, fine grainy surface, top-down game tile, 512x512"
+  size: 512
+  seed: 2021
+
+tiles/sand_v1:
+  prompt: "seamless tileable texture, light tan underwater sand with ripple patterns, fine grainy surface, top-down game tile, 512x512"
+  size: 512
+  seed: 2022
+
+tiles/water_v0:
+  prompt: "seamless tileable texture, deep blue underwater water surface, gentle ripples, semi-transparent, top-down game tile, 512x512"
+  size: 512
+  seed: 2031
+
+tiles/water_v1:
+  prompt: "seamless tileable texture, deep blue underwater water with light caustics, gentle waves, semi-transparent, top-down game tile, 512x512"
+  size: 512
+  seed: 2032
+
+tiles/coral_v0:
+  prompt: "seamless tileable texture, pink coral reef surface, organic branching patterns, top-down game tile, 512x512"
+  size: 512
+  seed: 2041
+
+tiles/coral_v1:
+  prompt: "seamless tileable texture, pink coral reef with polyps, organic patterns, top-down game tile, 512x512"
+  size: 512
+  seed: 2042
+
+# ── Tile variants for remaining tile types ──
+tiles/ice_v0:
+  prompt: "seamless tileable texture, light blue-white underwater ice, crystalline surface with cracks, top-down game tile, 512x512"
+  size: 512
+  seed: 2051
+
+tiles/ice_v1:
+  prompt: "seamless tileable texture, light blue-white underwater ice, smooth glossy surface with frost patterns, top-down game tile, 512x512"
+  size: 512
+  seed: 2052
+
+tiles/basalt_v0:
+  prompt: "seamless tileable texture, dark black-grey volcanic basalt, rough igneous rock surface, top-down game tile, 512x512"
+  size: 512
+  seed: 2061
+
+tiles/basalt_v1:
+  prompt: "seamless tileable texture, dark black-grey volcanic basalt with vesicles, rough porous surface, top-down game tile, 512x512"
+  size: 512
+  seed: 2062
+
+tiles/slime_v0:
+  prompt: "seamless tileable texture, green underwater slime, gooey organic surface with bubbles, top-down game tile, 512x512"
+  size: 512
+  seed: 2071
+
+tiles/slime_v1:
+  prompt: "seamless tileable texture, green underwater slime with tendrils, gooey surface, top-down game tile, 512x512"
+  size: 512
+  seed: 2072
+
+tiles/salt_v0:
+  prompt: "seamless tileable texture, white-pink crystalline salt deposit, rough sparkly surface, top-down game tile, 512x512"
+  size: 512
+  seed: 2081
+
+tiles/salt_v1:
+  prompt: "seamless tileable texture, white crystalline salt with crystal formations, rough surface, top-down game tile, 512x512"
+  size: 512
+  seed: 2082
+
+tiles/glowstone_v0:
+  prompt: "seamless tileable texture, glowing yellow-orange underwater glowstone, crystalline glowing surface, top-down game tile, 512x512"
+  size: 512
+  seed: 2091
+
+tiles/glowstone_v1:
+  prompt: "seamless tileable texture, glowing yellow-orange underwater glowstone with bright veins, crystalline surface, top-down game tile, 512x512"
+  size: 512
+  seed: 2092
+
+tiles/magma_v0:
+  prompt: "seamless tileable texture, glowing red-orange molten magma, cracked crust with lava veins, top-down game tile, 512x512"
+  size: 512
+  seed: 2101
+
+tiles/magma_v1:
+  prompt: "seamless tileable texture, glowing red-orange molten magma with bright lava cracks, dark crust, top-down game tile, 512x512"
+  size: 512
+  seed: 2102
+
+tiles/polluted_v0:
+  prompt: "seamless tileable texture, murky green-brown polluted water, murky surface with bubbles, semi-transparent, top-down game tile, 512x512"
+  size: 512
+  seed: 2111
+
+tiles/polluted_v1:
+  prompt: "seamless tileable texture, murky green-brown polluted water with debris, murky surface, semi-transparent, top-down game tile, 512x512"
+  size: 512
+  seed: 2112
+
+tiles/brine_v0:
+  prompt: "seamless tileable texture, turquoise brine water, salty crystalline water surface, semi-transparent, top-down game tile, 512x512"
+  size: 512
+  seed: 2121
+
+tiles/brine_v1:
+  prompt: "seamless tileable texture, turquoise brine water with salt crystals, crystalline surface, semi-transparent, top-down game tile, 512x512"
+  size: 512
+  seed: 2122
+
+# ── Plant sprites (white silhouettes / organic textures, tintable) ──
+plants/stem_texture:
+  prompt: "seamless tileable texture, organic plant stem surface, vertical fiber pattern, greyscale white, top-down game texture, 256x256"
+  size: 256
+  seed: 4001
+
+plants/base_block:
+  prompt: "white silhouette of a plant root base block, organic blobby root mass, top-down view, game sprite, transparent background, greyscale white"
+  size: 128
+  seed: 4002
+
+plants/leaf:
+  prompt: "white silhouette of an aquatic plant leaf, elongated oval with pointed tip, top-down view, game sprite, transparent background, greyscale white"
+  size: 64
+  seed: 4003
+
+plants/kelp_leaf:
+  prompt: "white silhouette of a kelp frond, long wavy blade shape, top-down view, game sprite, transparent background, greyscale white"
+  size: 64
+  seed: 4004
+
+plants/glowfern_frond:
+  prompt: "white silhouette of a bioluminescent fern frond, feathery branching pattern, top-down view, game sprite, transparent background, greyscale white"
+  size: 64
+  seed: 4005
+
+plants/tubeworm_tentacle:
+  prompt: "white silhouette of a tubeworm tentacle, thin waving tendril with tip, top-down view, game sprite, transparent background, greyscale white"
+  size: 64
+  seed: 4006
+
+plants/stalactite_tip:
+  prompt: "white silhouette of a stalactite tip, pointed icicle shape, top-down view, game sprite, transparent background, greyscale white"
+  size: 64
+  seed: 4007
+
+# ── Water overlay effects ──
+effects/caustics:
+  prompt: "seamless tileable texture, underwater light caustics pattern, bright white-blue ripples and refraction patterns, transparent background, top-down, 512x512"
+  size: 512
+  seed: 3001
+
+effects/water_surface:
+  prompt: "seamless tileable texture, water surface ripples seen from below, light blue transparent waves, top-down, 512x512"
+  size: 512
+  seed: 3002

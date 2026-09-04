@@ -1,7 +1,7 @@
 use bevy::app::AppExit;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
-use evolution_sim::components::{FoodTextures, PlantSpecies};
+use evolution_sim::components::{FoodTextures, PlantSpecies, PlantTextures};
 use evolution_sim::config::Settings;
 use evolution_sim::plants::{spawn_plant_preview, RngWrapper};
 use rand::rngs::StdRng;
@@ -35,12 +35,22 @@ fn load_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
         plant: asset_server.load("foods/plant_food.png"),
         meat: asset_server.load("foods/meat_food.png"),
     });
+    commands.insert_resource(PlantTextures {
+        stem: asset_server.load("plants/stem_texture.png"),
+        base: asset_server.load("plants/base_block.png"),
+        leaf: asset_server.load("plants/leaf.png"),
+        kelp_leaf: asset_server.load("plants/kelp_leaf.png"),
+        glowfern_frond: asset_server.load("plants/glowfern_frond.png"),
+        tubeworm_tentacle: asset_server.load("plants/tubeworm_tentacle.png"),
+        stalactite_tip: asset_server.load("plants/stalactite_tip.png"),
+    });
 }
 
 fn spawn_plants(
     mut commands: Commands,
     settings: Res<Settings>,
     food_textures: Res<FoodTextures>,
+    plant_textures: Res<PlantTextures>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
@@ -69,6 +79,7 @@ fn spawn_plants(
             tile_h,
             &mut rng,
             &food_textures,
+            Some(&plant_textures),
             &mut meshes,
             &mut materials,
         );

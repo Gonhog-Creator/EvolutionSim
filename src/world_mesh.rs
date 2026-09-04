@@ -35,7 +35,7 @@ pub(crate) fn rebuild_terrain_meshes(
     asset_server: Res<AssetServer>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
-    existing: Query<Entity, Or<(With<TerrainMesh>, With<EdgeOverlay>)>>,
+    existing: Query<Entity, Or<(With<TerrainMesh>, With<EdgeOverlay>, With<CausticsOverlay>)>>,
     mut dirty: ResMut<crate::state::TerrainMeshDirty>,
 ) {
     if !dirty.0 {
@@ -88,23 +88,23 @@ fn spawn_terrain_meshes_impl(
     ];
 
     for kind in all_kinds {
-        let texture_path = match kind {
-            TileKind::Stone => "tiles/stone.png",
-            TileKind::Dirt => "tiles/dirt.png",
-            TileKind::Sand => "tiles/sand.png",
-            TileKind::Coral => "tiles/coral.png",
-            TileKind::Ice => "tiles/ice.png",
-            TileKind::Basalt => "tiles/basalt.png",
-            TileKind::Slime => "tiles/slime.png",
-            TileKind::Salt => "tiles/salt.png",
-            TileKind::Glowstone => "tiles/glowstone.png",
-            TileKind::Magma => "tiles/magma.png",
-            TileKind::Water => "tiles/water.png",
-            TileKind::PollutedWater => "tiles/polluted.png",
-            TileKind::BrineWater => "tiles/brine.png",
-            TileKind::Insulation => "tiles/stone.png",
-            TileKind::HeatSource => "tiles/magma.png",
-            TileKind::HeatSink => "tiles/ice.png",
+        let texture_paths: Vec<&str> = match kind {
+            TileKind::Stone => vec!["tiles/stone.png", "tiles/stone_v0.png", "tiles/stone_v1.png", "tiles/stone_v2.png"],
+            TileKind::Dirt => vec!["tiles/dirt.png", "tiles/dirt_v0.png", "tiles/dirt_v1.png"],
+            TileKind::Sand => vec!["tiles/sand.png", "tiles/sand_v0.png", "tiles/sand_v1.png"],
+            TileKind::Coral => vec!["tiles/coral.png", "tiles/coral_v0.png", "tiles/coral_v1.png"],
+            TileKind::Ice => vec!["tiles/ice.png", "tiles/ice_v0.png", "tiles/ice_v1.png"],
+            TileKind::Basalt => vec!["tiles/basalt.png", "tiles/basalt_v0.png", "tiles/basalt_v1.png"],
+            TileKind::Slime => vec!["tiles/slime.png", "tiles/slime_v0.png", "tiles/slime_v1.png"],
+            TileKind::Salt => vec!["tiles/salt.png", "tiles/salt_v0.png", "tiles/salt_v1.png"],
+            TileKind::Glowstone => vec!["tiles/glowstone.png", "tiles/glowstone_v0.png", "tiles/glowstone_v1.png"],
+            TileKind::Magma => vec!["tiles/magma.png", "tiles/magma_v0.png", "tiles/magma_v1.png"],
+            TileKind::Water => vec!["tiles/water.png", "tiles/water_v0.png", "tiles/water_v1.png"],
+            TileKind::PollutedWater => vec!["tiles/polluted.png", "tiles/polluted_v0.png", "tiles/polluted_v1.png"],
+            TileKind::BrineWater => vec!["tiles/brine.png", "tiles/brine_v0.png", "tiles/brine_v1.png"],
+            TileKind::Insulation => vec!["tiles/stone.png"],
+            TileKind::HeatSource => vec!["tiles/magma.png"],
+            TileKind::HeatSink => vec!["tiles/ice.png"],
             _ => continue,
         };
 
@@ -113,7 +113,8 @@ fn spawn_terrain_meshes_impl(
             continue;
         }
 
-        let texture_handle: Handle<Image> = asset_server.load(texture_path);
+        let texture_handles: Vec<Handle<Image>> =
+            texture_paths.iter().map(|p| asset_server.load(*p)).collect();
         // Fluid tiles sit behind solids.
         let z = if kind.is_fluid() { 0.005 } else { 0.01 };
 
@@ -121,12 +122,19 @@ fn spawn_terrain_meshes_impl(
             let mesh = build_region_mesh(&region, tile_w, tile_h, half_w, half_h, &mut rng);
             let mesh_handle = meshes.add(mesh);
 
+            // Pick a random variant texture for this region.
+            let variant_idx = rng.random_range(0..texture_handles.len());
+            let texture_handle = &texture_handles[variant_idx];
+
             let mat_color = if kind == TileKind::Insulation {
                 Color::srgba(0.45, 0.42, 0.38, 1.0) // darker stone tint
             } else if kind == TileKind::HeatSource {
                 Color::srgba(1.0, 0.55, 0.15, 1.0) // bright orange tint
             } else if kind == TileKind::HeatSink {
                 Color::srgba(0.35, 0.75, 1.0, 1.0) // icy blue tint
+            } else if kind.is_water() {
+                // See-through water: semi-transparent so creatures/tiles behind are visible.
+                Color::srgba(1.0, 1.0, 1.0, 0.65)
             } else {
                 Color::WHITE
             };
@@ -145,6 +153,10 @@ fn spawn_terrain_meshes_impl(
             ));
         }
     }
+
+    // ── Caustics overlay on water ──
+    // Spawn a semi-transparent caustics texture over water regions for depth.
+    spawn_caustics_overlay(&mut commands, &asset_server, &grid, tile_w, tile_h, half_w, half_h);
 
     // ── Edge & corner overlays ──
     // After all meshes are spawned, place thin textured sprites along
@@ -288,6 +300,59 @@ fn build_region_mesh(
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh
+}
+
+/// Marker for caustics overlay on water tiles.
+#[derive(Component)]
+pub(crate) struct CausticsOverlay;
+
+/// Spawn a semi-transparent caustics texture over each water region.
+/// This gives the see-through water a sense of depth and movement.
+fn spawn_caustics_overlay(
+    commands: &mut Commands,
+    asset_server: &Res<AssetServer>,
+    grid: &WorldGrid,
+    tile_w: f32,
+    tile_h: f32,
+    half_w: f32,
+    half_h: f32,
+) {
+    let caustics_tex: Handle<Image> = asset_server.load("effects/caustics.png");
+
+    for kind in [TileKind::Water, TileKind::PollutedWater, TileKind::BrineWater] {
+        let regions = extract_regions(grid, kind);
+        for region in regions {
+            // Compute bounding box of the region in world space.
+            let (min_x, min_y, max_x, max_y) = region.tiles.iter().fold(
+                (usize::MAX, usize::MAX, 0usize, 0usize),
+                |(mx, my, ax, ay), &(x, y)| {
+                    (mx.min(x), my.min(y), ax.max(x), ay.max(y))
+                },
+            );
+            let cx = ((min_x + max_x + 1) as f32 * 0.5) * tile_w - half_w;
+            let cy = half_h - ((min_y + max_y + 1) as f32 * 0.5) * tile_h;
+            let w = (max_x - min_x + 1) as f32 * tile_w;
+            let h = (max_y - min_y + 1) as f32 * tile_h;
+
+            let tint = match kind {
+                TileKind::PollutedWater => Color::srgba(0.6, 0.7, 0.4, 0.25),
+                TileKind::BrineWater => Color::srgba(0.7, 0.9, 1.0, 0.25),
+                _ => Color::srgba(0.8, 0.9, 1.0, 0.30),
+            };
+
+            commands.spawn((
+                CausticsOverlay,
+                Sprite {
+                    image: caustics_tex.clone(),
+                    color: tint,
+                    custom_size: Some(Vec2::new(w, h)),
+                    ..default()
+                },
+                Transform::from_xyz(cx, cy, 0.008),
+                DespawnOnExit(AppState::InGame),
+            ));
+        }
+    }
 }
 
 /// Marker for edge/corner overlay sprites.
