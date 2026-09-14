@@ -16,6 +16,7 @@ use crate::ui::theme;
 use crate::world_gen::{SaveFileList, WorldGenState, format_datetime, random_seed};
 
 /// Render the egui main menu screen.
+#[allow(clippy::too_many_arguments)]
 pub fn main_menu_system(
     mut ctx: EguiContexts,
     mut next_state: ResMut<NextState<AppState>>,
@@ -23,6 +24,7 @@ pub fn main_menu_system(
     mut settings: ResMut<Settings>,
     mut test_mode: ResMut<crate::state::TestScenarioMode>,
     mut test_menu_open: Local<bool>,
+    mut crash_report: ResMut<crate::save::CrashReport>,
     keyboard: Res<ButtonInput<KeyCode>>,
 ) {
     let Ok(ctx) = ctx.ctx_mut() else {
@@ -73,6 +75,41 @@ pub fn main_menu_system(
                 }
             });
         });
+
+    // Previous-session crash report (P5-5).
+    if let Some(msg) = crash_report.message.clone() {
+        egui::Window::new("PREVIOUS SESSION CRASHED")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                ui.label(
+                    egui::RichText::new(
+                        "The last session ended unexpectedly. Your most recent autosave \
+                         was preserved as saves/emergency-save.ron.",
+                    )
+                    .monospace()
+                    .size(12.0),
+                );
+                ui.add_space(8.0);
+                theme::sunken_frame().show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(msg)
+                            .monospace()
+                            .color(colors.muted)
+                            .size(11.0),
+                    );
+                });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if theme::retro_button(ui, "DISMISS", egui::vec2(120.0, 28.0)).clicked() {
+                        crash_report.message = None;
+                        crate::save::dismiss_crash_log();
+                    }
+                });
+            });
+    }
 
     // Dev test-scenarios overlay (Ctrl/Cmd+Load Save).
     if *test_menu_open {

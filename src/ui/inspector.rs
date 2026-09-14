@@ -59,6 +59,12 @@ pub fn inspector_panel_system(
     if selected_food.0.is_some() && selected_food.0 != prev_selection.1 {
         layout.left_panel_open = true;
     }
+    // Auto-close when a selection is cleared (click on empty space).
+    let had_selection = prev_selection.0.is_some() || prev_selection.1.is_some();
+    let has_selection = selected_creature.0.is_some() || selected_food.0.is_some();
+    if had_selection && !has_selection {
+        layout.left_panel_open = false;
+    }
     *prev_selection = (selected_creature.0, selected_food.0);
 
     if !layout.left_panel_open {

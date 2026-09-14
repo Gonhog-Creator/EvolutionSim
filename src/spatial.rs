@@ -260,3 +260,67 @@ pub fn rebuild_spatial_hash(
 
     timings.record("spatial_hash", _start.elapsed());
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// Entities inserted at random positions are all returned by a query
+        /// that covers the whole area; after remove() they are gone; after a
+        /// position update they appear at the new cell, not the old one.
+        #[test]
+        fn insert_remove_query_consistency(
+            positions in proptest::collection::vec(
+                (-200.0f32..200.0, -200.0f32..200.0),
+                1..32,
+            ),
+            remove_mask in proptest::collection::vec(proptest::bool::ANY, 32),
+        ) {
+            let mut hash = SpatialHash::new(16.0);
+            let entities: Vec<Entity> = (0..positions.len())
+                .map(|i| Entity::from_raw_u32((i + 1) as u32).unwrap())
+                .collect();
+            for (e, &(x, y)) in entities.iter().zip(positions.iter()) {
+                hash.insert(*e, Vec2::new(x, y));
+            }
+
+            // A query covering the whole area returns every inserted entity.
+            let mut found = Vec::new();
+            hash.query_nearby_to_vec(Vec2::ZERO, 500.0, &mut found);
+            prop_assert_eq!(found.len(), positions.len());
+
+            // Remove half the entities; they must no longer appear.
+            for (i, e) in entities.iter().enumerate() {
+                if remove_mask[i] {
+                    hash.remove(*e);
+                }
+            }
+            hash.query_nearby_to_vec(Vec2::ZERO, 500.0, &mut found);
+            let expected = positions.len() - remove_mask[..positions.len()].iter().filter(|b| **b).count();
+            prop_assert_eq!(found.len(), expected);
+
+            // Move a kept entity to a distinct cell and verify it is queryable
+            // there and not at its old cell.
+            if let Some((i, e)) = entities
+                .iter()
+                .enumerate()
+                .find(|(i, _)| !remove_mask[*i])
+            {
+                let new_pos = Vec2::new(10_000.0, 10_000.0);
+                hash.insert(*e, new_pos);
+                let mut near_old = Vec::new();
+                hash.query_nearby_to_vec(
+                    Vec2::new(positions[i].0, positions[i].1),
+                    1.0,
+                    &mut near_old,
+                );
+                prop_assert!(!near_old.contains(e));
+                let mut near_new = Vec::new();
+                hash.query_nearby_to_vec(new_pos, 1.0, &mut near_new);
+                prop_assert!(near_new.contains(e));
+            }
+        }
+    }
+}

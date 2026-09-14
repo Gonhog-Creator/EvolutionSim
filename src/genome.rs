@@ -1057,4 +1057,107 @@ mod tests {
         let bp = genome.build_body_plan();
         assert!(bp.segments.len() < 4);
     }
+
+    // ── P5-2 property tests ──────────────────────────────────────────────
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+        use rand::SeedableRng;
+        use rand::rngs::StdRng;
+
+        fn arb_genome() -> impl Strategy<Value = Genome> {
+            proptest::collection::vec(proptest::num::u8::ANY, 128).prop_map(|v| Genome {
+                bytes: v.try_into().unwrap(),
+            })
+        }
+
+        fn arb_params() -> impl Strategy<Value = MutationParams> {
+            (
+                0u32..32,
+                0.0f32..1.0,
+                0.0f32..40.0,
+                0.0f32..1.0,
+            )
+                .prop_map(
+                    |(bit_flips, field_gauss_prob, field_sigma, diet_mutation_prob)| {
+                        MutationParams {
+                            bit_flips,
+                            field_gauss_prob,
+                            field_sigma,
+                            diet_mutation_prob,
+                        }
+                    },
+                )
+        }
+
+        proptest! {
+            /// Mutation never changes genome length or the version byte (bit 0..8
+            /// are never touched by the bit-flip or gaussian paths).
+            #[test]
+            fn genome_mutate_preserves_version_and_length(
+                g in arb_genome(),
+                params in arb_params(),
+                seed in proptest::num::u64::ANY,
+            ) {
+                let mut rng = StdRng::seed_from_u64(seed);
+                let child = g.mutate(&mut rng, params);
+                prop_assert_eq!(child.bytes.len(), 128);
+                prop_assert_eq!(child.bytes[0], g.bytes[0]);
+                // decode must never panic regardless of byte content.
+                let _ = child.decode();
+            }
+
+            /// Crossover preserves the version byte of `self` and produces a
+            /// decodable genome for arbitrary parents/params.
+            #[test]
+            fn genome_crossover_preserves_version(
+                a in arb_genome(),
+                b in arb_genome(),
+                params in arb_params(),
+                seed in proptest::num::u64::ANY,
+            ) {
+                let mut rng = StdRng::seed_from_u64(seed);
+                let child = a.crossover_and_mutate(&b, &mut rng, params);
+                prop_assert_eq!(child.bytes.len(), 128);
+                prop_assert_eq!(child.bytes[0], a.bytes[0]);
+                let _ = child.decode();
+            }
+
+            /// PlantGenome::decode always lands inside its documented ranges,
+            /// even for arbitrary byte content.
+            #[test]
+            fn plant_genome_decode_stays_in_range(
+                bytes in proptest::collection::vec(proptest::num::u8::ANY, 0..64),
+            ) {
+                let g = PlantGenome { bytes };
+                let p = g.decode();
+                prop_assert!((100.0..=800.0).contains(&p.max_age));
+                prop_assert!((0.3..=2.0).contains(&p.growth_rate));
+                prop_assert!((2..=10).contains(&p.max_depth));
+                prop_assert!((5..=80).contains(&p.max_stems));
+                prop_assert!((20.0..=60.0).contains(&p.segment_length));
+                prop_assert!((2.0..=12.0).contains(&p.base_thickness));
+                prop_assert!((1.0..=10.0).contains(&p.bud_interval));
+                prop_assert!((2.0..=20.0).contains(&p.bud_energy_min));
+                prop_assert!((10.0..=50.0).contains(&p.bud_energy_max));
+                prop_assert!((0.05..=0.5).contains(&p.bud_growth_rate));
+                prop_assert!((0.3..=2.0).contains(&p.branch_spread));
+                prop_assert!((0.02..=0.15).contains(&p.nutrient_drip));
+                prop_assert!((0.0..=2.0).contains(&p.spore_emission_rate));
+                prop_assert!((5.0..=60.0).contains(&p.spore_energy));
+                prop_assert!((5.0..=50.0).contains(&p.spore_drift_speed));
+                prop_assert!((0.0..=1.0).contains(&p.toxicity));
+                prop_assert!((0.0..=1.0).contains(&p.light_preference));
+                prop_assert!((0.0..=1.0).contains(&p.nutrient_preference));
+                prop_assert!((0.0..=40.0).contains(&p.temperature_preference));
+                prop_assert!((1.0..=20.0).contains(&p.reproductive_maturity));
+                prop_assert!((0.0..=1.0).contains(&p.photosynthesis_efficiency));
+                prop_assert!((0.0..=1.0).contains(&p.chemosynthesis_efficiency));
+                prop_assert!((0.0..=1.0).contains(&p.bioluminescence));
+                prop_assert!((0.0..=1.0).contains(&p.flexibility));
+                prop_assert!((2..=8).contains(&p.max_branch_depth));
+            }
+        }
+    }
 }

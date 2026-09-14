@@ -499,11 +499,7 @@ impl Plugin for ChartsPlugin {
             )
             .add_systems(
                 Update,
-                (
-                    charts_key_toggle,
-                    crate::ui::notifications::species_events_system,
-                    crate::ui::onboarding::onboarding_keys_system,
-                )
+                (charts_key_toggle, crate::ui::onboarding::onboarding_keys_system)
                     .run_if(in_state(AppState::InGame)),
             );
     }

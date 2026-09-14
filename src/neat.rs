@@ -1372,4 +1372,61 @@ mod tests {
         speciation.assign(vec![key_a, key_b].into_iter());
         assert_eq!(speciation.species_count(), 2);
     }
+
+    // ── P5-2 property tests ──────────────────────────────────────────────
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            /// Any sequence of structural mutations keeps the genome acyclic —
+            /// verified by the topo-order assertion inside `forward`, plus a
+            /// direct `topo_order` check, plus finite outputs.
+            #[test]
+            fn structural_mutations_preserve_acyclicity(
+                seed in proptest::num::u64::ANY,
+                n_mutations in 1usize..40,
+            ) {
+                let mut tracker = InnovationTracker::new();
+                let mut r = StdRng::seed_from_u64(seed);
+                let mut genome =
+                    NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
+                for _ in 0..n_mutations {
+                    match r.random_range(0..4u8) {
+                        0 => {
+                            genome.mutate_add_node(&mut tracker, &mut r);
+                        }
+                        1 => {
+                            genome.mutate_add_connection(&mut tracker, &mut r);
+                        }
+                        2 => genome.mutate_toggle_enabled(&mut r, 0.1),
+                        _ => genome.mutate_weights(&mut r, 0.2, 0.5),
+                    }
+                    // panics (assert inside topo_order) if a cycle formed.
+                    let out = genome.forward(&[0.1_f32; N_INPUTS]);
+                    for v in out {
+                        prop_assert!(v.is_finite());
+                    }
+                }
+            }
+
+            /// Weight mutation keeps every weight finite.
+            #[test]
+            fn weight_mutation_keeps_weights_finite(
+                seed in proptest::num::u64::ANY,
+                rate in 0.0f32..1.0,
+                sigma in 0.0f32..5.0,
+            ) {
+                let mut tracker = InnovationTracker::new();
+                let mut r = StdRng::seed_from_u64(seed);
+                let mut genome =
+                    NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
+                genome.mutate_weights(&mut r, rate, sigma);
+                for c in genome.connections() {
+                    prop_assert!(c.weight.is_finite());
+                }
+            }
+        }
+    }
 }

@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main, master]
   workflow_dispatch:
+  schedule:
+    # Weekly long soak — Sundays 04:17 UTC.
+    - cron: "17 4 * * 0"
 
 env:
   CARGO_TERM_COLOR: always
@@ -50,8 +53,9 @@ jobs:
   long-soak:
     name: Deterministic long soak
     runs-on: ubuntu-latest
-    # Only run the long soak on manual trigger, not on every PR, so normal CI stays fast.
-    if: github.event_name == 'workflow_dispatch'
+    # Only run the long soak on manual trigger or the weekly schedule,
+    # not on every PR, so normal CI stays fast.
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     steps:
       - uses: actions/checkout@v4
 
@@ -70,11 +74,12 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Run 30-minute deterministic soak
-        # 30 simulated minutes at 60 Hz. Adjust DETERMINISTIC_SOAK_MINUTES
-        # in the workflow or run locally for longer durations.
+      - name: Run 120-minute deterministic soak
+        # 120 simulated minutes at 60 Hz. Fails on NaN/inf, unbounded entity
+        # growth (stems/buds/microbes/corpses), and >2 GiB RSS growth over
+        # the warmup baseline (sampled via /proc/self/statm).
         env:
-          DETERMINISTIC_SOAK_MINUTES: "30"
+          DETERMINISTIC_SOAK_MINUTES: "120"
         run: cargo test --all-features --lib --tests deterministic_long_soak_regression -- --ignored --nocapture
 
   visual:

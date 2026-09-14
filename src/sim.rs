@@ -2920,6 +2920,8 @@ mod tests {
         for _ in 0..steps {
             app.update();
         }
+        // P5-4: audit for orphaned entities after every deterministic scenario.
+        crate::testing::assert_no_orphans(app.world_mut());
     }
 
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4607,6 +4609,37 @@ mod tests {
         }
     }
 
+    /// Resident set size of this process in bytes, or `None` when the
+    /// platform does not expose `/proc/self/statm` (non-Linux).
+    fn rss_bytes() -> Option<u64> {
+        let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+        let resident_pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+        Some(resident_pages * 4096)
+    }
+
+    /// Count entities carrying each leak-prone component. Used by the soak
+    /// test to fail on unbounded entity growth.
+    fn archetype_counts(app: &mut App) -> (usize, usize, usize, usize) {
+        let world = app.world_mut();
+        let stems = world
+            .query_filtered::<Entity, With<StemSegment>>()
+            .iter(world)
+            .count();
+        let buds = world
+            .query_filtered::<Entity, With<FoodBud>>()
+            .iter(world)
+            .count();
+        let microbes = world
+            .query_filtered::<Entity, With<Microbe>>()
+            .iter(world)
+            .count();
+        let corpses = world
+            .query_filtered::<Entity, With<Corpse>>()
+            .iter(world)
+            .count();
+        (stems, buds, microbes, corpses)
+    }
+
     /// Long-duration deterministic soak. Gated by `DETERMINISTIC_SOAK_MINUTES`
     /// so CI can run the fast suite while nightly/manual runs can do 1h+.
     /// Captures a final golden snapshot if the run is stable.
@@ -4620,6 +4653,13 @@ mod tests {
         let steps = minutes * 60 * 60; // 60 Hz
         let check_every = 60 * 60; // check every simulated minute
         const POP_CAP: usize = 150;
+        // Generous leak bounds — far above steady-state so only runaway
+        // growth (entity leaks) trips them.
+        const MAX_STEMS: usize = 200_000;
+        const MAX_BUDS: usize = 200_000;
+        const MAX_MICROBES: usize = 200_000;
+        const MAX_CORPSES: usize = 200_000;
+        const MAX_RSS_GROWTH_BYTES: u64 = 1 << 31; // 2 GiB above warmup baseline
 
         let mut app = test_app_with_seed(2026);
         app.world_mut()
@@ -4639,17 +4679,40 @@ mod tests {
             spawn_creature(&mut app, Vec2::new(x, y), 120.0);
         }
 
+        // The first chunk doubles as warmup: RSS is sampled after it so lazy
+        // one-time allocations don't count against the growth bound.
+        let mut rss_baseline: Option<u64> = None;
         for chunk_start in (0..steps).step_by(check_every) {
-            step(&mut app, check_every.min(steps - chunk_start));
-            assert_world_finite(&mut app, chunk_start + check_every.min(steps - chunk_start));
+            let n = check_every.min(steps - chunk_start);
+            step(&mut app, n);
+            let step_idx = chunk_start + n;
+            assert_world_finite(&mut app, step_idx);
             let snap = capture_snapshot(&mut app);
             assert!(
                 snap.population <= POP_CAP,
                 "Population {} exceeded cap {} at step {}",
                 snap.population,
                 POP_CAP,
-                chunk_start + check_every
+                step_idx
             );
+
+            let (stems, buds, microbes, corpses) = archetype_counts(&mut app);
+            assert!(
+                stems <= MAX_STEMS && buds <= MAX_BUDS && microbes <= MAX_MICROBES && corpses <= MAX_CORPSES,
+                "Entity leak suspected at step {step_idx}: stems={stems} buds={buds} microbes={microbes} corpses={corpses}"
+            );
+
+            if chunk_start == 0 {
+                rss_baseline = rss_bytes();
+            } else if let (Some(base), Some(now)) = (rss_baseline, rss_bytes()) {
+                assert!(
+                    now <= base + MAX_RSS_GROWTH_BYTES,
+                    "RSS grew {} -> {} bytes at step {}",
+                    base,
+                    now,
+                    step_idx
+                );
+            }
         }
 
         let final_snap = capture_snapshot(&mut app);

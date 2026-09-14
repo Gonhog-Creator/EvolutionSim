@@ -1646,4 +1646,55 @@ mod tests {
             t_after
         );
     }
+
+    // ── P5-2 property tests ──────────────────────────────────────────────
+
+    mod props {
+        use super::*;
+        use proptest::prelude::*;
+        use rand::SeedableRng;
+        use rand::rngs::StdRng;
+
+        proptest! {
+            /// With no source terms (no heat_source/nutrient_regen, no SURFACE
+            /// or VENT flags), diffusion + advection keeps total nutrient mass
+            /// within epsilon and every field finite and non-negative.
+            #[test]
+            fn diffusion_conserves_nutrients_no_sources(
+                seed in proptest::num::u64::ANY,
+                w in 8usize..16,
+                h in 8usize..16,
+            ) {
+                let mut rng = StdRng::seed_from_u64(seed);
+                let mut grid = WorldGrid::new(w, h);
+                for y in 0..h {
+                    for x in 0..w {
+                        let t = grid.tile_mut(x, y);
+                        *t = Tile::default_water(y as f32 * DX);
+                        t.nutrients = rng.random_range(0.0..1.0f32);
+                        t.oxygen = rng.random_range(0.0..0.5f32);
+                        t.temperature = rng.random_range(0.0..30.0f32);
+                    }
+                }
+                let mass_before: f32 =
+                    grid.tiles.iter().map(|t| t.nutrients).sum();
+                let dt = 1.0 / 60.0;
+                for _ in 0..30 {
+                    grid.physics_step(dt);
+                }
+                let mass_after: f32 =
+                    grid.tiles.iter().map(|t| t.nutrients).sum();
+                prop_assert!(
+                    (mass_after - mass_before).abs() <= mass_before.max(1.0) * 0.1,
+                    "nutrient mass drifted: {mass_before} -> {mass_after}"
+                );
+                for t in &grid.tiles {
+                    prop_assert!(t.nutrients.is_finite() && t.nutrients >= 0.0);
+                    prop_assert!(t.oxygen.is_finite() && t.oxygen >= 0.0);
+                    prop_assert!(t.temperature.is_finite());
+                }
+            }
+        }
+    }
+
 }

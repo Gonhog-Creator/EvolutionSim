@@ -20,6 +20,8 @@ mod sim;
 mod spatial;
 mod state;
 mod test_scenarios;
+#[cfg(test)]
+mod testing;
 mod ui;
 mod world;
 mod world_gen;

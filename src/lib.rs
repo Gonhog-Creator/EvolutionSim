@@ -23,6 +23,8 @@ pub mod sim;
 pub mod spatial;
 pub mod state;
 pub mod test_scenarios;
+#[cfg(test)]
+pub mod testing;
 pub mod ui;
 pub mod world;
 pub mod world_gen;

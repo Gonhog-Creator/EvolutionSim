@@ -63,6 +63,28 @@ fn verify_save_version(data: &SaveData, log: &mut SimLog, elapsed: f32) -> bool 
     false
 }
 
+/// A migration upgrades a save written at version `n` to version `n + 1`.
+type Migration = fn(&mut SaveData);
+
+/// Ordered migration table. Each entry `(n, f)` runs `f` on any save whose
+/// version is `<= n`, bringing it one version closer to [`SAVE_VERSION`].
+/// Add an entry whenever the `SaveData` format changes.
+static MIGRATIONS: &[(u32, Migration)] = &[
+    // No migrations yet — version 9 is the oldest format still accepted.
+    // When the format next changes, add e.g. `(9, migrate_9_to_10)` here.
+];
+
+/// Apply pending migrations to an accepted save and stamp it as current.
+/// Must be called only after [`verify_save_version`] returns `true`.
+fn migrate_save(data: &mut SaveData) {
+    for (from_version, migrate) in MIGRATIONS {
+        if data.version <= *from_version {
+            migrate(data);
+        }
+    }
+    data.version = SAVE_VERSION;
+}
+
 // ── Save record structs ─────────────────────────────────────────────────────
 
 #[derive(Serialize, Deserialize)]
@@ -959,6 +981,9 @@ impl Plugin for SavePlugin {
             .init_resource::<SaveDialogState>()
             .init_resource::<PendingLoad>()
             .init_resource::<LoadedFromSave>()
+            .insert_resource(CrashReport {
+                message: check_crash_log(),
+            })
             .add_systems(
                 OnEnter(AppState::InGame),
                 (
@@ -1455,7 +1480,7 @@ pub(crate) fn load_on_enter(world: &mut World) {
             return;
         }
     };
-    let data: SaveData = match ron::from_str(&text) {
+    let mut data: SaveData = match ron::from_str(&text) {
         Ok(d) => d,
         Err(e) => {
             error!("load_on_enter: parse failed: {e}");
@@ -1468,6 +1493,7 @@ pub(crate) fn load_on_enter(world: &mut World) {
     if !verify_save_version(&data, &mut log, elapsed) {
         return;
     }
+    migrate_save(&mut data);
 
     load_world(world, data);
     world.resource_mut::<LoadedFromSave>().0 = true;
@@ -1493,7 +1519,7 @@ fn load_system_exclusive(world: &mut World) {
             return;
         }
     };
-    let data: SaveData = match ron::from_str(&text) {
+    let mut data: SaveData = match ron::from_str(&text) {
         Ok(data) => data,
         Err(error) => {
             error!("load: parse failed: {error}");
@@ -1505,6 +1531,7 @@ fn load_system_exclusive(world: &mut World) {
     if !verify_save_version(&data, &mut world.resource_mut::<SimLog>(), elapsed) {
         return;
     }
+    migrate_save(&mut data);
 
     let creature_count = data.creatures.len();
     let plant_count = data.plants.len();
@@ -1566,7 +1593,7 @@ fn load_system(
             return;
         }
     };
-    let data: SaveData = match ron::from_str(&text) {
+    let mut data: SaveData = match ron::from_str(&text) {
         Ok(d) => d,
         Err(e) => {
             error!("load: parse failed: {e}");
@@ -1577,6 +1604,7 @@ fn load_system(
     if !verify_save_version(&data, &mut log, stats.elapsed) {
         return;
     }
+    migrate_save(&mut data);
 
     // ── Clear all existing entities ──
     for entity in existing_entities.iter() {
@@ -2395,12 +2423,35 @@ fn handle_performance_export(
 }
 
 /// Install a global panic hook that copies the most recent autosave to an
-/// emergency file. This is best-effort: we cannot safely serialize the world
+/// emergency file and writes `logs/crash.txt` with the panic message and a
+/// backtrace. This is best-effort: we cannot safely serialize the world
 /// during a panic, so the next best thing is preserving the last rotating
 /// autosave slot.
 fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // Write logs/crash.txt with the panic message + backtrace so the next
+        // launch can report what happened.
+        let crash_dir = std::path::Path::new("logs");
+        let _ = fs::create_dir_all(crash_dir);
+        let payload = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("<unknown>");
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "<unknown>".to_string());
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        let body = format!(
+            "EvolutionSim panic\nlocation: {location}\nmessage: {payload}\n\n{backtrace}\n"
+        );
+        if let Err(e) = fs::write(crash_dir.join("crash.txt"), body) {
+            eprintln!("panic hook: failed to write logs/crash.txt: {e}");
+        }
+
         let dir = AUTOSAVE_DIR_GLOBAL
             .get()
             .map(String::as_str)
@@ -2428,6 +2479,40 @@ fn install_panic_hook() {
         }
         default_hook(info);
     }));
+}
+
+/// Path of the crash log written by the panic hook.
+pub const CRASH_LOG_PATH: &str = "logs/crash.txt";
+
+/// Details of a crash from the previous session, populated at startup when
+/// `logs/crash.txt` exists. Shown once as a dialog on the main menu.
+#[derive(Resource, Default)]
+pub struct CrashReport {
+    /// First line(s) of the crash message, or `None` if no crash was recorded.
+    pub message: Option<String>,
+}
+
+/// Detect a `logs/crash.txt` left by the panic hook. Returns the panic
+/// location + message if present.
+pub fn check_crash_log() -> Option<String> {
+    let text = fs::read_to_string(CRASH_LOG_PATH).ok()?;
+    // Keep just the "location: ... / message: ..." lines for display.
+    let mut summary = String::new();
+    for line in text.lines() {
+        if line.starts_with("location:") || line.starts_with("message:") {
+            if !summary.is_empty() {
+                summary.push('\n');
+            }
+            summary.push_str(line.trim());
+        }
+    }
+    if summary.is_empty() { Some(text) } else { Some(summary) }
+}
+
+/// Dismiss the crash report dialog — deletes the crash log so it is not
+/// shown again on the next launch.
+pub fn dismiss_crash_log() {
+    let _ = fs::remove_file(CRASH_LOG_PATH);
 }
 
 #[cfg(test)]
@@ -2737,5 +2822,213 @@ mod tests {
         fs::copy(&src, &emergency_path).unwrap();
 
         assert_eq!(fs::read_to_string(&emergency_path).unwrap(), "slot1");
+    }
+
+    /// The committed fixture save (`tests/fixtures/save_v9_minimal.ron`) — a
+    /// minimal but fully populated `SaveData` at the current format version.
+    /// Regenerate with `WRITE_SAVE_FIXTURE=1 cargo test write_save_fixture`.
+    fn minimal_fixture_data() -> SaveData {
+        let mut rng = crate::sim::SimRng(ChaCha8Rng::seed_from_u64(0xF12A_0007));
+        let _ = rng.0.random::<u64>(); // advance so the fixture isn't all-zero
+
+        let genome = crate::genome::Genome::from_rng(&mut rng.0);
+        let creature = CreatureRecord {
+            genome: genome.bytes.to_vec(),
+            x: 100.0,
+            y: 50.0,
+            vx: 0.5,
+            vy: -0.25,
+            energy: 120.0,
+            energy_max: 200.0,
+            age: 42.5,
+            juvenile_elapsed: 0.0,
+            health: 80.0,
+            health_max: 100.0,
+            diet_spec: 0.3,
+            diet_dominant: Some(0),
+            brain: None,
+            memory: vec![],
+        };
+
+        let plant = PlantRecord {
+            species: crate::components::PlantSpecies::Kelp,
+            x: -40.0,
+            y: -60.0,
+            genome_bytes: vec![0u8; 40],
+            growth_age: 10.0,
+            growth_max_depth: 6,
+            growth_current_depth: 3,
+            growth_max_stems: 8,
+            growth_multiplier: 1.0,
+            growth_stem_count: 3,
+            bud_timer_elapsed: 0.5,
+            bud_timer_next_interval: 4.0,
+            bud_timer_min_interval: 2.0,
+            bud_timer_max_interval: 8.0,
+            bud_timer_max_active_buds: 3,
+            skeleton_grown_nodes: 3,
+            skeleton: None,
+            base_angle: 0.0,
+            branch_angle_noise: 0.0,
+            z_offset: 0.0,
+        };
+
+        let stem = StemRecord {
+            plant_index: 0,
+            x: -40.0,
+            y: -50.0,
+            length: 12.0,
+            angle: std::f32::consts::FRAC_PI_2,
+            depth: 1,
+            color: [0.2, 0.7, 0.3],
+            tip_color: None,
+            thickness: 0.8,
+            node_index: 1,
+        };
+
+        let bud = FoodBudRecord {
+            x: 30.0,
+            y: -20.0,
+            remaining: 25.0,
+            max_energy: 40.0,
+            base_size: 4.0,
+            is_meat: true,
+            growth_rate: 0.0,
+            color: [0.7, 0.3, 0.25],
+            plant_index: None,
+            attached_node: None,
+            offset_along: 0.0,
+            has_cluster: false,
+        };
+
+        let microbe = MicrobeRecord {
+            x: 10.0,
+            y: 15.0,
+            vx: 0.0,
+            vy: 0.0,
+            energy: 30.0,
+            microbe_type: MicrobeType::Nutrient,
+        };
+
+        let spore = SporeRecord {
+            species: crate::components::PlantSpecies::Kelp,
+            x: 5.0,
+            y: 5.0,
+            vx: 1.0,
+            vy: 0.5,
+            genome_bytes: vec![0u8; 40],
+            age: 0.0,
+            energy: 8.0,
+            drift_speed: 2.0,
+            lifetime: 30.0,
+        };
+
+        SaveData {
+            version: SAVE_VERSION,
+            rng,
+            stats: SimStats::default(),
+            creatures: vec![creature],
+            plants: vec![plant],
+            stems: vec![stem],
+            food_buds: vec![bud],
+            microbes: vec![microbe],
+            spores: vec![spore],
+            world: None,
+            analytics: AnalyticsData::default(),
+            performance_metrics: PerformanceMetrics::default(),
+            brain_level_unlock: BrainLevelUnlock::default_progression(),
+            innovation_tracker: InnovationTracker::default(),
+            neat_speciation: NeatSpeciation::default(),
+        }
+    }
+
+    /// Writes the fixture save to `tests/fixtures/`. Run explicitly:
+    /// `WRITE_SAVE_FIXTURE=1 cargo test write_save_fixture`
+    #[test]
+    fn write_save_fixture() {
+        if std::env::var("WRITE_SAVE_FIXTURE").is_err() {
+            return;
+        }
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/save_v9_minimal.ron"
+        );
+        std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
+        let text = ron::ser::to_string_pretty(
+            &minimal_fixture_data(),
+            ron::ser::PrettyConfig::default(),
+        )
+        .unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn fixture_save_loads_into_bare_world() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/save_v9_minimal.ron"
+        );
+        let text = fs::read_to_string(path)
+            .expect("committed fixture save missing — run WRITE_SAVE_FIXTURE=1 cargo test write_save_fixture");
+        let mut data: SaveData = ron::from_str(&text)
+            .expect("fixture save must deserialize at the current format version");
+        let mut log = SimLog::default();
+        assert!(verify_save_version(&data, &mut log, 0.0));
+        migrate_save(&mut data);
+        assert_eq!(data.version, SAVE_VERSION);
+
+        let mut world = World::new();
+        world.insert_resource(FoodTextures {
+            plant: Handle::<Image>::default(),
+            meat: Handle::<Image>::default(),
+            meat_decay: core::array::from_fn(|_| Handle::<Image>::default()),
+            spore: Handle::<Image>::default(),
+        });
+        world.insert_resource(crate::components::CreatureTextures {
+            body: Handle::<Image>::default(),
+            segment: Handle::<Image>::default(),
+            tail: Handle::<Image>::default(),
+            fin: Handle::<Image>::default(),
+            microbe: Handle::<Image>::default(),
+            microbe_phototroph: Handle::<Image>::default(),
+            microbe_chemotroph: Handle::<Image>::default(),
+        });
+        world.init_resource::<crate::state::PerformanceMetrics>();
+
+        load_world(&mut world, data);
+
+        assert_eq!(
+            world.query_filtered::<Entity, With<Creature>>().iter(&world).count(),
+            1,
+            "fixture creature should be restored"
+        );
+        assert_eq!(
+            world.query_filtered::<Entity, With<Plant>>().iter(&world).count(),
+            1,
+            "fixture plant should be restored"
+        );
+        assert_eq!(
+            world
+                .query_filtered::<Entity, With<StemSegment>>()
+                .iter(&world)
+                .count(),
+            1,
+            "fixture stem segment should be restored"
+        );
+        assert_eq!(
+            world.query_filtered::<Entity, With<FoodBud>>().iter(&world).count(),
+            1,
+            "fixture food bud should be restored"
+        );
+        assert_eq!(
+            world.query_filtered::<Entity, With<Microbe>>().iter(&world).count(),
+            1,
+            "fixture microbe should be restored"
+        );
+        assert_eq!(
+            world.query_filtered::<Entity, With<Spore>>().iter(&world).count(),
+            1,
+            "fixture spore should be restored"
+        );
     }
 }
