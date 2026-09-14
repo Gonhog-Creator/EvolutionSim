@@ -71,6 +71,7 @@ fn main() {
             charts::ChartsPlugin,
             creature_inspect::CreatureInspectPlugin,
             world_gen::WorldGenPlugin,
+            bevy::sprite_render::Material2dPlugin::<world_mesh::TerrainMaterial>::default(),
         ))
         .run();
 }

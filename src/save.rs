@@ -16,7 +16,8 @@ use crate::genome::{Genome, PlantGenome, PlantSpeciesId};
 use crate::neat::{BrainLevelUnlock, InnovationTracker, NeatSpeciation};
 use crate::plants::{self, BudTimer};
 use crate::state::{
-    AppState, PerformanceMetrics, SimLog, SimStats, SystemTimings, UpsTracker, sim_active,
+    AppState, Paused, PerformanceMetrics, SimLog, SimSpeed, SimStats, SystemTimings, UpsTracker,
+    sim_active,
 };
 use crate::world::{Tile, TileKind, WorldGrid};
 
@@ -29,7 +30,7 @@ const LOG_INTERVAL: f32 = 5.0;
 /// Simulated seconds between performance-log rows.
 const PERFORMANCE_LOG_INTERVAL: f32 = 1.0;
 /// Save format version for forward compatibility.
-const SAVE_VERSION: u32 = 8;
+const SAVE_VERSION: u32 = 9;
 
 const AUTOSAVE_DIR: &str = "saves";
 const AUTOSAVE_PREFIX: &str = "autosave";
@@ -79,9 +80,15 @@ pub(crate) struct CreatureRecord {
     genome: Vec<u8>,
     x: f32,
     y: f32,
+    #[serde(default)]
+    vx: f32,
+    #[serde(default)]
+    vy: f32,
     energy: f32,
     energy_max: f32,
     age: f32,
+    #[serde(default)]
+    juvenile_elapsed: f32,
     health: f32,
     health_max: f32,
     diet_spec: f32,
@@ -259,8 +266,10 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
     let mut creatures_query = world.query::<(
         &CreatureGenome,
         &Position,
+        &Velocity,
         &Energy,
         &Age,
+        &JuvenileState,
         &Health,
         &DietaryLock,
         &CreatureBrain,
@@ -269,32 +278,37 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
     let creatures: Vec<CreatureRecord> = creatures_query
         .iter(world)
         .map(
-            |(genome, pos, energy, age, health, diet, brain, memory)| CreatureRecord {
-                genome: genome.0.bytes.to_vec(),
-                x: pos.0.x,
-                y: pos.0.y,
-                energy: energy.current,
-                energy_max: energy.max,
-                age: age.0,
-                health: health.current,
-                health_max: health.max,
-                diet_spec: diet.specialization,
-                diet_dominant: diet.dominant_type.map(|t| t as u8),
-                brain: Some(brain.clone()),
-                memory: memory
-                    .food
-                    .iter()
-                    .chain(memory.mates.iter())
-                    .chain(memory.predators.iter())
-                    .map(|entry| MemoryRecord {
-                        x: entry.position.x,
-                        y: entry.position.y,
-                        priority: entry.priority,
-                        age: entry.age,
-                        lifetime: entry.lifetime,
-                        memory_type: entry.memory_type,
-                    })
-                    .collect(),
+            |(genome, pos, velocity, energy, age, juvenile, health, diet, brain, memory)| {
+                CreatureRecord {
+                    genome: genome.0.bytes.to_vec(),
+                    x: pos.0.x,
+                    y: pos.0.y,
+                    vx: velocity.0.x,
+                    vy: velocity.0.y,
+                    energy: energy.current,
+                    energy_max: energy.max,
+                    age: age.0,
+                    juvenile_elapsed: juvenile.elapsed,
+                    health: health.current,
+                    health_max: health.max,
+                    diet_spec: diet.specialization,
+                    diet_dominant: diet.dominant_type.map(|t| t as u8),
+                    brain: Some(brain.clone()),
+                    memory: memory
+                        .food
+                        .iter()
+                        .chain(memory.mates.iter())
+                        .chain(memory.predators.iter())
+                        .map(|entry| MemoryRecord {
+                            x: entry.position.x,
+                            y: entry.position.y,
+                            priority: entry.priority,
+                            age: entry.age,
+                            lifetime: entry.lifetime,
+                            memory_type: entry.memory_type,
+                        })
+                        .collect(),
+                }
             },
         )
         .collect();
@@ -579,11 +593,16 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
             )))
         });
         world.entity_mut(id).insert((
+            Velocity(Vec2::new(rec.vx, rec.vy)),
             Energy {
                 current: rec.energy,
                 max: rec.energy_max,
             },
             Age(rec.age),
+            JuvenileState {
+                elapsed: rec.juvenile_elapsed,
+                period: genome.decode().maturation_period,
+            },
             Health {
                 current: rec.health,
                 max: rec.health_max,
@@ -606,6 +625,10 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
     let (meat_texture, plant_texture) = {
         let ft = world.resource::<FoodTextures>();
         (ft.meat.clone(), ft.plant.clone())
+    };
+    let (microbe_phototroph, microbe_chemotroph) = {
+        let ct = world.resource::<crate::components::CreatureTextures>();
+        (ct.microbe_phototroph.clone(), ct.microbe_chemotroph.clone())
     };
     let mut plant_entities: Vec<Entity> = Vec::with_capacity(data.plants.len());
     let mut plant_phenotypes: Vec<(PlantSpecies, crate::genome::PlantPhenotype)> =
@@ -671,7 +694,12 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
                 &orientation,
                 &mut orientation_rng,
             ),
-            _ => crate::plants::build_fan_l_system(rec.species, &phenotype, &orientation, &mut orientation_rng),
+            _ => crate::plants::build_fan_l_system(
+                rec.species,
+                &phenotype,
+                &orientation,
+                &mut orientation_rng,
+            ),
         });
         skeleton.grown_nodes = rec
             .skeleton_grown_nodes
@@ -743,8 +771,8 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
                     plant,
                     base_color,
                     tip_color,
-                    &mut *meshes,
-                    &mut *materials,
+                    &mut meshes,
+                    &mut materials,
                     z_offset,
                     world_angle,
                 );
@@ -838,6 +866,10 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
                 max: 60.0,
             },
             Sprite {
+                image: match rec.microbe_type {
+                    MicrobeType::Nutrient => microbe_chemotroph.clone(),
+                    MicrobeType::Photosynthetic => microbe_phototroph.clone(),
+                },
                 color: microbe_color(rec.microbe_type),
                 custom_size: Some(Vec2::splat(3.0)),
                 ..Default::default()
@@ -940,7 +972,7 @@ impl Plugin for SavePlugin {
             .add_systems(
                 Update,
                 (
-                    load_system,
+                    load_system_exclusive,
                     handle_save_request,
                     autosave_system,
                     handle_performance_export,
@@ -950,7 +982,7 @@ impl Plugin for SavePlugin {
             .add_systems(
                 Update,
                 clear_loaded_from_save
-                    .after(load_system)
+                    .after(load_system_exclusive)
                     .run_if(in_state(AppState::InGame)),
             )
             .add_systems(
@@ -988,8 +1020,10 @@ fn build_save_data(
         (
             &CreatureGenome,
             &Position,
+            &Velocity,
             &Energy,
             &Age,
+            &JuvenileState,
             &Health,
             &DietaryLock,
             &CreatureBrain,
@@ -1018,32 +1052,37 @@ fn build_save_data(
     let creatures: Vec<CreatureRecord> = creature_query
         .iter()
         .map(
-            |(genome, pos, energy, age, health, diet, brain, memory)| CreatureRecord {
-                genome: genome.0.bytes.to_vec(),
-                x: pos.0.x,
-                y: pos.0.y,
-                energy: energy.current,
-                energy_max: energy.max,
-                age: age.0,
-                health: health.current,
-                health_max: health.max,
-                diet_spec: diet.specialization,
-                diet_dominant: diet.dominant_type.map(|t| t as u8),
-                brain: Some(brain.clone()),
-                memory: memory
-                    .food
-                    .iter()
-                    .chain(memory.mates.iter())
-                    .chain(memory.predators.iter())
-                    .map(|entry| MemoryRecord {
-                        x: entry.position.x,
-                        y: entry.position.y,
-                        priority: entry.priority,
-                        age: entry.age,
-                        lifetime: entry.lifetime,
-                        memory_type: entry.memory_type,
-                    })
-                    .collect(),
+            |(genome, pos, velocity, energy, age, juvenile, health, diet, brain, memory)| {
+                CreatureRecord {
+                    genome: genome.0.bytes.to_vec(),
+                    x: pos.0.x,
+                    y: pos.0.y,
+                    vx: velocity.0.x,
+                    vy: velocity.0.y,
+                    energy: energy.current,
+                    energy_max: energy.max,
+                    age: age.0,
+                    juvenile_elapsed: juvenile.elapsed,
+                    health: health.current,
+                    health_max: health.max,
+                    diet_spec: diet.specialization,
+                    diet_dominant: diet.dominant_type.map(|t| t as u8),
+                    brain: Some(brain.clone()),
+                    memory: memory
+                        .food
+                        .iter()
+                        .chain(memory.mates.iter())
+                        .chain(memory.predators.iter())
+                        .map(|entry| MemoryRecord {
+                            x: entry.position.x,
+                            y: entry.position.y,
+                            priority: entry.priority,
+                            age: entry.age,
+                            lifetime: entry.lifetime,
+                            memory_type: entry.memory_type,
+                        })
+                        .collect(),
+                }
             },
         )
         .collect();
@@ -1223,13 +1262,17 @@ fn autosave_system(
     neat_speciation: Res<NeatSpeciation>,
     grid: Res<WorldGrid>,
     mut timings: ResMut<SystemTimings>,
+    mut toasts: ResMut<crate::ui::notifications::Toasts>,
+    time: Res<Time>,
     queries: (
         Query<
             (
                 &CreatureGenome,
                 &Position,
+                &Velocity,
                 &Energy,
                 &Age,
+                &JuvenileState,
                 &Health,
                 &DietaryLock,
                 &CreatureBrain,
@@ -1292,6 +1335,7 @@ fn autosave_system(
     write_save_data(&data, &path, &stats);
     slot.index = (slot.index + 1) % slots;
     timings.record("save", _start.elapsed());
+    toasts.success(time.elapsed_secs(), format!("Autosaved to {}", path));
 
     // Update the global crash-hook state so a panic can copy the latest slot.
     AUTOSAVE_SLOT_COUNT.store(slots, Ordering::Relaxed);
@@ -1312,13 +1356,17 @@ fn handle_save_request(
     neat_speciation: Res<NeatSpeciation>,
     grid: Res<WorldGrid>,
     mut timings: ResMut<SystemTimings>,
+    mut toasts: ResMut<crate::ui::notifications::Toasts>,
+    time: Res<Time>,
     queries: (
         Query<
             (
                 &CreatureGenome,
                 &Position,
+                &Velocity,
                 &Energy,
                 &Age,
+                &JuvenileState,
                 &Health,
                 &DietaryLock,
                 &CreatureBrain,
@@ -1378,6 +1426,7 @@ fn handle_save_request(
     let path = format!("saves/{safe_name}.ron");
     write_save_data(&data, &path, &stats);
     timings.record("save", _start.elapsed());
+    toasts.success(time.elapsed_secs(), format!("Saved to {}", path));
 
     save_request.requested = false;
     save_request.name = None;
@@ -1424,6 +1473,55 @@ pub(crate) fn load_on_enter(world: &mut World) {
     world.resource_mut::<LoadedFromSave>().0 = true;
 }
 
+fn load_system_exclusive(world: &mut World) {
+    let quickload = world
+        .resource::<ButtonInput<KeyCode>>()
+        .just_pressed(KeyCode::F9);
+    let load_path = world
+        .resource_mut::<PendingLoad>()
+        .path
+        .take()
+        .or_else(|| quickload.then(|| SAVE_PATH.to_string()));
+    let Some(load_path) = load_path else {
+        return;
+    };
+
+    let text = match fs::read_to_string(&load_path) {
+        Ok(text) => text,
+        Err(error) => {
+            error!("load: cannot read {load_path}: {error}");
+            return;
+        }
+    };
+    let data: SaveData = match ron::from_str(&text) {
+        Ok(data) => data,
+        Err(error) => {
+            error!("load: parse failed: {error}");
+            return;
+        }
+    };
+
+    let elapsed = world.resource::<SimStats>().elapsed;
+    if !verify_save_version(&data, &mut world.resource_mut::<SimLog>(), elapsed) {
+        return;
+    }
+
+    let creature_count = data.creatures.len();
+    let plant_count = data.plants.len();
+    let stem_count = data.stems.len();
+    let bud_count = data.food_buds.len();
+    let microbe_count = data.microbes.len();
+    let spore_count = data.spores.len();
+    load_world(world, data);
+    world.resource_mut::<LoadedFromSave>().0 = true;
+    world.resource_mut::<Paused>().0 = true;
+    world.resource_mut::<SimSpeed>().0 = 1.0;
+    info!(
+        "load: restored {creature_count} creatures, {plant_count} plants, {stem_count} stems, {bud_count} buds, {microbe_count} microbes, {spore_count} spores from {load_path}"
+    );
+}
+
+#[allow(dead_code)]
 fn load_system(
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
@@ -1434,6 +1532,7 @@ fn load_system(
     mut pending_load: ResMut<PendingLoad>,
     mut loaded: ResMut<LoadedFromSave>,
     food_textures: Res<FoodTextures>,
+    creature_textures: Res<crate::components::CreatureTextures>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     existing_buds: Query<(Entity, Option<&Children>), With<FoodBud>>,
@@ -1603,7 +1702,12 @@ fn load_system(
                 &orientation,
                 &mut orientation_rng,
             ),
-            _ => crate::plants::build_fan_l_system(rec.species, &phenotype, &orientation, &mut orientation_rng),
+            _ => crate::plants::build_fan_l_system(
+                rec.species,
+                &phenotype,
+                &orientation,
+                &mut orientation_rng,
+            ),
         };
         skeleton.grown_nodes = rec
             .skeleton_grown_nodes
@@ -1612,8 +1716,8 @@ fn load_system(
         let tip_color = plants::species_bud_color(rec.species, &phenotype);
         let node_entities = crate::plants::spawn_stem_hierarchy(
             &mut commands,
-            &mut *meshes,
-            &mut *materials,
+            &mut meshes,
+            &mut materials,
             id,
             pos,
             &skeleton,
@@ -1702,6 +1806,10 @@ fn load_system(
                 max: 60.0,
             },
             Sprite {
+                image: match rec.microbe_type {
+                    MicrobeType::Nutrient => creature_textures.microbe_chemotroph.clone(),
+                    MicrobeType::Photosynthetic => creature_textures.microbe_phototroph.clone(),
+                },
                 color: microbe_color(rec.microbe_type),
                 custom_size: Some(Vec2::splat(3.0)),
                 ..Default::default()
@@ -1718,7 +1826,7 @@ fn load_system(
     // ── Restore drifting spores ──
     let spore_count = data.spores.len();
     for rec in &data.spores {
-        commands.spawn(build_spore_bundle(rec, food_textures.plant.clone()));
+        commands.spawn(build_spore_bundle(rec, food_textures.spore.clone()));
     }
 
     // ── Restore stats, analytics, and simulation RNG ──
@@ -1826,8 +1934,17 @@ fn log_system(
     }
 
     info!(
-        "[stats] t={:.0}s pop={} births={} deaths={} fixed={} neat={}",
-        stats.elapsed, stats.population, stats.births, stats.deaths, fixed, neat
+        "[stats] t={:.0}s pop={} microbes={} herb={} omni={} carn={} births={} deaths={} fixed={} neat={}",
+        stats.elapsed,
+        stats.population,
+        stats.microbes,
+        stats.herbivores,
+        stats.omnivores,
+        stats.carnivores,
+        stats.births,
+        stats.deaths,
+        fixed,
+        neat
     );
 }
 
@@ -2506,9 +2623,12 @@ mod tests {
             genome: vec![0u8; 128],
             x: 0.0,
             y: 0.0,
+            vx: 1.5,
+            vy: -2.5,
             energy: 50.0,
             energy_max: 100.0,
             age: 10.0,
+            juvenile_elapsed: 4.0,
             health: 80.0,
             health_max: 100.0,
             diet_spec: 0.0,
@@ -2521,6 +2641,9 @@ mod tests {
         let text =
             ron::ser::to_string_pretty(&fixed_record, ron::ser::PrettyConfig::default()).unwrap();
         let loaded: CreatureRecord = ron::from_str(&text).unwrap();
+        assert_eq!(loaded.vx, 1.5);
+        assert_eq!(loaded.vy, -2.5);
+        assert_eq!(loaded.juvenile_elapsed, 4.0);
         assert!(loaded.brain.is_some());
         let inputs = [0.5f32; crate::neural::N_INPUTS];
         match loaded.brain.unwrap() {
@@ -2538,9 +2661,12 @@ mod tests {
             genome: vec![0u8; 128],
             x: 0.0,
             y: 0.0,
+            vx: 1.5,
+            vy: -2.5,
             energy: 50.0,
             energy_max: 100.0,
             age: 10.0,
+            juvenile_elapsed: 4.0,
             health: 80.0,
             health_max: 100.0,
             diet_spec: 0.0,

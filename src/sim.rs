@@ -1,4 +1,5 @@
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
+use bevy::ecs::relationship::Relationship;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use rand::{RngExt, SeedableRng};
@@ -14,6 +15,7 @@ use crate::creature_ai::{
     NeuralActions, motor_system, neural_ai_system, neural_attack_system, sensor_system,
     signal_emission_system,
 };
+use crate::creature_inspect::SelectionRing;
 use crate::genome::{FoodType, Genome, MutationParams, SpeciesId};
 use crate::neat::{
     BrainLevelUnlock, InnovationTracker, NEAT_COMPATIBILITY_THRESHOLD, NeatGenome, NeatSpeciation,
@@ -21,7 +23,8 @@ use crate::neat::{
 use crate::neural::{Brain, BrainSize};
 use crate::spatial::{SensorEntry, SensorSpatialHash, SpatialHash, rebuild_spatial_hash};
 use crate::state::{AppState, SimLog, SimSpeed, SimStats, SystemTimings, sim_active};
-use crate::world::{LightGrid, WorldGrid, do_saturation};
+use crate::world::{LightGrid, WorldGrid, do_saturation, flags};
+use crate::world_mesh::DriftParticle;
 
 const SPATIAL_CELL_SIZE: f32 = 100.0;
 /// Energy gained per unit of food bud consumed.
@@ -103,6 +106,8 @@ const NEAT_SPECIATION_INTERVAL: f32 = 30.0;
 // --- Microbe constants ---
 /// Maximum microbe population.
 const MICROBE_MAX_POPULATION: usize = 500;
+const INITIAL_PHOTOTROPH_COUNT: usize = 60;
+const INITIAL_CHEMOTROPH_COUNT: usize = 60;
 /// Fraction of tile nutrients a microbe absorbs per second.
 const MICROBE_ABSORB_RATE: f32 = 0.03;
 /// Energy at which a microbe will split into two.
@@ -226,9 +231,12 @@ impl Plugin for SimulationPlugin {
                     spawn_food_cluster_nodes,
                     food_cluster_render_system,
                     food_shrink_system,
+                    meat_decay_texture_system,
                     eating_animation_system,
                     juvenile_visual_scale_system.after(sync_transforms),
-                ),
+                    creature_part_oscillation_system.after(sync_transforms),
+                )
+                    .run_if(in_state(AppState::InGame)),
             );
     }
 }
@@ -237,6 +245,13 @@ fn load_food_textures(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.insert_resource(FoodTextures {
         plant: asset_server.load("foods/plant_food.png"),
         meat: asset_server.load("foods/meat_food.png"),
+        meat_decay: [
+            asset_server.load("foods/meat_food.png"),
+            asset_server.load("foods/meat_decay_1.png"),
+            asset_server.load("foods/meat_decay_2.png"),
+            asset_server.load("foods/meat_decay_3.png"),
+        ],
+        spore: asset_server.load("foods/spore.png"),
     });
 }
 
@@ -247,6 +262,41 @@ fn load_creature_textures(mut commands: Commands, asset_server: Res<AssetServer>
         tail: asset_server.load("creatures/tail.png"),
         fin: asset_server.load("creatures/fin.png"),
         microbe: asset_server.load("creatures/microbe_base.png"),
+        microbe_phototroph: asset_server.load("foods/microbe_phototroph.png"),
+        microbe_chemotroph: asset_server.load("foods/microbe_chemotroph.png"),
+    });
+    commands.insert_resource(CreaturePartTextures {
+        bodies: [
+            asset_server.load("creatures/parts/body_round.png"),
+            asset_server.load("creatures/parts/body_streamlined.png"),
+            asset_server.load("creatures/parts/body_flat.png"),
+            asset_server.load("creatures/parts/body_long.png"),
+        ],
+        segments: [
+            asset_server.load("creatures/parts/segment_round.png"),
+            asset_server.load("creatures/parts/segment_armored.png"),
+            asset_server.load("creatures/parts/segment_soft.png"),
+        ],
+        tails: [
+            asset_server.load("creatures/parts/tail_paddle.png"),
+            asset_server.load("creatures/parts/tail_forked.png"),
+            asset_server.load("creatures/parts/tail_whip.png"),
+            asset_server.load("creatures/parts/tail_fan.png"),
+        ],
+        fins: [
+            asset_server.load("creatures/parts/fin_round.png"),
+            asset_server.load("creatures/parts/fin_pointed.png"),
+            asset_server.load("creatures/parts/fin_frill.png"),
+        ],
+        eye_sclera: asset_server.load("creatures/parts/eye_sclera.png"),
+        eye_iris: asset_server.load("creatures/parts/eye_iris.png"),
+        mouths: [
+            asset_server.load("creatures/parts/mouth_grazer.png"),
+            asset_server.load("creatures/parts/mouth_omnivore.png"),
+            asset_server.load("creatures/parts/mouth_carnivore.png"),
+        ],
+        gland: asset_server.load("creatures/parts/gland.png"),
+        glow_spot: asset_server.load("creatures/parts/glow_spot.png"),
     });
 }
 
@@ -266,7 +316,6 @@ fn spawn_initial_microbes(
     mut commands: Commands,
     settings: Res<Settings>,
     mut grid: ResMut<WorldGrid>,
-    light_grid: Res<LightGrid>,
     mut stats: ResMut<SimStats>,
     loaded: Res<crate::save::LoadedFromSave>,
     creature_textures: Res<CreatureTextures>,
@@ -284,78 +333,93 @@ fn spawn_initial_microbes(
     let half_h = world_height / 2.0;
 
     let mut rng = ChaCha8Rng::seed_from_u64(settings.simulation.seed);
-    let microbe_texture = creature_textures.microbe.clone();
-    let mut spawned = 0;
+    let microbe_phototroph = creature_textures.microbe_phototroph.clone();
+    let microbe_chemotroph = creature_textures.microbe_chemotroph.clone();
+    let mut phototroph_tiles = Vec::new();
+    let mut vent_tiles = Vec::new();
+    let mut vent_fallback_tiles = Vec::new();
     for ty in 0..h {
         for tx in 0..w {
             let tile = grid.tile(tx, ty);
-            if tile.kind.is_solid() {
+            if !tile.kind.is_water() {
                 continue;
             }
-
-            // Determine microbe type based on tile conditions.
-            // Nutrient microbes spawn on nutrient-rich tiles (chemotrophs).
-            // Photosynthetic microbes need light + minimal nutrients (like real
-            // phytoplankton that grow in sunlit surface waters with trace minerals).
-            let light: f32 = light_grid.light(tx, ty).spectrum.bands.iter().sum();
-            let microbe_type = if tile.kind.is_water()
+            if matches!(tile.biome, Biome::SunlitShallows | Biome::CoralReef)
+                && ty as f32 / h as f32 <= 0.34
                 && tile.nutrients >= MICROBE_SPAWN_PHOTO_NUTRIENT_THRESHOLD
-                && light >= MICROBE_SPAWN_LIGHT_THRESHOLD
-                && rng.random::<f32>() < 0.15
             {
-                grid.tile_mut(tx, ty).nutrients = 0.0;
-                Some(MicrobeType::Photosynthetic)
-            } else if tile.kind.is_water()
+                phototroph_tiles.push((tx, ty));
+            }
+            if tile.biome == Biome::HydrothermalVent
                 && tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD
-                && rng.random::<f32>() < 0.15
             {
-                grid.tile_mut(tx, ty).nutrients = 0.0;
-                Some(MicrobeType::Nutrient)
-            } else {
-                None
-            };
-
-            if let Some(mt) = microbe_type {
-                let pos = Vec2::new(
-                    (tx as f32 + 0.5) * tile_w - half_w,
-                    half_h - (ty as f32 + 0.5) * tile_h,
-                );
-                let color = match mt {
-                    MicrobeType::Nutrient => Color::srgb(0.85, 0.55, 0.15),
-                    MicrobeType::Photosynthetic => Color::srgb(0.2, 0.8, 0.2),
-                };
-                commands.spawn((
-                    Microbe,
-                    mt,
-                    Position(pos),
-                    Velocity(Vec2::ZERO),
-                    Energy {
-                        current: 30.0,
-                        max: MICROBE_MAX_ENERGY,
-                    },
-                    Sprite {
-                        image: microbe_texture.clone(),
-                        color,
-                        custom_size: Some(Vec2::splat(MICROBE_SIZE)),
-                        ..Default::default()
-                    },
-                    Transform::from_translation(pos.extend(0.5)),
-                    BoundingBox {
-                        half_w: MICROBE_SIZE / 2.0,
-                        half_h: MICROBE_SIZE / 2.0,
-                    },
-                    DespawnOnExit(AppState::InGame),
-                ));
-                spawned += 1;
-                stats.biogenesis += 1;
-                if spawned >= MICROBE_MAX_POPULATION {
-                    break;
+                if tile.terrain_flags & flags::VENT != 0 {
+                    vent_tiles.push((tx, ty));
+                } else {
+                    vent_fallback_tiles.push((tx, ty));
                 }
             }
         }
-        if spawned >= MICROBE_MAX_POPULATION {
-            break;
+    }
+    for tiles in [
+        &mut phototroph_tiles,
+        &mut vent_tiles,
+        &mut vent_fallback_tiles,
+    ] {
+        for index in (1..tiles.len()).rev() {
+            let swap_with = rng.random_range(0..=index);
+            tiles.swap(index, swap_with);
         }
+    }
+    vent_tiles.extend(vent_fallback_tiles);
+
+    let spawn_tiles = phototroph_tiles
+        .into_iter()
+        .take(INITIAL_PHOTOTROPH_COUNT)
+        .map(|tile| (tile, MicrobeType::Photosynthetic))
+        .chain(
+            vent_tiles
+                .into_iter()
+                .take(INITIAL_CHEMOTROPH_COUNT)
+                .map(|tile| (tile, MicrobeType::Nutrient)),
+        );
+    for ((tx, ty), microbe_type) in spawn_tiles {
+        grid.tile_mut(tx, ty).nutrients *= 0.5;
+        let pos = Vec2::new(
+            (tx as f32 + 0.5) * tile_w - half_w,
+            half_h - (ty as f32 + 0.5) * tile_h,
+        );
+        let color = match microbe_type {
+            MicrobeType::Nutrient => Color::srgb(0.85, 0.55, 0.15),
+            MicrobeType::Photosynthetic => Color::srgb(0.2, 0.8, 0.2),
+        };
+        let microbe_tex = match microbe_type {
+            MicrobeType::Nutrient => microbe_chemotroph.clone(),
+            MicrobeType::Photosynthetic => microbe_phototroph.clone(),
+        };
+        commands.spawn((
+            Microbe,
+            microbe_type,
+            Position(pos),
+            Velocity(Vec2::ZERO),
+            Energy {
+                current: 30.0,
+                max: MICROBE_MAX_ENERGY,
+            },
+            Sprite {
+                image: microbe_tex,
+                color,
+                custom_size: Some(Vec2::splat(MICROBE_SIZE)),
+                ..Default::default()
+            },
+            Transform::from_translation(pos.extend(0.5)),
+            BoundingBox {
+                half_w: MICROBE_SIZE / 2.0,
+                half_h: MICROBE_SIZE / 2.0,
+            },
+            DespawnOnExit(AppState::InGame),
+        ));
+        stats.biogenesis += 1;
     }
     commands.insert_resource(SimRng(rng));
 }
@@ -803,8 +867,10 @@ fn metabolism_system(
 
         // Scale base metabolism with size^0.75 (Kleiber's law)
         let size_scaling = phenotype.0.size.powf(0.75);
-        let total_metabolism =
-            (phenotype.0.metabolism * size_scaling) + vision_cost + body_plan.0.organ_metabolic_cost() + neural_cost;
+        let total_metabolism = (phenotype.0.metabolism * size_scaling)
+            + vision_cost
+            + body_plan.0.organ_metabolic_cost()
+            + neural_cost;
 
         let cost = total_metabolism * thermo_mult * o2_mult * pressure_mult * dt * 0.14;
         energy.current -= cost;
@@ -966,10 +1032,14 @@ fn reproduction_system(
         mate_entity: Option<Entity>,
     }
     let mut actions: Vec<ReproAction> = Vec::new();
+    let available_slots = settings.simulation.population_cap.saturating_sub(pop);
 
     {
         let mut query = queries.p0();
         for (entity, pos, mut energy, phenotype, parent_species) in query.iter_mut() {
+            if actions.len() >= available_slots {
+                break;
+            }
             if energy.current < energy.max * 0.65 {
                 continue;
             }
@@ -1030,7 +1100,7 @@ fn reproduction_system(
 
     // Execute crossover + spawns outside of ParamSet borrow.
     // Re-check the cap for each spawn so a single frame cannot blow past it.
-    let mut spawn_budget = settings.simulation.population_cap.saturating_sub(pop);
+    let mut spawn_budget = available_slots;
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     for action in actions.drain(..) {
@@ -1251,13 +1321,8 @@ fn attack_system(
                 state.cooldown_elapsed = 0.0;
 
                 // Deal damage only if target is still alive and in range.
-                if let Ok((
-                    mut victim_health,
-                    victim_phenotype,
-                    _,
-                    victim_pos,
-                    victim_juv,
-                )) = victim_query.get_mut(target)
+                if let Ok((mut victim_health, victim_phenotype, _, victim_pos, victim_juv)) =
+                    victim_query.get_mut(target)
                     && victim_health.current > 0.0
                     && pos.0.distance(victim_pos.0) <= ATTACK_RANGE
                 {
@@ -1362,7 +1427,6 @@ fn microbe_system(
     } = &mut *local;
     let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
-    let microbe_texture = creature_textures.microbe.clone();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
@@ -1475,6 +1539,10 @@ fn microbe_system(
             MicrobeType::Nutrient => Color::srgb(0.85, 0.55, 0.15),
             MicrobeType::Photosynthetic => Color::srgb(0.2, 0.8, 0.2),
         };
+        let microbe_tex = match microbe_type {
+            MicrobeType::Nutrient => creature_textures.microbe_chemotroph.clone(),
+            MicrobeType::Photosynthetic => creature_textures.microbe_phototroph.clone(),
+        };
         commands.spawn((
             Microbe,
             microbe_type,
@@ -1485,7 +1553,7 @@ fn microbe_system(
                 max: MICROBE_MAX_ENERGY,
             },
             Sprite {
-                image: microbe_texture.clone(),
+                image: microbe_tex,
                 color,
                 custom_size: Some(Vec2::splat(MICROBE_SIZE)),
                 ..Default::default()
@@ -1559,7 +1627,7 @@ fn microbe_system(
     // Respawn microbes when population is low.
     // Tries nutrient-rich tiles first (chemotrophs), then well-lit tiles (phototrophs).
     // Uses a fractional accumulator so spawn rate is frame-rate independent.
-    let current_pop = population + clone_count;
+    let mut current_pop = population + clone_count;
     if current_pop < MICROBE_MAX_POPULATION {
         *respawn_accum += MICROBE_RESPAWN_RATE * dt;
         let w = settings.simulation.world_tiles_width;
@@ -1603,6 +1671,10 @@ fn microbe_system(
                         MicrobeType::Nutrient => Color::srgb(0.85, 0.55, 0.15),
                         MicrobeType::Photosynthetic => Color::srgb(0.2, 0.8, 0.2),
                     };
+                    let microbe_tex = match mt {
+                        MicrobeType::Nutrient => creature_textures.microbe_chemotroph.clone(),
+                        MicrobeType::Photosynthetic => creature_textures.microbe_phototroph.clone(),
+                    };
                     commands.spawn((
                         Microbe,
                         mt,
@@ -1613,7 +1685,7 @@ fn microbe_system(
                             max: MICROBE_MAX_ENERGY,
                         },
                         Sprite {
-                            image: microbe_texture.clone(),
+                            image: microbe_tex,
                             color,
                             custom_size: Some(Vec2::splat(MICROBE_SIZE)),
                             ..Default::default()
@@ -1626,6 +1698,7 @@ fn microbe_system(
                         DespawnOnExit(AppState::InGame),
                     ));
                     stats.biogenesis += 1;
+                    current_pop += 1;
                     spawned_one = true;
                     break;
                 }
@@ -1962,7 +2035,9 @@ fn memory_formation_system(
                 else {
                     continue;
                 };
-                if other_species == species_id && other_energy.current >= other_energy.max * MEMORY_MATE_ENERGY_FRACTION {
+                if other_species == species_id
+                    && other_energy.current >= other_energy.max * MEMORY_MATE_ENERGY_FRACTION
+                {
                     let priority = 0.5 + 0.5 * distance_factor;
                     memory.remember(MemoryEntry::new(
                         entry.entity,
@@ -2128,6 +2203,10 @@ fn stats_system(
             crate::genome::Diet::Omnivore => omnivores += 1,
         }
     }
+    stats.herbivores = herbivores;
+    stats.omnivores = omnivores;
+    stats.carnivores = carnivores;
+    stats.microbes = microbe_count;
     stats.population = herbivores + omnivores + carnivores + microbe_count;
     stats.elapsed += time.delta_secs() * sim_speed.0;
 
@@ -2175,30 +2254,29 @@ fn stats_system(
         }
     };
 
-    let plant_counts = if stats.elapsed - analytics.last_sample_time
-        >= crate::analytics::SAMPLE_INTERVAL
-    {
-        let plant_population = plant_query.iter().count();
-        let mut species_set = std::collections::HashSet::new();
-        for species in plant_query.iter() {
-            species_set.insert(*species);
-        }
-        let plant_species = species_set.len();
-        // Default averages for now - could be computed from plant genomes
-        crate::analytics::PlantCounts {
-            plant_species,
-            plant_population,
-            avg_bud_growth_rate: 1.0,
-            avg_spore_emission_rate: 0.5,
-        }
-    } else {
-        crate::analytics::PlantCounts {
-            plant_species: 0,
-            plant_population: 0,
-            avg_bud_growth_rate: 0.0,
-            avg_spore_emission_rate: 0.0,
-        }
-    };
+    let plant_counts =
+        if stats.elapsed - analytics.last_sample_time >= crate::analytics::SAMPLE_INTERVAL {
+            let plant_population = plant_query.iter().count();
+            let mut species_set = std::collections::HashSet::new();
+            for species in plant_query.iter() {
+                species_set.insert(*species);
+            }
+            let plant_species = species_set.len();
+            // Default averages for now - could be computed from plant genomes
+            crate::analytics::PlantCounts {
+                plant_species,
+                plant_population,
+                avg_bud_growth_rate: 1.0,
+                avg_spore_emission_rate: 0.5,
+            }
+        } else {
+            crate::analytics::PlantCounts {
+                plant_species: 0,
+                plant_population: 0,
+                avg_bud_growth_rate: 0.0,
+                avg_spore_emission_rate: 0.0,
+            }
+        };
 
     analytics.sample(
         &stats,
@@ -2219,7 +2297,12 @@ fn stats_system(
 fn sync_transforms(
     mut query: Query<
         (&Position, &Velocity, &mut Transform),
-        (Without<StemSegment>, Without<FoodBud>),
+        (
+            Without<StemSegment>,
+            Without<FoodBud>,
+            Without<SelectionRing>,
+            Without<DriftParticle>,
+        ),
     >,
     mut timings: ResMut<crate::state::SystemTimings>,
 ) {
@@ -2244,12 +2327,69 @@ fn sync_transforms(
 /// untouchable. Body-plan segments are children of the main creature and
 /// inherit the parent scale through Bevy's transform propagation.
 fn juvenile_visual_scale_system(
-    mut query: Query<(&JuvenileState, &mut Transform), With<Creature>>,
+    mut query: Query<
+        (&JuvenileState, &mut Transform),
+        (
+            With<Creature>,
+            Without<SelectionRing>,
+            Without<DriftParticle>,
+        ),
+    >,
 ) {
     for (juv, mut transform) in query.iter_mut() {
         let s = juv.mature_factor();
         transform.scale.x = s;
         transform.scale.y = s;
+    }
+}
+
+/// Animate tail and fin child sprites with a subtle oscillation driven by
+/// the creature's speed. Faster creatures oscillate faster and with more
+/// amplitude. The oscillation is purely cosmetic and runs in `Update`.
+fn creature_part_oscillation_system(
+    time: Res<Time>,
+    parent_query: Query<&Velocity, With<Creature>>,
+    mut tail_query: Query<
+        (&TailSprite, &mut Transform, &ChildOf),
+        (
+            Without<SelectionRing>,
+            Without<DriftParticle>,
+            Without<FinSprite>,
+            Without<Creature>,
+        ),
+    >,
+    mut fin_query: Query<
+        (&FinSprite, &mut Transform, &ChildOf),
+        (
+            Without<SelectionRing>,
+            Without<DriftParticle>,
+            Without<TailSprite>,
+            Without<Creature>,
+        ),
+    >,
+) {
+    let t = time.elapsed_secs();
+    for (tail, mut transform, parent) in tail_query.iter_mut() {
+        let Ok(velocity) = parent_query.get(parent.get()) else {
+            continue;
+        };
+        let speed = velocity.0.length();
+        let freq = 4.0 + speed * 0.15;
+        let amp = (0.05 + speed * 0.004).min(0.25);
+        let wave = (t * freq).sin() * amp;
+        transform.translation.x = tail.base_x + wave * 0.3;
+        transform.translation.y = wave;
+        transform.rotation = Quat::from_rotation_z(wave * 0.5);
+    }
+    for (fin, mut transform, parent) in fin_query.iter_mut() {
+        let Ok(velocity) = parent_query.get(parent.get()) else {
+            continue;
+        };
+        let speed = velocity.0.length();
+        let freq = 3.0 + speed * 0.1;
+        let amp = (0.02 + speed * 0.002).min(0.12);
+        let wave = (t * freq).sin() * amp;
+        transform.translation.y = fin.base_y + wave;
     }
 }
 
@@ -2260,6 +2400,27 @@ fn food_shrink_system(mut query: Query<(&FoodBud, &mut Sprite), Without<FoodClus
         let frac = bud.fraction();
         let scale = 0.3 + frac * 0.7;
         sprite.custom_size = Some(Vec2::splat(bud.base_size * scale));
+    }
+}
+
+/// Swap meat sprite textures based on decay progress (P3-7).
+/// Uses 4 frames: fresh, slight, moderate, advanced.
+fn meat_decay_texture_system(
+    food_textures: Res<FoodTextures>,
+    mut query: Query<(&mut Sprite, &MeatDecay), Without<FoodCluster>>,
+) {
+    for (mut sprite, decay) in query.iter_mut() {
+        let frac = (decay.elapsed / MEAT_DECAY_TIME).clamp(0.0, 1.0);
+        let frame = if frac < 0.25 {
+            0
+        } else if frac < 0.5 {
+            1
+        } else if frac < 0.75 {
+            2
+        } else {
+            3
+        };
+        sprite.image = food_textures.meat_decay[frame].clone();
     }
 }
 
@@ -2364,25 +2525,37 @@ fn eating_animation_system(
 }
 
 /// Spawn cosmetic child sprites for creatures whose body plan hasn't been visualized yet.
-/// Segments, tail, and fins are children of the creature entity and move with it.
-fn spawn_body_plan_segments(
+/// Segments, tail, fins, eyes, mouth, and gland are children of the creature entity and
+/// move with it. All child sprites are cosmetic — physics collider stays a single box.
+pub fn spawn_body_plan_segments(
     mut commands: Commands,
     creature_textures: Option<Res<CreatureTextures>>,
-    query: Query<(Entity, &CreatureBodyPlan, &Sprite), (With<Creature>, Without<BodyPlanSpawned>)>,
+    part_textures: Option<Res<CreaturePartTextures>>,
+    query: Query<
+        (Entity, &CreatureBodyPlan, &CreaturePhenotype, &Sprite),
+        (With<Creature>, Without<BodyPlanSpawned>),
+    >,
 ) {
     let body_tex = creature_textures.as_ref().map(|t| t.body.clone());
     let seg_tex = creature_textures.as_ref().map(|t| t.segment.clone());
     let tail_tex = creature_textures.as_ref().map(|t| t.tail.clone());
     let fin_tex = creature_textures.as_ref().map(|t| t.fin.clone());
 
-    for (entity, body_plan, sprite) in query.iter() {
+    for (entity, body_plan, phenotype, sprite) in query.iter() {
         let base_size = sprite.custom_size.unwrap_or(Vec2::splat(8.0));
         let base_color = sprite.color;
         let bp = &body_plan.0;
+        let ph = &phenotype.0;
         let n_segs = bp.segments.len();
 
-        // Apply body texture to the main creature sprite (Factorio-style tint).
-        if let Some(tex) = &body_tex {
+        // Pick the body silhouette from the part kit when available; fall back
+        // to the legacy single body texture otherwise.
+        let body_image = part_textures
+            .as_ref()
+            .and_then(|p| p.bodies.get(bp.body_style as usize))
+            .cloned()
+            .or_else(|| body_tex.clone());
+        if let Some(tex) = &body_image {
             commands.entity(entity).insert(Sprite {
                 image: tex.clone(),
                 color: base_color,
@@ -2391,8 +2564,58 @@ fn spawn_body_plan_segments(
             });
         }
 
+        // Mouth style from diet: 0=grazer (herbivore), 1=omnivore, 2=carnivore.
+        let mouth_style = match crate::genome::derive_diet(ph.food_mask) {
+            crate::genome::Diet::Herbivore => 0usize,
+            crate::genome::Diet::Omnivore => 1,
+            crate::genome::Diet::Carnivore => 2,
+        };
+
+        // P3-5: Derive a secondary tint for pattern overlay from the genome.
+        // The secondary tint is a shifted version of the base color.
+        let base_srgba = base_color.to_srgba();
+        let secondary_color = Color::srgba(
+            (base_srgba.red * 0.7 + 0.3).min(1.0),
+            (base_srgba.green * 0.7 + 0.2).min(1.0),
+            (base_srgba.blue * 0.7 + 0.1).min(1.0),
+            0.35,
+        );
+
         commands.entity(entity).with_children(|parent| {
+            // P3-5: 1px outline layer — a slightly larger dark version of the
+            // body sprite placed behind everything to create a silhouette edge.
+            if let Some(outline_tex) = &body_image {
+                parent.spawn((
+                    Sprite {
+                        image: outline_tex.clone(),
+                        color: Color::srgba(0.05, 0.05, 0.08, 0.9),
+                        custom_size: Some(base_size * 1.08),
+                        ..default()
+                    },
+                    Transform::from_xyz(0.0, 0.0, -0.15),
+                ));
+            }
+
+            // P3-5: Pattern overlay — a semi-transparent secondary-tinted body
+            // sprite on top of the main body for visual variety.
+            if let Some(pattern_tex) = &body_image {
+                parent.spawn((
+                    Sprite {
+                        image: pattern_tex.clone(),
+                        color: secondary_color,
+                        custom_size: Some(base_size * 0.85),
+                        ..default()
+                    },
+                    Transform::from_xyz(0.0, 0.0, 0.02),
+                ));
+            }
+
             // Body segments behind the main body
+            let seg_image = part_textures
+                .as_ref()
+                .and_then(|p| p.segments.get(bp.segment_style as usize))
+                .cloned()
+                .or_else(|| seg_tex.clone());
             for (i, &(offset_x, scale)) in bp.segments.iter().enumerate() {
                 let seg_size = base_size * scale;
                 let c = base_color.to_srgba();
@@ -2418,7 +2641,7 @@ fn spawn_body_plan_segments(
 
                 parent.spawn((
                     Sprite {
-                        image: seg_tex.clone().unwrap_or_default(),
+                        image: seg_image.clone().unwrap_or_default(),
                         color: seg_color,
                         custom_size: Some(seg_size),
                         ..default()
@@ -2436,39 +2659,151 @@ fn spawn_body_plan_segments(
                 } else {
                     -base_size.x * 0.5 - tail_len * 0.5
                 };
+                let tail_image = part_textures
+                    .as_ref()
+                    .and_then(|p| p.tails.get(bp.tail_style as usize))
+                    .cloned()
+                    .or_else(|| tail_tex.clone());
                 parent.spawn((
                     Sprite {
-                        image: tail_tex.clone().unwrap_or_default(),
+                        image: tail_image.unwrap_or_default(),
                         color: base_color,
                         custom_size: Some(Vec2::new(tail_len, tail_thickness)),
                         ..default()
                     },
                     Transform::from_xyz(tail_x, 0.0, -0.2),
+                    TailSprite { base_x: tail_x },
                 ));
             }
 
-            // Lateral fins: two thin rectangles on the sides of the main body
+            // Lateral fins: dorsal (top) and ventral (bottom) fins attached
+            // to the body edge, extending outward. The fin texture is square
+            // and the fin shape fills it, so we preserve aspect ratio and
+            // overlap the base into the body for a natural attachment.
             if bp.fin_size > 0.05 {
-                let fin_len = bp.fin_size * base_size.x * 0.8;
-                let fin_thickness = base_size.y * 0.2;
-                let fin_y = base_size.y * 0.5;
+                let fin_dim = base_size.y * (0.35 + 0.45 * bp.fin_size);
+                let fin_image = part_textures
+                    .as_ref()
+                    .and_then(|p| p.fins.get(bp.fin_style as usize))
+                    .cloned()
+                    .or_else(|| fin_tex.clone());
+                // Dorsal fin: base overlaps into body, tip extends upward.
+                let dorsal_y = base_size.y * 0.5 - fin_dim * 0.25;
                 parent.spawn((
                     Sprite {
-                        image: fin_tex.clone().unwrap_or_default(),
+                        image: fin_image.clone().unwrap_or_default(),
                         color: base_color,
-                        custom_size: Some(Vec2::new(fin_len, fin_thickness)),
+                        custom_size: Some(Vec2::splat(fin_dim)),
                         ..default()
                     },
-                    Transform::from_xyz(0.0, fin_y, -0.15),
+                    Transform::from_xyz(0.0, dorsal_y, -0.15),
+                    FinSprite { base_y: dorsal_y },
+                ));
+                // Ventral fin: mirrored, extends downward.
+                let ventral_y = -base_size.y * 0.5 + fin_dim * 0.25;
+                parent.spawn((
+                    Sprite {
+                        image: fin_image.unwrap_or_default(),
+                        color: base_color,
+                        custom_size: Some(Vec2::splat(fin_dim)),
+                        ..default()
+                    },
+                    Transform::from_xyz(0.0, ventral_y, -0.15),
+                    FinSprite { base_y: ventral_y },
+                ));
+            }
+
+            // Eyes: sclera + iris sprites placed near the head, oriented by
+            // eye_angles. eye_count is 0..2. A single eye sits on the head; two
+            // eyes flank the head at the genome-specified angles.
+            if ph.eye_count > 0
+                && let Some(p) = part_textures.as_ref()
+            {
+                let head_x = base_size.x * 0.35;
+                let eye_radius = base_size.y * 0.18;
+                let eye_size = Vec2::splat(eye_radius * 2.0);
+                let angles = if ph.eye_count == 1 {
+                    [0.0f32, 0.0]
+                } else {
+                    [ph.eye_angles[0], ph.eye_angles[1]]
+                };
+                for ang in angles.iter().take(ph.eye_count.min(2)) {
+                    let ex = head_x + ang.cos() * base_size.x * 0.05;
+                    let ey = ang.sin() * base_size.y * 0.25;
+                    parent.spawn((
+                        Sprite {
+                            image: p.eye_sclera.clone(),
+                            color: Color::WHITE,
+                            custom_size: Some(eye_size),
+                            ..default()
+                        },
+                        Transform::from_xyz(ex, ey, 0.1),
+                    ));
+                    parent.spawn((
+                        Sprite {
+                            image: p.eye_iris.clone(),
+                            color: Color::srgb(
+                                0.4 + 0.4 * ph.color[0],
+                                0.4 + 0.4 * ph.color[1],
+                                0.4 + 0.4 * ph.color[2],
+                            ),
+                            custom_size: Some(eye_size * 0.6),
+                            ..default()
+                        },
+                        Transform::from_xyz(ex, ey, 0.15),
+                    ));
+                }
+            }
+
+            // Mouth: placed at the front of the head, sized by mouth_size.
+            // Style is chosen by diet. Jaw size scales the mouth slightly.
+            if bp.mouth_size > 0.05
+                && let Some(p) = part_textures.as_ref()
+            {
+                let mouth_size =
+                    base_size.y * (0.25 + 0.35 * bp.mouth_size + 0.1 * bp.jaw_size) * 0.5;
+                let mouth_image = p.mouths.get(mouth_style).cloned().unwrap_or_default();
+                let mouth_x = base_size.x * 0.45;
+                parent.spawn((
+                    Sprite {
+                        image: mouth_image,
+                        color: Color::WHITE,
+                        custom_size: Some(Vec2::splat(mouth_size)),
+                        ..default()
+                    },
+                    Transform::from_xyz(mouth_x, 0.0, 0.05),
+                ));
+            }
+
+            // Gland / bioluminescent spot: placed mid-body, glows when present.
+            if bp.gland_size > 0.05
+                && let Some(p) = part_textures.as_ref()
+            {
+                let gland_size = base_size.y * (0.15 + 0.25 * bp.gland_size);
+                let gland_x = base_size.x * 0.1;
+                let gland_color = Color::srgba(
+                    (0.6 + 0.4 * ph.color[0]).min(1.0),
+                    (0.7 + 0.3 * ph.color[1]).min(1.0),
+                    (0.8 + 0.2 * ph.color[2]).min(1.0),
+                    0.9,
+                );
+                parent.spawn((
+                    Sprite {
+                        image: p.glow_spot.clone(),
+                        color: gland_color,
+                        custom_size: Some(Vec2::splat(gland_size)),
+                        ..default()
+                    },
+                    Transform::from_xyz(gland_x, 0.0, 0.2),
                 ));
                 parent.spawn((
                     Sprite {
-                        image: fin_tex.clone().unwrap_or_default(),
-                        color: base_color,
-                        custom_size: Some(Vec2::new(fin_len, fin_thickness)),
+                        image: p.gland.clone(),
+                        color: gland_color,
+                        custom_size: Some(Vec2::splat(gland_size * 0.6)),
                         ..default()
                     },
-                    Transform::from_xyz(0.0, -fin_y, -0.15),
+                    Transform::from_xyz(gland_x, 0.0, 0.25),
                 ));
             }
         });
@@ -2514,6 +2849,8 @@ mod tests {
             .insert_resource(FoodTextures {
                 plant: Handle::<Image>::default(),
                 meat: Handle::<Image>::default(),
+                meat_decay: core::array::from_fn(|_| Handle::<Image>::default()),
+                spore: Handle::<Image>::default(),
             })
             .insert_resource(CreatureTextures {
                 body: Handle::<Image>::default(),
@@ -2521,7 +2858,10 @@ mod tests {
                 tail: Handle::<Image>::default(),
                 fin: Handle::<Image>::default(),
                 microbe: Handle::<Image>::default(),
+                microbe_phototroph: Handle::<Image>::default(),
+                microbe_chemotroph: Handle::<Image>::default(),
             })
+            .insert_resource(CreaturePartTextures::default())
             .insert_resource(Time::<()>::default())
             .add_systems(First, advance_test_time)
             .add_systems(
@@ -2698,8 +3038,7 @@ mod tests {
         );
 
         let text = std::fs::read_to_string(&path).expect("read golden snapshot");
-        let expected: DeterministicSnapshot =
-            ron::from_str(&text).expect("parse golden snapshot");
+        let expected: DeterministicSnapshot = ron::from_str(&text).expect("parse golden snapshot");
         assert_eq!(
             *snapshot, expected,
             "Deterministic snapshot for `{name}` regressed. Run with REGENERATE_GOLDEN=1 to update if the change is intentional."
@@ -2995,7 +3334,8 @@ mod tests {
         assert!(
             final_pop <= initial_pop,
             "Herbivores should not grow in a plant-poor, low-nutrient world (initial={}, final={})",
-            initial_pop, final_pop
+            initial_pop,
+            final_pop
         );
 
         let total_energy: f32 = app
@@ -3071,9 +3411,10 @@ mod tests {
             .population_cap = CAP;
 
         // Seed many high-energy creatures spread out so they are all eligible to reproduce.
+        let mut parents = Vec::new();
         for i in 0..9 {
             let x = (i as f32 - 4.0) * 120.0;
-            spawn_creature(&mut app, Vec2::new(x, 0.0), 1000.0);
+            parents.push(spawn_creature(&mut app, Vec2::new(x, 0.0), 1000.0));
         }
 
         // Run one step — without per-spawn cap enforcement this could exceed CAP.
@@ -3090,6 +3431,15 @@ mod tests {
             count,
             CAP
         );
+        let charged_parents = parents
+            .iter()
+            .filter(|&&entity| {
+                app.world()
+                    .get::<Energy>(entity)
+                    .is_some_and(|energy| energy.current < 980.0)
+            })
+            .count();
+        assert_eq!(charged_parents, CAP - parents.len());
     }
 
     #[test]
@@ -3340,6 +3690,24 @@ mod tests {
         const TOTAL_STEPS: usize = 1000;
         const SEED: u64 = 12345;
 
+        fn runtime_states(app: &mut App) -> Vec<([f32; 2], [f32; 2], f32)> {
+            let mut query = app
+                .world_mut()
+                .query::<(&Position, &Velocity, &JuvenileState)>();
+            let mut states: Vec<_> = query
+                .iter(app.world())
+                .map(|(position, velocity, juvenile)| {
+                    (
+                        position.0.to_array(),
+                        velocity.0.to_array(),
+                        juvenile.elapsed,
+                    )
+                })
+                .collect();
+            states.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]).then(a.0[1].total_cmp(&b.0[1])));
+            states
+        }
+
         let mut app_control = test_app_with_seed(SEED);
         let mut app_saved = test_app_with_seed(SEED);
 
@@ -3364,12 +3732,14 @@ mod tests {
         step(&mut app_saved, SAVE_STEP);
 
         // Save state from the saved app (save_world captures the RNG too).
+        let saved_runtime = runtime_states(&mut app_saved);
         let save_data = crate::save::save_world(app_saved.world_mut());
 
         // Build a fresh app and load the saved state into it.
         let mut app_loaded = test_app_with_seed(SEED);
         seed_viable_world(&mut app_loaded, thermal_pref);
         crate::save::load_world(app_loaded.world_mut(), save_data);
+        assert_eq!(saved_runtime, runtime_states(&mut app_loaded));
 
         // Continue all three apps to the same total step count.
         step(&mut app_control, TOTAL_STEPS - SAVE_STEP);
@@ -3836,7 +4206,11 @@ mod tests {
         // Check that nutrients were deposited at the corpse location.
         let grid = app.world().resource::<WorldGrid>();
         let settings = app.world().resource::<Settings>();
-        let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), settings.simulation.world_width, settings.simulation.world_height);
+        let (tx, ty) = grid.world_to_tile(
+            Vec2::new(0.0, 0.0),
+            settings.simulation.world_width,
+            settings.simulation.world_height,
+        );
         let tile = grid.tile(tx, ty);
         assert!(
             tile.nutrients > 0.0,
@@ -3889,6 +4263,44 @@ mod tests {
             meat_count, MEAT_MAX_COUNT,
             "Meat cap should prevent spawning beyond {}, got {}",
             MEAT_MAX_COUNT, meat_count
+        );
+    }
+
+    #[test]
+    fn initial_ecology_contains_both_origin_lineages() {
+        let settings = Settings::default();
+        let seed = settings.simulation.seed;
+        let mut grid = WorldGrid::new(
+            settings.simulation.world_tiles_width,
+            settings.simulation.world_tiles_height,
+        );
+        let mut world_rng = StdRng::seed_from_u64(seed ^ 0xB10E_5EED);
+        crate::biomes::generate_world_biomes(&mut grid, &mut world_rng, seed);
+
+        let mut app = App::new();
+        app.insert_resource(settings)
+            .insert_resource(grid)
+            .insert_resource(SimStats::default())
+            .insert_resource(crate::save::LoadedFromSave(false))
+            .insert_resource(CreatureTextures::default())
+            .insert_resource(CreaturePartTextures::default())
+            .add_systems(Update, spawn_initial_microbes);
+        app.update();
+
+        let mut query = app.world_mut().query::<&MicrobeType>();
+        let mut phototrophs = 0;
+        let mut chemotrophs = 0;
+        for microbe_type in query.iter(app.world()) {
+            match microbe_type {
+                MicrobeType::Photosynthetic => phototrophs += 1,
+                MicrobeType::Nutrient => chemotrophs += 1,
+            }
+        }
+        assert_eq!(phototrophs, INITIAL_PHOTOTROPH_COUNT);
+        assert_eq!(chemotrophs, INITIAL_CHEMOTROPH_COUNT);
+        assert_eq!(
+            app.world().resource::<SimStats>().biogenesis,
+            (INITIAL_PHOTOTROPH_COUNT + INITIAL_CHEMOTROPH_COUNT) as u64
         );
     }
 

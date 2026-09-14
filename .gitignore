@@ -2,3 +2,6 @@
 /logs/
 /saves/
 /exports/
+/test_output/
+.DS_Store
+__pycache__/

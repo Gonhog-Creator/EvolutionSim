@@ -1,3 +1,4 @@
+use crate::config::Settings;
 use crate::state::DisableCameraDrag;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
@@ -6,8 +7,8 @@ use bevy_egui::EguiContexts;
 const PAN_SPEED: f32 = 500.0; // world units per second at scale 1.0
 const ZOOM_STEP: f32 = 0.03; // lowered for trackpad smoothness
 const KEY_ZOOM_STEP: f32 = 0.1;
-const MAX_SCALE: f32 = 25.0;
-const MIN_SCALE: f32 = 0.05;
+const MAX_SCALE: f32 = 4.0;
+const MIN_SCALE: f32 = 0.15;
 /// Screen-space pixel distance the mouse must travel while held down before
 /// a left-click is treated as a drag instead of a click (Factorio-style).
 const DRAG_THRESHOLD_PX: f32 = 6.0;
@@ -31,7 +32,18 @@ impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CameraDragState>()
             .add_systems(Startup, spawn_camera)
-            .add_systems(Update, (pan_camera, zoom_camera, drag_camera));
+            .add_systems(
+                Update,
+                (
+                    pan_camera,
+                    zoom_camera,
+                    drag_camera,
+                    clamp_camera_position
+                        .after(pan_camera)
+                        .after(zoom_camera)
+                        .after(drag_camera),
+                ),
+            );
     }
 }
 
@@ -158,6 +170,57 @@ fn pan_camera(
     }
 }
 
+fn zoom_translation_shift(
+    cursor: Vec2,
+    viewport_size: Vec2,
+    old_scale: f32,
+    new_scale: f32,
+) -> Vec2 {
+    let offset = Vec2::new(
+        cursor.x - viewport_size.x * 0.5,
+        viewport_size.y * 0.5 - cursor.y,
+    );
+    offset * (old_scale - new_scale)
+}
+
+fn clamp_camera_translation(
+    translation: Vec2,
+    world_size: Vec2,
+    viewport_size: Vec2,
+    scale: f32,
+) -> Vec2 {
+    let limit = world_size * 0.5 + viewport_size * scale * 0.5;
+    translation.clamp(-limit, limit)
+}
+
+fn clamp_camera_position(
+    settings: Res<Settings>,
+    windows: Query<&Window>,
+    mut query: Query<(&mut Transform, &Projection), With<Camera2d>>,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let viewport_size = Vec2::new(window.width(), window.height());
+    let world_size = Vec2::new(
+        settings.simulation.world_width,
+        settings.simulation.world_height,
+    );
+    for (mut transform, projection) in query.iter_mut() {
+        let Projection::Orthographic(ortho) = projection else {
+            continue;
+        };
+        let clamped = clamp_camera_translation(
+            transform.translation.truncate(),
+            world_size,
+            viewport_size,
+            ortho.scale,
+        );
+        transform.translation.x = clamped.x;
+        transform.translation.y = clamped.y;
+    }
+}
+
 fn zoom_camera(
     scroll: Res<AccumulatedMouseScroll>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -174,9 +237,9 @@ fn zoom_camera(
 
     let scroll_delta = scroll.delta.y;
     let key_zoom = if keys.just_pressed(KeyCode::Equal) || keys.just_pressed(KeyCode::NumpadAdd) {
-        -1.0
-    } else if keys.just_pressed(KeyCode::Minus) || keys.just_pressed(KeyCode::NumpadSubtract) {
         1.0
+    } else if keys.just_pressed(KeyCode::Minus) || keys.just_pressed(KeyCode::NumpadSubtract) {
+        -1.0
     } else {
         0.0
     };
@@ -209,16 +272,51 @@ fn zoom_camera(
 
             // Shift the camera so the world point under the cursor stays fixed
             // as the scale changes, instead of zooming into the screen center.
-            // world_x = camera_center + screen_offset / scale, so the shift to
-            // keep world_x fixed is screen_offset * (1/old - 1/new).
+            // world_x = camera_center + screen_offset * scale, so the shift to
+            // keep world_x fixed is screen_offset * (old_scale - new_scale).
             if let Some(cursor) = cursor_pos {
-                let offset = Vec2::new(cursor.x - viewport_w / 2.0, viewport_h / 2.0 - cursor.y);
-                let shift = offset * (1.0 / old_scale - 1.0 / new_scale);
+                let shift = zoom_translation_shift(
+                    cursor,
+                    Vec2::new(viewport_w, viewport_h),
+                    old_scale,
+                    new_scale,
+                );
                 transform.translation.x += shift.x;
                 transform.translation.y += shift.y;
             }
 
             ortho.scale = new_scale;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_shift_preserves_world_point_under_cursor() {
+        let cursor = Vec2::new(700.0, 200.0);
+        let viewport = Vec2::new(1000.0, 600.0);
+        let camera_before = Vec2::new(50.0, -25.0);
+        let old_scale = 2.0;
+        let new_scale = 0.5;
+        let screen_offset = Vec2::new(cursor.x - viewport.x * 0.5, viewport.y * 0.5 - cursor.y);
+        let world_before = camera_before + screen_offset * old_scale;
+        let camera_after =
+            camera_before + zoom_translation_shift(cursor, viewport, old_scale, new_scale);
+        let world_after = camera_after + screen_offset * new_scale;
+        assert!(world_before.abs_diff_eq(world_after, 1e-5));
+    }
+
+    #[test]
+    fn camera_translation_is_limited_to_world_plus_half_viewport() {
+        let clamped = clamp_camera_translation(
+            Vec2::new(10_000.0, -10_000.0),
+            Vec2::new(2400.0, 2400.0),
+            Vec2::new(1280.0, 720.0),
+            1.0,
+        );
+        assert_eq!(clamped, Vec2::new(1840.0, -1560.0));
     }
 }

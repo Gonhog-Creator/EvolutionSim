@@ -51,6 +51,7 @@ pub enum Biome {
 
 impl Biome {
     /// Iterate every biome variant.
+    #[allow(dead_code)]
     pub const ALL: [Biome; 10] = [
         Biome::SunlitShallows,
         Biome::OpenOcean,
@@ -141,6 +142,52 @@ impl Biome {
             Biome::SlimeBiome => 1.5,
             Biome::SaltFlats => 0.7,
             Biome::FossilCave => 0.9,
+        }
+    }
+
+    pub fn initial_nutrients(self) -> f32 {
+        match self {
+            Biome::SunlitShallows => 0.12,
+            Biome::CoralReef => 0.10,
+            Biome::KelpForest => 0.18,
+            Biome::OpenOcean => 0.04,
+            Biome::HydrothermalVent => 0.35,
+            Biome::AbyssalPlain => 0.02,
+            Biome::FrozenSea => 0.03,
+            Biome::SlimeBiome => 0.45,
+            Biome::SaltFlats => 0.08,
+            Biome::FossilCave => 0.32,
+        }
+    }
+
+    pub fn nutrient_regen(self) -> f32 {
+        match self {
+            Biome::SunlitShallows => 0.0008,
+            Biome::CoralReef => 0.0006,
+            Biome::KelpForest => 0.0015,
+            Biome::OpenOcean => 0.0002,
+            Biome::HydrothermalVent => 0.001,
+            Biome::AbyssalPlain => 0.0001,
+            Biome::FrozenSea => 0.0002,
+            Biome::SlimeBiome => 0.002,
+            Biome::SaltFlats => 0.0003,
+            Biome::FossilCave => 0.0012,
+        }
+    }
+
+    pub fn h2s_baseline(self) -> f32 {
+        match self {
+            Biome::HydrothermalVent => 0.6,
+            Biome::SlimeBiome => 0.08,
+            _ => 0.0,
+        }
+    }
+
+    pub fn ch4_baseline(self) -> f32 {
+        match self {
+            Biome::FossilCave => 0.25,
+            Biome::AbyssalPlain => 0.08,
+            _ => 0.0,
         }
     }
 
@@ -261,6 +308,10 @@ impl Biome {
 
     /// Tint applied to `Water` tiles inside this biome (the water sprite color).
     #[allow(dead_code)]
+    /// Water tint color for this biome. Currently unused by the renderer
+    /// after removing opaque per-biome water blobs; retained for future
+    /// terrain-aware depth shading (P3-4).
+    #[allow(dead_code)]
     pub fn water_tint(self) -> Color {
         match self {
             Biome::SunlitShallows => Color::srgb(0.18, 0.45, 0.62),
@@ -313,66 +364,72 @@ struct BiomeSeed {
     stretch_y: f32,
     /// Rotation angle (radians) for the oval orientation.
     angle: f32,
+    min_y: f32,
+    max_y: f32,
 }
 
-/// Pick 3-4 biomes and scatter large, possibly-oval seeds.
-/// Weights are much higher than the old 10-biome layout so each region is huge.
+/// Build a depth-ordered ecology with two guaranteed origin zones: a bright
+/// phototrophic shelf and deep hydrothermal valleys for chemotrophs.
 fn build_seeds(rng: &mut StdRng) -> Vec<BiomeSeed> {
-    let mut pool = Biome::ALL.to_vec();
-    // Remove OpenOcean from the pool — it is too generic; keep it as a fallback.
-    pool.retain(|b| *b != Biome::OpenOcean);
+    let mut create = |nx: f32,
+                      ny: f32,
+                      biome: Biome,
+                      weight: f32,
+                      stretch_x: f32,
+                      stretch_y: f32,
+                      min_y: f32,
+                      max_y: f32| BiomeSeed {
+        nx: (nx + rng.random_range(-0.025..0.025)).clamp(0.04, 0.96),
+        ny: (ny + rng.random_range(-0.015..0.015)).clamp(0.04, 0.96),
+        biome,
+        weight,
+        stretch_x,
+        stretch_y,
+        angle: rng.random_range(-0.16..0.16),
+        min_y,
+        max_y,
+    };
 
-    // Shuffle with Fisher-Yates using the rng.
-    for i in (1..pool.len()).rev() {
-        let j = rng.random_range(0..=i);
-        pool.swap(i, j);
-    }
-
-    let count = rng.random_range(3..=4);
-    let chosen: Vec<Biome> = pool.into_iter().take(count).collect();
-
-    let mut seeds = Vec::new();
-
-    for biome in chosen {
-        // Exactly 1 seed per biome → one large contiguous region.
-        for _ in 0..1 {
-            let nx = rng.random::<f32>() * 0.86 + 0.07; // keep away from extreme edges
-            let ny = rng.random::<f32>() * 0.86 + 0.07;
-            // Large weight → huge region.
-            let weight = rng.random_range(0.06_f32..0.14);
-            // Oval distortion: random orientation and aspect ratio.
-            let angle = rng.random::<f32>() * std::f32::consts::TAU;
-            let aspect = rng.random_range(0.4_f32..2.5);
-            let (stretch_x, stretch_y) = if rng.random::<f32>() < 0.5 {
-                (aspect, 1.0)
-            } else {
-                (1.0, aspect)
-            };
-
-            seeds.push(BiomeSeed {
-                nx,
-                ny,
-                biome,
-                weight,
-                stretch_x,
-                stretch_y,
-                angle,
-            });
-        }
-    }
-
-    // Always add one central OpenOcean seed so there is guaranteed filler.
-    seeds.push(BiomeSeed {
-        nx: 0.50,
-        ny: 0.50,
-        biome: Biome::OpenOcean,
-        weight: 0.10,
-        stretch_x: 1.0,
-        stretch_y: 1.0,
-        angle: 0.0,
-    });
-
-    seeds
+    vec![
+        create(
+            0.22,
+            0.16,
+            Biome::SunlitShallows,
+            0.12,
+            2.2,
+            0.65,
+            0.0,
+            0.34,
+        ),
+        create(0.76, 0.20, Biome::CoralReef, 0.10, 1.55, 0.70, 0.07, 0.40),
+        create(0.48, 0.34, Biome::KelpForest, 0.07, 1.25, 0.85, 0.18, 0.52),
+        create(0.50, 0.49, Biome::OpenOcean, 0.08, 1.8, 0.85, 0.28, 0.68),
+        create(0.12, 0.52, Biome::FrozenSea, 0.03, 0.75, 0.90, 0.38, 0.70),
+        create(0.88, 0.54, Biome::SlimeBiome, 0.04, 0.75, 0.90, 0.38, 0.72),
+        create(0.18, 0.69, Biome::SaltFlats, 0.05, 0.90, 0.82, 0.54, 0.84),
+        create(0.80, 0.70, Biome::FossilCave, 0.05, 0.95, 0.82, 0.54, 0.86),
+        create(
+            0.34,
+            0.84,
+            Biome::HydrothermalVent,
+            0.11,
+            1.25,
+            0.58,
+            0.68,
+            1.0,
+        ),
+        create(
+            0.72,
+            0.87,
+            Biome::HydrothermalVent,
+            0.11,
+            1.35,
+            0.55,
+            0.70,
+            1.0,
+        ),
+        create(0.51, 0.96, Biome::AbyssalPlain, 0.13, 2.1, 0.52, 0.76, 1.0),
+    ]
 }
 
 /// Quick deterministic 2D hash → float in [0, 1).
@@ -452,7 +509,15 @@ fn assign_biomes(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) {
                 let sin_a = s.angle.sin();
                 let lx = cos_a * dx + sin_a * dy;
                 let ly = -sin_a * dx + cos_a * dy;
-                let d = ((lx / s.stretch_x).powi(2) + (ly / s.stretch_y).powi(2)).sqrt() - s.weight;
+                let depth_distance = if ny_p < s.min_y {
+                    s.min_y - ny_p
+                } else if ny_p > s.max_y {
+                    ny_p - s.max_y
+                } else {
+                    0.0
+                };
+                let d = ((lx / s.stretch_x).powi(2) + (ly / s.stretch_y).powi(2)).sqrt() - s.weight
+                    + depth_distance * 4.0;
                 if d < best_dist {
                     best_dist = d;
                     best_biome = s.biome;
@@ -576,6 +641,10 @@ fn apply_biome_ambient(grid: &mut WorldGrid) {
             // Don't overwrite solid tiles or air tiles.
             if !tile.kind.is_solid() && tile.kind != TileKind::Air {
                 tile.kind = fluid;
+                tile.nutrients = biome.initial_nutrients();
+                tile.nutrient_regen = biome.nutrient_regen();
+                tile.h2s = biome.h2s_baseline();
+                tile.ch4 = biome.ch4_baseline();
             }
             if tile.kind != TileKind::Air {
                 tile.temperature = temp;
@@ -902,9 +971,11 @@ fn place_biome_features(grid: &mut WorldGrid, rng: &mut StdRng) {
                 if adjacent_basalt && rng.random_range(0..8) == 0 {
                     let tile = grid.tile_mut(x, y);
                     tile.terrain_flags |= flags::HOT_VENT | flags::VENT;
-                    tile.heat_source = 0.08;
+                    tile.heat_source = 0.12;
                     if tile.kind.is_water() {
-                        tile.nutrient_regen = 0.008;
+                        tile.nutrients = tile.nutrients.max(0.85);
+                        tile.nutrient_regen = tile.nutrient_regen.max(0.02);
+                        tile.h2s = tile.h2s.max(2.5);
                     }
                 }
             }
@@ -998,5 +1069,90 @@ fn mark_biome_plant_zones(grid: &mut WorldGrid) {
                 grid.tile_mut(x, y).terrain_flags |= flags::BIOME_PLANT_ZONE;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::SeedableRng;
+
+    fn generated_world(seed: u64) -> WorldGrid {
+        let mut grid = WorldGrid::new(120, 120);
+        let mut rng = StdRng::seed_from_u64(seed ^ 0xB10E_5EED);
+        generate_world_biomes(&mut grid, &mut rng, seed);
+        grid
+    }
+
+    fn mean_depth(grid: &WorldGrid, biome: Biome) -> f32 {
+        let mut total = 0usize;
+        let mut count = 0usize;
+        for y in 0..grid.height {
+            for x in 0..grid.width {
+                if grid.tile(x, y).biome == biome {
+                    total += y;
+                    count += 1;
+                }
+            }
+        }
+        assert!(count > 0, "missing biome {biome:?}");
+        total as f32 / count as f32 / grid.height as f32
+    }
+
+    #[test]
+    fn generated_biomes_follow_depth_progression() {
+        let grid = generated_world(42);
+        let shallow = mean_depth(&grid, Biome::SunlitShallows);
+        let coral = mean_depth(&grid, Biome::CoralReef);
+        let open = mean_depth(&grid, Biome::OpenOcean);
+        let vent = mean_depth(&grid, Biome::HydrothermalVent);
+        let abyss = mean_depth(&grid, Biome::AbyssalPlain);
+        assert!(shallow < open && coral < open);
+        assert!(open < vent && vent < abyss);
+        for biome in Biome::ALL {
+            mean_depth(&grid, biome);
+        }
+    }
+
+    #[test]
+    fn both_origin_ecologies_have_viable_tiles() {
+        let grid = generated_world(42);
+        let mut phototroph_tiles = 0;
+        let mut chemotroph_tiles = 0;
+        let mut hot_vent_tiles = 0;
+        for y in 0..grid.height {
+            for x in 0..grid.width {
+                let tile = grid.tile(x, y);
+                if matches!(tile.biome, Biome::SunlitShallows | Biome::CoralReef)
+                    && tile.kind.is_water()
+                    && y as f32 / grid.height as f32 <= 0.34
+                    && tile.nutrients >= 0.05
+                {
+                    phototroph_tiles += 1;
+                }
+                if tile.biome == Biome::HydrothermalVent
+                    && tile.kind.is_water()
+                    && tile.nutrients >= 0.3
+                {
+                    chemotroph_tiles += 1;
+                    if tile.terrain_flags & flags::VENT != 0
+                        && tile.nutrients >= 0.8
+                        && tile.h2s >= 2.0
+                        && tile.heat_source > 0.0
+                    {
+                        hot_vent_tiles += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            phototroph_tiles >= 60,
+            "only {phototroph_tiles} phototroph tiles"
+        );
+        assert!(
+            chemotroph_tiles >= 60,
+            "only {chemotroph_tiles} chemotroph tiles"
+        );
+        assert!(hot_vent_tiles > 0, "thermal valleys have no viable vents");
     }
 }

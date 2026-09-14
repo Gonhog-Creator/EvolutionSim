@@ -93,6 +93,14 @@ pub struct BodyPlan {
     pub jaw_size: f32,
     /// Gland size (0..1). Cosmetic and used for metabolic cost.
     pub gland_size: f32,
+    /// Body silhouette variant index (0..4). Cosmetic only.
+    pub body_style: u8,
+    /// Segment silhouette variant index (0..3). Cosmetic only.
+    pub segment_style: u8,
+    /// Tail silhouette variant index (0..4). Cosmetic only.
+    pub tail_style: u8,
+    /// Fin silhouette variant index (0..3). Cosmetic only.
+    pub fin_style: u8,
 }
 
 impl BodyPlan {
@@ -168,6 +176,13 @@ impl Genome {
 
         let segment_metabolic_cost = segments.len() as f32 * 0.15;
 
+        // Cosmetic style indices derived from existing genome bytes so no new
+        // genome space is consumed and golden snapshots are unaffected.
+        let body_style = self.bytes[OFF_SPEED] % 4;
+        let segment_style = self.bytes[OFF_BP_FUSION] % 3;
+        let tail_style = self.bytes[OFF_BP_TAIL_LEN] % 4;
+        let fin_style = self.bytes[OFF_BP_FIN_SIZE] % 3;
+
         BodyPlan {
             segments,
             tail_len,
@@ -177,6 +192,10 @@ impl Genome {
             mouth_size,
             jaw_size,
             gland_size,
+            body_style,
+            segment_style,
+            tail_style,
+            fin_style,
         }
     }
 }
@@ -581,28 +600,28 @@ pub struct PlantPhenotype {
     pub color: [f32; 3],
     pub nutrient_drip: f32,
     // Spore / ecological traits (new in Phase 1).
-    pub spore_emission_rate: f32, // spores per second
-    pub spore_energy: f32,        // energy invested in each spore
-    pub spore_drift_speed: f32,   // pixels per second while drifting
-    pub toxicity: f32,            // damage to creatures that eat the plant
-    pub light_preference: f32,    // 0 = shade, 1 = full sun
-    pub nutrient_preference: f32, // 0 = oligotrophic, 1 = nutrient-rich
+    pub spore_emission_rate: f32,    // spores per second
+    pub spore_energy: f32,           // energy invested in each spore
+    pub spore_drift_speed: f32,      // pixels per second while drifting
+    pub toxicity: f32,               // damage to creatures that eat the plant
+    pub light_preference: f32,       // 0 = shade, 1 = full sun
+    pub nutrient_preference: f32,    // 0 = oligotrophic, 1 = nutrient-rich
     pub temperature_preference: f32, // °C
-    pub reproductive_maturity: f32, // age (seconds) before spore emission begins
+    pub reproductive_maturity: f32,  // age (seconds) before spore emission begins
     // Energy source traits (new in Phase 9).
     pub photosynthesis_efficiency: f32, // 0 = none, 1 = high (sunlight-driven)
     pub chemosynthesis_efficiency: f32, // 0 = none, 1 = high (H2S/CH4-driven)
-    pub bioluminescence: f32, // 0 = none, 1 = bright (self-generated light)
+    pub bioluminescence: f32,           // 0 = none, 1 = bright (self-generated light)
     pub chemosynthesis_preference: f32, // 0 = H2S preference, 1 = CH4 preference
     // Growth pattern traits (new in Phase 9).
-    pub branching_angle: f32, // 0 = narrow, 1 = wide branching
-    pub growth_speed: f32, // 0 = slow, 1 = fast segment addition
-    pub flexibility: f32, // 0 = rigid, 1 = flexible (swaying)
+    pub branching_angle: f32,    // 0 = narrow, 1 = wide branching
+    pub growth_speed: f32,       // 0 = slow, 1 = fast segment addition
+    pub flexibility: f32,        // 0 = rigid, 1 = flexible (swaying)
     pub max_branch_depth: usize, // Maximum branching depth
     // Environmental tolerance traits (new in Phase 9).
     pub temperature_tolerance: f32, // 0 = narrow, 1 = wide temperature range
-    pub pressure_tolerance: f32, // 0 = shallow only, 1 = deep-adapted
-    pub salinity_tolerance: f32, // 0 = freshwater, 1 = marine
+    pub pressure_tolerance: f32,    // 0 = shallow only, 1 = deep-adapted
+    pub salinity_tolerance: f32,    // 0 = freshwater, 1 = marine
 }
 
 pub const PG_VERSION: usize = 0;
@@ -640,7 +659,9 @@ pub const PG_PRESSURE_TOLERANCE: usize = 36;
 pub const PG_SALINITY_TOLERANCE: usize = 37;
 
 /// Species identifier for plants, derived from a hash of the plant genome.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, bevy::prelude::Component, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, bevy::prelude::Component, Serialize, Deserialize,
+)]
 pub struct PlantSpeciesId(pub u64);
 
 impl PlantSpeciesId {
@@ -705,9 +726,7 @@ impl PlantGenome {
     }
 
     pub fn decode(&self) -> PlantPhenotype {
-        let get_byte = |idx: usize| -> u8 {
-            self.bytes.get(idx).copied().unwrap_or(0)
-        };
+        let get_byte = |idx: usize| -> u8 { self.bytes.get(idx).copied().unwrap_or(0) };
 
         PlantPhenotype {
             max_age: map_byte(get_byte(PG_MAX_AGE), 100.0, 800.0),
@@ -993,9 +1012,18 @@ mod tests {
         let parent_b = PlantGenome::from_rng(&mut StdRng::seed_from_u64(22));
         let child1 = parent_a.crossover(&parent_b, &mut StdRng::seed_from_u64(99));
         let child2 = parent_a.crossover(&parent_b, &mut StdRng::seed_from_u64(99));
-        assert_eq!(child1.bytes, child2.bytes, "plant crossover must be deterministic");
-        assert_ne!(child1.bytes, parent_a.bytes, "child should differ from parent A");
-        assert_ne!(child1.bytes, parent_b.bytes, "child should differ from parent B");
+        assert_eq!(
+            child1.bytes, child2.bytes,
+            "plant crossover must be deterministic"
+        );
+        assert_ne!(
+            child1.bytes, parent_a.bytes,
+            "child should differ from parent A"
+        );
+        assert_ne!(
+            child1.bytes, parent_b.bytes,
+            "child should differ from parent B"
+        );
         assert_eq!(child1.bytes[0], parent_a.bytes[0], "version byte preserved");
     }
 

@@ -766,7 +766,8 @@ impl WorldGrid {
                     .clamp(0.0, 1.0);
 
                 // Chemical emission at vents (H2S at hot vents, CH4 at cold seeps)
-                let h2s_emission = if tiles[i].terrain_flags & (flags::VENT | flags::HOT_VENT) != 0 {
+                let h2s_emission = if tiles[i].terrain_flags & (flags::VENT | flags::HOT_VENT) != 0
+                {
                     0.1 // H2S emission rate at vents
                 } else {
                     0.0
@@ -932,6 +933,10 @@ impl Plugin for WorldPlugin {
             )
             .add_systems(
                 OnEnter(AppState::InGame),
+                crate::world_mesh::spawn_drift_particles.after(init_world),
+            )
+            .add_systems(
+                OnEnter(AppState::InGame),
                 spawn_sky_and_border.after(init_world),
             )
             .add_systems(
@@ -941,6 +946,10 @@ impl Plugin for WorldPlugin {
             .add_systems(
                 Update,
                 shimmer_water_tiles.run_if(in_state(AppState::InGame)),
+            )
+            .add_systems(
+                Update,
+                crate::world_mesh::drift_particle_system.run_if(in_state(AppState::InGame)),
             )
             .add_systems(Update, update_sky.run_if(in_state(AppState::InGame)))
             .add_systems(
@@ -1230,7 +1239,9 @@ pub fn init_world(
     // this system runs. Skip procedural generation so we don't overwrite it.
     if !loaded.0 {
         let grid = match *test_mode {
-            TestScenarioMode::PlantDiversity => crate::test_scenarios::generate_plant_diversity_grid(),
+            TestScenarioMode::PlantDiversity => {
+                crate::test_scenarios::generate_plant_diversity_grid()
+            }
             TestScenarioMode::None => {
                 let mut grid = WorldGrid::new(w, h);
 
@@ -1239,7 +1250,11 @@ pub fn init_world(
                 // biome-specific solids, places features (vents, magma pockets,
                 // nutrient seeps), and marks BIOME_PLANT_ZONE flags. ──
                 let mut biome_rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0xB10E_5EED);
-                crate::biomes::generate_world_biomes(&mut grid, &mut biome_rng, settings.simulation.seed);
+                crate::biomes::generate_world_biomes(
+                    &mut grid,
+                    &mut biome_rng,
+                    settings.simulation.seed,
+                );
 
                 // Hard stone border around the map for confinement (overlays biomes at edges).
                 let mut rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0x5701_4E20);

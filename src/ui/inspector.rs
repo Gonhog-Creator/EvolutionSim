@@ -1,0 +1,486 @@
+//! egui Inspector docked in the LeftPanel (P4-6).
+//!
+//! Shows the selected creature/microbe/food: species header, vitals bars,
+//! diet, body plan preview, brain level, traits, lineage, plus Follow/Pin
+//! buttons. Replaces the floating creature info windows.
+
+#![allow(dead_code, clippy::type_complexity)]
+
+use bevy::prelude::*;
+use bevy_egui::{EguiContexts, egui};
+
+use crate::analytics::AnalyticsData;
+use crate::charts::{
+    ChartTab, ChartsOpen, SelectedSpecies, draw_creature_preview, draw_neat_network,
+    draw_neural_network, stat_bar,
+};
+use crate::components::*;
+use crate::creature_inspect::{FollowSelected, NeuralNetData, SelectedCreature, SelectedFood};
+use crate::genome::{SpeciesId, derive_diet, genetic_complexity};
+use crate::ui::layout::UiLayout;
+use crate::ui::theme;
+
+/// Render the Inspector into the egui LeftPanel.
+#[allow(clippy::too_many_arguments)]
+pub fn inspector_panel_system(
+    mut ctx: EguiContexts,
+    mut layout: ResMut<UiLayout>,
+    selected_creature: Res<SelectedCreature>,
+    selected_food: Res<SelectedFood>,
+    analytics: Res<AnalyticsData>,
+    nn_data: Res<NeuralNetData>,
+    creature_query: Query<
+        (
+            &Energy,
+            &Health,
+            &Age,
+            &CreaturePhenotype,
+            &CreatureBodyPlan,
+            &SpeciesId,
+            &CreatureBrain,
+            &CreatureGenome,
+            Option<&JuvenileState>,
+        ),
+        With<Creature>,
+    >,
+    microbe_query: Query<(&Energy, &Position, &MicrobeType), With<Microbe>>,
+    food_query: Query<(&FoodBud, &Position), With<FoodBud>>,
+    plant_query: Query<(&PlantPhenotype, &Position, &PlantSpecies, &PlantGrowth), With<Plant>>,
+    mut follow: ResMut<FollowSelected>,
+    mut charts_open: ResMut<ChartsOpen>,
+    mut chart_tab: ResMut<ChartTab>,
+    mut selected_species: ResMut<SelectedSpecies>,
+    mut prev_selection: Local<(Option<Entity>, Option<Entity>)>,
+) {
+    // Auto-open the panel when a new selection is made.
+    if selected_creature.0.is_some() && selected_creature.0 != prev_selection.0 {
+        layout.left_panel_open = true;
+    }
+    if selected_food.0.is_some() && selected_food.0 != prev_selection.1 {
+        layout.left_panel_open = true;
+    }
+    *prev_selection = (selected_creature.0, selected_food.0);
+
+    if !layout.left_panel_open {
+        return;
+    }
+    let Ok(ctx) = ctx.ctx_mut() else {
+        return;
+    };
+
+    egui::SidePanel::left("inspector_panel")
+        .resizable(true)
+        .default_width(280.0)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading("Inspector");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("x").clicked() {
+                        layout.left_panel_open = false;
+                    }
+                });
+            });
+            ui.separator();
+
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                // ── Selected creature / microbe ──
+                if let Some(entity) = selected_creature.0 {
+                    if let Ok((
+                        energy,
+                        health,
+                        age,
+                        phenotype,
+                        body_plan,
+                        species_id,
+                        brain,
+                        genome,
+                        juvenile,
+                    )) = creature_query.get(entity)
+                    {
+                        draw_creature(
+                            ui,
+                            entity,
+                            energy,
+                            health,
+                            age,
+                            phenotype,
+                            body_plan,
+                            species_id,
+                            brain,
+                            genome,
+                            juvenile,
+                            &analytics,
+                            &nn_data,
+                            &mut follow,
+                            &mut charts_open,
+                            &mut chart_tab,
+                            &mut selected_species,
+                        );
+                        return;
+                    }
+                    if let Ok((energy, pos, microbe_type)) = microbe_query.get(entity) {
+                        draw_microbe(ui, energy, pos, microbe_type);
+                        return;
+                    }
+                    ui.label("Selected entity is gone.");
+                    return;
+                }
+
+                // ── Selected food ──
+                if let Some(entity) = selected_food.0 {
+                    if let Ok((bud, pos)) = food_query.get(entity) {
+                        draw_food(ui, bud, pos);
+                        return;
+                    }
+                    if let Ok((phenotype, pos, species, growth)) = plant_query.get(entity) {
+                        draw_plant(ui, phenotype, pos, species, growth);
+                        return;
+                    }
+                    ui.label("Selected food is gone.");
+                    return;
+                }
+
+                ui.label(
+                    egui::RichText::new("Click a creature, microbe, food, or plant to inspect it.")
+                        .color(theme::ThemeColors::load().muted)
+                        .size(12.0),
+                );
+            });
+        });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_creature(
+    ui: &mut egui::Ui,
+    entity: Entity,
+    energy: &Energy,
+    health: &Health,
+    age: &Age,
+    phenotype: &CreaturePhenotype,
+    body_plan: &CreatureBodyPlan,
+    species_id: &SpeciesId,
+    brain: &CreatureBrain,
+    genome: &CreatureGenome,
+    juvenile: Option<&JuvenileState>,
+    analytics: &AnalyticsData,
+    nn_data: &NeuralNetData,
+    follow: &mut FollowSelected,
+    charts_open: &mut ChartsOpen,
+    chart_tab: &mut ChartTab,
+    selected_species: &mut SelectedSpecies,
+) {
+    let colors = theme::ThemeColors::load();
+    let ph = &phenotype.0;
+    let bp = &body_plan.0;
+
+    // ── Header: species swatch + name/id + brain badge ──
+    ui.horizontal(|ui| {
+        let species_name = analytics
+            .genealogy
+            .get(*species_id)
+            .map(|n| n.latin_name.as_str())
+            .unwrap_or("Unknown species");
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+        let swatch = egui::Color32::from_rgb(
+            (ph.color[0] * 255.0) as u8,
+            (ph.color[1] * 255.0) as u8,
+            (ph.color[2] * 255.0) as u8,
+        );
+        ui.painter().rect_filled(rect, 2.0, swatch);
+        if ui.link(species_name).clicked() {
+            selected_species.0 = Some(*species_id);
+            *chart_tab = ChartTab::Genealogy;
+            charts_open.0 = true;
+        }
+        ui.label(
+            egui::RichText::new(format!("L{}", brain.level() as u8))
+                .color(colors.warning)
+                .size(11.0),
+        );
+    });
+    ui.label(
+        egui::RichText::new(format!("{:?}", entity))
+            .color(colors.muted)
+            .size(10.0),
+    );
+    ui.add_space(4.0);
+
+    // Body plan mini-preview
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(240.0, 110.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, 4.0, egui::Color32::from_rgb(10, 14, 18));
+    draw_creature_preview(
+        ui,
+        rect,
+        egui::Color32::from_rgb(
+            (ph.color[0] * 255.0) as u8,
+            (ph.color[1] * 255.0) as u8,
+            (ph.color[2] * 255.0) as u8,
+        ),
+        bp,
+        ph.eye_count,
+    );
+    ui.add_space(4.0);
+
+    // ── Vitals ──
+    theme::section_header(ui, "Vitals");
+    stat_bar(
+        ui,
+        "Energy",
+        energy.current,
+        0.0,
+        energy.max * 2.0,
+        egui::Color32::from_rgb(50, 180, 80),
+    );
+    stat_bar(
+        ui,
+        "Health",
+        health.current,
+        0.0,
+        health.max,
+        egui::Color32::from_rgb(220, 60, 60),
+    );
+    stat_row(ui, "Age", &format!("{:.0}s", age.0));
+    let maturity = juvenile
+        .map(|j| (j.elapsed / j.period.max(f32::EPSILON)).clamp(0.0, 1.0))
+        .unwrap_or(1.0);
+    stat_row(ui, "Maturity", &format!("{:.0}%", maturity * 100.0));
+    ui.add_space(4.0);
+
+    // ── Diet / lineage ──
+    theme::section_header(ui, "Genome");
+    stat_row(ui, "Diet", &format!("{:?}", derive_diet(ph.food_mask)));
+    stat_row(
+        ui,
+        "Gen. complexity",
+        &format!("{:.1}", genetic_complexity(ph, bp)),
+    );
+    stat_row(ui, "Brain", brain.level().name());
+    if let CreatureBrain::Fixed(b) = brain {
+        stat_row(
+            ui,
+            "Size class",
+            &format!(
+                "{} ({} hidden)",
+                b.size.name(),
+                b.size.h1_count() + b.size.h2_count()
+            ),
+        );
+    }
+    stat_row(ui, "Latch neurons", &brain.latch_neuron_count().to_string());
+    let pop = analytics
+        .species_population
+        .get(species_id)
+        .copied()
+        .unwrap_or(0);
+    stat_row(ui, "Species pop.", &pop.to_string());
+    ui.add_space(4.0);
+
+    // ── Genome hex strip ──
+    theme::section_header(ui, "Genome Bytes");
+    egui::Grid::new("genome_hex")
+        .num_columns(16)
+        .show(ui, |ui| {
+            for (i, b) in genome.0.bytes.iter().enumerate() {
+                let label = ui.label(
+                    egui::RichText::new(format!("{:02x}", b))
+                        .family(egui::FontFamily::Monospace)
+                        .size(9.0)
+                        .color(colors.text),
+                );
+                label.on_hover_text(format!("byte {} = {} (0x{:02x})", i, b, b));
+                if i % 16 == 15 {
+                    ui.end_row();
+                }
+            }
+        });
+    ui.add_space(4.0);
+
+    // ── Traits ──
+    theme::section_header(ui, "Traits");
+    stat_bar(
+        ui,
+        "Speed",
+        ph.speed,
+        10.0,
+        120.0,
+        egui::Color32::from_rgb(50, 180, 80),
+    );
+    stat_bar(
+        ui,
+        "Size",
+        ph.size,
+        0.3,
+        2.5,
+        egui::Color32::from_rgb(50, 180, 80),
+    );
+    stat_bar(
+        ui,
+        "Metabolism",
+        ph.metabolism,
+        0.5,
+        4.0,
+        egui::Color32::from_rgb(50, 180, 80),
+    );
+    stat_bar(
+        ui,
+        "Thermal pref",
+        ph.thermal_pref,
+        -10.0,
+        60.0,
+        egui::Color32::from_rgb(50, 180, 80),
+    );
+    ui.add_space(4.0);
+
+    // ── Brain graph (from NeuralNetData snapshot) ──
+    theme::section_header(ui, "Brain");
+    if nn_data.valid {
+        if let Some(ref g) = nn_data.neat_genome {
+            let values = nn_data.neat_values.as_deref().unwrap_or(&[]);
+            draw_neat_network(ui, g, values);
+        } else {
+            draw_neural_network(ui, &nn_data.activations, nn_data.brain.as_ref());
+        }
+    } else {
+        ui.label(
+            egui::RichText::new("No neural data")
+                .color(colors.muted)
+                .size(11.0),
+        );
+    }
+    ui.add_space(4.0);
+
+    // ── Follow / Pin ──
+    ui.horizontal(|ui| {
+        let follow_label = if follow.0 {
+            "Unfollow (F)"
+        } else {
+            "Follow (F)"
+        };
+        if ui.button(follow_label).clicked() {
+            follow.0 = !follow.0;
+        }
+        if ui.button("Pin").clicked() {
+            // Pinning keeps the inspector on this entity even if selection changes.
+            // TODO: implement pinned-inspector list.
+        }
+    });
+}
+
+fn draw_microbe(ui: &mut egui::Ui, energy: &Energy, pos: &Position, microbe_type: &MicrobeType) {
+    let (type_name, type_desc) = match microbe_type {
+        MicrobeType::Nutrient => (
+            "Nutrient (Chemotroph)",
+            "Absorbs dissolved nutrients from the tile",
+        ),
+        MicrobeType::Photosynthetic => (
+            "Photosynthetic (Phototroph)",
+            "Gains energy from light via photosynthesis",
+        ),
+    };
+    theme::section_header(ui, type_name);
+    ui.label(type_desc);
+    stat_row(ui, "Position", &format!("({:.0}, {:.0})", pos.0.x, pos.0.y));
+    stat_bar(
+        ui,
+        "Energy",
+        energy.current,
+        0.0,
+        energy.max,
+        egui::Color32::from_rgb(50, 180, 80),
+    );
+}
+
+fn draw_food(ui: &mut egui::Ui, bud: &FoodBud, pos: &Position) {
+    let kind = if bud.is_meat { "Meat" } else { "Plant" };
+    let state = if bud.is_meat && bud.growth_rate == 0.0 {
+        "Decaying (will despawn)"
+    } else if bud.growth_rate > 0.0 {
+        "Regrowing"
+    } else {
+        "Static"
+    };
+    theme::section_header(ui, &format!("{} Food", kind));
+    stat_row(ui, "Position", &format!("({:.0}, {:.0})", pos.0.x, pos.0.y));
+    stat_row(
+        ui,
+        "Remaining",
+        &format!("{:.1} / {:.1}", bud.remaining, bud.max_energy),
+    );
+    stat_row(
+        ui,
+        "Saturation",
+        &format!("{:.0}%", bud.remaining / bud.max_energy * 100.0),
+    );
+    stat_row(ui, "State", state);
+    stat_row(ui, "Base size", &format!("{:.1}", bud.base_size));
+}
+
+fn draw_plant(
+    ui: &mut egui::Ui,
+    phenotype: &PlantPhenotype,
+    pos: &Position,
+    species: &PlantSpecies,
+    growth: &PlantGrowth,
+) {
+    let p = &phenotype.0;
+    theme::section_header(ui, &format!("{:?}", species));
+    stat_row(ui, "Position", &format!("({:.0}, {:.0})", pos.0.x, pos.0.y));
+    stat_row(
+        ui,
+        "Age",
+        &format!("{:.0}s / {:.0}s max", growth.age, p.max_age),
+    );
+    stat_row(
+        ui,
+        "Stems",
+        &format!("{} / {}", growth.stem_count, growth.max_stems),
+    );
+    stat_row(
+        ui,
+        "Depth",
+        &format!("{} / {}", growth.current_depth, growth.max_depth),
+    );
+    stat_row(ui, "Growth x", &format!("{:.2}", growth.growth_multiplier));
+    ui.add_space(4.0);
+    theme::section_header(ui, "Energy Sources");
+    stat_bar(
+        ui,
+        "Photosynthesis",
+        p.photosynthesis_efficiency,
+        0.0,
+        1.0,
+        egui::Color32::from_rgb(80, 200, 80),
+    );
+    stat_bar(
+        ui,
+        "Chemosynthesis",
+        p.chemosynthesis_efficiency,
+        0.0,
+        1.0,
+        egui::Color32::from_rgb(200, 140, 40),
+    );
+    stat_bar(
+        ui,
+        "Bioluminescence",
+        p.bioluminescence,
+        0.0,
+        1.0,
+        egui::Color32::from_rgb(98, 229, 196),
+    );
+    ui.add_space(4.0);
+    theme::section_header(ui, "Reproduction");
+    stat_row(ui, "Spore rate", &format!("{:.2}/s", p.spore_emission_rate));
+    stat_row(
+        ui,
+        "Bud energy",
+        &format!("{:.0}–{:.0}", p.bud_energy_min, p.bud_energy_max),
+    );
+    stat_row(ui, "Toxicity", &format!("{:.2}", p.toxicity));
+}
+
+/// stat_row wrapper that borrows theme internally (kept for parity with the
+/// theme helper, but the inspector uses it heavily).
+fn stat_row(ui: &mut egui::Ui, label: &str, value: &str) {
+    theme::stat_row(ui, label, value);
+}

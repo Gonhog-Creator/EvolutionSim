@@ -1,9 +1,11 @@
+#![allow(clippy::type_complexity, clippy::too_many_arguments)]
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 
 use crate::camera::{CameraDragState, drag_camera};
 use crate::components::*;
 use crate::creature_ai::SensorArray;
+use crate::genome::SpeciesId;
 use crate::neat::NeatGenome;
 use crate::neural::{Brain, BrainActivations};
 use crate::state::AppState;
@@ -15,6 +17,10 @@ pub struct SelectedCreature(pub Option<Entity>);
 /// Currently selected food entity (if any). Used by the food inspector panel.
 #[derive(Resource, Default)]
 pub struct SelectedFood(pub Option<Entity>);
+
+/// Marker for the selection ring sprite entity.
+#[derive(Component)]
+pub struct SelectionRing;
 
 /// Latest neural-network activations for the selected creature.
 #[derive(Resource, Default)]
@@ -40,6 +46,7 @@ impl Plugin for CreatureInspectPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SelectedCreature>()
             .init_resource::<SelectedFood>()
+            .init_resource::<FollowSelected>()
             .init_resource::<NeuralNetData>()
             .add_systems(
                 Update,
@@ -47,9 +54,10 @@ impl Plugin for CreatureInspectPlugin {
                     creature_click_system,
                     food_click_system,
                     food_hover_system,
+                    creature_hover_system,
                     camera_follow_system,
                     collect_nn_data,
-                    food_info_window_system,
+                    selection_ring_system,
                 )
                     .after(drag_camera)
                     .run_if(in_state(AppState::InGame)),
@@ -112,14 +120,29 @@ fn creature_click_system(
     }
 }
 
+/// Toggle for camera follow mode (toggled with F key).
+#[derive(Resource, Default)]
+pub struct FollowSelected(pub bool);
+
 /// Smoothly move the camera to follow the selected creature.
 #[allow(clippy::type_complexity)]
 fn camera_follow_system(
+    keys: Res<ButtonInput<KeyCode>>,
     selected: Res<SelectedCreature>,
     pos_query: Query<&Position, Or<(With<Creature>, With<Microbe>)>>,
     mut camera_query: Query<&mut Transform, With<Camera2d>>,
     time: Res<Time>,
+    mut follow: ResMut<FollowSelected>,
 ) {
+    // Toggle follow mode with F key.
+    if keys.just_pressed(KeyCode::KeyF) {
+        follow.0 = !follow.0;
+    }
+
+    if !follow.0 {
+        return;
+    }
+
     let Some(entity) = selected.0 else {
         return;
     };
@@ -134,6 +157,70 @@ fn camera_follow_system(
         let target = target_pos.0.extend(transform.translation.z);
         let t = 1.0 - (-lerp_speed * dt).exp();
         transform.translation = transform.translation.lerp(target, t);
+    }
+}
+
+/// Spawn/move/despawn a selection ring around the selected creature (P3-8).
+/// The ring is a simple outlined circle that follows the selected entity.
+fn selection_ring_system(
+    mut commands: Commands,
+    selected: Res<SelectedCreature>,
+    pos_query: Query<&Position, Or<(With<Creature>, With<Microbe>)>>,
+    bbox_query: Query<&BoundingBox, Or<(With<Creature>, With<Microbe>)>>,
+    mut ring_query: Query<(Entity, &mut Transform, &mut Sprite), With<SelectionRing>>,
+    time: Res<Time>,
+    asset_server: Res<AssetServer>,
+) {
+    let target_entity = selected.0;
+
+    // If nothing is selected, despawn any existing ring.
+    if target_entity.is_none() {
+        for (entity, _, _) in ring_query.iter_mut() {
+            commands.entity(entity).despawn();
+        }
+        return;
+    }
+
+    let target_entity = target_entity.unwrap();
+
+    // Get target position and bounding box.
+    let Ok(target_pos) = pos_query.get(target_entity) else {
+        // Entity no longer exists; despawn ring.
+        for (entity, _, _) in ring_query.iter_mut() {
+            commands.entity(entity).despawn();
+        }
+        return;
+    };
+
+    let ring_size = if let Ok(bbox) = bbox_query.get(target_entity) {
+        (bbox.half_w.max(bbox.half_h) * 2.0 + 6.0).max(8.0)
+    } else {
+        12.0
+    };
+
+    // Pulse animation factor.
+    let pulse = 1.0 + 0.08 * (time.elapsed_secs() * 4.0).sin();
+    let ring_size = ring_size * pulse;
+
+    // Update or spawn the ring.
+    if let Some((_, mut transform, mut sprite)) = ring_query.iter_mut().next() {
+        transform.translation = target_pos.0.extend(1.5);
+        transform.scale = Vec2::splat(ring_size / 12.0).extend(1.0);
+        sprite.color = Color::srgba(1.0, 0.85, 0.2, 0.9);
+    } else {
+        // Spawn a new ring using the edge_transition texture as a simple ring.
+        let texture: Handle<Image> = asset_server.load("tiles/edge_transition.png");
+        commands.spawn((
+            SelectionRing,
+            Sprite {
+                image: texture,
+                color: Color::srgba(1.0, 0.85, 0.2, 0.9),
+                custom_size: Some(Vec2::splat(ring_size)),
+                ..default()
+            },
+            Transform::from_translation(target_pos.0.extend(1.5)),
+            DespawnOnExit(AppState::InGame),
+        ));
     }
 }
 
@@ -291,45 +378,88 @@ fn food_hover_system(
     );
 }
 
-/// Draw an egui info panel for the selected food entity.
-fn food_info_window_system(
-    mut contexts: EguiContexts,
-    selected: Res<SelectedFood>,
-    food_query: Query<(&FoodBud, &Position), With<FoodBud>>,
+/// Show a small hover card for creatures under the cursor (P4-9).
+fn creature_hover_system(
+    mut egui_ctx: EguiContexts,
+    windows: Query<&Window>,
+    camera_query: Query<(&Camera, &GlobalTransform)>,
+    creature_query: Query<
+        (
+            Entity,
+            &Position,
+            &BoundingBox,
+            &Energy,
+            &Health,
+            &SpeciesId,
+        ),
+        Or<(With<Creature>, With<Microbe>)>,
+    >,
+    analytics: Res<crate::analytics::AnalyticsData>,
+    selected: Res<SelectedCreature>,
 ) {
-    let Some(entity) = selected.0 else {
+    let Ok(ctx) = egui_ctx.ctx_mut() else {
         return;
     };
-    let Ok((bud, pos)) = food_query.get(entity) else {
+    if ctx.wants_pointer_input() {
+        return;
+    }
+    let Ok(window) = windows.single() else {
         return;
     };
-    let Ok(ctx) = contexts.ctx_mut() else {
+    let Some(cursor_pos) = window.cursor_position() else {
+        return;
+    };
+    let Ok((camera, cam_transform)) = camera_query.single() else {
+        return;
+    };
+    let Ok(world_pos) = camera.viewport_to_world_2d(cam_transform, cursor_pos) else {
         return;
     };
 
-    let kind = if bud.is_meat { "Meat" } else { "Plant" };
-    let decay_text = if bud.is_meat && bud.growth_rate == 0.0 {
-        "Decaying (will despawn)"
-    } else if bud.growth_rate > 0.0 {
-        "Regrowing"
-    } else {
-        "Static"
+    // Find closest creature under cursor.
+    let mut hovered: Option<(Entity, f32)> = None;
+    for (entity, pos, bbox, _, _, _) in creature_query.iter() {
+        // Skip the selected creature — the inspector already shows it.
+        if selected.0 == Some(entity) {
+            continue;
+        }
+        let dx = (world_pos.x - pos.0.x).abs();
+        let dy = (world_pos.y - pos.0.y).abs();
+        if dx <= bbox.half_w + 4.0 && dy <= bbox.half_h + 4.0 {
+            let dist = dx * dx + dy * dy;
+            if hovered.is_none_or(|(_, d)| dist < d) {
+                hovered = Some((entity, dist));
+            }
+        }
+    }
+
+    let Some((entity, _)) = hovered else {
+        return;
+    };
+    let Ok((_, pos, _, energy, health, species_id)) = creature_query.get(entity) else {
+        return;
     };
 
-    let pct = (bud.remaining / bud.max_energy * 100.0).clamp(0.0, 100.0);
-    egui::Window::new("Food")
-        .default_size([220.0, 140.0])
-        .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
-        .resizable(true)
-        .show(ctx, |ui| {
-            ui.label(format!("Type: {}", kind));
-            ui.label(format!("Position: {:.1}, {:.1}", pos.0.x, pos.0.y));
-            ui.label(format!(
-                "Remaining: {:.1} / {:.1}",
-                bud.remaining, bud.max_energy
-            ));
-            ui.label(format!("Saturation: {:.0}%", pct));
-            ui.label(format!("State: {}", decay_text));
-            ui.label(format!("Base size: {:.1}", bud.base_size));
-        });
+    let species_name = analytics
+        .genealogy
+        .get(*species_id)
+        .map(|n| n.latin_name.as_str())
+        .unwrap_or("Unknown");
+
+    #[allow(deprecated)]
+    egui::show_tooltip_at_pointer(
+        ctx,
+        egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("creature_hover")),
+        egui::Id::new("creature_hover_tip"),
+        |ui| {
+            ui.label(egui::RichText::new(species_name).strong());
+            ui.label(format!("Energy: {:.0}", energy.current));
+            ui.label(format!("Health: {:.0}/{:.0}", health.current, health.max));
+            ui.label(
+                egui::RichText::new(format!("({:.0}, {:.0})", pos.0.x, pos.0.y))
+                    .size(10.0)
+                    .weak(),
+            );
+        },
+    );
 }

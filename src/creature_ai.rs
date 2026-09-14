@@ -626,8 +626,7 @@ pub fn neural_attack_system(
             if other == entity {
                 continue;
             }
-            let Ok((mut victim_health, victim_juv)) = victim_query.get_mut(other)
-            else {
+            let Ok((mut victim_health, victim_juv)) = victim_query.get_mut(other) else {
                 continue;
             };
             if victim_health.current <= 0.0 {
@@ -637,11 +636,7 @@ pub fn neural_attack_system(
             // Raw damage scales with attack_power and neural output, then
             // juvenile modifiers reduce what actually reaches the body.
             let raw = phenotype.0.attack_power * actions.attack * 3.0;
-            let body = apply_attack_modifiers(
-                raw,
-                juv.mature_factor(),
-                victim_juv.mature_factor(),
-            );
+            let body = apply_attack_modifiers(raw, juv.mature_factor(), victim_juv.mature_factor());
             victim_health.current -= body;
             attacked = true;
             break; // One target per tick

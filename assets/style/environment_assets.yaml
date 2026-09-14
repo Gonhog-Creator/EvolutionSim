@@ -1,0 +1,30 @@
+backgrounds/surface_glow:
+  kind: background
+  prompt: "sunlit underwater surface parallax backdrop, bright cyan shafts and distant coral silhouettes"
+  size: [2048, 1024]
+  seed: 5001
+backgrounds/midwater_murk:
+  kind: background
+  prompt: "mid-water underwater parallax backdrop, blue-green haze and distant kelp silhouettes"
+  size: [2048, 1024]
+  seed: 5002
+backgrounds/abyss:
+  kind: background
+  prompt: "abyss underwater parallax backdrop, near-black deep blue with faint distant bioluminescence"
+  size: [2048, 1024]
+  seed: 5003
+particles/bubble:
+  kind: particle
+  prompt: "small white bubble ring, transparent background"
+  size: 32
+  seed: 5101
+particles/plankton:
+  kind: particle
+  prompt: "small glowing plankton mote, transparent background"
+  size: 32
+  seed: 5102
+particles/sediment:
+  kind: particle
+  prompt: "small angular sediment fleck, transparent background"
+  size: 32
+  seed: 5103

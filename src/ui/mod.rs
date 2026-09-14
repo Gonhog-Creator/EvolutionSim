@@ -1,0 +1,18 @@
+//! UI module for EvolutionSim.
+//!
+//! Currently re-exports the legacy Bevy UI code from `legacy.rs` and the
+//! new egui theme system from `theme.rs`. As P4 progresses, egui-based
+//! panels will replace the legacy Bevy UI code.
+
+pub mod hotkeys;
+pub mod inspector;
+pub mod layout;
+pub mod legacy;
+pub mod menu;
+pub mod notifications;
+pub mod onboarding;
+pub mod pause_menu;
+pub mod settings;
+pub mod theme;
+
+pub use legacy::{AppStartTime, UiPlugin};

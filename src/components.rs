@@ -39,6 +39,20 @@ pub struct CreatureBodyPlan(pub BodyPlan);
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct BodyPlanSpawned;
 
+/// Marker: this child sprite is a tail that should oscillate with movement.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct TailSprite {
+    /// Base x offset from the creature center, set at spawn time.
+    pub base_x: f32,
+}
+
+/// Marker: this child sprite is a fin that should oscillate with movement.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct FinSprite {
+    /// Base y offset from the creature center, set at spawn time.
+    pub base_y: f32,
+}
+
 /// Neural network brain component. `Fixed` is the baseline Level 1/2 MLP
 /// (`neural::Brain`); `Neat` is a fully evolvable NEAT genome (Level 3),
 /// reached when a `Fixed`-brained parent "graduates" a child (see
@@ -412,11 +426,7 @@ pub struct MemoryTarget {
 
 /// Apply juvenile modifier to a raw `damage` value and return the
 /// body damage that should be subtracted from the victim's `Health.current`.
-pub fn apply_attack_modifiers(
-    raw_damage: f32,
-    attacker_mature: f32,
-    victim_mature: f32,
-) -> f32 {
+pub fn apply_attack_modifiers(raw_damage: f32, attacker_mature: f32, victim_mature: f32) -> f32 {
     // Juvenile attacker hits softer.
     let outgoing = raw_damage * attacker_mature;
     // Juvenile victims take more damage (inverse of their mature factor).
@@ -467,6 +477,14 @@ pub struct PlantOrientation {
     pub branch_angle_noise: f32,
     /// Tiny per-plant z offset that keeps overlapping plants from clipping.
     pub z_offset: f32,
+}
+
+/// Marker for a bioluminescent glow sprite attached to a plant (P3-6).
+#[derive(Component, Debug, Clone, Copy)]
+pub struct PlantGlow {
+    /// The parent plant entity.
+    #[allow(dead_code)]
+    pub plant: Entity,
 }
 
 /// A drifting plant spore. Carries the parent genome and a maturity timer.
@@ -624,6 +642,10 @@ pub struct ClusterNodesSpawned;
 pub struct FoodTextures {
     pub plant: Handle<Image>,
     pub meat: Handle<Image>,
+    /// Meat decay frame textures (fresh, slight, moderate, advanced).
+    pub meat_decay: [Handle<Image>; 4],
+    /// Spore texture with soft glow.
+    pub spore: Handle<Image>,
 }
 
 /// Loaded texture handles for creature sprites (white silhouettes tinted by sprite color).
@@ -633,10 +655,30 @@ pub struct CreatureTextures {
     pub segment: Handle<Image>,
     pub tail: Handle<Image>,
     pub fin: Handle<Image>,
+    /// Generic microbe texture (used by render_food preview). Runtime uses
+    /// type-specific textures below.
+    #[allow(dead_code)]
     pub microbe: Handle<Image>,
+    /// Type-specific microbe sprites (P3-7).
+    pub microbe_phototroph: Handle<Image>,
+    pub microbe_chemotroph: Handle<Image>,
+}
+
+#[derive(Resource, Clone, Default)]
+pub struct CreaturePartTextures {
+    pub bodies: [Handle<Image>; 4],
+    pub segments: [Handle<Image>; 3],
+    pub tails: [Handle<Image>; 4],
+    pub fins: [Handle<Image>; 3],
+    pub eye_sclera: Handle<Image>,
+    pub eye_iris: Handle<Image>,
+    pub mouths: [Handle<Image>; 3],
+    pub gland: Handle<Image>,
+    pub glow_spot: Handle<Image>,
 }
 
 /// Loaded texture handles for plant sprites (white silhouettes tinted by sprite color).
+#[allow(dead_code)]
 #[derive(Resource, Clone, Default)]
 pub struct PlantTextures {
     pub stem: Handle<Image>,
@@ -696,7 +738,12 @@ mod tests {
 
     #[test]
     fn memory_entry_refresh_resets_age() {
-        let mut entry = MemoryEntry::new(Entity::from_bits(1), Vec2::new(10.0, 0.0), 0.5, MemoryType::FoodPlant);
+        let mut entry = MemoryEntry::new(
+            Entity::from_bits(1),
+            Vec2::new(10.0, 0.0),
+            0.5,
+            MemoryType::FoodPlant,
+        );
         entry.age = 10.0;
         entry.refresh(Vec2::new(20.0, 0.0), 0.9);
         assert_eq!(entry.age, 0.0);
@@ -706,7 +753,8 @@ mod tests {
 
     #[test]
     fn memory_expires_after_lifetime() {
-        let mut entry = MemoryEntry::new(Entity::from_bits(1), Vec2::ZERO, 0.5, MemoryType::FoodPlant);
+        let mut entry =
+            MemoryEntry::new(Entity::from_bits(1), Vec2::ZERO, 0.5, MemoryType::FoodPlant);
         entry.age = entry.lifetime - 0.1;
         assert!(!entry.expired());
         entry.age = entry.lifetime;
@@ -718,10 +766,25 @@ mod tests {
         let mut memory = CreatureMemory::new(2);
         let e1 = Entity::from_bits(1);
         let e2 = Entity::from_bits(2);
-        memory.remember(MemoryEntry::new(e1, Vec2::new(10.0, 0.0), 0.5, MemoryType::FoodPlant));
-        memory.remember(MemoryEntry::new(e2, Vec2::new(20.0, 0.0), 0.6, MemoryType::FoodPlant));
+        memory.remember(MemoryEntry::new(
+            e1,
+            Vec2::new(10.0, 0.0),
+            0.5,
+            MemoryType::FoodPlant,
+        ));
+        memory.remember(MemoryEntry::new(
+            e2,
+            Vec2::new(20.0, 0.0),
+            0.6,
+            MemoryType::FoodPlant,
+        ));
         assert_eq!(memory.food.len(), 2);
-        memory.remember(MemoryEntry::new(e1, Vec2::new(11.0, 0.0), 0.7, MemoryType::FoodPlant));
+        memory.remember(MemoryEntry::new(
+            e1,
+            Vec2::new(11.0, 0.0),
+            0.7,
+            MemoryType::FoodPlant,
+        ));
         assert_eq!(memory.food.len(), 2);
         let entry = memory.food.iter().find(|e| e.entity == e1).unwrap();
         assert_eq!(entry.position, Vec2::new(11.0, 0.0));
@@ -734,10 +797,25 @@ mod tests {
         let e1 = Entity::from_bits(1);
         let e2 = Entity::from_bits(2);
         let e3 = Entity::from_bits(3);
-        memory.remember(MemoryEntry::new(e1, Vec2::new(10.0, 0.0), 0.9, MemoryType::FoodPlant));
-        memory.remember(MemoryEntry::new(e2, Vec2::new(20.0, 0.0), 0.1, MemoryType::FoodPlant));
+        memory.remember(MemoryEntry::new(
+            e1,
+            Vec2::new(10.0, 0.0),
+            0.9,
+            MemoryType::FoodPlant,
+        ));
+        memory.remember(MemoryEntry::new(
+            e2,
+            Vec2::new(20.0, 0.0),
+            0.1,
+            MemoryType::FoodPlant,
+        ));
         // Insert a higher-priority entry; the low-priority one should be evicted.
-        memory.remember(MemoryEntry::new(e3, Vec2::new(30.0, 0.0), 0.95, MemoryType::FoodPlant));
+        memory.remember(MemoryEntry::new(
+            e3,
+            Vec2::new(30.0, 0.0),
+            0.95,
+            MemoryType::FoodPlant,
+        ));
         assert_eq!(memory.food.len(), 2);
         assert!(memory.food.iter().any(|e| e.entity == e1));
         assert!(memory.food.iter().any(|e| e.entity == e3));
@@ -778,8 +856,18 @@ mod tests {
         let mut memory = CreatureMemory::new(4);
         let e1 = Entity::from_bits(1);
         let e2 = Entity::from_bits(2);
-        memory.remember(MemoryEntry::new(e1, Vec2::new(10.0, 0.0), 0.5, MemoryType::FoodPlant));
-        memory.remember(MemoryEntry::new(e2, Vec2::new(20.0, 0.0), 0.5, MemoryType::FoodPlant));
+        memory.remember(MemoryEntry::new(
+            e1,
+            Vec2::new(10.0, 0.0),
+            0.5,
+            MemoryType::FoodPlant,
+        ));
+        memory.remember(MemoryEntry::new(
+            e2,
+            Vec2::new(20.0, 0.0),
+            0.5,
+            MemoryType::FoodPlant,
+        ));
         let nearest = memory.nearest(MemoryType::FoodPlant, Vec2::new(12.0, 0.0));
         assert_eq!(nearest.unwrap().entity, e1);
     }

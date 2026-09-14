@@ -1,0 +1,18 @@
+lighting:
+  direction_degrees: 30
+  origin: top_left
+  mode: flat_painterly
+sprites:
+  reference_size_px: 64
+  outline_px: 1
+  outline_color: "#17232d"
+  transparent_background: true
+world:
+  tile_world_units: 20
+  tile_texels_at_zoom_one: 64
+  texture_size_px: 512
+  texture_tiles_per_axis: 8
+  uv_per_tile: 0.125
+validation:
+  palette_distance: 96
+  minimum_palette_coverage: 0.9

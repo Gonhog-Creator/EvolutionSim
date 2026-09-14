@@ -12,8 +12,6 @@ pub struct Settings {
 pub struct SimulationSettings {
     pub target_ups: f64,
     pub seed: u64,
-    #[allow(dead_code)]
-    pub initial_creatures: u32,
     pub world_width: f32,
     pub world_height: f32,
     pub world_tiles_width: usize,
@@ -52,7 +50,6 @@ impl Default for Settings {
             simulation: SimulationSettings {
                 target_ups: 60.0,
                 seed: 42,
-                initial_creatures: 200,
                 world_width: 2400.0,
                 world_height: 2400.0,
                 world_tiles_width: 120,

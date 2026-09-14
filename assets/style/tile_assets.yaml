@@ -1,0 +1,39 @@
+stone:
+  prompt: "dark grey rough rocky underwater stone"
+  seed: 2001
+dirt:
+  prompt: "brown underwater dirt with small rocks and grain"
+  seed: 2011
+sand:
+  prompt: "light tan underwater sand with ripple patterns"
+  seed: 2021
+water:
+  prompt: "deep blue underwater water surface with gentle ripples, semi-transparent"
+  seed: 2031
+coral:
+  prompt: "pink-red underwater coral reef stone with organic porous texture"
+  seed: 2041
+ice:
+  prompt: "light blue-white underwater ice with frost patterns"
+  seed: 2051
+basalt:
+  prompt: "dark black-grey volcanic basalt with rough igneous texture"
+  seed: 2061
+slime:
+  prompt: "green underwater slime with bubbles and tendrils"
+  seed: 2071
+salt:
+  prompt: "white crystalline salt deposit with rough sparkly texture"
+  seed: 2081
+glowstone:
+  prompt: "golden yellow glowing mineral with crystalline veins"
+  seed: 2091
+magma:
+  prompt: "orange-red molten magma with bright lava cracks"
+  seed: 2101
+polluted:
+  prompt: "murky green-brown polluted water with debris, semi-transparent"
+  seed: 2111
+brine:
+  prompt: "turquoise brine water with salt crystals, semi-transparent"
+  seed: 2121

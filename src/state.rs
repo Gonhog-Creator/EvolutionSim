@@ -33,8 +33,13 @@ pub enum TestScenarioMode {
 
 /// Live simulation statistics, surfaced by the HUD and the save logger.
 #[derive(Resource, Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SimStats {
     pub population: usize,
+    pub herbivores: usize,
+    pub omnivores: usize,
+    pub carnivores: usize,
+    pub microbes: usize,
     pub elapsed: f32,
     pub births: u64,
     pub deaths: u64,
@@ -119,8 +124,14 @@ impl Default for UpsTracker {
 }
 
 /// Simulation speed multiplier. Normal=1.0, Fast=3.0, Ultrafast=10.0.
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct SimSpeed(pub f32);
+
+impl Default for SimSpeed {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
 
 /// Run condition: simulation systems tick only while in-game and not paused.
 pub fn sim_active(state: Res<State<AppState>>, paused: Res<Paused>) -> bool {

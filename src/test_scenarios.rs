@@ -1,7 +1,7 @@
 //! Fixed deterministic test scenarios for stable platforms.
 
 use crate::biomes::Biome;
-use crate::components::{PlantSpecies};
+use crate::components::PlantSpecies;
 use crate::world::{TileKind, WorldGrid, do_saturation, flags};
 
 /// Fixed map dimensions for the plant diversity test scenario.
@@ -23,9 +23,27 @@ pub fn generate_plant_diversity_grid() -> WorldGrid {
     // Chamber top-left corners (placed below AIR_ROWS so they are fully submerged).
     let chambers: [(usize, usize, Biome, PlantSpecies, SectionEnv); 4] = [
         (2, 11, Biome::KelpForest, PlantSpecies::Kelp, kelp_env()),
-        (23, 11, Biome::FossilCave, PlantSpecies::Stalactite, cave_env()),
-        (2, 32, Biome::HydrothermalVent, PlantSpecies::Tubeworm, vent_env()),
-        (23, 32, Biome::AbyssalPlain, PlantSpecies::Glowfern, abyss_env()),
+        (
+            23,
+            11,
+            Biome::FossilCave,
+            PlantSpecies::Stalactite,
+            cave_env(),
+        ),
+        (
+            2,
+            32,
+            Biome::HydrothermalVent,
+            PlantSpecies::Tubeworm,
+            vent_env(),
+        ),
+        (
+            23,
+            32,
+            Biome::AbyssalPlain,
+            PlantSpecies::Glowfern,
+            abyss_env(),
+        ),
     ];
 
     for (cx, cy, biome, species, env) in chambers {
@@ -33,8 +51,22 @@ pub fn generate_plant_diversity_grid() -> WorldGrid {
     }
 
     // Two additional SCA test chambers on the right side.
-    build_chamber(&mut grid, 44, 11, Biome::KelpForest, PlantSpecies::Kelp, sca_dense_env());
-    build_chamber(&mut grid, 44, 32, Biome::AbyssalPlain, PlantSpecies::Glowfern, sca_sparse_env());
+    build_chamber(
+        &mut grid,
+        44,
+        11,
+        Biome::KelpForest,
+        PlantSpecies::Kelp,
+        sca_dense_env(),
+    );
+    build_chamber(
+        &mut grid,
+        44,
+        32,
+        Biome::AbyssalPlain,
+        PlantSpecies::Glowfern,
+        sca_sparse_env(),
+    );
 
     grid
 }

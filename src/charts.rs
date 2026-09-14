@@ -4,12 +4,7 @@ use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 use egui_plot::{Line, Plot, PlotPoints};
 
 use crate::analytics::{AnalyticsData, TimeSeries, genome_from_vec};
-use crate::components::{
-    Age, Creature, CreatureBodyPlan, CreatureBrain, CreaturePhenotype, Energy, Health, Microbe,
-    MicrobeType, Position,
-};
-use crate::creature_inspect::{NeuralNetData, SelectedCreature};
-use crate::genome::{BodyPlan, Diet, OFF_COLOR, SpeciesId, derive_diet, genetic_complexity};
+use crate::genome::{BodyPlan, Diet, OFF_COLOR, derive_diet};
 use crate::neat::{NeatGenome, NodeKind};
 use crate::neural::{Activation, Brain, N_INPUTS, N_OUTPUTS};
 use crate::state::{AppState, PerformanceMetrics};
@@ -28,6 +23,28 @@ macro_rules! handle_legend_click {
 /// Whether the analytics charts window is open.
 #[derive(Resource, Default)]
 pub struct ChartsOpen(pub bool);
+
+/// Bundled resource params for the analytics right-panel system (keeps the
+/// function under the 16-element SystemParam tuple limit).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct ChartsPanelParams<'w> {
+    pub open: ResMut<'w, ChartsOpen>,
+    pub tab: ResMut<'w, ChartTab>,
+    pub time_range: ResMut<'w, TimeRange>,
+    pub selected: ResMut<'w, SelectedSpecies>,
+    pub show_extinct: ResMut<'w, ShowExtinct>,
+    pub tree_zoom: ResMut<'w, TreeZoom>,
+    pub pop_lines: ResMut<'w, PopulationLines>,
+    pub bd_lines: ResMut<'w, BirthsDeathsLines>,
+    pub dc_lines: ResMut<'w, DeathCausesLines>,
+    pub bc_lines: ResMut<'w, BrainComplexityLines>,
+    pub perf_lines: ResMut<'w, PerformanceLines>,
+    pub layout: ResMut<'w, crate::ui::layout::UiLayout>,
+    pub debug_zones: ResMut<'w, crate::state::DebugZones>,
+    pub light_band: ResMut<'w, crate::world::SelectedLightBand>,
+    pub tile_creator: ResMut<'w, crate::ui::legacy::DebugTileCreator>,
+    pub sim_log: Res<'w, crate::state::SimLog>,
+}
 
 /// Currently selected chart tab.
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
@@ -456,15 +473,39 @@ impl Plugin for ChartsPlugin {
             .init_resource::<DeathCausesLines>()
             .init_resource::<BrainComplexityLines>()
             .init_resource::<PerformanceLines>()
+            .init_resource::<crate::ui::layout::UiLayout>()
+            .init_resource::<crate::ui::settings::SettingsState>()
+            .init_resource::<crate::ui::notifications::Toasts>()
+            .init_resource::<crate::ui::hotkeys::Keymap>()
+            .init_resource::<crate::ui::onboarding::OnboardingState>()
             .add_systems(
                 EguiPrimaryContextPass,
                 (
+                    crate::ui::theme::apply_theme_system,
+                    // Menu screens (non-InGame states)
+                    crate::ui::menu::main_menu_system.run_if(in_state(AppState::Menu)),
+                    crate::ui::menu::world_gen_screen_system.run_if(in_state(AppState::WorldGen)),
+                    crate::ui::menu::load_save_screen_system.run_if(in_state(AppState::LoadSave)),
+                    // In-game layout and panels
+                    crate::ui::layout::layout_shell_system.run_if(in_state(AppState::InGame)),
+                    crate::ui::inspector::inspector_panel_system.run_if(in_state(AppState::InGame)),
+                    crate::ui::pause_menu::pause_menu_system.run_if(in_state(AppState::InGame)),
+                    crate::ui::pause_menu::save_dialog_system.run_if(in_state(AppState::InGame)),
+                    crate::ui::settings::settings_screen_system.run_if(in_state(AppState::InGame)),
                     charts_window_system.run_if(in_state(AppState::InGame)),
-                    neural_network_window_system.run_if(in_state(AppState::InGame)),
-                    creature_info_window_system.run_if(in_state(AppState::InGame)),
+                    crate::ui::notifications::toast_system.run_if(in_state(AppState::InGame)),
+                    crate::ui::onboarding::onboarding_system.run_if(in_state(AppState::InGame)),
                 ),
             )
-            .add_systems(Update, charts_key_toggle.run_if(in_state(AppState::InGame)));
+            .add_systems(
+                Update,
+                (
+                    charts_key_toggle,
+                    crate::ui::notifications::species_events_system,
+                    crate::ui::onboarding::onboarding_keys_system,
+                )
+                    .run_if(in_state(AppState::InGame)),
+            );
     }
 }
 
@@ -476,24 +517,15 @@ fn charts_key_toggle(keys: Res<ButtonInput<KeyCode>>, mut open: ResMut<ChartsOpe
 
 fn charts_window_system(
     mut contexts: EguiContexts,
-    mut open: ResMut<ChartsOpen>,
-    mut tab: ResMut<ChartTab>,
-    mut time_range: ResMut<TimeRange>,
-    mut selected: ResMut<SelectedSpecies>,
-    mut show_extinct: ResMut<ShowExtinct>,
-    mut tree_zoom: ResMut<TreeZoom>,
-    mut pop_lines: ResMut<PopulationLines>,
-    mut bd_lines: ResMut<BirthsDeathsLines>,
-    mut dc_lines: ResMut<DeathCausesLines>,
-    mut bc_lines: ResMut<BrainComplexityLines>,
-    mut perf_lines: ResMut<PerformanceLines>,
+    mut p: ChartsPanelParams,
     analytics: Res<AnalyticsData>,
     metrics: Res<PerformanceMetrics>,
     spectral_config: Res<crate::world::SpectralConfig>,
     mut timings: ResMut<crate::state::SystemTimings>,
 ) {
     let _start = std::time::Instant::now();
-    if !open.0 {
+    let panel_open = p.open.0 || p.layout.right_panel_open;
+    if !panel_open {
         timings.record("ui_charts", _start.elapsed());
         return;
     }
@@ -503,55 +535,245 @@ fn charts_window_system(
         return;
     };
 
-    egui::Window::new("Analytics")
-        .default_size([800.0, 600.0])
+    egui::SidePanel::right("analytics_panel")
+        .resizable(true)
+        .default_width(460.0)
         .show(ctx, |ui| {
+            // ── Right-panel tab strip: Analytics | Layers | Tools ──
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut *tab, ChartTab::Population, "Population");
-                ui.selectable_value(&mut *tab, ChartTab::BirthsDeaths, "Births & Deaths");
-                ui.selectable_value(&mut *tab, ChartTab::DeathCauses, "Death Causes");
-                ui.selectable_value(&mut *tab, ChartTab::BrainComplexity, "Brain Complexity");
-                ui.selectable_value(&mut *tab, ChartTab::Performance, "Performance");
-                ui.selectable_value(&mut *tab, ChartTab::Genealogy, "Genealogy");
+                use crate::ui::layout::RightTab;
+                ui.selectable_value(&mut p.layout.right_tab, RightTab::Analytics, "Analytics");
+                ui.selectable_value(&mut p.layout.right_tab, RightTab::Layers, "Layers");
+                ui.selectable_value(&mut p.layout.right_tab, RightTab::Tools, "Tools");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Close").clicked() {
-                        open.0 = false;
+                    if ui.button("x").clicked() {
+                        p.open.0 = false;
+                        p.layout.right_panel_open = false;
                     }
                 });
             });
             ui.separator();
 
-            match *tab {
-                ChartTab::Population => {
-                    render_population_tab(ui, &analytics, &mut time_range, &mut pop_lines)
+            use crate::ui::layout::RightTab;
+            match p.layout.right_tab {
+                RightTab::Analytics => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.selectable_value(&mut *p.tab, ChartTab::Population, "Population");
+                        ui.selectable_value(&mut *p.tab, ChartTab::BirthsDeaths, "Births & Deaths");
+                        ui.selectable_value(&mut *p.tab, ChartTab::DeathCauses, "Death Causes");
+                        ui.selectable_value(
+                            &mut *p.tab,
+                            ChartTab::BrainComplexity,
+                            "Brain Complexity",
+                        );
+                        ui.selectable_value(&mut *p.tab, ChartTab::Performance, "Performance");
+                        ui.selectable_value(&mut *p.tab, ChartTab::Genealogy, "Genealogy");
+                    });
+                    ui.separator();
+
+                    match *p.tab {
+                        ChartTab::Population => render_population_tab(
+                            ui,
+                            &analytics,
+                            &mut p.time_range,
+                            &mut p.pop_lines,
+                        ),
+                        ChartTab::BirthsDeaths => render_births_deaths_tab(
+                            ui,
+                            &analytics,
+                            &mut p.time_range,
+                            &mut p.bd_lines,
+                        ),
+                        ChartTab::DeathCauses => render_death_causes_tab(
+                            ui,
+                            &analytics,
+                            &mut p.time_range,
+                            &mut p.dc_lines,
+                        ),
+                        ChartTab::BrainComplexity => render_brain_complexity_tab(
+                            ui,
+                            &analytics,
+                            &metrics,
+                            &mut p.time_range,
+                            &mut p.bc_lines,
+                        ),
+                        ChartTab::Performance => render_performance_tab(
+                            ui,
+                            &metrics,
+                            &mut p.time_range,
+                            &mut p.perf_lines,
+                        ),
+                        ChartTab::Genealogy => render_genealogy_tab(
+                            ui,
+                            &analytics,
+                            &mut p.selected,
+                            &mut p.show_extinct,
+                            &mut p.tree_zoom,
+                            &spectral_config,
+                        ),
+                    }
                 }
-                ChartTab::BirthsDeaths => {
-                    render_births_deaths_tab(ui, &analytics, &mut time_range, &mut bd_lines)
+                RightTab::Layers => {
+                    render_layers_tab(
+                        ui,
+                        &mut p.debug_zones,
+                        &mut p.light_band,
+                        &mut p.tile_creator,
+                        &spectral_config,
+                    );
                 }
-                ChartTab::DeathCauses => {
-                    render_death_causes_tab(ui, &analytics, &mut time_range, &mut dc_lines)
+                RightTab::Tools => {
+                    render_tools_tab(ui, &timings, &p.sim_log);
                 }
-                ChartTab::BrainComplexity => render_brain_complexity_tab(
-                    ui,
-                    &analytics,
-                    &metrics,
-                    &mut time_range,
-                    &mut bc_lines,
-                ),
-                ChartTab::Performance => {
-                    render_performance_tab(ui, &metrics, &mut time_range, &mut perf_lines)
-                }
-                ChartTab::Genealogy => render_genealogy_tab(
-                    ui,
-                    &analytics,
-                    &mut selected,
-                    &mut show_extinct,
-                    &mut tree_zoom,
-                    &spectral_config,
-                ),
             }
         });
     timings.record("ui_charts", _start.elapsed());
+}
+
+/// Layers tab — overlay toggles, spectral band selector, and tile painter (P4-8).
+fn render_layers_tab(
+    ui: &mut egui::Ui,
+    debug_zones: &mut crate::state::DebugZones,
+    light_band: &mut crate::world::SelectedLightBand,
+    tile_creator: &mut crate::ui::legacy::DebugTileCreator,
+    spectral_config: &crate::world::SpectralConfig,
+) {
+    use crate::world::{N_SPECTRAL_BANDS, TileKind};
+
+    crate::ui::theme::section_header(ui, "Overlays");
+    ui.checkbox(&mut debug_zones.show_plant_zones, "Show Plant Zones");
+    ui.checkbox(&mut debug_zones.show_nutrients, "Show Nutrients");
+    ui.checkbox(&mut debug_zones.show_temperature, "Show Temperature");
+    ui.checkbox(&mut debug_zones.show_light, "Show Light");
+    ui.add_space(8.0);
+
+    crate::ui::theme::section_header(ui, "Spectral Band");
+    let band = light_band.band.min(N_SPECTRAL_BANDS - 1);
+    egui::ComboBox::from_id_salt("light_band_combo")
+        .selected_text(format!(
+            "Band {} ({:.0}-{:.0} nm)",
+            band,
+            crate::world::LightSpectrum::band_start_nm(band),
+            crate::world::LightSpectrum::band_start_nm(band + 1),
+        ))
+        .show_ui(ui, |ui| {
+            for b in 0..N_SPECTRAL_BANDS {
+                let lo = crate::world::LightSpectrum::band_start_nm(b);
+                let hi = crate::world::LightSpectrum::band_start_nm(b + 1);
+                let label = if b < spectral_config.uv_end {
+                    format!("Band {} ({:.0}-{:.0} nm, UV)", b, lo, hi)
+                } else if b < spectral_config.visible_end {
+                    format!("Band {} ({:.0}-{:.0} nm)", b, lo, hi)
+                } else {
+                    format!("Band {} ({:.0}-{:.0} nm, IR)", b, lo, hi)
+                };
+                ui.selectable_value(&mut light_band.band, b, label);
+            }
+        });
+    ui.add_space(8.0);
+
+    crate::ui::theme::section_header(ui, "Tile Painter");
+    ui.checkbox(
+        &mut tile_creator.active,
+        "Enable tile painter (drag to paint)",
+    );
+    if tile_creator.active {
+        ui.label(
+            egui::RichText::new("Tile:")
+                .color(crate::ui::theme::ThemeColors::load().text)
+                .size(11.0),
+        );
+        egui::ComboBox::from_id_salt("tile_kind_combo")
+            .selected_text(crate::ui::legacy::tile_kind_name(
+                tile_creator.selected_tile,
+            ))
+            .show_ui(ui, |ui| {
+                for kind in [
+                    TileKind::Water,
+                    TileKind::Stone,
+                    TileKind::Dirt,
+                    TileKind::Sand,
+                    TileKind::Coral,
+                    TileKind::Ice,
+                    TileKind::Basalt,
+                    TileKind::Slime,
+                    TileKind::Salt,
+                    TileKind::Glowstone,
+                    TileKind::Magma,
+                    TileKind::PollutedWater,
+                    TileKind::BrineWater,
+                    TileKind::Insulation,
+                    TileKind::HeatSource,
+                    TileKind::HeatSink,
+                    TileKind::Air,
+                ] {
+                    ui.selectable_value(
+                        &mut tile_creator.selected_tile,
+                        kind,
+                        crate::ui::legacy::tile_kind_name(kind),
+                    );
+                }
+            });
+        ui.label(
+            egui::RichText::new("Brush:")
+                .color(crate::ui::theme::ThemeColors::load().text)
+                .size(11.0),
+        );
+        ui.horizontal(|ui| {
+            for brush in [
+                crate::ui::legacy::TileBrush::Single,
+                crate::ui::legacy::TileBrush::Small,
+                crate::ui::legacy::TileBrush::Medium,
+                crate::ui::legacy::TileBrush::Large,
+            ] {
+                ui.selectable_value(&mut tile_creator.selected_brush, brush, brush.label());
+            }
+        });
+    }
+}
+
+/// Tools tab — per-system profiler table and event log viewer (P4-8).
+fn render_tools_tab(
+    ui: &mut egui::Ui,
+    timings: &crate::state::SystemTimings,
+    sim_log: &crate::state::SimLog,
+) {
+    crate::ui::theme::section_header(ui, "System Timings");
+    let mut rows: Vec<(&String, &std::time::Duration)> = timings.current.iter().collect();
+    rows.sort_by(|a, b| b.1.cmp(a.1));
+    egui::Grid::new("profiler_grid")
+        .num_columns(2)
+        .striped(true)
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new("system").strong().size(11.0));
+            ui.label(egui::RichText::new("ms").strong().size(11.0));
+            ui.end_row();
+            for (name, dur) in rows.iter().take(24) {
+                ui.label(egui::RichText::new(name.as_str()).size(11.0));
+                ui.label(
+                    egui::RichText::new(format!("{:.3}", dur.as_secs_f64() * 1000.0))
+                        .family(egui::FontFamily::Monospace)
+                        .size(11.0),
+                );
+                ui.end_row();
+            }
+        });
+    ui.add_space(8.0);
+
+    crate::ui::theme::section_header(ui, "Event Log");
+    egui::ScrollArea::vertical()
+        .max_height(260.0)
+        .stick_to_bottom(true)
+        .show(ui, |ui| {
+            let start = sim_log.entries.len().saturating_sub(300);
+            for entry in sim_log.entries.iter().skip(start) {
+                ui.label(
+                    egui::RichText::new(entry)
+                        .family(egui::FontFamily::Monospace)
+                        .size(10.0),
+                );
+            }
+        });
 }
 
 fn render_population_tab(
@@ -619,13 +841,18 @@ fn render_population_tab(
             }
             if lines.plant_species {
                 let plant_sp = build_line_points(&analytics.plant_species, start_time, end_time);
-                plot_ui
-                    .line(Line::new("Plant Species", PlotPoints::new(plant_sp)).color(POP_COLOR_PLANT_SPECIES));
+                plot_ui.line(
+                    Line::new("Plant Species", PlotPoints::new(plant_sp))
+                        .color(POP_COLOR_PLANT_SPECIES),
+                );
             }
             if lines.plant_population {
-                let plant_pop = build_line_points(&analytics.plant_population, start_time, end_time);
-                plot_ui
-                    .line(Line::new("Plant Population", PlotPoints::new(plant_pop)).color(POP_COLOR_PLANT_POP));
+                let plant_pop =
+                    build_line_points(&analytics.plant_population, start_time, end_time);
+                plot_ui.line(
+                    Line::new("Plant Population", PlotPoints::new(plant_pop))
+                        .color(POP_COLOR_PLANT_POP),
+                );
             }
         });
 
@@ -2156,7 +2383,14 @@ fn species_color(bytes: &[u8]) -> egui::Color32 {
 }
 
 /// Draw a stat label with a small green progress bar showing the value relative to its min/max range.
-fn stat_bar(ui: &mut egui::Ui, label: &str, value: f32, min: f32, max: f32, color: egui::Color32) {
+pub fn stat_bar(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: f32,
+    min: f32,
+    max: f32,
+    color: egui::Color32,
+) {
     let ratio = ((value - min) / (max - min)).clamp(0.0, 1.0);
     ui.horizontal(|ui| {
         ui.label(format!("  {}: {:.1}", label, value));
@@ -2174,7 +2408,7 @@ fn stat_bar(ui: &mut egui::Ui, label: &str, value: f32, min: f32, max: f32, colo
 /// Draw a creature preview using its body plan: main body, segments, tail, and fins.
 /// Autoscales to fill the preview rect. Draws an organic creature silhouette
 /// (elliptical body, head bump, eye, triangular tail/fins) rather than flat rectangles.
-fn draw_creature_preview(
+pub fn draw_creature_preview(
     ui: &mut egui::Ui,
     rect: egui::Rect,
     color: egui::Color32,
@@ -2415,222 +2649,7 @@ const SENSOR_LABELS: [&str; N_INPUTS] = [
 
 const OUTPUT_LABELS: [&str; N_OUTPUTS] = ["Left Motor", "Right Motor", "Eat", "Attack", "Emit"];
 
-fn creature_info_window_system(
-    mut contexts: EguiContexts,
-    selected: Res<SelectedCreature>,
-    analytics: Res<AnalyticsData>,
-    creature_query: Query<
-        (
-            &Energy,
-            &Health,
-            &Age,
-            &CreaturePhenotype,
-            &CreatureBodyPlan,
-            &SpeciesId,
-            &CreatureBrain,
-        ),
-        With<Creature>,
-    >,
-    microbe_query: Query<(&Energy, &Position, &MicrobeType), With<Microbe>>,
-    mut charts_open: ResMut<ChartsOpen>,
-    mut chart_tab: ResMut<ChartTab>,
-    mut selected_species: ResMut<SelectedSpecies>,
-    mut timings: ResMut<crate::state::SystemTimings>,
-) {
-    let _start = std::time::Instant::now();
-    let Some(entity) = selected.0 else {
-        timings.record("ui_creature", _start.elapsed());
-        return;
-    };
-
-    let Ok(ctx) = contexts.ctx_mut() else {
-        timings.record("ui_creature", _start.elapsed());
-        return;
-    };
-
-    // Try creature first, then microbe.
-    if let Ok((energy, health, age, phenotype, body_plan, species_id, brain)) =
-        creature_query.get(entity)
-    {
-        egui::Window::new("Creature")
-            .default_size([250.0, 300.0])
-            .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
-            .resizable(true)
-            .collapsible(true)
-            .show(ctx, |ui| {
-                // Species name as a clickable link to the genealogy tree.
-                let species_name = analytics
-                    .genealogy
-                    .get(*species_id)
-                    .map(|n| n.latin_name.as_str())
-                    .unwrap_or("Unknown species");
-                ui.horizontal(|ui| {
-                    ui.label("Species:");
-                    if ui.link(species_name).clicked() {
-                        selected_species.0 = Some(*species_id);
-                        *chart_tab = ChartTab::Genealogy;
-                        charts_open.0 = true;
-                    }
-                });
-                ui.separator();
-
-                ui.label(format!("Diet: {:?}", derive_diet(phenotype.0.food_mask)));
-                ui.label(format!("Age: {:.0}s", age.0));
-                ui.label(format!(
-                    "Genetic complexity: {:.1}",
-                    genetic_complexity(&phenotype.0, &body_plan.0)
-                ));
-                ui.label(format!("Brain: {}", brain.level().name()));
-                if let CreatureBrain::Fixed(b) = brain {
-                    ui.label(format!(
-                        "Size class: {} ({} hidden neurons)",
-                        b.size.name(),
-                        b.size.h1_count() + b.size.h2_count()
-                    ));
-                }
-                ui.label(format!("Latch neurons: {}", brain.latch_neuron_count()));
-                ui.add_space(4.0);
-
-                ui.label("Vitals:");
-                stat_bar(
-                    ui,
-                    "Energy",
-                    energy.current,
-                    0.0,
-                    energy.max * 2.0,
-                    egui::Color32::from_rgb(50, 180, 80),
-                );
-                stat_bar(
-                    ui,
-                    "Health",
-                    health.current,
-                    0.0,
-                    health.max,
-                    egui::Color32::from_rgb(220, 60, 60),
-                );
-                ui.add_space(4.0);
-
-                ui.label("Traits:");
-                stat_bar(
-                    ui,
-                    "Speed",
-                    phenotype.0.speed,
-                    10.0,
-                    120.0,
-                    egui::Color32::from_rgb(50, 180, 80),
-                );
-                stat_bar(
-                    ui,
-                    "Size",
-                    phenotype.0.size,
-                    0.3,
-                    2.5,
-                    egui::Color32::from_rgb(50, 180, 80),
-                );
-                stat_bar(
-                    ui,
-                    "Metabolism",
-                    phenotype.0.metabolism,
-                    0.5,
-                    4.0,
-                    egui::Color32::from_rgb(50, 180, 80),
-                );
-                stat_bar(
-                    ui,
-                    "Thermal pref",
-                    phenotype.0.thermal_pref,
-                    -10.0,
-                    60.0,
-                    egui::Color32::from_rgb(50, 180, 80),
-                );
-
-                ui.add_space(4.0);
-                let pop = analytics
-                    .species_population
-                    .get(species_id)
-                    .copied()
-                    .unwrap_or(0);
-                ui.label(format!("Species population: {}", pop));
-            });
-    } else if let Ok((energy, pos, microbe_type)) = microbe_query.get(entity) {
-        let (type_name, type_desc) = match microbe_type {
-            MicrobeType::Nutrient => (
-                "Nutrient (Chemotroph)",
-                "Absorbs dissolved nutrients from the tile",
-            ),
-            MicrobeType::Photosynthetic => (
-                "Photosynthetic (Phototroph)",
-                "Gains energy from light via photosynthesis",
-            ),
-        };
-        egui::Window::new("Microbe")
-            .default_size([250.0, 180.0])
-            .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
-            .resizable(true)
-            .collapsible(true)
-            .show(ctx, |ui| {
-                ui.label(type_name);
-                ui.label(type_desc);
-                ui.separator();
-                ui.label(format!("Position: ({:.0}, {:.0})", pos.0.x, pos.0.y));
-                ui.add_space(4.0);
-                ui.label("Vitals:");
-                stat_bar(
-                    ui,
-                    "Energy",
-                    energy.current,
-                    0.0,
-                    energy.max,
-                    egui::Color32::from_rgb(50, 180, 80),
-                );
-            });
-    }
-    timings.record("ui_creature", _start.elapsed());
-}
-
-fn neural_network_window_system(
-    mut contexts: EguiContexts,
-    selected: Res<SelectedCreature>,
-    nn_data: Res<NeuralNetData>,
-    microbe_query: Query<&Microbe>,
-    mut timings: ResMut<crate::state::SystemTimings>,
-) {
-    let _start = std::time::Instant::now();
-    let Some(entity) = selected.0 else {
-        timings.record("ui_neural", _start.elapsed());
-        return;
-    };
-
-    let Ok(ctx) = contexts.ctx_mut() else {
-        timings.record("ui_neural", _start.elapsed());
-        return;
-    };
-
-    egui::Window::new("Neural Network")
-        .default_size([280.0, 400.0])
-        .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
-        .resizable(true)
-        .collapsible(true)
-        .show(ctx, |ui| {
-            if microbe_query.get(entity).is_ok() {
-                ui.label("Microbe, no neural network");
-                return;
-            }
-            if !nn_data.valid {
-                ui.label("No data (creature may have died)");
-                return;
-            }
-            if let Some(ref genome) = nn_data.neat_genome {
-                let values = nn_data.neat_values.as_deref().unwrap_or(&[]);
-                draw_neat_network(ui, genome, values);
-                return;
-            }
-            draw_neural_network(ui, &nn_data.activations, nn_data.brain.as_ref());
-        });
-    timings.record("ui_neural", _start.elapsed());
-}
-
-fn draw_neural_network(
+pub fn draw_neural_network(
     ui: &mut egui::Ui,
     activations: &crate::neural::BrainActivations,
     brain: Option<&Brain>,
@@ -2848,7 +2867,7 @@ fn draw_neural_network(
     }
 }
 
-fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32]) {
+pub fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32]) {
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), ui.available_height().min(350.0)),
         egui::Sense::hover(),

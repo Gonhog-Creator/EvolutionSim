@@ -228,8 +228,8 @@ fn spawn_test_plants_system(
             &mut commands,
             &settings,
             &food_textures,
-            &mut *meshes,
-            &mut *materials,
+            &mut meshes,
+            &mut materials,
             &mut rng,
         );
     }
@@ -587,6 +587,29 @@ fn spawn_kelp_style(
         0.55 + orientation.z_offset,
     );
 
+    // P3-6: Bioluminescent glow sprite for plants with high bioluminescence.
+    // Glowfern species always gets a glow; other plants get one if their
+    // bioluminescence trait is above 0.5.
+    let glow_strength = if species == PlantSpecies::Glowfern {
+        0.8
+    } else {
+        p.bioluminescence
+    };
+    if glow_strength > 0.3 {
+        let glow_color = Color::srgba(0.4, 0.9, 0.7, (glow_strength * 0.4).min(0.5));
+        let glow_size = tile_w.max(tile_h) * (1.5 + glow_strength);
+        commands.spawn((
+            Sprite {
+                color: glow_color,
+                custom_size: Some(Vec2::splat(glow_size)),
+                ..default()
+            },
+            Transform::from_translation(pos.extend(0.6 + orientation.z_offset)),
+            crate::components::PlantGlow { plant: root },
+            DespawnOnExit(AppState::InGame),
+        ));
+    }
+
     // Kelp-style plants are defined by an L-system skeleton.
     let mut skeleton = build_fan_l_system(species, p, &orientation, rng);
     skeleton.grown_nodes = 0;
@@ -699,6 +722,22 @@ fn spawn_stalactite_style(
         0.55 + orientation.z_offset,
     );
 
+    // P3-6: Bioluminescent glow for stalactites with high bioluminescence.
+    if p.bioluminescence > 0.3 {
+        let glow_color = Color::srgba(0.4, 0.9, 0.7, (p.bioluminescence * 0.4).min(0.5));
+        let glow_size = tile_w.max(tile_h) * (1.5 + p.bioluminescence);
+        commands.spawn((
+            Sprite {
+                color: glow_color,
+                custom_size: Some(Vec2::splat(glow_size)),
+                ..default()
+            },
+            Transform::from_translation(pos.extend(0.6 + orientation.z_offset)),
+            crate::components::PlantGlow { plant: root },
+            DespawnOnExit(AppState::InGame),
+        ));
+    }
+
     let skeleton = build_stalactite_skeleton(p, &orientation, rng);
     let node_entities = spawn_stem_hierarchy(
         commands,
@@ -724,7 +763,7 @@ pub(crate) fn build_stalactite_skeleton(
 ) -> StemSkeleton {
     let seg_len = phenotype.segment_length * 0.65;
     let base_thickness = phenotype.base_thickness;
-    let max_depth = phenotype.max_depth.max(3).min(40) as usize;
+    let max_depth = phenotype.max_depth.clamp(3, 40);
     let mut nodes = vec![StemNode {
         local_angle: 0.0,
         length: 0.0,
@@ -903,16 +942,16 @@ pub(crate) fn build_stem_mesh(
     };
     let highlight = |c: Color| -> Color {
         let [r, g, b, _] = c.to_linear().to_f32_array();
-        Color::linear_rgb((r * 1.12).min(1.0), (g * 1.12).min(1.0), (b * 1.12).min(1.0))
+        Color::linear_rgb(
+            (r * 1.12).min(1.0),
+            (g * 1.12).min(1.0),
+            (b * 1.12).min(1.0),
+        )
     };
     let lerp_color = |a: Color, b: Color, t: f32| -> Color {
         let [ar, ag, ab, _] = a.to_linear().to_f32_array();
         let [br, bg, bb, _] = b.to_linear().to_f32_array();
-        Color::linear_rgb(
-            ar + (br - ar) * t,
-            ag + (bg - ag) * t,
-            ab + (bb - ab) * t,
-        )
+        Color::linear_rgb(ar + (br - ar) * t, ag + (bg - ag) * t, ab + (bb - ab) * t)
     };
 
     let outline_color_base = darken(base_color, 0.55);
@@ -926,7 +965,7 @@ pub(crate) fn build_stem_mesh(
     let phase_bot = (seed.wrapping_mul(0x7F4A_7C13) as f32) * 0.001;
 
     // Number of body subdivisions along the length.
-    let body_segs = ((length / 6.0).ceil() as usize).max(3).min(16);
+    let body_segs = ((length / 6.0).ceil() as usize).clamp(3, 16);
 
     let mut positions = Vec::new();
     let mut normals = Vec::new();
@@ -1094,7 +1133,11 @@ pub(crate) fn build_base_mesh(size: Vec2, color: Color) -> Mesh {
     };
     let highlight = |c: Color| -> Color {
         let [r, g, b, _] = c.to_linear().to_f32_array();
-        Color::linear_rgb((r * 1.10).min(1.0), (g * 1.10).min(1.0), (b * 1.10).min(1.0))
+        Color::linear_rgb(
+            (r * 1.10).min(1.0),
+            (g * 1.10).min(1.0),
+            (b * 1.10).min(1.0),
+        )
     };
 
     let outline = darken(color, 0.50);
@@ -1164,10 +1207,24 @@ pub(crate) fn build_base_mesh(size: Vec2, color: Color) -> Mesh {
 
         // Main fill (right half).
         tri(r_inner0, color, r_inner1, color, Vec2::new(0.0, y1), hl);
-        tri(r_inner0, color, Vec2::new(0.0, y1), hl, Vec2::new(0.0, y0), hl);
+        tri(
+            r_inner0,
+            color,
+            Vec2::new(0.0, y1),
+            hl,
+            Vec2::new(0.0, y0),
+            hl,
+        );
 
         // Main fill (left half).
-        tri(l_inner0, color, Vec2::new(0.0, y0), hl, Vec2::new(0.0, y1), hl);
+        tri(
+            l_inner0,
+            color,
+            Vec2::new(0.0, y0),
+            hl,
+            Vec2::new(0.0, y1),
+            hl,
+        );
         tri(l_inner0, color, Vec2::new(0.0, y1), hl, l_inner1, color);
     }
 
@@ -1247,7 +1304,11 @@ pub(crate) fn build_bud_mesh(size: f32, color: Color) -> Mesh {
     };
     let highlight = |c: Color| -> Color {
         let [r, g, b, _] = c.to_linear().to_f32_array();
-        Color::linear_rgb((r * 1.18).min(1.0), (g * 1.18).min(1.0), (b * 1.18).min(1.0))
+        Color::linear_rgb(
+            (r * 1.18).min(1.0),
+            (g * 1.18).min(1.0),
+            (b * 1.18).min(1.0),
+        )
     };
 
     let outline = darken(color, 0.45);
@@ -1276,9 +1337,7 @@ pub(crate) fn build_bud_mesh(size: f32, color: Color) -> Mesh {
         let a1 = ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
 
         // Wavy radius: each segment has a slightly different radius.
-        let wave = |a: f32| -> f32 {
-            1.0 + (a * 3.7).sin() * 0.08 + (a * 7.1).cos() * 0.05
-        };
+        let wave = |a: f32| -> f32 { 1.0 + (a * 3.7).sin() * 0.08 + (a * 7.1).cos() * 0.05 };
         let r0 = radius * wave(a0);
         let r1 = radius * wave(a1);
 
@@ -1468,9 +1527,14 @@ pub(crate) fn spawn_stem_hierarchy(
     let (tips, angles) = compute_node_world_transforms(root_pos, skeleton);
     let order = bfs_reveal_order(skeleton);
     let reveal_count = skeleton.grown_nodes.min(order.len());
-    let max_depth = skeleton.nodes.iter().map(|n| n.depth).max().unwrap_or(1).max(1);
-    for k in 0..reveal_count {
-        let i = order[k];
+    let max_depth = skeleton
+        .nodes
+        .iter()
+        .map(|n| n.depth)
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    for &i in order.iter().take(reveal_count) {
         let node = &skeleton.nodes[i];
         let parent = node.parent.unwrap_or(0);
         let world_angle = angles[i];
@@ -1485,11 +1549,19 @@ pub(crate) fn spawn_stem_hierarchy(
         // Subtle per-segment gradient for 3D look.
         let seg_base = {
             let [r, g, b, _] = mid_c.to_linear().to_f32_array();
-            Color::linear_rgb((r * 0.92).min(1.0), (g * 0.92).min(1.0), (b * 0.92).min(1.0))
+            Color::linear_rgb(
+                (r * 0.92).min(1.0),
+                (g * 0.92).min(1.0),
+                (b * 0.92).min(1.0),
+            )
         };
         let seg_tip = {
             let [r, g, b, _] = mid_c.to_linear().to_f32_array();
-            Color::linear_rgb((r * 1.06).min(1.0), (g * 1.06).min(1.0), (b * 1.06).min(1.0))
+            Color::linear_rgb(
+                (r * 1.06).min(1.0),
+                (g * 1.06).min(1.0),
+                (b * 1.06).min(1.0),
+            )
         };
         let entity = spawn_stem_segment_entity(
             commands,
@@ -1512,11 +1584,32 @@ pub(crate) fn spawn_stem_hierarchy(
     node_entities
 }
 
+fn finish_stem_growth(
+    commands: &mut Commands,
+    root_pos: Vec2,
+    skeleton: &StemSkeleton,
+    node_entities: &[Entity],
+    render_z: f32,
+) {
+    let (tips, angles) = compute_node_world_transforms(root_pos, skeleton);
+    for (i, &entity) in node_entities.iter().enumerate().skip(1) {
+        if entity == Entity::PLACEHOLDER {
+            continue;
+        }
+        let node = &skeleton.nodes[i];
+        let parent = node.parent.unwrap_or(0);
+        let direction = Vec2::from_angle(angles[i]);
+        let midpoint = tips[parent] + direction * (node.length * 0.5);
+        commands.entity(entity).insert((
+            StemGrowth { progress: 1.0 },
+            Transform::from_translation(midpoint.extend(render_z))
+                .with_rotation(Quat::from_rotation_z(angles[i])),
+        ));
+    }
+}
+
 /// Spawn a small leaf/bud cluster at a branch tip using the existing white bud silhouette.
-fn species_leaf_texture(
-    species: PlantSpecies,
-    plant_textures: &PlantTextures,
-) -> &Handle<Image> {
+fn species_leaf_texture(species: PlantSpecies, plant_textures: &PlantTextures) -> &Handle<Image> {
     match species {
         PlantSpecies::Kelp => &plant_textures.kelp_leaf,
         PlantSpecies::Glowfern => &plant_textures.glowfern_frond,
@@ -1584,12 +1677,31 @@ fn spawn_leaf_cluster(
     }
 }
 
-/// Spawn a single fully-grown plant for preview/headless rendering.
-/// All stem segments and leaf clusters are spawned immediately at full size.
+#[allow(dead_code)]
+#[derive(Clone, Copy)]
+pub enum PreviewGrowthStage {
+    Seedling,
+    Half,
+    Mature,
+}
+
+impl PreviewGrowthStage {
+    fn fraction(self) -> f32 {
+        match self {
+            Self::Seedling => 0.1,
+            Self::Half => 0.5,
+            Self::Mature => 1.0,
+        }
+    }
+}
+
+/// Spawn a plant at a fixed growth stage for preview/headless rendering.
+/// Revealed stem segments and leaf clusters are spawned immediately at full size.
 #[allow(dead_code)]
 pub fn spawn_plant_preview(
     commands: &mut Commands,
     species: PlantSpecies,
+    stage: PreviewGrowthStage,
     pos: Vec2,
     tile_w: f32,
     tile_h: f32,
@@ -1599,6 +1711,7 @@ pub fn spawn_plant_preview(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
 ) {
+    let growth_fraction = stage.fraction();
     match plant_style(species) {
         PlantStyle::Kelp => {
             let genome = genome_from_rng(rng);
@@ -1617,12 +1730,16 @@ pub fn spawn_plant_preview(
                     PlantGrowth {
                         age: 0.0,
                         max_depth: p.max_depth,
-                        current_depth: p.max_depth,
+                        current_depth: ((p.max_depth as f32 * growth_fraction).ceil() as usize)
+                            .max(1),
                         max_stems: p.max_stems,
-                        stem_count: p.max_stems,
+                        stem_count: ((p.max_stems as f32 * growth_fraction).ceil() as usize).max(1),
                         growth_multiplier: 1.0,
                     },
-                    PlantMaturity { age: 0.0, mature: true },
+                    PlantMaturity {
+                        age: growth_fraction,
+                        mature: growth_fraction >= 1.0,
+                    },
                     crate::components::PlantGenome(genome.clone()),
                     crate::components::PlantPhenotype(phenotype.clone()),
                     BudTimer::default(),
@@ -1645,30 +1762,60 @@ pub fn spawn_plant_preview(
 
             let mut skeleton = build_full_l_system(species, p, &orientation, rng);
             let total_nodes = skeleton.nodes.len().saturating_sub(1);
-            skeleton.grown_nodes = total_nodes;
+            skeleton.grown_nodes = ((total_nodes as f32 * growth_fraction).ceil() as usize).max(1);
             let bud_color = species_bud_color(species, p);
 
             // Compute tips before moving skeleton into the entity.
             let (tips, _angles) = compute_node_world_transforms(pos, &skeleton);
+            let visible_nodes: HashSet<usize> = bfs_reveal_order(&skeleton)
+                .into_iter()
+                .take(skeleton.grown_nodes)
+                .collect();
             let tip_nodes: Vec<(usize, f32)> = (1..skeleton.nodes.len())
-                .filter(|&i| skeleton.nodes[i].is_tip && skeleton.nodes[i].depth > 1)
+                .filter(|&i| {
+                    visible_nodes.contains(&i)
+                        && skeleton.nodes[i].is_tip
+                        && skeleton.nodes[i].depth > 1
+                })
                 .map(|i| (i, skeleton.nodes[i].thickness))
                 .collect();
 
             let node_entities = spawn_stem_hierarchy(
-                commands, meshes, materials, root, pos, &skeleton,
-                stem_color, bud_color, orientation.z_offset,
+                commands,
+                meshes,
+                materials,
+                root,
+                pos,
+                &skeleton,
+                stem_color,
+                bud_color,
+                orientation.z_offset,
+            );
+            finish_stem_growth(
+                commands,
+                pos,
+                &skeleton,
+                &node_entities,
+                0.52 + orientation.z_offset,
             );
             commands
                 .entity(root)
                 .insert((skeleton, StemNodeEntities(node_entities)));
 
-            let leaf_tex = plant_textures
-                .map(|pt| species_leaf_texture(species, pt) as &Handle<Image>);
+            let leaf_tex =
+                plant_textures.map(|pt| species_leaf_texture(species, pt) as &Handle<Image>);
             for (i, thickness) in tip_nodes {
                 spawn_leaf_cluster(
-                    commands, food_textures, leaf_tex, tips[i], thickness * 1.5, bud_color,
-                    Some(root), orientation.z_offset, Some(i), 1.0,
+                    commands,
+                    food_textures,
+                    leaf_tex,
+                    tips[i],
+                    thickness * 1.5,
+                    bud_color,
+                    Some(root),
+                    orientation.z_offset,
+                    Some(i),
+                    1.0,
                 );
             }
 
@@ -1711,12 +1858,18 @@ pub fn spawn_plant_preview(
                     PlantGrowth {
                         age: 0.0,
                         max_depth: p.max_depth,
-                        current_depth: p.max_depth,
+                        current_depth: ((p.max_depth as f32 * growth_fraction).ceil() as usize)
+                            .max(1),
                         max_stems: p.max_stems.min(12),
-                        stem_count: p.max_stems.min(12),
+                        stem_count: ((p.max_stems.min(12) as f32 * growth_fraction).ceil()
+                            as usize)
+                            .max(1),
                         growth_multiplier: 1.0,
                     },
-                    PlantMaturity { age: 0.0, mature: true },
+                    PlantMaturity {
+                        age: growth_fraction,
+                        mature: growth_fraction >= 1.0,
+                    },
                     crate::components::PlantGenome(genome.clone()),
                     crate::components::PlantPhenotype(phenotype.clone()),
                     BudTimer::default(),
@@ -1739,10 +1892,24 @@ pub fn spawn_plant_preview(
 
             let mut skeleton = build_stalactite_skeleton(p, &orientation, rng);
             let total_nodes = skeleton.nodes.len().saturating_sub(1);
-            skeleton.grown_nodes = total_nodes;
+            skeleton.grown_nodes = ((total_nodes as f32 * growth_fraction).ceil() as usize).max(1);
             let node_entities = spawn_stem_hierarchy(
-                commands, meshes, materials, root, pos, &skeleton,
-                stem_color, stem_color, orientation.z_offset,
+                commands,
+                meshes,
+                materials,
+                root,
+                pos,
+                &skeleton,
+                stem_color,
+                stem_color,
+                orientation.z_offset,
+            );
+            finish_stem_growth(
+                commands,
+                pos,
+                &skeleton,
+                &node_entities,
+                0.52 + orientation.z_offset,
             );
             commands
                 .entity(root)
@@ -1905,8 +2072,8 @@ pub(crate) fn spawn_test_plants(
     spawn_sca_test_plants(
         commands,
         settings,
-        &mut *meshes,
-        &mut *materials,
+        meshes,
+        materials,
         Color::srgb(0.35, 0.75, 0.40),
         44,
         11,
@@ -1915,8 +2082,8 @@ pub(crate) fn spawn_test_plants(
     spawn_sca_test_plants(
         commands,
         settings,
-        &mut *meshes,
-        &mut *materials,
+        meshes,
+        materials,
         Color::srgb(0.25, 0.55, 0.70),
         44,
         32,
@@ -2133,8 +2300,12 @@ fn grow_stalactites(
             .map(|i| skeleton.nodes[i].length)
             .sum();
 
-        for k in skeleton.grown_nodes..target {
-            let i = order[k];
+        for (k, &i) in order
+            .iter()
+            .enumerate()
+            .take(target)
+            .skip(skeleton.grown_nodes)
+        {
             if skeleton.blocked_nodes.get(i).copied().unwrap_or(false) {
                 skeleton.grown_nodes = k + 1;
                 growth.current_depth = skeleton.grown_nodes;
@@ -2180,7 +2351,13 @@ fn grow_stalactites(
             let mid = start + dir * (length * 0.5);
             let world_angle = dir.to_angle();
             // Depth-based color: root = base_color, tips = tip_color.
-            let max_d = skeleton.nodes.iter().map(|n| n.depth).max().unwrap_or(1).max(1);
+            let max_d = skeleton
+                .nodes
+                .iter()
+                .map(|n| n.depth)
+                .max()
+                .unwrap_or(1)
+                .max(1);
             let t = depth as f32 / max_d as f32;
             let lerp = |a: f32, b: f32| a + (b - a) * t;
             let [br, bg, bb, _] = base_color.to_linear().to_f32_array();
@@ -2188,16 +2365,24 @@ fn grow_stalactites(
             let mid_c = Color::linear_rgb(lerp(br, tr), lerp(bg, tg), lerp(bb, tb));
             let seg_base = {
                 let [r, g, b, _] = mid_c.to_linear().to_f32_array();
-                Color::linear_rgb((r * 0.92).min(1.0), (g * 0.92).min(1.0), (b * 0.92).min(1.0))
+                Color::linear_rgb(
+                    (r * 0.92).min(1.0),
+                    (g * 0.92).min(1.0),
+                    (b * 0.92).min(1.0),
+                )
             };
             let seg_tip = {
                 let [r, g, b, _] = mid_c.to_linear().to_f32_array();
-                Color::linear_rgb((r * 1.06).min(1.0), (g * 1.06).min(1.0), (b * 1.06).min(1.0))
+                Color::linear_rgb(
+                    (r * 1.06).min(1.0),
+                    (g * 1.06).min(1.0),
+                    (b * 1.06).min(1.0),
+                )
             };
             let entity = spawn_stem_segment_entity(
                 &mut commands,
-                &mut *meshes,
-                &mut *materials,
+                &mut meshes,
+                &mut materials,
                 plant_entity,
                 i,
                 local_angle,
@@ -2214,31 +2399,31 @@ fn grow_stalactites(
 
             // Spawn a small glow food bud at the tip (skip if blocked by wall).
             if !blocked_by_wall {
-            let glow_bud_size = thickness * 0.5 + 1.0;
-            let glow_bud_entity = spawn_bud(
-                &mut commands,
-                &mut meshes,
-                &mut materials,
-                FoodBud {
-                    remaining: p.bud_energy_min,
-                    max_energy: p.bud_energy_max,
-                    base_size: glow_bud_size,
-                    is_meat: false,
-                    growth_rate: p.bud_growth_rate,
-                    plant: Some(plant_entity),
-                    attached_node: Some(i),
-                    offset_along: 1.0,
-                },
-                end,
-                glow_bud_size,
-                tip_color,
-                0.6 + orientation.z_offset,
-            );
-            if p.bud_energy_max > FOOD_CLUSTER_THRESHOLD {
-                commands
-                    .entity(glow_bud_entity)
-                    .insert(make_food_cluster(p.bud_energy_max, glow_bud_size));
-            }
+                let glow_bud_size = thickness * 0.5 + 1.0;
+                let glow_bud_entity = spawn_bud(
+                    &mut commands,
+                    &mut meshes,
+                    &mut materials,
+                    FoodBud {
+                        remaining: p.bud_energy_min,
+                        max_energy: p.bud_energy_max,
+                        base_size: glow_bud_size,
+                        is_meat: false,
+                        growth_rate: p.bud_growth_rate,
+                        plant: Some(plant_entity),
+                        attached_node: Some(i),
+                        offset_along: 1.0,
+                    },
+                    end,
+                    glow_bud_size,
+                    tip_color,
+                    0.6 + orientation.z_offset,
+                );
+                if p.bud_energy_max > FOOD_CLUSTER_THRESHOLD {
+                    commands
+                        .entity(glow_bud_entity)
+                        .insert(make_food_cluster(p.bud_energy_max, glow_bud_size));
+                }
             }
 
             skeleton.grown_nodes = k + 1;
@@ -2329,8 +2514,12 @@ fn grow_l_systems(
             .map(|i| skeleton.nodes[i].length)
             .sum();
 
-        for k in skeleton.grown_nodes..target {
-            let i = order[k];
+        for (k, &i) in order
+            .iter()
+            .enumerate()
+            .take(target)
+            .skip(skeleton.grown_nodes)
+        {
             if skeleton.blocked_nodes.get(i).copied().unwrap_or(false) {
                 skeleton.grown_nodes = k + 1;
                 growth.current_depth = skeleton.grown_nodes;
@@ -2378,7 +2567,13 @@ fn grow_l_systems(
             let mid = start + dir * (length * 0.5);
             let world_angle = dir.to_angle();
             // Depth-based color: root = stem_color, tips = tip_color.
-            let max_d = skeleton.nodes.iter().map(|n| n.depth).max().unwrap_or(1).max(1);
+            let max_d = skeleton
+                .nodes
+                .iter()
+                .map(|n| n.depth)
+                .max()
+                .unwrap_or(1)
+                .max(1);
             let t = depth as f32 / max_d as f32;
             let lerp = |a: f32, b: f32| a + (b - a) * t;
             let [sr, sg, sb, _] = stem_color.to_linear().to_f32_array();
@@ -2386,16 +2581,24 @@ fn grow_l_systems(
             let mid_c = Color::linear_rgb(lerp(sr, tr), lerp(sg, tg), lerp(sb, tb));
             let seg_base = {
                 let [r, g, b, _] = mid_c.to_linear().to_f32_array();
-                Color::linear_rgb((r * 0.92).min(1.0), (g * 0.92).min(1.0), (b * 0.92).min(1.0))
+                Color::linear_rgb(
+                    (r * 0.92).min(1.0),
+                    (g * 0.92).min(1.0),
+                    (b * 0.92).min(1.0),
+                )
             };
             let seg_tip = {
                 let [r, g, b, _] = mid_c.to_linear().to_f32_array();
-                Color::linear_rgb((r * 1.06).min(1.0), (g * 1.06).min(1.0), (b * 1.06).min(1.0))
+                Color::linear_rgb(
+                    (r * 1.06).min(1.0),
+                    (g * 1.06).min(1.0),
+                    (b * 1.06).min(1.0),
+                )
             };
             let entity = spawn_stem_segment_entity(
                 &mut commands,
-                &mut *meshes,
-                &mut *materials,
+                &mut meshes,
+                &mut materials,
                 plant_entity,
                 i,
                 local_angle,
@@ -2829,8 +3032,7 @@ fn continuous_budding(
             }
 
             let bud_color = species_bud_color(*species, p);
-            let bud_size = p.base_thickness
-                * 0.5
+            let bud_size = p.base_thickness * 0.5
                 + match species {
                     PlantSpecies::Stalactite => 0.5,
                     _ => 1.0,
@@ -2924,8 +3126,7 @@ fn sway_stems(
         let mut world_pos = vec![root_pos.0; skeleton.nodes.len()];
         let flexibility = p.flexibility.clamp(0.0, 1.0);
         let frequency = 1.0 + flexibility * 0.5;
-        for i in 1..skeleton.nodes.len() {
-            let node = &skeleton.nodes[i];
+        for (i, node) in skeleton.nodes.iter().enumerate().skip(1) {
             let parent = node.parent.unwrap_or(0);
             // Depth makes tips sway more while the base stays nearly rigid.
             let depth_factor = (node.depth as f32 * 0.6).min(2.5);
@@ -2940,14 +3141,19 @@ fn sway_stems(
         }
 
         // Update every spawned segment entity.
-        for i in 1..node_entities.0.len() {
+        for (i, &world_angle) in world_angles
+            .iter()
+            .enumerate()
+            .take(node_entities.0.len())
+            .skip(1)
+        {
             let segment_entity = node_entities.0[i];
             if segment_entity == Entity::PLACEHOLDER {
                 continue;
             }
             let node = &skeleton.nodes[i];
             let parent = node.parent.unwrap_or(0);
-            let dir = Vec2::from_angle(world_angles[i]);
+            let dir = Vec2::from_angle(world_angle);
             let mid = world_pos[parent] + dir * (node.length * 0.5);
             if let Ok((_, mut transform, growth_opt)) = params.p0().get_mut(segment_entity) {
                 if let Some(mut growth) = growth_opt {
@@ -2958,12 +3164,12 @@ fn sway_stems(
                     let grown_mid = world_pos[parent] + dir * (node.length * p * 0.5);
                     transform.translation.x = grown_mid.x;
                     transform.translation.y = grown_mid.y;
-                    transform.rotation = Quat::from_rotation_z(world_angles[i]);
+                    transform.rotation = Quat::from_rotation_z(world_angle);
                     transform.scale.x = p.max(0.01);
                 } else {
                     transform.translation.x = mid.x;
                     transform.translation.y = mid.y;
-                    transform.rotation = Quat::from_rotation_z(world_angles[i]);
+                    transform.rotation = Quat::from_rotation_z(world_angle);
                 }
             }
         }
@@ -2983,7 +3189,7 @@ fn sway_stems(
             let parent = node.parent.unwrap_or(0);
             let dir = Vec2::from_angle(world_angles[node_idx]);
             let attachment =
-                world_pos[parent] + dir * (node.length * bud.offset_along.max(0.0).min(1.0));
+                world_pos[parent] + dir * (node.length * bud.offset_along.clamp(0.0, 1.0));
             pos.0 = attachment;
             transform.translation.x = attachment.x;
             transform.translation.y = attachment.y;
@@ -3099,7 +3305,7 @@ fn spore_emission_system(
             Position(pos.0 + offset),
             Velocity(velocity),
             Sprite {
-                image: food_textures.plant.clone(),
+                image: food_textures.spore.clone(),
                 color: Color::srgb(0.9, 0.9, 0.6),
                 custom_size: Some(Vec2::splat(2.0)),
                 ..default()
@@ -3121,7 +3327,13 @@ fn spore_drift_system(
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
     mut timings: ResMut<SystemTimings>,
-    mut query: Query<(Entity, &mut Spore, &SporeDispersal, &mut Position, &mut Velocity)>,
+    mut query: Query<(
+        Entity,
+        &mut Spore,
+        &SporeDispersal,
+        &mut Position,
+        &mut Velocity,
+    )>,
 ) {
     let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
@@ -3327,6 +3539,27 @@ fn spawn_kelp_style_with_genome(
         0.55 + orientation.z_offset,
     );
 
+    // P3-6: Bioluminescent glow sprite.
+    let glow_strength = if species == PlantSpecies::Glowfern {
+        0.8
+    } else {
+        p.bioluminescence
+    };
+    if glow_strength > 0.3 {
+        let glow_color = Color::srgba(0.4, 0.9, 0.7, (glow_strength * 0.4).min(0.5));
+        let glow_size = tile_w.max(tile_h) * (1.5 + glow_strength);
+        commands.spawn((
+            Sprite {
+                color: glow_color,
+                custom_size: Some(Vec2::splat(glow_size)),
+                ..default()
+            },
+            Transform::from_translation(pos.extend(0.6 + orientation.z_offset)),
+            crate::components::PlantGlow { plant: root },
+            DespawnOnExit(AppState::InGame),
+        ));
+    }
+
     let mut skeleton = build_fan_l_system(species, p, &orientation, rng);
     skeleton.grown_nodes = 0;
     let tip_color = species_bud_color(species, p);
@@ -3432,6 +3665,22 @@ fn spawn_stalactite_style_with_genome(
         stem_color,
         0.55 + orientation.z_offset,
     );
+
+    // P3-6: Bioluminescent glow sprite.
+    if p.bioluminescence > 0.3 {
+        let glow_color = Color::srgba(0.4, 0.9, 0.7, (p.bioluminescence * 0.4).min(0.5));
+        let glow_size = tile_w.max(tile_h) * (1.5 + p.bioluminescence);
+        commands.spawn((
+            Sprite {
+                color: glow_color,
+                custom_size: Some(Vec2::splat(glow_size)),
+                ..default()
+            },
+            Transform::from_translation(pos.extend(0.6 + orientation.z_offset)),
+            crate::components::PlantGlow { plant: root },
+            DespawnOnExit(AppState::InGame),
+        ));
+    }
 
     let skeleton = build_stalactite_skeleton(p, &orientation, rng);
     let node_entities = spawn_stem_hierarchy(

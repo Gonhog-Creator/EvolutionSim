@@ -76,3 +76,40 @@ jobs:
         env:
           DETERMINISTIC_SOAK_MINUTES: "30"
         run: cargo test --all-features --lib --tests deterministic_long_soak_regression -- --ignored --nocapture
+
+  visual:
+    name: Visual regression sheets
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install rendering and visual diff dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev pkg-config \
+            xvfb python3-pil python3-numpy python3-yaml
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Render contact sheets
+        run: |
+          for binary in render_tiles render_creatures render_plants render_food render_world; do
+            xvfb-run -a cargo run --release --bin "$binary"
+          done
+
+      - name: Compare visual baselines
+        run: python3 scripts/visual_check.py --sheet
+
+      - name: Upload visual output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-regression-output
+          path: test_output/

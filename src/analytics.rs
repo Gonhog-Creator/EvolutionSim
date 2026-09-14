@@ -558,10 +558,14 @@ impl AnalyticsData {
         self.omnivore_pop.push(t, diet_counts.omnivores as f32);
         self.carnivore_pop.push(t, diet_counts.carnivores as f32);
         self.microbe_pop.push(t, diet_counts.microbes as f32);
-        self.plant_species.push(t, plant_counts.plant_species as f32);
-        self.plant_population.push(t, plant_counts.plant_population as f32);
-        self.avg_bud_growth_rate.push(t, plant_counts.avg_bud_growth_rate);
-        self.avg_spore_emission_rate.push(t, plant_counts.avg_spore_emission_rate);
+        self.plant_species
+            .push(t, plant_counts.plant_species as f32);
+        self.plant_population
+            .push(t, plant_counts.plant_population as f32);
+        self.avg_bud_growth_rate
+            .push(t, plant_counts.avg_bud_growth_rate);
+        self.avg_spore_emission_rate
+            .push(t, plant_counts.avg_spore_emission_rate);
         self.fixed_brain_count
             .push(t, brain_counts.fixed_brains as f32);
         self.level_0_count.push(t, brain_counts.level_0 as f32);

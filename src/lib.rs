@@ -17,6 +17,7 @@ pub mod neat;
 pub mod neural;
 pub mod plant_growth;
 pub mod plants;
+pub mod preview;
 pub mod save;
 pub mod sim;
 pub mod spatial;

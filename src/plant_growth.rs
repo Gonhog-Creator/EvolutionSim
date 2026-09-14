@@ -73,7 +73,7 @@ impl SpaceColonization {
             parent: None,
             thickness: 1.0,
         };
-        
+
         Self {
             nodes: vec![root],
             attraction_points: Vec::new(),
@@ -81,10 +81,16 @@ impl SpaceColonization {
             growth_complete: false,
         }
     }
-    
+
     /// Initialize attraction points within a bounding box using the provided RNG.
     /// This defines the "crown" or target shape for the plant.
-    pub fn initialize_attraction_points(&mut self, rng: &mut impl RngExt, min: Vec3, max: Vec3, density: f32) {
+    pub fn initialize_attraction_points(
+        &mut self,
+        rng: &mut impl RngExt,
+        min: Vec3,
+        max: Vec3,
+        density: f32,
+    ) {
         self.attraction_points.clear();
 
         let area = (max.x - min.x).max(0.0) * (max.y - min.y).max(0.0);
@@ -103,22 +109,22 @@ impl SpaceColonization {
             });
         }
     }
-    
+
     /// Perform one growth iteration
     /// Returns the number of new nodes added
     pub fn grow_step(&mut self) -> usize {
         if self.growth_complete || self.attraction_points.is_empty() {
             return 0;
         }
-        
+
         let mut new_nodes = Vec::new();
         let mut points_to_remove = HashSet::new();
-        
+
         // Step 1: Associate each attraction point with the closest node within influence radius
         for (point_idx, point) in self.attraction_points.iter_mut().enumerate() {
             let mut closest_dist = f32::MAX;
             let mut closest_node = None;
-            
+
             for (node_idx, node) in self.nodes.iter().enumerate() {
                 let dist = point.position.distance(node.position);
                 if dist < closest_dist && dist < self.parameters.influence_radius {
@@ -126,7 +132,7 @@ impl SpaceColonization {
                     closest_node = Some(node_idx);
                 }
             }
-            
+
             point.associated_node = closest_node;
 
             // Mark points within kill radius for removal
@@ -134,7 +140,7 @@ impl SpaceColonization {
                 points_to_remove.insert(point_idx);
             }
         }
-        
+
         // Step 2: For each node with associated points, calculate average direction
         let mut node_directions: Vec<Option<Vec3>> = vec![None; self.nodes.len()];
         let mut node_point_counts: Vec<usize> = vec![0; self.nodes.len()];
@@ -154,7 +160,7 @@ impl SpaceColonization {
                 node_point_counts[node_idx] += 1;
             }
         }
-        
+
         // Step 3: Create new nodes in the calculated directions
         for (node_idx, direction) in node_directions.iter().enumerate() {
             if let Some(dir) = direction
@@ -173,28 +179,32 @@ impl SpaceColonization {
                 });
             }
         }
-        
+
         // Step 4: Remove points that were too close to nodes
-        let points_to_keep: Vec<usize> = self.attraction_points
+        let points_to_keep: Vec<usize> = self
+            .attraction_points
             .iter()
             .enumerate()
             .filter(|(idx, _)| !points_to_remove.contains(idx))
             .map(|(idx, _)| idx)
             .collect();
-        self.attraction_points = points_to_keep.into_iter().map(|idx| self.attraction_points[idx].clone()).collect();
-        
+        self.attraction_points = points_to_keep
+            .into_iter()
+            .map(|idx| self.attraction_points[idx].clone())
+            .collect();
+
         // Step 5: Add new nodes
         let nodes_added = new_nodes.len();
         self.nodes.extend(new_nodes);
-        
+
         // Check if growth is complete
         if self.attraction_points.is_empty() || nodes_added == 0 {
             self.growth_complete = true;
         }
-        
+
         nodes_added
     }
-    
+
     /// Perform multiple growth iterations (up to max_iterations)
     pub fn grow(&mut self) -> usize {
         let mut total_added = 0;
@@ -207,7 +217,7 @@ impl SpaceColonization {
         }
         total_added
     }
-    
+
     /// Get the branch structure as a list of segments (start, end, thickness)
     #[allow(dead_code)] // public API helper kept for downstream use
     pub fn get_segments(&self) -> Vec<(Vec3, Vec3, f32)> {
@@ -229,43 +239,53 @@ impl SpaceColonization {
 mod tests {
     use super::*;
     use rand::SeedableRng;
-    
+
     #[test]
     fn test_sca_initialization() {
         let params = ScaParameters::default();
         let sca = SpaceColonization::new(Vec3::ZERO, params);
-        
+
         assert_eq!(sca.nodes.len(), 1);
         assert_eq!(sca.nodes[0].position, Vec3::ZERO);
         assert!(sca.attraction_points.is_empty());
     }
-    
+
     #[test]
     fn test_attraction_point_initialization() {
         let params = ScaParameters::default();
         let mut sca = SpaceColonization::new(Vec3::ZERO, params);
         let mut rng = rand::rngs::StdRng::seed_from_u64(42);
-        
-        sca.initialize_attraction_points(&mut rng, Vec3::new(-10.0, 0.0, -10.0), Vec3::new(10.0, 20.0, 10.0), 1.0);
-        
+
+        sca.initialize_attraction_points(
+            &mut rng,
+            Vec3::new(-10.0, 0.0, -10.0),
+            Vec3::new(10.0, 20.0, 10.0),
+            1.0,
+        );
+
         assert!(!sca.attraction_points.is_empty());
         assert!(sca.attraction_points.len() <= 500);
     }
-    
+
     #[test]
     fn test_growth_creates_nodes() {
         let params = ScaParameters::default();
         let mut sca = SpaceColonization::new(Vec3::ZERO, params);
         let mut rng = rand::rngs::StdRng::seed_from_u64(42);
-        
-        sca.initialize_attraction_points(&mut rng, Vec3::new(-10.0, 10.0, -10.0), Vec3::new(10.0, 30.0, 10.0), 2.0);
-        
+
+        sca.initialize_attraction_points(
+            &mut rng,
+            Vec3::new(-10.0, 10.0, -10.0),
+            Vec3::new(10.0, 30.0, 10.0),
+            2.0,
+        );
+
         let added = sca.grow();
-        
+
         assert!(added > 0);
         assert!(sca.nodes.len() > 1);
     }
-    
+
     #[test]
     fn test_growth_completes() {
         let params = ScaParameters {
@@ -277,7 +297,12 @@ mod tests {
         let mut sca = SpaceColonization::new(Vec3::ZERO, params);
         let mut rng = rand::rngs::StdRng::seed_from_u64(42);
 
-        sca.initialize_attraction_points(&mut rng, Vec3::new(-5.0, 10.0, -5.0), Vec3::new(5.0, 20.0, 5.0), 1.0);
+        sca.initialize_attraction_points(
+            &mut rng,
+            Vec3::new(-5.0, 10.0, -5.0),
+            Vec3::new(5.0, 20.0, 5.0),
+            1.0,
+        );
 
         // Grow until complete or max iterations reached
         for _ in 0..50 {
