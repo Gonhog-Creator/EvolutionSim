@@ -57,15 +57,15 @@ pub struct BrainLevelUnlock {
 }
 
 impl BrainLevelUnlock {
-    /// Default progression: Levels 2-4 are available from the start. Level 4
-    /// (Topology NEAT: speciation-gated crossover + structural mutation) went
-    /// live in NEAT phase 4; Level 5 (Recurrent NEAT) is still future work.
+    /// Default progression: Levels 2-5 are available from the start. Level 5
+    /// (Recurrent NEAT) went live with the `ConnectionGene::recurrent`
+    /// previous-tick delay-line edges.
     pub fn default_progression() -> Self {
         Self {
             variable_fixed: true,
             simple_neat: true,
             topology_neat: true,
-            recurrent_neat: false,
+            recurrent_neat: true,
         }
     }
 }
@@ -97,7 +97,19 @@ pub struct ConnectionGene {
     pub weight: f32,
     pub enabled: bool,
     pub innovation: u64,
+    /// Recurrent connection (Brain Level 5): reads the source node's value
+    /// from the *previous* forward pass instead of the current one. This is
+    /// the standard rtNEAT trick that lets cyclic topologies evaluate in a
+    /// single acyclic pass — the recurrent edge is a one-tick delay line.
+    /// Only ever created when `BrainLevelUnlock::recurrent_neat` is on.
+    #[serde(default)]
+    pub recurrent: bool,
 }
+
+/// Maximum enabled recurrent connections per genome — the Level-5 stability
+/// cap. Bounded by the previous-tick delay semantics so oscillation stays
+/// damped, and small enough that recurrent wiring can't dominate a brain.
+pub const MAX_RECURRENT_CONNECTIONS: usize = 8;
 
 /// Global, shared allocator for node IDs and connection innovation numbers.
 /// A single `Resource` shared by the whole population. Serialized into saves
@@ -199,10 +211,20 @@ pub struct NeatGenome {
     /// together with `topo_cache` so forward passes are O(connections).
     #[serde(skip)]
     incoming_edges: Vec<Vec<IncomingEdge>>,
+    /// Per-destination-node incoming *recurrent* edges — these read
+    /// `values_prev` (the previous tick's outputs) rather than the current
+    /// pass's values, so they may close cycles without breaking topo order.
+    #[serde(skip)]
+    incoming_recurrent: Vec<Vec<IncomingEdge>>,
     /// Reusable scratch buffer for node values during the forward pass.
     /// Avoids allocating a fresh Vec every tick for every creature.
     #[serde(skip)]
     values_scratch: Vec<f32>,
+    /// Node values from the previous forward pass — the read side of every
+    /// recurrent edge. Serialized so recurrent memory survives save/load
+    /// (same rationale as `node_state`).
+    #[serde(default)]
+    values_prev: Vec<f32>,
     n_inputs: usize,
     /// Indices into `nodes` of the output nodes, in output order. Needed
     /// because output nodes aren't always at a fixed position range (e.g.
@@ -269,11 +291,13 @@ impl NeatGenome {
                     weight: rng.random_range(-1.0..1.0_f32),
                     enabled: true,
                     innovation,
+                    recurrent: false,
                 });
             }
         }
 
         let node_state = vec![0.0; nodes.len()];
+        let values_prev = vec![0.0; nodes.len()];
         let output_indices = output_ids.iter().map(|id| id_to_index[id]).collect();
         Self {
             nodes,
@@ -282,7 +306,9 @@ impl NeatGenome {
             node_state,
             topo_cache: None,
             incoming_edges: Vec::new(),
+            incoming_recurrent: Vec::new(),
             values_scratch: Vec::new(),
+            values_prev,
             n_inputs,
             output_indices,
         }
@@ -402,6 +428,7 @@ impl NeatGenome {
         }
 
         let node_state = vec![0.0; nodes.len()];
+        let values_prev = vec![0.0; nodes.len()];
         let output_indices = output_ids.iter().map(|id| id_to_index[id]).collect();
         Self {
             nodes,
@@ -410,7 +437,9 @@ impl NeatGenome {
             node_state,
             topo_cache: None,
             incoming_edges: Vec::new(),
+            incoming_recurrent: Vec::new(),
             values_scratch: Vec::new(),
+            values_prev,
             n_inputs: N_INPUTS,
             output_indices,
         }
@@ -476,31 +505,52 @@ impl NeatGenome {
     }
 
     /// Forward pass. `&mut self` because `Activation::Latch` nodes persist
-    /// state across calls (same rationale as `neural::Brain::forward`).
+    /// state across calls (same rationale as `neural::Brain::forward`), and
+    /// because recurrent edges snapshot this pass's outputs into
+    /// `values_prev` for the next tick.
     pub fn forward(&mut self, inputs: &[f32; N_INPUTS]) -> [f32; N_OUTPUTS] {
         debug_assert_eq!(self.n_inputs, N_INPUTS, "NeatGenome input length mismatch");
         self.ensure_topo_order();
-        let order = self.topo_cache.as_deref().unwrap_or(&[]);
-        self.values_scratch.resize(self.nodes.len(), 0.0);
+        // Destructure to borrow fields disjointly — avoids a topo-order clone.
+        let Self {
+            topo_cache,
+            nodes,
+            connections,
+            incoming_edges,
+            incoming_recurrent,
+            node_state,
+            values_prev,
+            values_scratch,
+            output_indices,
+            ..
+        } = self;
+        let order = topo_cache.as_deref().unwrap_or(&[]);
+        values_scratch.resize(nodes.len(), 0.0);
+        values_prev.resize(nodes.len(), 0.0);
         Self::compute_values_into(
-            &self.nodes,
-            &self.connections,
-            &self.incoming_edges,
+            nodes,
+            connections,
+            incoming_edges,
+            incoming_recurrent,
             order,
             inputs,
-            &mut self.node_state,
-            &mut self.values_scratch,
+            node_state,
+            values_prev,
+            values_scratch,
         );
+        // Recurrent edges read this snapshot on the next tick.
+        values_prev.copy_from_slice(values_scratch);
         let mut outputs = [0.0f32; N_OUTPUTS];
-        for (i, &idx) in self.output_indices.iter().enumerate() {
-            outputs[i] = self.values_scratch[idx];
+        for (i, &idx) in output_indices.iter().enumerate() {
+            outputs[i] = values_scratch[idx];
         }
         outputs
     }
 
     /// Side-effect-free preview forward pass: returns every node's value, but
     /// runs on a scratch copy of the latch state so the creature's real memory
-    /// is not advanced by the UI inspector.
+    /// is not advanced by the UI inspector. Recurrent edges read the creature's
+    /// live `values_prev` (read-only — the preview does not update it).
     pub fn forward_with_activations(&mut self, inputs: &[f32]) -> Vec<f32> {
         debug_assert_eq!(
             inputs.len(),
@@ -508,46 +558,59 @@ impl NeatGenome {
             "NeatGenome input length mismatch"
         );
         self.ensure_topo_order();
-        let order = self.topo_cache.as_deref().unwrap_or(&[]);
+        let order = self.topo_cache.as_deref().unwrap_or(&[]).to_vec();
         let mut scratch = self.node_state.clone();
+        if self.values_prev.len() != self.nodes.len() {
+            self.values_prev.resize(self.nodes.len(), 0.0);
+        }
         Self::compute_values(
             &self.nodes,
             &self.connections,
             &self.incoming_edges,
-            order,
+            &self.incoming_recurrent,
+            &order,
             inputs,
             &mut scratch,
+            &self.values_prev,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn compute_values(
         nodes: &[NodeGene],
         connections: &[ConnectionGene],
         incoming_edges: &[Vec<IncomingEdge>],
+        incoming_recurrent: &[Vec<IncomingEdge>],
         order: &[usize],
         inputs: &[f32],
         node_state: &mut [f32],
+        values_prev: &[f32],
     ) -> Vec<f32> {
         let mut values = vec![0.0f32; nodes.len()];
         Self::compute_values_into(
             nodes,
             connections,
             incoming_edges,
+            incoming_recurrent,
             order,
             inputs,
             node_state,
+            values_prev,
             &mut values,
         );
         values
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn compute_values_into(
         nodes: &[NodeGene],
         connections: &[ConnectionGene],
         incoming_edges: &[Vec<IncomingEdge>],
+        incoming_recurrent: &[Vec<IncomingEdge>],
         order: &[usize],
         inputs: &[f32],
         node_state: &mut [f32],
+        values_prev: &[f32],
         values: &mut [f32],
     ) {
         for &idx in order {
@@ -570,6 +633,12 @@ impl NeatGenome {
                         let conn = &connections[edge.conn_idx];
                         sum += conn.weight * values[edge.src_idx];
                     }
+                    // Recurrent inputs read the previous tick's node values —
+                    // a one-tick delay line that makes cyclic graphs evaluable.
+                    for edge in &incoming_recurrent[idx] {
+                        let conn = &connections[edge.conn_idx];
+                        sum += conn.weight * values_prev.get(edge.src_idx).copied().unwrap_or(0.0);
+                    }
                     let act = if kind == NodeKind::Output {
                         Activation::Tanh
                     } else {
@@ -581,10 +650,11 @@ impl NeatGenome {
         }
     }
 
-    /// Clear all `Latch` node memory. Call at birth, mirroring
-    /// `neural::Brain::reset_latch_state`.
+    /// Clear all `Latch` node memory and the recurrent-edge delay buffer.
+    /// Call at birth, mirroring `neural::Brain::reset_latch_state`.
     pub fn reset_state(&mut self) {
         self.node_state.iter_mut().for_each(|s| *s = 0.0);
+        self.values_prev.iter_mut().for_each(|v| *v = 0.0);
     }
 
     fn ensure_topo_order(&mut self) {
@@ -597,6 +667,7 @@ impl NeatGenome {
     fn rebuild_incoming_edges(&mut self) {
         let n = self.nodes.len();
         self.incoming_edges = vec![Vec::new(); n];
+        self.incoming_recurrent = vec![Vec::new(); n];
         for (ci, c) in self.connections.iter().enumerate() {
             if !c.enabled {
                 continue;
@@ -605,18 +676,30 @@ impl NeatGenome {
                 self.id_to_index.get(&c.in_node),
                 self.id_to_index.get(&c.out_node),
             ) {
-                self.incoming_edges[dst_idx].push(IncomingEdge {
+                let edge = IncomingEdge {
                     src_idx,
                     conn_idx: ci,
-                });
+                };
+                if c.recurrent {
+                    self.incoming_recurrent[dst_idx].push(edge);
+                } else {
+                    self.incoming_edges[dst_idx].push(edge);
+                }
             }
         }
     }
 
+    /// Topological order over the *feedforward* edges only. Recurrent edges
+    /// are excluded from the sort — they read `values_prev` (last tick), so
+    /// they can close cycles safely and never affect evaluation order.
     fn compute_topo_order(&self) -> Vec<usize> {
         let n = self.nodes.len();
         let mut in_degree = vec![0usize; n];
-        for c in self.connections.iter().filter(|c| c.enabled) {
+        for c in self
+            .connections
+            .iter()
+            .filter(|c| c.enabled && !c.recurrent)
+        {
             if let Some(&to_idx) = self.id_to_index.get(&c.out_node) {
                 in_degree[to_idx] += 1;
             }
@@ -629,7 +712,7 @@ impl NeatGenome {
             for c in self
                 .connections
                 .iter()
-                .filter(|c| c.enabled && c.in_node == node_id)
+                .filter(|c| c.enabled && !c.recurrent && c.in_node == node_id)
             {
                 if let Some(&to_idx) = self.id_to_index.get(&c.out_node) {
                     in_degree[to_idx] -= 1;
@@ -642,13 +725,14 @@ impl NeatGenome {
         assert_eq!(
             order.len(),
             n,
-            "NeatGenome topology must stay acyclic (feedforward-only design)"
+            "NeatGenome feedforward subgraph must stay acyclic (recurrent edges are excluded)"
         );
         order
     }
-
-    /// Whether adding an edge `from -> to` would create a cycle, given the
-    /// currently enabled connections (a feedforward graph must stay acyclic).
+    /// Whether adding a *feedforward* edge `from -> to` would create a cycle,
+    /// given the currently enabled feedforward connections. Recurrent edges
+    /// are excluded — they read the previous tick's values and may close
+    /// cycles without breaking evaluation order.
     fn would_create_cycle(&self, from_idx: usize, to_idx: usize) -> bool {
         if from_idx == to_idx {
             return true;
@@ -667,7 +751,7 @@ impl NeatGenome {
             for c in self
                 .connections
                 .iter()
-                .filter(|c| c.enabled && c.in_node == cur_id)
+                .filter(|c| c.enabled && !c.recurrent && c.in_node == cur_id)
             {
                 if let Some(&nxt) = self.id_to_index.get(&c.out_node) {
                     stack.push(nxt);
@@ -677,10 +761,10 @@ impl NeatGenome {
         false
     }
 
-    fn is_valid_new_connection(&self, from_idx: usize, to_idx: usize) -> bool {
-        if from_idx == to_idx {
-            return false;
-        }
+    /// Basic validity of a candidate edge (ignoring cycles): source is not an
+    /// output, destination is not an input/bias, and the exact (in, out) pair
+    /// is not already present.
+    fn is_valid_pair(&self, from_idx: usize, to_idx: usize) -> bool {
         let from = &self.nodes[from_idx];
         let to = &self.nodes[to_idx];
         if from.kind == NodeKind::Output {
@@ -690,23 +774,35 @@ impl NeatGenome {
             return false;
         }
         let (from_id, to_id) = (from.id, to.id);
-        if self
+        !self
             .connections
             .iter()
             .any(|c| c.in_node == from_id && c.out_node == to_id)
-        {
-            return false;
-        }
-        !self.would_create_cycle(from_idx, to_idx)
+    }
+
+    /// Number of enabled recurrent connections — used to enforce
+    /// `MAX_RECURRENT_CONNECTIONS` (the Level-5 stability cap).
+    fn enabled_recurrent_count(&self) -> usize {
+        self.connections
+            .iter()
+            .filter(|c| c.enabled && c.recurrent)
+            .count()
     }
 
     /// Try to add a new random connection. Returns `false` if no valid
     /// candidate was found within a bounded number of attempts (e.g. the
     /// genome is already densely connected).
+    ///
+    /// When `allow_recurrent` is on (Brain Level 5), an edge that would
+    /// create a cycle — including a self-loop — is added as *recurrent*: it
+    /// reads the source node's previous-tick value, so the feedforward
+    /// subgraph stays acyclic while the network gains memory/oscillation.
+    /// Recurrent edges are capped at `MAX_RECURRENT_CONNECTIONS`.
     pub fn mutate_add_connection(
         &mut self,
         tracker: &mut InnovationTracker,
         rng: &mut impl RngExt,
+        allow_recurrent: bool,
     ) -> bool {
         const MAX_ATTEMPTS: usize = 20;
         let n = self.nodes.len();
@@ -716,9 +812,18 @@ impl NeatGenome {
         for _ in 0..MAX_ATTEMPTS {
             let from_idx = rng.random_range(0..n);
             let to_idx = rng.random_range(0..n);
-            if !self.is_valid_new_connection(from_idx, to_idx) {
+            if !self.is_valid_pair(from_idx, to_idx) {
                 continue;
             }
+            let cyclic = from_idx == to_idx || self.would_create_cycle(from_idx, to_idx);
+            let recurrent = if cyclic {
+                if !allow_recurrent || self.enabled_recurrent_count() >= MAX_RECURRENT_CONNECTIONS {
+                    continue;
+                }
+                true
+            } else {
+                false
+            };
             let from_id = self.nodes[from_idx].id;
             let to_id = self.nodes[to_idx].id;
             let innovation = tracker.connection_innovation(from_id, to_id);
@@ -728,6 +833,7 @@ impl NeatGenome {
                 weight: rng.random_range(-1.0..1.0_f32),
                 enabled: true,
                 innovation,
+                recurrent,
             });
             self.topo_cache = None;
             return true;
@@ -754,9 +860,9 @@ impl NeatGenome {
             return false;
         }
         let conn_idx = enabled_indices[rng.random_range(0..enabled_indices.len())];
-        let (old_in, old_out, old_weight, old_innovation) = {
+        let (old_in, old_out, old_weight, old_innovation, old_recurrent) = {
             let c = &self.connections[conn_idx];
-            (c.in_node, c.out_node, c.weight, c.innovation)
+            (c.in_node, c.out_node, c.weight, c.innovation, c.recurrent)
         };
         self.connections[conn_idx].enabled = false;
 
@@ -786,6 +892,7 @@ impl NeatGenome {
             weight: 1.0,
             enabled: true,
             innovation: inn1,
+            recurrent: old_recurrent,
         });
         let inn2 = tracker.connection_innovation(new_id, old_out);
         self.connections.push(ConnectionGene {
@@ -794,6 +901,7 @@ impl NeatGenome {
             weight: old_weight,
             enabled: true,
             innovation: inn2,
+            recurrent: old_recurrent,
         });
 
         self.topo_cache = None;
@@ -826,38 +934,36 @@ impl NeatGenome {
     }
 
     /// Randomly flip a small fraction of connections' enabled/disabled bit.
-    /// Re-enabling a connection is only allowed if it keeps the topology
-    /// acyclic, otherwise the toggle is skipped. Disabled connections may become
-    /// part of a cycle if the graph changed while they were off, so this is a
-    /// required safety check for feedforward-only NEAT.
+    /// Re-enabling a feedforward connection is only allowed if it keeps the
+    /// feedforward subgraph acyclic, otherwise the toggle is skipped.
+    ///
+    /// Toggles are applied *sequentially*: each re-enable's cycle check sees
+    /// the graph with all earlier toggles already applied. A batch check
+    /// against the pre-toggle graph let two mutually-cyclic disabled edges
+    /// re-enable together in one call (proptest regression: seed
+    /// 13029656406179874426 produced a 2-cycle this way).
     pub fn mutate_toggle_enabled(&mut self, rng: &mut impl RngExt, rate: f32) {
-        // Decide which indices to toggle in a read-only pass, then apply them.
-        // This avoids borrowing `self` mutably and immutably at the same time
-        // while calling `would_create_cycle`.
-        let mut toggles = Vec::new();
-        for (i, c) in self.connections.iter().enumerate() {
-            if rng.random_range(0.0..1.0_f32) < rate {
+        let mut changed = false;
+        for i in 0..self.connections.len() {
+            if rng.random_range(0.0..1.0_f32) >= rate {
+                continue;
+            }
+            if !self.connections[i].enabled && !self.connections[i].recurrent {
                 // Re-enabling a connection could create a cycle if the graph
                 // changed while the connection was disabled. Verify before
-                // allowing it.
-                if !c.enabled {
-                    let from_idx = self.id_to_index.get(&c.in_node).copied();
-                    let to_idx = self.id_to_index.get(&c.out_node).copied();
-                    if let (Some(from_idx), Some(to_idx)) = (from_idx, to_idx) {
-                        if self.would_create_cycle(from_idx, to_idx) {
-                            continue;
-                        }
-                    } else {
-                        continue;
-                    }
+                // allowing it — recurrent edges skip the check since they
+                // can't create feedforward cycles.
+                let from_idx = self.id_to_index.get(&self.connections[i].in_node).copied();
+                let to_idx = self.id_to_index.get(&self.connections[i].out_node).copied();
+                match (from_idx, to_idx) {
+                    (Some(f), Some(t)) if !self.would_create_cycle(f, t) => {}
+                    _ => continue,
                 }
-                toggles.push(i);
             }
-        }
-        for &i in &toggles {
             self.connections[i].enabled = !self.connections[i].enabled;
+            changed = true;
         }
-        if !toggles.is_empty() {
+        if changed {
             self.topo_cache = None;
         }
     }
@@ -866,10 +972,13 @@ impl NeatGenome {
     /// (enabled and disabled). Used for compatibility comparisons without
     /// keeping full genome clones around as species representatives.
     pub fn compatibility_key(&self) -> Vec<(u64, f32)> {
+        // The recurrent bit is folded into the innovation's high bit so a
+        // recurrent edge counts as a *different gene* than a feedforward edge
+        // between the same nodes during speciation distance.
         let mut key: Vec<(u64, f32)> = self
             .connections
             .iter()
-            .map(|c| (c.innovation, c.weight))
+            .map(|c| (c.innovation | ((c.recurrent as u64) << 63), c.weight))
             .collect();
         key.sort_unstable_by_key(|&(inn, _)| inn);
         key
@@ -1039,6 +1148,7 @@ fn prune_and_push(
             weight,
             enabled: true,
             innovation,
+            recurrent: false,
         });
     }
 }
@@ -1059,6 +1169,7 @@ fn push_bias_connection(
         weight: bias_weight,
         enabled: true,
         innovation,
+        recurrent: false,
     });
 }
 
@@ -1133,18 +1244,10 @@ mod tests {
         for _ in 0..4 {
             genome.mutate_add_node(&mut tracker, &mut r);
         }
-        let before: Vec<Activation> = genome
-            .nodes()
-            .iter()
-            .map(|n| n.activation)
-            .collect();
+        let before: Vec<Activation> = genome.nodes().iter().map(|n| n.activation).collect();
         // At rate 1.0 every hidden node re-rolls; inputs/outputs keep Tanh/Linear.
         genome.mutate_activation(&mut r, 1.0);
-        let after: Vec<Activation> = genome
-            .nodes()
-            .iter()
-            .map(|n| n.activation)
-            .collect();
+        let after: Vec<Activation> = genome.nodes().iter().map(|n| n.activation).collect();
         assert_eq!(before.len(), after.len());
         for (i, n) in genome.nodes().iter().enumerate() {
             if n.kind != NodeKind::Hidden {
@@ -1172,7 +1275,7 @@ mod tests {
             if coin < 0.5 {
                 genome.mutate_add_node(&mut tracker, &mut r);
             } else {
-                genome.mutate_add_connection(&mut tracker, &mut r);
+                genome.mutate_add_connection(&mut tracker, &mut r, false);
             }
             // Forward pass internally recomputes/validates the topo order via
             // debug_assert; also exercise it directly to be sure.
@@ -1184,21 +1287,186 @@ mod tests {
         }
     }
 
+    /// A recurrent edge must read the source node's value from the *previous*
+    /// forward pass — a one-tick delay line. Verified with a self-loop on a
+    /// Linear hidden node fed by the bias: hidden(t) = 1 + hidden(t-1).
+    /// A recurrent edge must read the source node's value from the *previous*
+    /// forward pass — a one-tick delay line. Verified with a self-loop on a
+    /// Linear hidden node fed by the bias: hidden(t) = 1 + hidden(t-1).
+    /// Repro for a proptest failure: a feedforward cycle formed via
+    /// seed 13029656406179874426, n_mutations = 25. Dump topology on failure.
     #[test]
-    fn mutate_add_connection_rejects_self_loop_and_duplicate() {
+    fn debug_feedforward_cycle_repro() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = StdRng::seed_from_u64(13029656406179874426);
+        let mut genome = NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
+        for i in 0..25 {
+            let coin = r.random_range(0..4u8);
+            let n_before = genome.connections.len();
+            match coin {
+                0 => {
+                    genome.mutate_add_node(&mut tracker, &mut r);
+                }
+                1 => {
+                    genome.mutate_add_connection(&mut tracker, &mut r, false);
+                }
+                2 => genome.mutate_toggle_enabled(&mut r, 0.1),
+                _ => genome.mutate_weights(&mut r, 0.2, 0.5),
+            }
+            eprintln!(
+                "mutation {i}: coin={coin} conns {} -> {}",
+                n_before,
+                genome.connections.len()
+            );
+            for c in &genome.connections[n_before..] {
+                eprintln!(
+                    "    new: {} -> {} w={:.2} rec={}",
+                    c.in_node, c.out_node, c.weight, c.recurrent
+                );
+            }
+            // Check acyclicity without the assert so we can dump.
+            let order = {
+                let n = genome.nodes.len();
+                let mut in_degree = vec![0usize; n];
+                for c in genome
+                    .connections
+                    .iter()
+                    .filter(|c| c.enabled && !c.recurrent)
+                {
+                    if let Some(&t) = genome.id_to_index.get(&c.out_node) {
+                        in_degree[t] += 1;
+                    }
+                }
+                let mut queue: std::collections::VecDeque<usize> =
+                    (0..n).filter(|&i| in_degree[i] == 0).collect();
+                let mut order = Vec::new();
+                while let Some(idx) = queue.pop_front() {
+                    order.push(idx);
+                    let nid = genome.nodes[idx].id;
+                    for c in genome
+                        .connections
+                        .iter()
+                        .filter(|c| c.enabled && !c.recurrent && c.in_node == nid)
+                    {
+                        if let Some(&t) = genome.id_to_index.get(&c.out_node) {
+                            in_degree[t] -= 1;
+                            if in_degree[t] == 0 {
+                                queue.push_back(t);
+                            }
+                        }
+                    }
+                }
+                order
+            };
+            if order.len() != genome.nodes.len() {
+                eprintln!(
+                    "cycle at mutation {i}: {} nodes, {} ordered",
+                    genome.nodes.len(),
+                    order.len()
+                );
+                for c in genome.connections.iter().filter(|c| c.enabled) {
+                    eprintln!(
+                        "  {} -> {} w={:.2} en={} rec={} inn={}",
+                        c.in_node, c.out_node, c.weight, c.enabled, c.recurrent, c.innovation
+                    );
+                }
+                panic!("feedforward cycle detected");
+            }
+        }
+    }
+
+    #[test]
+    fn recurrent_self_loop_reads_previous_tick() {
         let mut tracker = InnovationTracker::new();
         let mut r = rng();
-        let genome = NeatGenome::new_minimal(2, 1, &mut tracker, &mut r);
-        assert!(!genome.is_valid_new_connection(0, 0));
+        let mut genome = NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
+        let bias_id = genome
+            .nodes()
+            .iter()
+            .find(|n| n.kind == NodeKind::Bias)
+            .unwrap()
+            .id;
+        let out_id = genome
+            .nodes()
+            .iter()
+            .find(|n| n.kind == NodeKind::Output)
+            .unwrap()
+            .id;
+        // Hand-build a hidden node with bias -> hidden (w=1) and a recurrent
+        // self-loop (w=1), so hidden(t) = 1 + hidden(t-1).
+        let hidden_id = tracker.alloc_node_id();
+        genome.id_to_index.insert(hidden_id, genome.nodes.len());
+        genome.nodes.push(NodeGene {
+            id: hidden_id,
+            kind: NodeKind::Hidden,
+            activation: Activation::Linear,
+        });
+        genome.node_state.push(0.0);
+        genome.connections.push(ConnectionGene {
+            in_node: bias_id,
+            out_node: hidden_id,
+            weight: 1.0,
+            enabled: true,
+            innovation: tracker.connection_innovation(bias_id, hidden_id),
+            recurrent: false,
+        });
+        genome.connections.push(ConnectionGene {
+            in_node: hidden_id,
+            out_node: out_id,
+            weight: 1.0,
+            enabled: true,
+            innovation: tracker.connection_innovation(hidden_id, out_id),
+            recurrent: false,
+        });
+        genome.connections.push(ConnectionGene {
+            in_node: hidden_id,
+            out_node: hidden_id,
+            weight: 1.0,
+            enabled: true,
+            innovation: tracker.connection_innovation(hidden_id, hidden_id),
+            recurrent: true,
+        });
+        genome.topo_cache = None;
+
+        let inputs = [0.0_f32; N_INPUTS];
+        let hidden_idx = genome.id_to_index[&hidden_id];
+        genome.forward(&inputs);
+        let tick1 = genome.values_prev[hidden_idx];
+        genome.forward(&inputs);
+        let tick2 = genome.values_prev[hidden_idx];
+        genome.forward(&inputs);
+        let tick3 = genome.values_prev[hidden_idx];
+        assert!(
+            (tick1 - 1.0).abs() < 1e-5 && (tick2 - 2.0).abs() < 1e-5 && (tick3 - 3.0).abs() < 1e-5,
+            "recurrent self-loop should act as a one-tick delay: got {tick1} -> {tick2} -> {tick3}"
+        );
+    }
+
+    #[test]
+    fn is_valid_pair_rejects_bad_endpoints_and_duplicates() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let mut genome = NeatGenome::new_minimal(2, 1, &mut tracker, &mut r);
+        // A self-loop on an Input node is invalid (inputs can't be
+        // destinations); a self-loop on a Hidden node is a valid *pair* — it
+        // becomes a recurrent edge when Level 5 is unlocked.
+        assert!(!genome.is_valid_pair(0, 0));
+        assert!(genome.mutate_add_node(&mut tracker, &mut r));
+        let hidden_idx = genome
+            .nodes()
+            .iter()
+            .position(|n| n.kind == NodeKind::Hidden)
+            .unwrap();
+        assert!(genome.is_valid_pair(hidden_idx, hidden_idx));
         // Input -> Output already exists in a fully-connected minimal genome.
         let out_idx = genome
             .nodes()
             .iter()
             .position(|n| n.kind == NodeKind::Output)
             .unwrap();
-        assert!(!genome.is_valid_new_connection(0, out_idx));
+        assert!(!genome.is_valid_pair(0, out_idx));
         // Output can never be a source.
-        assert!(!genome.is_valid_new_connection(out_idx, 0));
+        assert!(!genome.is_valid_pair(out_idx, 0));
     }
 
     #[test]
@@ -1344,7 +1612,7 @@ mod tests {
             if coin < 0.3 {
                 genome.mutate_add_node(&mut tracker, &mut r);
             } else if coin < 0.6 {
-                genome.mutate_add_connection(&mut tracker, &mut r);
+                genome.mutate_add_connection(&mut tracker, &mut r, false);
             } else {
                 genome.mutate_toggle_enabled(&mut r, 0.2);
             }
@@ -1451,7 +1719,7 @@ mod tests {
                             genome.mutate_add_node(&mut tracker, &mut r);
                         }
                         1 => {
-                            genome.mutate_add_connection(&mut tracker, &mut r);
+                            genome.mutate_add_connection(&mut tracker, &mut r, false);
                         }
                         2 => genome.mutate_toggle_enabled(&mut r, 0.1),
                         _ => genome.mutate_weights(&mut r, 0.2, 0.5),
@@ -1461,6 +1729,40 @@ mod tests {
                     for v in out {
                         prop_assert!(v.is_finite());
                     }
+                }
+            }
+
+            /// With Level 5 enabled, cyclic edges become recurrent delay
+            /// lines — the feedforward subgraph must stay acyclic (the
+            /// `compute_topo_order` assert covers it) and outputs finite.
+            #[test]
+            fn structural_mutations_with_recurrence_stay_finite(
+                seed in proptest::num::u64::ANY,
+                n_mutations in 1usize..40,
+            ) {
+                let mut tracker = InnovationTracker::new();
+                let mut r = StdRng::seed_from_u64(seed);
+                let mut genome =
+                    NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
+                for _ in 0..n_mutations {
+                    match r.random_range(0..4u8) {
+                        0 => {
+                            genome.mutate_add_node(&mut tracker, &mut r);
+                        }
+                        1 => {
+                            genome.mutate_add_connection(&mut tracker, &mut r, true);
+                        }
+                        2 => genome.mutate_toggle_enabled(&mut r, 0.1),
+                        _ => genome.mutate_weights(&mut r, 0.2, 0.5),
+                    }
+                    let out = genome.forward(&[0.1_f32; N_INPUTS]);
+                    for v in out {
+                        prop_assert!(v.is_finite());
+                    }
+                    prop_assert!(
+                        genome.enabled_recurrent_count() <= MAX_RECURRENT_CONNECTIONS,
+                        "recurrent cap exceeded"
+                    );
                 }
             }
 

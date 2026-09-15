@@ -22,7 +22,7 @@ fn build_large_genome(target_hidden: usize, target_connections: usize) -> NeatGe
 
     // Add extra connections to reach the target density.
     for _ in 0..target_connections {
-        let _ = genome.mutate_add_connection(&mut tracker, &mut rng);
+        let _ = genome.mutate_add_connection(&mut tracker, &mut rng, false);
     }
 
     genome

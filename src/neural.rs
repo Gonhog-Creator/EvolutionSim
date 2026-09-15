@@ -709,7 +709,10 @@ mod tests {
         let first = Activation::Differential.apply(1.0, &mut state);
         assert!((first - 1.0).abs() < 1e-6, "first call sees the full step");
         let settled = Activation::Differential.apply(1.0, &mut state);
-        assert!(settled.abs() < 1e-6, "constant input differentiates to zero");
+        assert!(
+            settled.abs() < 1e-6,
+            "constant input differentiates to zero"
+        );
         let drop = Activation::Differential.apply(0.5, &mut state);
         assert!(
             (drop - (-0.5)).abs() < 1e-6,

@@ -499,7 +499,10 @@ impl Plugin for ChartsPlugin {
             )
             .add_systems(
                 Update,
-                (charts_key_toggle, crate::ui::onboarding::onboarding_keys_system)
+                (
+                    charts_key_toggle,
+                    crate::ui::onboarding::onboarding_keys_system,
+                )
                     .run_if(in_state(AppState::InGame)),
             );
     }
@@ -2990,13 +2993,30 @@ pub fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32])
         let t_val = values[to_idx];
         let strength = (s_val * t_val).abs();
         let alpha = (40.0 + strength * 140.0).min(180.0) as u8;
-        let color = if conn.weight > 0.0 {
-            egui::Color32::from_rgba_unmultiplied(80, 160, 255, alpha)
-        } else {
-            egui::Color32::from_rgba_unmultiplied(255, 80, 80, alpha)
-        };
         let width = 0.5 + conn.weight.abs().min(3.0) / 3.0 * 2.5;
-        painter.line_segment([from_pos, to_pos], egui::Stroke::new(width, color));
+        if conn.recurrent {
+            // Recurrent edges (Level 5 delay lines) render as purple arcs —
+            // visibly distinct from feedforward connections.
+            let color = egui::Color32::from_rgba_unmultiplied(200, 120, 255, alpha);
+            let mid = egui::pos2(
+                (from_pos.x + to_pos.x) * 0.5,
+                (from_pos.y + to_pos.y) * 0.5 - 24.0,
+            );
+            let curve = egui::epaint::QuadraticBezierShape::from_points_stroke(
+                [from_pos, mid, to_pos],
+                false,
+                egui::Color32::TRANSPARENT,
+                egui::Stroke::new(width.max(1.0), color),
+            );
+            painter.add(egui::Shape::QuadraticBezier(curve));
+        } else {
+            let color = if conn.weight > 0.0 {
+                egui::Color32::from_rgba_unmultiplied(80, 160, 255, alpha)
+            } else {
+                egui::Color32::from_rgba_unmultiplied(255, 80, 80, alpha)
+            };
+            painter.line_segment([from_pos, to_pos], egui::Stroke::new(width, color));
+        }
     }
 
     // Draw nodes.
@@ -3024,9 +3044,7 @@ pub fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32])
         // Outline color encodes the per-node activation gene so the visualizer
         // shows activation diversity at a glance.
         let outline = match node.kind {
-            NodeKind::Hidden => {
-                egui::Stroke::new(1.5, activation_outline_color(node.activation))
-            }
+            NodeKind::Hidden => egui::Stroke::new(1.5, activation_outline_color(node.activation)),
             _ => egui::Stroke::new(0.5, egui::Color32::from_gray(60)),
         };
         painter.circle_stroke(pos, node_radius, outline);

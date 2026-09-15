@@ -454,53 +454,57 @@ pub fn movement_system(
     let grid = &*grid;
 
     // Each creature only writes its own Position/Velocity/Energy — parallel.
-    query.par_iter_mut().for_each(|(mut pos, mut vel, bbox, mut energy, phenotype)| {
-        let cur = pos.0;
+    query
+        .par_iter_mut()
+        .for_each(|(mut pos, mut vel, bbox, mut energy, phenotype)| {
+            let cur = pos.0;
 
-        // Buoyancy: positive = floats up, negative = sinks down. Applied as a
-        // gentle vertical acceleration before collision resolution.
-        vel.0.y += phenotype.0.buoyancy * BUOYANCY_FORCE * dt;
+            // Buoyancy: positive = floats up, negative = sinks down. Applied as a
+            // gentle vertical acceleration before collision resolution.
+            vel.0.y += phenotype.0.buoyancy * BUOYANCY_FORCE * dt;
 
-        // Drag: quadratic drag force ∝ size² * speed²
-        // Drag power = force * velocity ∝ size² * speed³
-        let speed = vel.0.length();
-        let size_sq = phenotype.0.size * phenotype.0.size;
-        let drag_force = size_sq * speed * speed * DRAG_COEFF;
-        let drag_power = drag_force * speed;
-        let drag_cost = drag_power * dt;
-        energy.current -= drag_cost;
+            // Drag: quadratic drag force ∝ size² * speed²
+            // Drag power = force * velocity ∝ size² * speed³
+            let speed = vel.0.length();
+            let size_sq = phenotype.0.size * phenotype.0.size;
+            let drag_force = size_sq * speed * speed * DRAG_COEFF;
+            let drag_power = drag_force * speed;
+            let drag_cost = drag_power * dt;
+            energy.current -= drag_cost;
 
-        // Resolve each axis independently so creatures slide along stone walls.
-        let try_x = Vec2::new(cur.x + vel.0.x * dt, cur.y);
-        let after_x =
-            if grid.is_blocked_aabb(try_x, bbox.half_w, bbox.half_h, world_width, world_height) {
+            // Resolve each axis independently so creatures slide along stone walls.
+            let try_x = Vec2::new(cur.x + vel.0.x * dt, cur.y);
+            let after_x =
+                if grid.is_blocked_aabb(try_x, bbox.half_w, bbox.half_h, world_width, world_height)
+                {
+                    vel.0.x = 0.0;
+                    cur.x
+                } else {
+                    try_x.x
+                };
+
+            let try_y = Vec2::new(after_x, cur.y + vel.0.y * dt);
+            let after_y =
+                if grid.is_blocked_aabb(try_y, bbox.half_w, bbox.half_h, world_width, world_height)
+                {
+                    vel.0.y = 0.0;
+                    cur.y
+                } else {
+                    try_y.y
+                };
+
+            pos.0 = Vec2::new(after_x, after_y);
+
+            // World-bound safety net (stone border normally blocks first).
+            if pos.0.x.abs() > half_w {
+                pos.0.x = pos.0.x.clamp(-half_w, half_w);
                 vel.0.x = 0.0;
-                cur.x
-            } else {
-                try_x.x
-            };
-
-        let try_y = Vec2::new(after_x, cur.y + vel.0.y * dt);
-        let after_y =
-            if grid.is_blocked_aabb(try_y, bbox.half_w, bbox.half_h, world_width, world_height) {
+            }
+            if pos.0.y.abs() > half_h {
+                pos.0.y = pos.0.y.clamp(-half_h, half_h);
                 vel.0.y = 0.0;
-                cur.y
-            } else {
-                try_y.y
-            };
-
-        pos.0 = Vec2::new(after_x, after_y);
-
-        // World-bound safety net (stone border normally blocks first).
-        if pos.0.x.abs() > half_w {
-            pos.0.x = pos.0.x.clamp(-half_w, half_w);
-            vel.0.x = 0.0;
-        }
-        if pos.0.y.abs() > half_h {
-            pos.0.y = pos.0.y.clamp(-half_h, half_h);
-            vel.0.y = 0.0;
-        }
-    });
+            }
+        });
     timings.record("movement", _start.elapsed());
 }
 
@@ -922,10 +926,13 @@ pub fn neat_speciation_system(
 /// Apply NEAT-style mutation to a child genome in-place: weight perturbation
 /// always, structural mutations (add connection / add node / toggle enabled)
 /// each with a small independent probability so topology grows gradually.
+/// `allow_recurrent` (Brain Level 5) lets cycle-forming edges be added as
+/// recurrent connections reading previous-tick values.
 fn mutate_neat_genome(
     genome: &mut NeatGenome,
     tracker: &mut InnovationTracker,
     rng: &mut impl RngExt,
+    allow_recurrent: bool,
 ) {
     genome.mutate_weights(rng, NEAT_MUTATION_RATE, NEAT_MUTATION_SIGMA);
     genome.mutate_activation(rng, NEAT_ACTIVATION_MUTATION_RATE);
@@ -933,7 +940,7 @@ fn mutate_neat_genome(
         genome.mutate_toggle_enabled(rng, 0.05);
     }
     if rng.random_range(0.0..1.0_f32) < NEAT_ADD_CONNECTION_RATE {
-        genome.mutate_add_connection(tracker, rng);
+        genome.mutate_add_connection(tracker, rng, allow_recurrent);
     }
     if rng.random_range(0.0..1.0_f32) < NEAT_ADD_NODE_RATE {
         genome.mutate_add_node(tracker, rng);
@@ -975,7 +982,7 @@ fn finalize_fixed_child_brain(
     if chance > 0.0 && rng.random_range(0.0..1.0_f32) < chance {
         let mut genome =
             NeatGenome::from_brain_pruned(&child_fixed, NEAT_PRUNE_MAX_INCOMING, tracker);
-        mutate_neat_genome(&mut genome, tracker, rng);
+        mutate_neat_genome(&mut genome, tracker, rng, level_unlock.recurrent_neat);
         CreatureBrain::Neat(Box::new(genome))
     } else {
         CreatureBrain::Fixed(Box::new(child_fixed))
@@ -1179,7 +1186,12 @@ pub fn reproduction_system(
                     }
                     _ => parent_genome_brain.as_ref().clone(),
                 };
-                mutate_neat_genome(&mut cg, &mut tracker, &mut rng.0);
+                mutate_neat_genome(
+                    &mut cg,
+                    &mut tracker,
+                    &mut rng.0,
+                    level_unlock.recurrent_neat,
+                );
                 CreatureBrain::Neat(Box::new(cg))
             }
             CreatureBrain::Fixed(parent_fixed) => {
@@ -2091,7 +2103,8 @@ pub fn memory_formation_system(
         },
     );
 
-    timings.record("memory_formation", _start.elapsed());}
+    timings.record("memory_formation", _start.elapsed());
+}
 
 /// Select a navigation target from a creature's memory based on its current
 /// needs. The chosen target is stored in `MemoryTarget` and used by the motor
@@ -2114,8 +2127,9 @@ pub fn memory_navigation_system(
     const HUNGRY_FRACTION: f32 = 0.5;
     const HEALTHY_FRACTION: f32 = 0.8;
 
-    query.par_iter_mut().for_each(
-        |(pos, _species_id, energy, health, memory, mut target)| {
+    query
+        .par_iter_mut()
+        .for_each(|(pos, _species_id, energy, health, memory, mut target)| {
             // Predator avoidance is the highest priority behavior. Flee the
             // nearest remembered predator.
             if let Some(predator) = memory.nearest(MemoryType::Predator, pos.0)
@@ -2125,16 +2139,16 @@ pub fn memory_navigation_system(
                 return;
             }
 
-        let energy_fraction = if energy.max > 0.0 {
-            energy.current / energy.max
-        } else {
-            1.0
-        };
-        let health_fraction = if health.max > 0.0 {
-            health.current / health.max
-        } else {
-            1.0
-        };
+            let energy_fraction = if energy.max > 0.0 {
+                energy.current / energy.max
+            } else {
+                1.0
+            };
+            let health_fraction = if health.max > 0.0 {
+                health.current / health.max
+            } else {
+                1.0
+            };
 
             if health_fraction < 0.4 || energy_fraction < HUNGRY_FRACTION {
                 // Find food. Herbivores prefer plants; carnivores prefer meat. The
@@ -2157,8 +2171,7 @@ pub fn memory_navigation_system(
             }
 
             target.target = None;
-        },
-    );
+        });
     timings.record("memory_navigation", _start.elapsed());
 }
 
@@ -4480,7 +4493,7 @@ mod tests {
             &mut tracker,
         );
         let mut child_genome = parent.clone();
-        mutate_neat_genome(&mut child_genome, &mut tracker, &mut rng);
+        mutate_neat_genome(&mut child_genome, &mut tracker, &mut rng, false);
         assert!(child_genome.node_count() > 0);
     }
 
@@ -4712,7 +4725,10 @@ mod tests {
 
             let (stems, buds, microbes, corpses) = archetype_counts(&mut app);
             assert!(
-                stems <= MAX_STEMS && buds <= MAX_BUDS && microbes <= MAX_MICROBES && corpses <= MAX_CORPSES,
+                stems <= MAX_STEMS
+                    && buds <= MAX_BUDS
+                    && microbes <= MAX_MICROBES
+                    && corpses <= MAX_CORPSES,
                 "Entity leak suspected at step {step_idx}: stems={stems} buds={buds} microbes={microbes} corpses={corpses}"
             );
 
