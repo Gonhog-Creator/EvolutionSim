@@ -339,11 +339,29 @@ impl CreatureMemory {
     }
 
     /// Remove a specific entity from all categories (e.g., when it despawns).
+    /// `memory_decay` uses the batched `forget_many`; this is retained for
+    /// single-entity removals and tests.
+    #[allow(dead_code)]
     pub fn forget(&mut self, entity: Entity) {
         for category in [&mut self.food, &mut self.mates, &mut self.predators] {
             if let Some(idx) = category.iter().position(|e| e.entity == entity) {
                 category.swap_remove(idx);
             }
+        }
+    }
+
+    /// Remove all entities in `dead` from every category in a single pass —
+    /// O(entries) instead of O(dead × entries). Used when many entities
+    /// despawned in one tick (corpse decay, microbe churn).
+    pub fn forget_many(
+        &mut self,
+        dead: &bevy::platform::collections::HashSet<Entity>,
+    ) {
+        if dead.is_empty() {
+            return;
+        }
+        for category in [&mut self.food, &mut self.mates, &mut self.predators] {
+            category.retain(|e| !dead.contains(&e.entity));
         }
     }
 

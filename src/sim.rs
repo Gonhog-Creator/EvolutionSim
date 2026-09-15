@@ -139,7 +139,7 @@ const PHOTOSYNTHESIS_RATE: f32 = 0.8;
 
 /// Local state for microbe_system (combined to stay within Bevy's parameter limit).
 #[derive(Default)]
-struct MicrobeLocal {
+pub struct MicrobeLocal {
     nearby_buf: Vec<Entity>,
     biome_counts: HashMap<Biome, usize>,
     respawn_accum: f32,
@@ -148,7 +148,7 @@ struct MicrobeLocal {
 /// Read-only environmental resources grouped to keep microbe_system under the
 /// 16-element SystemParam tuple limit.
 #[derive(SystemParam)]
-struct MicrobeEnv<'w> {
+pub struct MicrobeEnv<'w> {
     light_grid: Res<'w, LightGrid>,
     spatial: Res<'w, SpatialHash>,
 }
@@ -424,7 +424,7 @@ fn spawn_initial_microbes(
     commands.insert_resource(SimRng(rng));
 }
 
-fn movement_system(
+pub fn movement_system(
     time: Res<Time>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
@@ -447,8 +447,10 @@ fn movement_system(
     let world_height = settings.simulation.world_height;
     let half_w = world_width / 2.0;
     let half_h = world_height / 2.0;
+    let grid = &*grid;
 
-    for (mut pos, mut vel, bbox, mut energy, phenotype) in query.iter_mut() {
+    // Each creature only writes its own Position/Velocity/Energy — parallel.
+    query.par_iter_mut().for_each(|(mut pos, mut vel, bbox, mut energy, phenotype)| {
         let cur = pos.0;
 
         // Buoyancy: positive = floats up, negative = sinks down. Applied as a
@@ -494,11 +496,11 @@ fn movement_system(
             pos.0.y = pos.0.y.clamp(-half_h, half_h);
             vel.0.y = 0.0;
         }
-    }
+    });
     timings.record("movement", _start.elapsed());
 }
 
-fn forage_system(
+pub fn forage_system(
     mut commands: Commands,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
@@ -798,7 +800,7 @@ fn forage_system(
     timings.record("forage", _start.elapsed());
 }
 
-fn metabolism_system(
+pub fn metabolism_system(
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
     settings: Res<Settings>,
@@ -889,7 +891,7 @@ fn metabolism_system(
 /// `InnovationTracker` dedup window so its memory stays bounded. Interval-
 /// based rather than per-tick: at 10k creatures a full compatibility pass
 /// every tick would dominate the frame budget for no behavioral gain.
-fn neat_speciation_system(
+pub fn neat_speciation_system(
     stats: Res<SimStats>,
     level_unlock: Res<BrainLevelUnlock>,
     mut speciation: ResMut<NeatSpeciation>,
@@ -976,7 +978,7 @@ fn finalize_fixed_child_brain(
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn reproduction_system(
+pub fn reproduction_system(
     mut commands: Commands,
     mut rng: ResMut<SimRng>,
     settings: Res<Settings>,
@@ -1241,7 +1243,7 @@ fn reproduction_system(
     timings.record("reproduction", _start.elapsed());
 }
 
-fn health_regen_system(
+pub fn health_regen_system(
     time: Res<Time>,
     sim_speed: Res<SimSpeed>,
     mut query: Query<(&mut Health, &mut Energy, &CreaturePhenotype), With<Creature>>,
@@ -1264,7 +1266,7 @@ fn same_species(a: &crate::genome::SpeciesId, b: &crate::genome::SpeciesId) -> b
     a.0 == b.0
 }
 
-fn attack_system(
+pub fn attack_system(
     time: Res<Time>,
     sim_speed: Res<SimSpeed>,
     spatial: Res<SpatialHash>,
@@ -1393,7 +1395,7 @@ fn attack_system(
     timings.record("attack", _start.elapsed());
 }
 
-fn microbe_system(
+pub fn microbe_system(
     mut commands: Commands,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
@@ -1715,7 +1717,7 @@ fn microbe_system(
     timings.record("microbe", _start.elapsed());
 }
 
-fn death_system(
+pub fn death_system(
     mut commands: Commands,
     mut stats: ResMut<SimStats>,
     mut log: ResMut<SimLog>,
@@ -1780,7 +1782,7 @@ fn death_system(
 }
 
 /// Gentle gravity for meat chunks — they slowly sink and settle on the ground.
-fn meat_fall_system(
+pub fn meat_fall_system(
     time: Res<Time>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
@@ -1814,7 +1816,7 @@ fn meat_fall_system(
 }
 
 /// Corpses sink slowly if large, float if small. After decay time, convert to meat.
-fn corpse_system(
+pub fn corpse_system(
     mut commands: Commands,
     time: Res<Time>,
     settings: Res<Settings>,
@@ -1954,7 +1956,7 @@ pub const DECOMPOSITION_NUTRIENT_FRACTION: f32 = 0.5;
 /// Decay meat buds over time and despawn them after MEAT_DECAY_TIME seconds.
 /// On despawn, deposit a fraction of any remaining energy as nutrients into
 /// the underlying tile so uneaten carcasses fertilise the ecosystem.
-fn meat_decay_system(
+pub fn meat_decay_system(
     mut commands: Commands,
     time: Res<Time>,
     sim_speed: Res<SimSpeed>,
@@ -1987,7 +1989,7 @@ fn meat_decay_system(
 /// Tick juvenile development forward. Once `elapsed >= period` the mature
 /// factor saturates at 1.0; we still keep advancing `elapsed` so saved
 /// trajectories stay deterministic and easy to inspect.
-fn juvenile_growth_system(
+pub fn juvenile_growth_system(
     time: Res<Time>,
     sim_speed: Res<SimSpeed>,
     mut query: Query<&mut JuvenileState, With<Creature>>,
@@ -2004,87 +2006,92 @@ fn juvenile_growth_system(
 /// sensor spatial hash. Memories decay over time; this system only updates
 /// the `age` field in memory entries, leaving the decay pass to
 /// `memory_decay_system` so it can run at a lower frequency.
-fn memory_formation_system(
+pub fn memory_formation_system(
     sensor_spatial: Res<SensorSpatialHash>,
     mut creature_query: Query<
         (Entity, &Position, &SpeciesId, &Energy, &mut CreatureMemory),
         With<Creature>,
     >,
-    food_query: Query<&FoodBud>,
-    other_creature_query: Query<(&SpeciesId, &Energy), With<Creature>>,
     mut timings: ResMut<SystemTimings>,
 ) {
     let _start = std::time::Instant::now();
-    let mut nearby_buf: Vec<SensorEntry> = Vec::new();
+    let radius_sq = MEMORY_FORMATION_RADIUS * MEMORY_FORMATION_RADIUS;
+    let sensor_spatial = &*sensor_spatial;
 
-    for (entity, pos, species_id, _energy, mut memory) in creature_query.iter_mut() {
-        nearby_buf.clear();
-        sensor_spatial.query_nearby(pos.0, MEMORY_FORMATION_RADIUS, &mut nearby_buf);
+    // Each creature only writes its own CreatureMemory — safe to parallelize.
+    // `for_each_init` pools the neighbor scratch buffer per worker thread.
+    creature_query.par_iter_mut().for_each_init(
+        Vec::<SensorEntry>::new,
+        |nearby_buf, (entity, pos, species_id, _energy, mut memory)| {
+            nearby_buf.clear();
+            sensor_spatial.query_nearby(pos.0, MEMORY_FORMATION_RADIUS, nearby_buf);
 
-        for entry in nearby_buf.iter() {
-            if entry.entity == entity {
-                continue;
-            }
-
-            let distance = pos.0.distance(entry.pos);
-            let distance_factor = (-distance * MEMORY_PRIORITY_DISTANCE_SCALE).exp();
-
-            if entry.is_creature {
-                // Another creature: remember as a mate or a predator.
-                let Ok((other_species, other_energy)) = other_creature_query.get(entry.entity)
-                else {
-                    continue;
-                };
-                if other_species == species_id
-                    && other_energy.current >= other_energy.max * MEMORY_MATE_ENERGY_FRACTION
-                {
-                    let priority = 0.5 + 0.5 * distance_factor;
-                    memory.remember(MemoryEntry::new(
-                        entry.entity,
-                        entry.pos,
-                        priority,
-                        MemoryType::Mate,
-                    ));
-                } else if other_species != species_id {
-                    let priority = 0.3 + 0.7 * distance_factor;
-                    memory.remember(MemoryEntry::new(
-                        entry.entity,
-                        entry.pos,
-                        priority,
-                        MemoryType::Predator,
-                    ));
-                }
-            } else {
-                // Food bud: remember as plant or meat depending on `is_meat`.
-                let Ok(bud) = food_query.get(entry.entity) else {
-                    continue;
-                };
-                if bud.fraction() <= 0.1 {
+            for entry in nearby_buf.iter() {
+                if entry.entity == entity {
                     continue;
                 }
-                let memory_type = if bud.is_meat {
-                    MemoryType::FoodMeat
+
+                // The cell query is square — reject out-of-radius entries before
+                // doing any work (cuts ~72% of the window at radius 150 / cell 100).
+                let distance_sq = pos.0.distance_squared(entry.pos);
+                if distance_sq > radius_sq {
+                    continue;
+                }
+
+                if entry.is_creature {
+                    // Another creature: remember as a mate or a predator. Species and
+                    // energy come straight from the sensor entry — no ECS lookup.
+                    let distance_factor =
+                        (-distance_sq.sqrt() * MEMORY_PRIORITY_DISTANCE_SCALE).exp();
+                    if entry.species_id == species_id.0
+                        && entry.energy_fraction >= MEMORY_MATE_ENERGY_FRACTION
+                    {
+                        let priority = 0.5 + 0.5 * distance_factor;
+                        memory.remember(MemoryEntry::new(
+                            entry.entity,
+                            entry.pos,
+                            priority,
+                            MemoryType::Mate,
+                        ));
+                    } else if entry.species_id != species_id.0 {
+                        let priority = 0.3 + 0.7 * distance_factor;
+                        memory.remember(MemoryEntry::new(
+                            entry.entity,
+                            entry.pos,
+                            priority,
+                            MemoryType::Predator,
+                        ));
+                    }
                 } else {
-                    MemoryType::FoodPlant
-                };
-                let priority = 0.4 + 0.6 * distance_factor;
-                memory.remember(MemoryEntry::new(
-                    entry.entity,
-                    entry.pos,
-                    priority,
-                    memory_type,
-                ));
+                    // Food bud: remember as plant or meat depending on `is_meat`.
+                    if entry.food_fraction <= 0.1 {
+                        continue;
+                    }
+                    let distance_factor =
+                        (-distance_sq.sqrt() * MEMORY_PRIORITY_DISTANCE_SCALE).exp();
+                    let memory_type = if entry.is_meat {
+                        MemoryType::FoodMeat
+                    } else {
+                        MemoryType::FoodPlant
+                    };
+                    let priority = 0.4 + 0.6 * distance_factor;
+                    memory.remember(MemoryEntry::new(
+                        entry.entity,
+                        entry.pos,
+                        priority,
+                        memory_type,
+                    ));
+                }
             }
-        }
-    }
+        },
+    );
 
-    timings.record("memory_formation", _start.elapsed());
-}
+    timings.record("memory_formation", _start.elapsed());}
 
 /// Select a navigation target from a creature's memory based on its current
 /// needs. The chosen target is stored in `MemoryTarget` and used by the motor
 /// system as a small steering bias.
-fn memory_navigation_system(
+pub fn memory_navigation_system(
     mut query: Query<
         (
             &Position,
@@ -2102,15 +2109,16 @@ fn memory_navigation_system(
     const HUNGRY_FRACTION: f32 = 0.5;
     const HEALTHY_FRACTION: f32 = 0.8;
 
-    for (pos, _species_id, energy, health, memory, mut target) in query.iter_mut() {
-        // Predator avoidance is the highest priority behavior. Flee the nearest
-        // remembered predator.
-        if let Some(predator) = memory.nearest(MemoryType::Predator, pos.0)
-            && predator.effective_priority() > 0.2
-        {
-            target.target = Some(predator);
-            continue;
-        }
+    query.par_iter_mut().for_each(
+        |(pos, _species_id, energy, health, memory, mut target)| {
+            // Predator avoidance is the highest priority behavior. Flee the
+            // nearest remembered predator.
+            if let Some(predator) = memory.nearest(MemoryType::Predator, pos.0)
+                && predator.effective_priority() > 0.2
+            {
+                target.target = Some(predator);
+                return;
+            }
 
         let energy_fraction = if energy.max > 0.0 {
             energy.current / energy.max
@@ -2123,35 +2131,35 @@ fn memory_navigation_system(
             1.0
         };
 
-        if health_fraction < 0.4 || energy_fraction < HUNGRY_FRACTION {
-            // Find food. Herbivores prefer plants; carnivores prefer meat. The
-            // query helper collapses all food into one category, so we pick the
-            // highest-priority food entry regardless of type.
-            if let Some(food) = memory.highest_priority(MemoryType::FoodPlant) {
-                target.target = Some(food);
-                continue;
+            if health_fraction < 0.4 || energy_fraction < HUNGRY_FRACTION {
+                // Find food. Herbivores prefer plants; carnivores prefer meat. The
+                // query helper collapses all food into one category, so we pick the
+                // highest-priority food entry regardless of type.
+                if let Some(food) = memory.highest_priority(MemoryType::FoodPlant) {
+                    target.target = Some(food);
+                    return;
+                }
             }
-        }
 
-        if energy_fraction >= HEALTHY_FRACTION {
-            // Healthy enough to seek a mate.
-            if let Some(mate) = memory.highest_priority(MemoryType::Mate)
-                && mate.effective_priority() > 0.3
-            {
-                target.target = Some(mate);
-                continue;
+            if energy_fraction >= HEALTHY_FRACTION {
+                // Healthy enough to seek a mate.
+                if let Some(mate) = memory.highest_priority(MemoryType::Mate)
+                    && mate.effective_priority() > 0.3
+                {
+                    target.target = Some(mate);
+                    return;
+                }
             }
-        }
 
-        target.target = None;
-    }
-
+            target.target = None;
+        },
+    );
     timings.record("memory_navigation", _start.elapsed());
 }
 
 /// Advance memory age and remove expired memories. Also forget entities that
 /// have been despawned since the last tick.
-fn memory_decay_system(
+pub fn memory_decay_system(
     time: Res<Time>,
     sim_speed: Res<SimSpeed>,
     mut removed_positions: RemovedComponents<Position>,
@@ -2163,24 +2171,25 @@ fn memory_decay_system(
     let _start = std::time::Instant::now();
     let dt = time.delta_secs() * sim_speed.0;
 
-    // Collect all entities removed since the last tick. A single entity may
-    // trigger multiple removals (e.g., both Position and Creature), so we
-    // deduplicate by iterating over all three removal streams.
-    let mut despawned: Vec<Entity> = Vec::new();
-    despawned.extend(removed_positions.read());
-    despawned.extend(removed_creatures.read());
-    despawned.extend(removed_food.read());
+    // Collect all entities removed since the last tick into a set. A single
+    // entity may trigger multiple removals (e.g., both Position and Creature).
+    let despawned: bevy::platform::collections::HashSet<Entity> = removed_positions
+        .read()
+        .chain(removed_creatures.read())
+        .chain(removed_food.read())
+        .collect();
 
-    for mut memory in query.iter_mut() {
+    query.par_iter_mut().for_each(|mut memory| {
         memory.decay(dt);
-        for &entity in &despawned {
-            memory.forget(entity);
-        }
-    }
+        // O(entries) sweep instead of O(despawned × entries) — matters at
+        // high churn (corpse decay + microbe turnover can despawn hundreds
+        // per tick at 5k creatures).
+        memory.forget_many(&despawned);
+    });
     timings.record("memory_decay", _start.elapsed());
 }
 
-fn stats_system(
+pub fn stats_system(
     time: Res<Time>,
     mut stats: ResMut<SimStats>,
     sim_speed: Res<SimSpeed>,

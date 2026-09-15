@@ -985,7 +985,7 @@ pub fn format_time_of_day(elapsed: f32) -> String {
 ///
 /// Sun angle: 0 = sunrise (east, left), PI/2 = noon (overhead), PI = sunset (west, right).
 /// At night (sun below horizon), only faint moonlight/starlight remains.
-pub(crate) fn update_light_grid(
+pub fn update_light_grid(
     mut light_grid: ResMut<LightGrid>,
     grid: Res<WorldGrid>,
     stats: Res<crate::state::SimStats>,

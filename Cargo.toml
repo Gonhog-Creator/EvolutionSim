@@ -33,6 +33,10 @@ harness = false
 name = "creature_composer"
 harness = false
 
+[[bench]]
+name = "sim_step"
+harness = false
+
 # Bevy-recommended: optimize dependencies even in dev builds,
 # otherwise debug performance is unusable.
 [profile.dev]

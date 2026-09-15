@@ -1,7 +1,7 @@
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
-use crate::components::{Creature, FoodBud, Position};
+use crate::components::{Creature, Energy, FoodBud, Position};
 use crate::state::SystemTimings;
 
 /// Spatial hash grid for O(1) neighbor queries.
@@ -113,6 +113,13 @@ pub struct SensorEntry {
     /// True for meat food buds, false for plants and creatures. Used to boost
     /// chemoreception so predators can find meat from farther away.
     pub is_meat: bool,
+    /// Species hash for creatures (`SpeciesId.0`); 0 for food buds. Lets
+    /// memory formation classify neighbors without an ECS lookup.
+    pub species_id: u64,
+    /// Creature `energy.current / energy.max`; 0 for food buds.
+    pub energy_fraction: f32,
+    /// FoodBud `remaining / max_energy` (`FoodBud::fraction`); 0 for creatures.
+    pub food_fraction: f32,
 }
 
 /// Typed spatial hash for the sensor system. Stores positions inline so the
@@ -225,7 +232,7 @@ pub fn rebuild_spatial_hash(
     mut timings: ResMut<SystemTimings>,
     mut removed_positions: RemovedComponents<Position>,
     query: Query<(Entity, &Position)>,
-    creature_query: Query<(Entity, &Position), With<Creature>>,
+    creature_query: Query<(Entity, &Position, &crate::genome::SpeciesId, &Energy), With<Creature>>,
     food_query: Query<(Entity, &Position, &FoodBud)>,
 ) {
     let _start = std::time::Instant::now();
@@ -240,12 +247,19 @@ pub fn rebuild_spatial_hash(
     }
     spatial.prune_empty_buckets();
 
-    for (entity, pos) in creature_query.iter() {
+    for (entity, pos, species, energy) in creature_query.iter() {
         sensor_spatial.insert(SensorEntry {
             entity,
             pos: pos.0,
             is_creature: true,
             is_meat: false,
+            species_id: species.0,
+            energy_fraction: if energy.max > 0.0 {
+                energy.current / energy.max
+            } else {
+                0.0
+            },
+            food_fraction: 0.0,
         });
     }
     for (entity, pos, bud) in food_query.iter() {
@@ -254,6 +268,9 @@ pub fn rebuild_spatial_hash(
             pos: pos.0,
             is_creature: false,
             is_meat: bud.is_meat,
+            species_id: 0,
+            energy_fraction: 0.0,
+            food_fraction: bud.fraction(),
         });
     }
     sensor_spatial.prune_empty_buckets();

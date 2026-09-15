@@ -82,6 +82,41 @@ jobs:
           DETERMINISTIC_SOAK_MINUTES: "120"
         run: cargo test --all-features --lib --tests deterministic_long_soak_regression -- --ignored --nocapture
 
+  perf:
+    name: Perf baseline (criterion)
+    runs-on: ubuntu-latest
+    # Manual-only: benches the current commit vs the main branch on the same
+    # runner so absolute timings are comparable, then fails on >20% regression.
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: System deps for Bevy (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev pkg-config
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Benchmark current commit
+        run: cargo bench --bench sim_step -- --save-baseline current --warm-up-time 2 --measurement-time 5
+
+      - name: Benchmark main branch
+        run: |
+          git checkout origin/main || git checkout origin/master
+          cargo bench --bench sim_step -- --save-baseline main --warm-up-time 2 --measurement-time 5
+
+      - name: Perf regression gate (>20% vs main, same runner)
+        run: python3 scripts/perf_gate.py --baseline-name main --result-name current
+
   visual:
     name: Visual regression sheets
     runs-on: ubuntu-latest

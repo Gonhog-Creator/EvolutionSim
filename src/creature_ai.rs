@@ -98,7 +98,7 @@ pub fn sensor_system(
     sensor_spatial: Res<crate::spatial::SensorSpatialHash>,
     time: Res<Time>,
     mut timings: ResMut<SystemTimings>,
-    creature_query: Query<
+    mut creature_query: Query<
         (
             Entity,
             &Position,
@@ -111,6 +111,7 @@ pub fn sensor_system(
             &CreatureGenome,
             &SpeciesId,
             &SteeringOutput,
+            &mut SensorArray,
         ),
         With<Creature>,
     >,
@@ -124,8 +125,6 @@ pub fn sensor_system(
         ),
         With<Creature>,
     >,
-    mut sensor_query: Query<&mut SensorArray>,
-    mut nearby_buf: Local<Vec<crate::spatial::SensorEntry>>,
 ) {
     let _start = std::time::Instant::now();
     let w = grid.width;
@@ -133,13 +132,17 @@ pub fn sensor_system(
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let max_depth = (h as f32 * 0.5).max(1.0);
+    let grid = &*grid;
+    let light_grid = &*light_grid;
+    let signal_grid = &*signal_grid;
+    let sensor_spatial = &*sensor_spatial;
+    let elapsed_secs = time.elapsed_secs();
 
-    for (entity, pos, vel, energy, health, age, _bbox, phenotype, genome, _species_id, steering) in
-        creature_query.iter()
-    {
-        let Ok(mut sensor) = sensor_query.get_mut(entity) else {
-            continue;
-        };
+    // Each creature writes only its own SensorArray — safe to parallelize.
+    // `for_each_init` pools the neighbor scratch buffer per worker thread.
+    creature_query.par_iter_mut().for_each_init(
+        Vec::<crate::spatial::SensorEntry>::new,
+        |nearby_buf, (entity, pos, vel, energy, health, age, _bbox, phenotype, genome, _species_id, steering, mut sensor)| {
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
         let tile = grid.tile(tx, ty);
 
@@ -158,7 +161,8 @@ pub fn sensor_system(
         let probe_range = vision_range.max(80.0);
         let my_color = phenotype.0.color;
 
-        sensor_spatial.query_nearby(pos.0, probe_range, &mut nearby_buf);
+        nearby_buf.clear();
+        sensor_spatial.query_nearby(pos.0, probe_range, nearby_buf);
 
         // Per-eye tracking: max 2 eyes, unused slots stay zero.
         let mut eye_creature_dist = [f32::INFINITY; 2];
@@ -303,7 +307,7 @@ pub fn sensor_system(
         sensor.data[6] = steering.turn;
         sensor.data[7] = {
             let osc_period = phenotype.0.oscillator_period.max(0.1);
-            (time.elapsed_secs() * std::f32::consts::TAU / osc_period).sin()
+            (elapsed_secs * std::f32::consts::TAU / osc_period).sin()
         };
 
         // === Tactile (8-11) ===
@@ -422,7 +426,8 @@ pub fn sensor_system(
             phenotype.0.sens_width,
         ) * phenotype.0.sens_strength)
             .clamp(0.0, 1.0);
-    }
+        },
+    );
     timings.record("sensor", _start.elapsed());
 }
 
@@ -658,19 +663,23 @@ pub fn neural_ai_system(
     mut query: Query<(&SensorArray, &mut CreatureBrain, &mut NeuralOutputs), With<Creature>>,
 ) {
     let _start = std::time::Instant::now();
-    let mut fixed_time = std::time::Duration::ZERO;
-    let mut neat_time = std::time::Duration::ZERO;
-    for (sensor, mut brain, mut outputs) in query.iter_mut() {
+    let fixed_nanos = std::sync::atomic::AtomicU64::new(0);
+    let neat_nanos = std::sync::atomic::AtomicU64::new(0);
+    query.par_iter_mut().for_each(|(sensor, mut brain, mut outputs)| {
         let is_fixed = matches!(&*brain, CreatureBrain::Fixed(_));
         let t0 = std::time::Instant::now();
         outputs.values = brain.forward(&sensor.data);
         let elapsed = t0.elapsed();
         if is_fixed {
-            fixed_time += elapsed;
+            fixed_nanos.fetch_add(elapsed.as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
         } else {
-            neat_time += elapsed;
+            neat_nanos.fetch_add(elapsed.as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
         }
-    }
+    });
+    let fixed_time =
+        std::time::Duration::from_nanos(fixed_nanos.load(std::sync::atomic::Ordering::Relaxed));
+    let neat_time =
+        std::time::Duration::from_nanos(neat_nanos.load(std::sync::atomic::Ordering::Relaxed));
     timings.record("neural_ai_fixed", fixed_time);
     timings.record("neural_ai_neat", neat_time);
     timings.record("neural_ai", _start.elapsed());

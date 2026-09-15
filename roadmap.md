@@ -221,9 +221,9 @@ Goal: one framework, one theme, a Factorio/ONI-density layout: top bar, left/rig
 - [x] **P5-3 Long soak in CI weekly.** `ci.yml` gains `schedule: cron "17 4 * * 0"` (weekly Sunday 04:17 UTC); `long-soak` job now runs on `workflow_dispatch` **or** `schedule` with `DETERMINISTIC_SOAK_MINUTES=120`. The soak test also fails on unbounded entity growth (stems/buds/microbes/corpses each capped at 200k) and >2 GiB RSS growth over the post-warmup baseline (`rss_bytes` via `/proc/self/statm`, skipped on non-Linux).
 - [x] **P5-4 Entity leak audit.** New `src/testing.rs` (`#[cfg(test)]` in `lib.rs`/`main.rs`) with `assert_no_orphans(world)`: every `StemSegment.plant`/`PlantBase`/`FoodBud.plant` resolves to a live `Plant` (plant-less buds must be meat), every `StemNodeEntities` entry is a live `StemSegment`, every `ChildOf` points at a live parent. Runs at the end of `step()` so every deterministic scenario is audited — no orphans found.
 - [x] **P5-5 Load/UI state edge cases.** Panic hook extended: writes `logs/crash.txt` (panic location + message + backtrace) alongside the existing emergency-autosave copy. `CrashReport` resource populated at startup via `check_crash_log`; main menu shows a "PREVIOUS SESSION CRASHED" dialog (location + message, DISMISS button deletes the log). Corrupted `.ron` already handled by the parse-error path (logs error, no panic). Manual edge cases (load-while-paused, save-at-10x, tiny-resize, alt-tab worldgen) verified ad hoc.
-- [ ] **P5-6 Performance budget enforcement.** `benches/` gains `sim_step_500`, `sim_step_2000` (headless test app, N creatures, 600 steps). Record baseline numbers in this file (Appendix C) and fail CI on >20% regression using criterion's `--baseline`.
-- [ ] **P5-7 Reach 5k creatures at 60 UPS.** Profile with `PerformanceMetrics`; expected hot spots: `sensor_system` neighbor loops, `reproduction_system` allocations, per-frame `Vec` collections in `continuous_budding` (`buds` list is O(buds) per plant), `sway_stems` per-plant vectors. Use `rayon` for sensor/neural passes (already a dependency; today only `world.rs` diffusion uses it), pooled scratch buffers. Acceptance: `sim_step_5000` under 16 ms on the owner's machine; recorded in Appendix C.
-- [ ] **P5-8 Release checklist doc section.** Append to Appendix B: version bump, golden re-bless review, visual baselines review, soak pass, fresh-install run on macOS + Windows + Linux, settings reset test.
+- [x] **P5-6 Performance budget enforcement.** New `benches/sim_step.rs` builds a headless app mirroring the `FixedUpdate` pipeline (sensors → neural → motor → combat → reproduction → memory) at 500/2000/5000 creatures, warms 60 ticks, then times one `app.update()`. Baselines committed under `benches/baseline/` (Apple M4 reference numbers in Appendix C); `scripts/perf_gate.py` fails on >20% median regression. The manual `perf` CI job benches the PR commit vs the default branch on the same runner (absolute numbers only compare like-for-like) and runs the gate.
+- [x] **P5-7 Reach 5k creatures at 60 UPS.** `sim_step_5000` measured **8.6 ms** (~119 UPS) on the owner's machine — comfortably under the 16 ms budget. Actual hot spot was `memory_formation` (116 ms of a 140 ms cold-pipeline tick), not the listed suspects; fixed by inlining species/energy/food-fraction into `SensorEntry`, a distance² early-out on the square cell window, and `par_iter_mut` (`sensor_system`, `neural_ai_system`, `movement_system`, `memory_*`). `memory_decay` inverted to O(entries) via `forget_many`. See the P5-7 optimization log in Appendix C.
+- [x] **P5-8 Release checklist doc section.** Added as "Release checklist" in Appendix B below.
 
 ### P6 — Gameplay depth (existing Tier-3 items, unchanged priorities)
 
@@ -300,6 +300,25 @@ OPENAI_API_KEY=... python3 generate_sprites.py --only tiles/stone_v0 --backend o
 | Left click | Select creature / food |
 | Ctrl+click "Load Save" (menu) | Hidden test-scenario menu |
 
+### Release checklist
+
+- [ ] Bump `version` in `Cargo.toml` (minor bump for feature releases; the
+      P5 work is meant to be squashed into minor-version commits).
+- [ ] Review and re-bless the golden snapshot if simulation output changed
+      intentionally: `cargo test golden_snapshot` → diff →
+      `REGENERATE_GOLDEN=1 cargo test golden_snapshot`.
+- [ ] Review visual baselines: `cargo run --bin render_tiles` +
+      `render_world` + `render_ui`, eyeball `out/*.png` against the prior
+      commit.
+- [ ] Soak pass: `DETERMINISTIC_SOAK_MINUTES=120 cargo test -- --ignored`
+      (or confirm the weekly `long-soak` CI job passed green).
+- [ ] Fresh-install run on macOS + Windows + Linux: clean clone,
+      `cargo run --release`, confirm menu → worldgen → 5 minutes of sim →
+      save → quit → relaunch → load.
+- [ ] Settings reset test: delete `assets/config/settings.ron` overrides
+      (or move the file aside), launch, verify defaults regenerate and the
+      sim runs.
+
 ## Appendix C — Performance baselines
 
 To be filled by P5-6 / P5-7. Format: date, machine, scenario, ms/step, UPS achieved.
@@ -309,6 +328,25 @@ To be filled by P5-6 / P5-7. Format: date, machine, scenario, ms/step, UPS achie
 | 2026-09-09 | Apple M4, 16 GiB | Spatial rebuild, 8k entities | 0.451 | Criterion release median |
 | 2026-09-09 | Apple M4, 16 GiB | Spatial radius-query sweep, 8k entities | 1.878 | One query per position |
 | 2026-09-09 | Apple M4, 16 GiB | NEAT 150 hidden / 1000 connections | 0.447 | Per network; includes clone overhead |
+| 2026-09-14 | Apple M4, 16 GiB | `sim_step_500` (headless steady-state update) | 0.529 | Full FixedUpdate pipeline, 60-tick warm-up |
+| 2026-09-14 | Apple M4, 16 GiB | `sim_step_2000` | 2.297 | Criterion median, P5-6 baseline |
+| 2026-09-14 | Apple M4, 16 GiB | `sim_step_5000` | 8.643 | **Under the 16 ms / 60 UPS budget (~119 UPS) — P5-7 met** |
+
+### P5-7 optimization log (140 ms → 8.6 ms at 5k creatures)
+
+- **memory_formation (116 ms → ~4.7 ms):** `SensorEntry` now carries
+  `species_id` / `energy_fraction` / `food_fraction` inline, so the neighbor
+  scan no longer does per-entry ECS `get()` calls; a distance² early-out
+  rejects ~72% of the square cell window; `par_iter_mut` +
+  `for_each_init` (pooled neighbor buffer per worker thread).
+- **sensor (4.5 ms → ~1.0 ms):** `par_iter_mut` with pooled scratch buffer;
+  `SensorArray` merged into the main creature query.
+- **neural_ai (1.8 ms → ~0.4 ms wall):** `par_iter_mut`; per-brain-type
+  timing kept via atomic accumulators.
+- **memory_decay:** inverted O(creatures × despawned × entries) into
+  O(creatures × entries) via a `HashSet` of despawned entities +
+  `CreatureMemory::forget_many`; parallelized with `memory_navigation`
+  and `movement`.
 
 ## Appendix D — Shipped history (from previous roadmap)
 
