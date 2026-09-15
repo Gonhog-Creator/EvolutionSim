@@ -1287,23 +1287,18 @@ mod tests {
         }
     }
 
-    /// A recurrent edge must read the source node's value from the *previous*
-    /// forward pass — a one-tick delay line. Verified with a self-loop on a
-    /// Linear hidden node fed by the bias: hidden(t) = 1 + hidden(t-1).
-    /// A recurrent edge must read the source node's value from the *previous*
-    /// forward pass — a one-tick delay line. Verified with a self-loop on a
-    /// Linear hidden node fed by the bias: hidden(t) = 1 + hidden(t-1).
-    /// Repro for a proptest failure: a feedforward cycle formed via
-    /// seed 13029656406179874426, n_mutations = 25. Dump topology on failure.
+    /// Regression for a proptest-discovered bug (seed 13029656406179874426):
+    /// `mutate_toggle_enabled` used to check every re-enable against the
+    /// pre-toggle graph, so two mutually-cyclic disabled edges could be
+    /// re-enabled in one batch and form a 2-cycle. Sequential application
+    /// keeps the feedforward subgraph acyclic — `forward` asserts on it.
     #[test]
-    fn debug_feedforward_cycle_repro() {
+    fn toggle_enabled_batch_cannot_create_cycles() {
         let mut tracker = InnovationTracker::new();
         let mut r = StdRng::seed_from_u64(13029656406179874426);
         let mut genome = NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
-        for i in 0..25 {
-            let coin = r.random_range(0..4u8);
-            let n_before = genome.connections.len();
-            match coin {
+        for _ in 0..25 {
+            match r.random_range(0..4u8) {
                 0 => {
                     genome.mutate_add_node(&mut tracker, &mut r);
                 }
@@ -1313,68 +1308,16 @@ mod tests {
                 2 => genome.mutate_toggle_enabled(&mut r, 0.1),
                 _ => genome.mutate_weights(&mut r, 0.2, 0.5),
             }
-            eprintln!(
-                "mutation {i}: coin={coin} conns {} -> {}",
-                n_before,
-                genome.connections.len()
-            );
-            for c in &genome.connections[n_before..] {
-                eprintln!(
-                    "    new: {} -> {} w={:.2} rec={}",
-                    c.in_node, c.out_node, c.weight, c.recurrent
-                );
-            }
-            // Check acyclicity without the assert so we can dump.
-            let order = {
-                let n = genome.nodes.len();
-                let mut in_degree = vec![0usize; n];
-                for c in genome
-                    .connections
-                    .iter()
-                    .filter(|c| c.enabled && !c.recurrent)
-                {
-                    if let Some(&t) = genome.id_to_index.get(&c.out_node) {
-                        in_degree[t] += 1;
-                    }
-                }
-                let mut queue: std::collections::VecDeque<usize> =
-                    (0..n).filter(|&i| in_degree[i] == 0).collect();
-                let mut order = Vec::new();
-                while let Some(idx) = queue.pop_front() {
-                    order.push(idx);
-                    let nid = genome.nodes[idx].id;
-                    for c in genome
-                        .connections
-                        .iter()
-                        .filter(|c| c.enabled && !c.recurrent && c.in_node == nid)
-                    {
-                        if let Some(&t) = genome.id_to_index.get(&c.out_node) {
-                            in_degree[t] -= 1;
-                            if in_degree[t] == 0 {
-                                queue.push_back(t);
-                            }
-                        }
-                    }
-                }
-                order
-            };
-            if order.len() != genome.nodes.len() {
-                eprintln!(
-                    "cycle at mutation {i}: {} nodes, {} ordered",
-                    genome.nodes.len(),
-                    order.len()
-                );
-                for c in genome.connections.iter().filter(|c| c.enabled) {
-                    eprintln!(
-                        "  {} -> {} w={:.2} en={} rec={} inn={}",
-                        c.in_node, c.out_node, c.weight, c.enabled, c.recurrent, c.innovation
-                    );
-                }
-                panic!("feedforward cycle detected");
+            let out = genome.forward(&[0.1_f32; N_INPUTS]);
+            for v in out {
+                assert!(v.is_finite());
             }
         }
     }
 
+    /// A recurrent edge must read the source node's value from the *previous*
+    /// forward pass — a one-tick delay line. Verified with a self-loop on a
+    /// Linear hidden node fed by the bias: hidden(t) = 1 + hidden(t-1).
     #[test]
     fn recurrent_self_loop_reads_previous_tick() {
         let mut tracker = InnovationTracker::new();
