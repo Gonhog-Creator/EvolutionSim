@@ -1073,22 +1073,14 @@ mod tests {
         }
 
         fn arb_params() -> impl Strategy<Value = MutationParams> {
-            (
-                0u32..32,
-                0.0f32..1.0,
-                0.0f32..40.0,
-                0.0f32..1.0,
+            (0u32..32, 0.0f32..1.0, 0.0f32..40.0, 0.0f32..1.0).prop_map(
+                |(bit_flips, field_gauss_prob, field_sigma, diet_mutation_prob)| MutationParams {
+                    bit_flips,
+                    field_gauss_prob,
+                    field_sigma,
+                    diet_mutation_prob,
+                },
             )
-                .prop_map(
-                    |(bit_flips, field_gauss_prob, field_sigma, diet_mutation_prob)| {
-                        MutationParams {
-                            bit_flips,
-                            field_gauss_prob,
-                            field_sigma,
-                            diet_mutation_prob,
-                        }
-                    },
-                )
         }
 
         proptest! {

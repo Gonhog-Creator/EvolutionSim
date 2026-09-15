@@ -15,7 +15,9 @@ use evolution_sim::state::AppState;
 fn main() {
     let mut args = std::env::args().skip(1);
     let which = args.next().unwrap_or_else(|| "menu".to_string());
-    let out = args.next().unwrap_or_else(|| "test_output/menu.png".to_string());
+    let out = args
+        .next()
+        .unwrap_or_else(|| "test_output/menu.png".to_string());
     let state = match which.as_str() {
         "worldgen" => AppState::WorldGen,
         "loadsave" => AppState::LoadSave,

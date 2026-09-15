@@ -161,10 +161,26 @@ pub fn paint_bevel(painter: &egui::Painter, rect: egui::Rect, raised: bool) {
     };
     let inner = rect.shrink(1.0);
     // Top + left highlight, bottom + right shadow.
-    painter.hline(inner.left()..=inner.right(), inner.top(), egui::Stroke::new(1.0, hi));
-    painter.vline(inner.left(), inner.top()..=inner.bottom(), egui::Stroke::new(1.0, hi));
-    painter.hline(inner.left()..=inner.right(), inner.bottom(), egui::Stroke::new(1.0, lo));
-    painter.vline(inner.right(), inner.top()..=inner.bottom(), egui::Stroke::new(1.0, lo));
+    painter.hline(
+        inner.left()..=inner.right(),
+        inner.top(),
+        egui::Stroke::new(1.0, hi),
+    );
+    painter.vline(
+        inner.left(),
+        inner.top()..=inner.bottom(),
+        egui::Stroke::new(1.0, hi),
+    );
+    painter.hline(
+        inner.left()..=inner.right(),
+        inner.bottom(),
+        egui::Stroke::new(1.0, lo),
+    );
+    painter.vline(
+        inner.right(),
+        inner.top()..=inner.bottom(),
+        egui::Stroke::new(1.0, lo),
+    );
 }
 
 /// Bevy system that applies the theme to the egui context each frame.
@@ -188,11 +204,7 @@ pub fn panel_frame() -> egui::Frame {
 
 /// A chunky retro button: square, beveled edges, monospace label.
 /// Returns the egui Response so callers can check `.clicked()`.
-pub fn retro_button(
-    ui: &mut egui::Ui,
-    label: &str,
-    min_size: egui::Vec2,
-) -> egui::Response {
+pub fn retro_button(ui: &mut egui::Ui, label: &str, min_size: egui::Vec2) -> egui::Response {
     retro_button_fill(ui, label, min_size, None)
 }
 

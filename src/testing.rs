@@ -53,9 +53,9 @@ pub fn assert_no_orphans(world: &mut World) {
             Some(plant) if world.get::<Plant>(plant).is_none() => problems.push(format!(
                 "FoodBud {entity:?} references missing/non-plant {plant:?}"
             )),
-            None if !bud.is_meat => problems.push(format!(
-                "FoodBud {entity:?} has no plant but is not meat"
-            )),
+            None if !bud.is_meat => {
+                problems.push(format!("FoodBud {entity:?} has no plant but is not meat"))
+            }
             _ => {}
         }
     }
@@ -68,8 +68,7 @@ pub fn assert_no_orphans(world: &mut World) {
                 problems.push(format!(
                     "StemNodeEntities on {entity:?} contains a placeholder entry"
                 ));
-            } else if world.get::<StemSegment>(child).is_none()
-                && world.get_entity(child).is_err()
+            } else if world.get::<StemSegment>(child).is_none() && world.get_entity(child).is_err()
             {
                 problems.push(format!(
                     "StemNodeEntities on {entity:?} references despawned stem {child:?}"

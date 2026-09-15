@@ -178,8 +178,8 @@ pub fn world_gen_screen_system(
 ) {
     // Regenerate the preview when the seed or size changes.
     let (pw, ph) = size_preset.dims();
-    let settings_changed = settings.simulation.world_tiles_width != pw
-        || settings.simulation.world_tiles_height != ph;
+    let settings_changed =
+        settings.simulation.world_tiles_width != pw || settings.simulation.world_tiles_height != ph;
     if settings_changed {
         settings.simulation.world_tiles_width = pw;
         settings.simulation.world_tiles_height = ph;

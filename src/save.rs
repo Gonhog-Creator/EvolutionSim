@@ -2506,7 +2506,11 @@ pub fn check_crash_log() -> Option<String> {
             summary.push_str(line.trim());
         }
     }
-    if summary.is_empty() { Some(text) } else { Some(summary) }
+    if summary.is_empty() {
+        Some(text)
+    } else {
+        Some(summary)
+    }
 }
 
 /// Dismiss the crash report dialog — deletes the crash log so it is not
@@ -2954,11 +2958,9 @@ mod tests {
             "/tests/fixtures/save_v9_minimal.ron"
         );
         std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
-        let text = ron::ser::to_string_pretty(
-            &minimal_fixture_data(),
-            ron::ser::PrettyConfig::default(),
-        )
-        .unwrap();
+        let text =
+            ron::ser::to_string_pretty(&minimal_fixture_data(), ron::ser::PrettyConfig::default())
+                .unwrap();
         fs::write(path, text).unwrap();
     }
 
@@ -2998,12 +3000,18 @@ mod tests {
         load_world(&mut world, data);
 
         assert_eq!(
-            world.query_filtered::<Entity, With<Creature>>().iter(&world).count(),
+            world
+                .query_filtered::<Entity, With<Creature>>()
+                .iter(&world)
+                .count(),
             1,
             "fixture creature should be restored"
         );
         assert_eq!(
-            world.query_filtered::<Entity, With<Plant>>().iter(&world).count(),
+            world
+                .query_filtered::<Entity, With<Plant>>()
+                .iter(&world)
+                .count(),
             1,
             "fixture plant should be restored"
         );
@@ -3016,17 +3024,26 @@ mod tests {
             "fixture stem segment should be restored"
         );
         assert_eq!(
-            world.query_filtered::<Entity, With<FoodBud>>().iter(&world).count(),
+            world
+                .query_filtered::<Entity, With<FoodBud>>()
+                .iter(&world)
+                .count(),
             1,
             "fixture food bud should be restored"
         );
         assert_eq!(
-            world.query_filtered::<Entity, With<Microbe>>().iter(&world).count(),
+            world
+                .query_filtered::<Entity, With<Microbe>>()
+                .iter(&world)
+                .count(),
             1,
             "fixture microbe should be restored"
         );
         assert_eq!(
-            world.query_filtered::<Entity, With<Spore>>().iter(&world).count(),
+            world
+                .query_filtered::<Entity, With<Spore>>()
+                .iter(&world)
+                .count(),
             1,
             "fixture spore should be restored"
         );

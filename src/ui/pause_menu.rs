@@ -153,8 +153,7 @@ pub fn save_dialog_system(
                                 || (enter_pressed && can_save)
                             {
                                 save_request.requested = true;
-                                save_request.name =
-                                    if name.is_empty() { None } else { Some(name) };
+                                save_request.name = if name.is_empty() { None } else { Some(name) };
                                 save_request.quit_after = quit_after;
                                 save_dialog.open = false;
                             }

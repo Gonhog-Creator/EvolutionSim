@@ -11,28 +11,23 @@
 use bevy::prelude::*;
 use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
 use evolution_sim::analytics::AnalyticsData;
-use evolution_sim::components::{
-    CreaturePartTextures, CreatureTextures, FoodTextures,
-};
+use evolution_sim::components::CreatureBundle;
+use evolution_sim::components::{CreaturePartTextures, CreatureTextures, FoodTextures};
 use evolution_sim::config::Settings;
 use evolution_sim::creature_ai::{
-    motor_system, neural_ai_system, neural_attack_system, sensor_system,
-    signal_emission_system,
+    motor_system, neural_ai_system, neural_attack_system, sensor_system, signal_emission_system,
 };
-use evolution_sim::components::CreatureBundle;
 use evolution_sim::genome::Genome;
 use evolution_sim::neat::{BrainLevelUnlock, InnovationTracker, NeatSpeciation};
 use evolution_sim::sim::{
-    SimRng, attack_system, corpse_system, death_system, forage_system,
-    health_regen_system, juvenile_growth_system, meat_decay_system, meat_fall_system,
-    memory_decay_system, memory_formation_system, memory_navigation_system,
-    metabolism_system, microbe_system, movement_system, neat_speciation_system,
-    reproduction_system, spawn_body_plan_segments, stats_system,
+    SimRng, attack_system, corpse_system, death_system, forage_system, health_regen_system,
+    juvenile_growth_system, meat_decay_system, meat_fall_system, memory_decay_system,
+    memory_formation_system, memory_navigation_system, metabolism_system, microbe_system,
+    movement_system, neat_speciation_system, reproduction_system, spawn_body_plan_segments,
+    stats_system,
 };
 use evolution_sim::spatial::{SensorSpatialHash, SpatialHash, rebuild_spatial_hash};
-use evolution_sim::state::{
-    PerformanceMetrics, SimLog, SimSpeed, SimStats, SystemTimings,
-};
+use evolution_sim::state::{PerformanceMetrics, SimLog, SimSpeed, SimStats, SystemTimings};
 use evolution_sim::world::{LightGrid, SignalGrid, WorldGrid, update_light_grid};
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
@@ -177,29 +172,25 @@ fn build_app(seed: u64, n_creatures: usize, with_pipeline: bool) -> App {
 fn bench_sim_step(c: &mut Criterion) {
     let mut group = c.benchmark_group("sim_step");
     for &count in &[500usize, 2000, 5000] {
-        group.bench_with_input(
-            BenchmarkId::new("update", count),
-            &count,
-            |b, &count| {
-                b.iter_batched(
-                    || {
-                        let mut app = build_app(2026, count, true);
-                        // Warm up: first ticks pay one-time costs (system init,
-                        // body-plan segment spawning for every creature,
-                        // microbe seeding). Steady state is the P5-7 baseline.
-                        for _ in 0..60 {
-                            app.update();
-                        }
-                        app
-                    },
-                    |mut app| {
+        group.bench_with_input(BenchmarkId::new("update", count), &count, |b, &count| {
+            b.iter_batched(
+                || {
+                    let mut app = build_app(2026, count, true);
+                    // Warm up: first ticks pay one-time costs (system init,
+                    // body-plan segment spawning for every creature,
+                    // microbe seeding). Steady state is the P5-7 baseline.
+                    for _ in 0..60 {
                         app.update();
-                        black_box(app.world().entities().len());
-                    },
-                    criterion::BatchSize::LargeInput,
-                );
-            },
-        );
+                    }
+                    app
+                },
+                |mut app| {
+                    app.update();
+                    black_box(app.world().entities().len());
+                },
+                criterion::BatchSize::LargeInput,
+            );
+        });
     }
     group.finish();
 }

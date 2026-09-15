@@ -142,106 +142,141 @@ pub fn sensor_system(
     // `for_each_init` pools the neighbor scratch buffer per worker thread.
     creature_query.par_iter_mut().for_each_init(
         Vec::<crate::spatial::SensorEntry>::new,
-        |nearby_buf, (entity, pos, vel, energy, health, age, _bbox, phenotype, genome, _species_id, steering, mut sensor)| {
-        let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
-        let tile = grid.tile(tx, ty);
+        |nearby_buf,
+         (
+            entity,
+            pos,
+            vel,
+            energy,
+            health,
+            age,
+            _bbox,
+            phenotype,
+            genome,
+            _species_id,
+            steering,
+            mut sensor,
+        )| {
+            let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
+            let tile = grid.tile(tx, ty);
 
-        let facing = if vel.0.length_squared() > 0.001 {
-            vel.0.normalize()
-        } else {
-            Vec2::Y
-        };
-        let facing_angle = facing.y.atan2(facing.x);
-        let left_vec = Vec2::new(-facing.y, facing.x);
+            let facing = if vel.0.length_squared() > 0.001 {
+                vel.0.normalize()
+            } else {
+                Vec2::Y
+            };
+            let facing_angle = facing.y.atan2(facing.x);
+            let left_vec = Vec2::new(-facing.y, facing.x);
 
-        let eye_count = phenotype.0.eye_count.min(2);
-        let eye_fov = phenotype.0.eye_fov;
-        let vision_range = phenotype.0.vision_range;
-        let vision_range_sq = vision_range * vision_range;
-        let probe_range = vision_range.max(80.0);
-        let my_color = phenotype.0.color;
+            let eye_count = phenotype.0.eye_count.min(2);
+            let eye_fov = phenotype.0.eye_fov;
+            let vision_range = phenotype.0.vision_range;
+            let vision_range_sq = vision_range * vision_range;
+            let probe_range = vision_range.max(80.0);
+            let my_color = phenotype.0.color;
 
-        nearby_buf.clear();
-        sensor_spatial.query_nearby(pos.0, probe_range, nearby_buf);
+            nearby_buf.clear();
+            sensor_spatial.query_nearby(pos.0, probe_range, nearby_buf);
 
-        // Per-eye tracking: max 2 eyes, unused slots stay zero.
-        let mut eye_creature_dist = [f32::INFINITY; 2];
-        let mut eye_creature_entity: [Option<Entity>; 2] = [None; 2];
-        let mut eye_food_dist = [f32::INFINITY; 2];
-        let mut eye_creature_color = [1.0f32; 2];
-        let mut eye_creature_contrast = [1.0f32; 2];
+            // Per-eye tracking: max 2 eyes, unused slots stay zero.
+            let mut eye_creature_dist = [f32::INFINITY; 2];
+            let mut eye_creature_entity: [Option<Entity>; 2] = [None; 2];
+            let mut eye_food_dist = [f32::INFINITY; 2];
+            let mut eye_creature_color = [1.0f32; 2];
+            let mut eye_creature_contrast = [1.0f32; 2];
 
-        let mut nearest_creature_dist = f32::INFINITY;
-        let mut nearest_creature_dir = Vec2::ZERO;
-        let mut nearest_creature_entity: Option<Entity> = None;
-        let mut nearest_food_dist = f32::INFINITY;
-        let mut nearest_food_dir = Vec2::ZERO;
-        let mut nearest_meat_dist = f32::INFINITY;
-        let mut nearest_meat_dir = Vec2::ZERO;
+            let mut nearest_creature_dist = f32::INFINITY;
+            let mut nearest_creature_dir = Vec2::ZERO;
+            let mut nearest_creature_entity: Option<Entity> = None;
+            let mut nearest_food_dist = f32::INFINITY;
+            let mut nearest_food_dir = Vec2::ZERO;
+            let mut nearest_meat_dist = f32::INFINITY;
+            let mut nearest_meat_dir = Vec2::ZERO;
 
-        let mut pop_fwd = 0u32;
-        let mut pop_lr = 0u32;
+            let mut pop_fwd = 0u32;
+            let mut pop_lr = 0u32;
 
-        let can_eat_meat = phenotype.0.food_mask & FoodType::Meat.mask() != 0;
-        let can_eat_plants = phenotype.0.food_mask & FoodType::Plant.mask() != 0;
+            let can_eat_meat = phenotype.0.food_mask & FoodType::Meat.mask() != 0;
+            let can_eat_plants = phenotype.0.food_mask & FoodType::Plant.mask() != 0;
 
-        let density_radius = 80.0;
-        let density_radius_sq = density_radius * density_radius;
+            let density_radius = 80.0;
+            let density_radius_sq = density_radius * density_radius;
 
-        for &entry in nearby_buf.iter() {
-            if entry.entity == entity {
-                continue;
-            }
-            let delta = entry.pos - pos.0;
-            let dist_sq = delta.length_squared();
-            if dist_sq < 0.01 {
-                continue;
-            }
-
-            // Population density (all creatures within radius).
-            if entry.is_creature && dist_sq < density_radius_sq {
-                let dot_fwd = delta.dot(facing);
-                let dot_lr = delta.dot(left_vec);
-                if dot_fwd > 0.0 {
-                    pop_fwd += 1;
+            for &entry in nearby_buf.iter() {
+                if entry.entity == entity {
+                    continue;
                 }
-                if dot_lr.abs() > dot_fwd.abs() {
-                    pop_lr += 1;
+                let delta = entry.pos - pos.0;
+                let dist_sq = delta.length_squared();
+                if dist_sq < 0.01 {
+                    continue;
                 }
-            }
 
-            if dist_sq > vision_range_sq {
-                continue;
-            }
-            let dist = dist_sq.sqrt();
-            let angle = delta.y.atan2(delta.x);
-            let rel_angle = wrap_angle(angle - facing_angle);
+                // Population density (all creatures within radius).
+                if entry.is_creature && dist_sq < density_radius_sq {
+                    let dot_fwd = delta.dot(facing);
+                    let dot_lr = delta.dot(left_vec);
+                    if dot_fwd > 0.0 {
+                        pop_fwd += 1;
+                    }
+                    if dot_lr.abs() > dot_fwd.abs() {
+                        pop_lr += 1;
+                    }
+                }
 
-            // Assign to nearest eye cone.
-            let mut best_eye = 0usize;
-            let mut best_diff = f32::INFINITY;
-            for i in 0..eye_count {
-                let diff = angle_diff(rel_angle, phenotype.0.eye_angles[i]);
-                if diff < best_diff {
-                    best_diff = diff;
-                    best_eye = i;
+                if dist_sq > vision_range_sq {
+                    continue;
                 }
-            }
-            if best_diff > eye_fov {
-                continue;
-            }
+                let dist = dist_sq.sqrt();
+                let angle = delta.y.atan2(delta.x);
+                let rel_angle = wrap_angle(angle - facing_angle);
 
-            if entry.is_creature {
-                if dist < nearest_creature_dist {
-                    nearest_creature_dist = dist;
-                    nearest_creature_dir = delta / dist;
-                    nearest_creature_entity = Some(entry.entity);
+                // Assign to nearest eye cone.
+                let mut best_eye = 0usize;
+                let mut best_diff = f32::INFINITY;
+                for i in 0..eye_count {
+                    let diff = angle_diff(rel_angle, phenotype.0.eye_angles[i]);
+                    if diff < best_diff {
+                        best_diff = diff;
+                        best_eye = i;
+                    }
                 }
-                if dist < eye_creature_dist[best_eye] {
-                    eye_creature_dist[best_eye] = dist;
-                    eye_creature_entity[best_eye] = Some(entry.entity);
+                if best_diff > eye_fov {
+                    continue;
                 }
-                if can_eat_meat {
+
+                if entry.is_creature {
+                    if dist < nearest_creature_dist {
+                        nearest_creature_dist = dist;
+                        nearest_creature_dir = delta / dist;
+                        nearest_creature_entity = Some(entry.entity);
+                    }
+                    if dist < eye_creature_dist[best_eye] {
+                        eye_creature_dist[best_eye] = dist;
+                        eye_creature_entity[best_eye] = Some(entry.entity);
+                    }
+                    if can_eat_meat {
+                        if dist < nearest_food_dist {
+                            nearest_food_dist = dist;
+                            nearest_food_dir = delta / dist;
+                        }
+                        if dist < eye_food_dist[best_eye] {
+                            eye_food_dist[best_eye] = dist;
+                        }
+                    }
+                } else if can_eat_meat && entry.is_meat {
+                    if dist < nearest_meat_dist {
+                        nearest_meat_dist = dist;
+                        nearest_meat_dir = delta / dist;
+                    }
+                    if dist < nearest_food_dist {
+                        nearest_food_dist = dist;
+                        nearest_food_dir = delta / dist;
+                    }
+                    if dist < eye_food_dist[best_eye] {
+                        eye_food_dist[best_eye] = dist;
+                    }
+                } else if can_eat_plants {
                     if dist < nearest_food_dist {
                         nearest_food_dist = dist;
                         nearest_food_dir = delta / dist;
@@ -250,182 +285,165 @@ pub fn sensor_system(
                         eye_food_dist[best_eye] = dist;
                     }
                 }
-            } else if can_eat_meat && entry.is_meat {
-                if dist < nearest_meat_dist {
-                    nearest_meat_dist = dist;
-                    nearest_meat_dir = delta / dist;
-                }
-                if dist < nearest_food_dist {
-                    nearest_food_dist = dist;
-                    nearest_food_dir = delta / dist;
-                }
-                if dist < eye_food_dist[best_eye] {
-                    eye_food_dist[best_eye] = dist;
-                }
-            } else if can_eat_plants {
-                if dist < nearest_food_dist {
-                    nearest_food_dist = dist;
-                    nearest_food_dir = delta / dist;
-                }
-                if dist < eye_food_dist[best_eye] {
-                    eye_food_dist[best_eye] = dist;
-                }
             }
-        }
 
-        // Resolve creature details for nearest neighbor and per-eye targets.
-        let mut nearest_creature_genome: Option<&Genome> = None;
-        if let Some(other_entity) = nearest_creature_entity
-            && let Ok((_, _, _, other_genome, _)) = all_creature_query.get(other_entity)
-        {
-            nearest_creature_genome = Some(&other_genome.0);
-        }
-
-        for i in 0..eye_count {
-            if let Some(other_entity) = eye_creature_entity[i]
-                && let Ok((_, other_pos, other_pheno, _, _)) = all_creature_query.get(other_entity)
+            // Resolve creature details for nearest neighbor and per-eye targets.
+            let mut nearest_creature_genome: Option<&Genome> = None;
+            if let Some(other_entity) = nearest_creature_entity
+                && let Ok((_, _, _, other_genome, _)) = all_creature_query.get(other_entity)
             {
-                eye_creature_color[i] = rgb_dist(my_color, other_pheno.0.color);
-                let (otx, oty) = grid.world_to_tile(other_pos.0, world_width, world_height);
-                let other_tile = grid.tile(otx, oty);
-                let tile_color = other_tile.kind.color().to_linear();
-                let tile_rgb = [tile_color.red, tile_color.green, tile_color.blue];
-                eye_creature_contrast[i] = rgb_dist(other_pheno.0.color, tile_rgb);
+                nearest_creature_genome = Some(&other_genome.0);
             }
-        }
 
-        // Reset all sensors so unused slots are zero.
-        sensor.data = [0.0; NUM_SENSORS];
-
-        // === Proprioception (0-7) ===
-        sensor.data[0] = (energy.current / energy.max).clamp(0.0, 1.0);
-        sensor.data[1] = (health.current / health.max).clamp(0.0, 1.0);
-        sensor.data[2] = (age.0 / 120.0).clamp(0.0, 1.0);
-        sensor.data[3] = 1.0 - (energy.current / energy.max).clamp(0.0, 1.0);
-        sensor.data[4] = ((tile.temperature - phenotype.0.thermal_pref) / 40.0).clamp(-1.0, 1.0);
-        sensor.data[5] = (vel.0.length() / phenotype.0.speed).clamp(0.0, 1.0);
-        sensor.data[6] = steering.turn;
-        sensor.data[7] = {
-            let osc_period = phenotype.0.oscillator_period.max(0.1);
-            (elapsed_secs * std::f32::consts::TAU / osc_period).sin()
-        };
-
-        // === Tactile (8-11) ===
-        // Body-relative ray casts to the nearest solid tile.
-        const RAY_STEPS: usize = 8;
-        const RAY_STEP: f32 = 8.0;
-        let ray_solid = |dir: Vec2| -> f32 {
-            for i in 1..=RAY_STEPS {
-                let p = pos.0 + dir * (i as f32 * RAY_STEP);
-                if grid.is_solid_at(p, world_width, world_height) {
-                    return (i as f32) / (RAY_STEPS as f32);
+            for i in 0..eye_count {
+                if let Some(other_entity) = eye_creature_entity[i]
+                    && let Ok((_, other_pos, other_pheno, _, _)) =
+                        all_creature_query.get(other_entity)
+                {
+                    eye_creature_color[i] = rgb_dist(my_color, other_pheno.0.color);
+                    let (otx, oty) = grid.world_to_tile(other_pos.0, world_width, world_height);
+                    let other_tile = grid.tile(otx, oty);
+                    let tile_color = other_tile.kind.color().to_linear();
+                    let tile_rgb = [tile_color.red, tile_color.green, tile_color.blue];
+                    eye_creature_contrast[i] = rgb_dist(other_pheno.0.color, tile_rgb);
                 }
             }
-            1.0
-        };
-        sensor.data[8] = ray_solid(facing);
-        sensor.data[9] = ray_solid(left_vec);
-        sensor.data[10] = ray_solid(-left_vec);
-        sensor.data[11] = ray_solid(-facing);
 
-        // === Chemoreception (12-16) ===
-        // Meat scent is boosted so it dominates the chemoreception channels when
-        // nearby, making it easier for predators to track down ephemeral corpses.
-        const MEAT_SCENT_MULTIPLIER: f32 = 3.0;
-        if nearest_food_dist.is_finite() || nearest_meat_dist.is_finite() {
-            let food_intensity = if nearest_food_dist.is_finite() {
-                (1.0 / (1.0 + nearest_food_dist / 100.0)).clamp(0.0, 1.0)
-            } else {
-                0.0
+            // Reset all sensors so unused slots are zero.
+            sensor.data = [0.0; NUM_SENSORS];
+
+            // === Proprioception (0-7) ===
+            sensor.data[0] = (energy.current / energy.max).clamp(0.0, 1.0);
+            sensor.data[1] = (health.current / health.max).clamp(0.0, 1.0);
+            sensor.data[2] = (age.0 / 120.0).clamp(0.0, 1.0);
+            sensor.data[3] = 1.0 - (energy.current / energy.max).clamp(0.0, 1.0);
+            sensor.data[4] =
+                ((tile.temperature - phenotype.0.thermal_pref) / 40.0).clamp(-1.0, 1.0);
+            sensor.data[5] = (vel.0.length() / phenotype.0.speed).clamp(0.0, 1.0);
+            sensor.data[6] = steering.turn;
+            sensor.data[7] = {
+                let osc_period = phenotype.0.oscillator_period.max(0.1);
+                (elapsed_secs * std::f32::consts::TAU / osc_period).sin()
             };
-            let meat_intensity = if nearest_meat_dist.is_finite() {
-                (MEAT_SCENT_MULTIPLIER / (1.0 + nearest_meat_dist / 100.0)).clamp(0.0, 1.0)
-            } else {
-                0.0
+
+            // === Tactile (8-11) ===
+            // Body-relative ray casts to the nearest solid tile.
+            const RAY_STEPS: usize = 8;
+            const RAY_STEP: f32 = 8.0;
+            let ray_solid = |dir: Vec2| -> f32 {
+                for i in 1..=RAY_STEPS {
+                    let p = pos.0 + dir * (i as f32 * RAY_STEP);
+                    if grid.is_solid_at(p, world_width, world_height) {
+                        return (i as f32) / (RAY_STEPS as f32);
+                    }
+                }
+                1.0
             };
-            if meat_intensity > food_intensity {
-                sensor.data[12] = (nearest_meat_dir.dot(facing) * meat_intensity).clamp(-1.0, 1.0);
-                sensor.data[13] =
-                    (nearest_meat_dir.dot(left_vec) * meat_intensity).clamp(-1.0, 1.0);
-            } else {
-                sensor.data[12] = (nearest_food_dir.dot(facing) * food_intensity).clamp(-1.0, 1.0);
-                sensor.data[13] =
-                    (nearest_food_dir.dot(left_vec) * food_intensity).clamp(-1.0, 1.0);
+            sensor.data[8] = ray_solid(facing);
+            sensor.data[9] = ray_solid(left_vec);
+            sensor.data[10] = ray_solid(-left_vec);
+            sensor.data[11] = ray_solid(-facing);
+
+            // === Chemoreception (12-16) ===
+            // Meat scent is boosted so it dominates the chemoreception channels when
+            // nearby, making it easier for predators to track down ephemeral corpses.
+            const MEAT_SCENT_MULTIPLIER: f32 = 3.0;
+            if nearest_food_dist.is_finite() || nearest_meat_dist.is_finite() {
+                let food_intensity = if nearest_food_dist.is_finite() {
+                    (1.0 / (1.0 + nearest_food_dist / 100.0)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let meat_intensity = if nearest_meat_dist.is_finite() {
+                    (MEAT_SCENT_MULTIPLIER / (1.0 + nearest_meat_dist / 100.0)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                if meat_intensity > food_intensity {
+                    sensor.data[12] =
+                        (nearest_meat_dir.dot(facing) * meat_intensity).clamp(-1.0, 1.0);
+                    sensor.data[13] =
+                        (nearest_meat_dir.dot(left_vec) * meat_intensity).clamp(-1.0, 1.0);
+                } else {
+                    sensor.data[12] =
+                        (nearest_food_dir.dot(facing) * food_intensity).clamp(-1.0, 1.0);
+                    sensor.data[13] =
+                        (nearest_food_dir.dot(left_vec) * food_intensity).clamp(-1.0, 1.0);
+                }
             }
-        }
-        let sig_here = signal_grid.get(tx, ty);
-        let sig_fwd = {
-            let dx = facing.x.round() as i32;
-            let dy = facing.y.round() as i32;
-            let sx = (tx as i32 + dx).clamp(0, w as i32 - 1) as usize;
-            let sy = (ty as i32 + dy).clamp(0, h as i32 - 1) as usize;
-            signal_grid.get(sx, sy)
-        };
-        let sig_lr = {
-            let dx = (-facing.y).round() as i32;
-            let dy = facing.x.round() as i32;
-            let sx = (tx as i32 + dx).clamp(0, w as i32 - 1) as usize;
-            let sy = (ty as i32 + dy).clamp(0, h as i32 - 1) as usize;
-            signal_grid.get(sx, sy)
-        };
-        sensor.data[14] = ((sig_fwd - sig_here) / 255.0).clamp(-1.0, 1.0);
-        sensor.data[15] = ((sig_lr - sig_here) / 255.0).clamp(-1.0, 1.0);
-        sensor.data[16] = (tile.nutrients / 100.0).clamp(0.0, 1.0);
+            let sig_here = signal_grid.get(tx, ty);
+            let sig_fwd = {
+                let dx = facing.x.round() as i32;
+                let dy = facing.y.round() as i32;
+                let sx = (tx as i32 + dx).clamp(0, w as i32 - 1) as usize;
+                let sy = (ty as i32 + dy).clamp(0, h as i32 - 1) as usize;
+                signal_grid.get(sx, sy)
+            };
+            let sig_lr = {
+                let dx = (-facing.y).round() as i32;
+                let dy = facing.x.round() as i32;
+                let sx = (tx as i32 + dx).clamp(0, w as i32 - 1) as usize;
+                let sy = (ty as i32 + dy).clamp(0, h as i32 - 1) as usize;
+                signal_grid.get(sx, sy)
+            };
+            sensor.data[14] = ((sig_fwd - sig_here) / 255.0).clamp(-1.0, 1.0);
+            sensor.data[15] = ((sig_lr - sig_here) / 255.0).clamp(-1.0, 1.0);
+            sensor.data[16] = (tile.nutrients / 100.0).clamp(0.0, 1.0);
 
-        // === Vision (17-26) ===
-        for i in 0..eye_count {
-            let base = 17 + i * 5;
-            let creature_dist = eye_creature_dist[i];
-            let food_dist = eye_food_dist[i];
-            let object_dist = creature_dist.min(food_dist);
-            sensor.data[base] = if object_dist.is_finite() {
-                (1.0 / (1.0 + object_dist / 100.0)).clamp(0.0, 1.0)
+            // === Vision (17-26) ===
+            for i in 0..eye_count {
+                let base = 17 + i * 5;
+                let creature_dist = eye_creature_dist[i];
+                let food_dist = eye_food_dist[i];
+                let object_dist = creature_dist.min(food_dist);
+                sensor.data[base] = if object_dist.is_finite() {
+                    (1.0 / (1.0 + object_dist / 100.0)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                sensor.data[base + 1] = eye_creature_color[i].clamp(0.0, 1.0);
+                // Movement channel not tracked yet; reserved for future optic-flow.
+                sensor.data[base + 2] = 0.0;
+                sensor.data[base + 3] = if creature_dist.is_finite() {
+                    (1.0 / (1.0 + creature_dist / 100.0)).clamp(0.0, 1.0)
+                        * eye_creature_contrast[i].clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                sensor.data[base + 4] = if food_dist.is_finite() {
+                    (1.0 / (1.0 + food_dist / 100.0)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+            }
+
+            // === Vibration (27-28) ===
+            if nearest_creature_dist.is_finite() {
+                let sound_angle = nearest_creature_dir.y.atan2(nearest_creature_dir.x);
+                sensor.data[27] = (wrap_angle(sound_angle - facing_angle) / std::f32::consts::PI)
+                    .clamp(-1.0, 1.0);
+                sensor.data[28] = (1.0 / (1.0 + nearest_creature_dist / 100.0)).clamp(0.0, 1.0);
+            }
+
+            // === Social (29-31) ===
+            sensor.data[29] = (pop_fwd as f32 / 10.0).clamp(0.0, 1.0);
+            sensor.data[30] = (pop_lr as f32 / 10.0).clamp(0.0, 1.0);
+            sensor.data[31] = if let Some(other_g) = nearest_creature_genome {
+                let dist = SpeciesId::genome_distance(&genome.0, other_g) as f32;
+                1.0 - (dist / 32.0).clamp(0.0, 1.0)
             } else {
                 0.0
             };
-            sensor.data[base + 1] = eye_creature_color[i].clamp(0.0, 1.0);
-            // Movement channel not tracked yet; reserved for future optic-flow.
-            sensor.data[base + 2] = 0.0;
-            sensor.data[base + 3] = if creature_dist.is_finite() {
-                (1.0 / (1.0 + creature_dist / 100.0)).clamp(0.0, 1.0)
-                    * eye_creature_contrast[i].clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            sensor.data[base + 4] = if food_dist.is_finite() {
-                (1.0 / (1.0 + food_dist / 100.0)).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-        }
 
-        // === Vibration (27-28) ===
-        if nearest_creature_dist.is_finite() {
-            let sound_angle = nearest_creature_dir.y.atan2(nearest_creature_dir.x);
-            sensor.data[27] =
-                (wrap_angle(sound_angle - facing_angle) / std::f32::consts::PI).clamp(-1.0, 1.0);
-            sensor.data[28] = (1.0 / (1.0 + nearest_creature_dist / 100.0)).clamp(0.0, 1.0);
-        }
-
-        // === Social (29-31) ===
-        sensor.data[29] = (pop_fwd as f32 / 10.0).clamp(0.0, 1.0);
-        sensor.data[30] = (pop_lr as f32 / 10.0).clamp(0.0, 1.0);
-        sensor.data[31] = if let Some(other_g) = nearest_creature_genome {
-            let dist = SpeciesId::genome_distance(&genome.0, other_g) as f32;
-            1.0 - (dist / 32.0).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-
-        // === World (32-33) ===
-        sensor.data[32] = (tile.depth / max_depth).clamp(0.0, 1.0);
-        let tile_light = light_grid.light(tx, ty);
-        sensor.data[33] = (spectral_signal(
-            &tile_light.spectrum,
-            phenotype.0.sens_peak,
-            phenotype.0.sens_width,
-        ) * phenotype.0.sens_strength)
-            .clamp(0.0, 1.0);
+            // === World (32-33) ===
+            sensor.data[32] = (tile.depth / max_depth).clamp(0.0, 1.0);
+            let tile_light = light_grid.light(tx, ty);
+            sensor.data[33] = (spectral_signal(
+                &tile_light.spectrum,
+                phenotype.0.sens_peak,
+                phenotype.0.sens_width,
+            ) * phenotype.0.sens_strength)
+                .clamp(0.0, 1.0);
         },
     );
     timings.record("sensor", _start.elapsed());
@@ -665,17 +683,25 @@ pub fn neural_ai_system(
     let _start = std::time::Instant::now();
     let fixed_nanos = std::sync::atomic::AtomicU64::new(0);
     let neat_nanos = std::sync::atomic::AtomicU64::new(0);
-    query.par_iter_mut().for_each(|(sensor, mut brain, mut outputs)| {
-        let is_fixed = matches!(&*brain, CreatureBrain::Fixed(_));
-        let t0 = std::time::Instant::now();
-        outputs.values = brain.forward(&sensor.data);
-        let elapsed = t0.elapsed();
-        if is_fixed {
-            fixed_nanos.fetch_add(elapsed.as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
-        } else {
-            neat_nanos.fetch_add(elapsed.as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
-        }
-    });
+    query
+        .par_iter_mut()
+        .for_each(|(sensor, mut brain, mut outputs)| {
+            let is_fixed = matches!(&*brain, CreatureBrain::Fixed(_));
+            let t0 = std::time::Instant::now();
+            outputs.values = brain.forward(&sensor.data);
+            let elapsed = t0.elapsed();
+            if is_fixed {
+                fixed_nanos.fetch_add(
+                    elapsed.as_nanos() as u64,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            } else {
+                neat_nanos.fetch_add(
+                    elapsed.as_nanos() as u64,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+        });
     let fixed_time =
         std::time::Duration::from_nanos(fixed_nanos.load(std::sync::atomic::Ordering::Relaxed));
     let neat_time =

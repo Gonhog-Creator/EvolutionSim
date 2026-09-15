@@ -353,10 +353,7 @@ impl CreatureMemory {
     /// Remove all entities in `dead` from every category in a single pass —
     /// O(entries) instead of O(dead × entries). Used when many entities
     /// despawned in one tick (corpse decay, microbe churn).
-    pub fn forget_many(
-        &mut self,
-        dead: &bevy::platform::collections::HashSet<Entity>,
-    ) {
+    pub fn forget_many(&mut self, dead: &bevy::platform::collections::HashSet<Entity>) {
         if dead.is_empty() {
             return;
         }
