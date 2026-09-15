@@ -810,6 +810,21 @@ impl NeatGenome {
         }
     }
 
+    /// Re-roll a small fraction of hidden nodes' activation functions. This is
+    /// the per-node activation gene at work: without it, a node's activation
+    /// is fixed at the moment `mutate_add_node` creates it and can never
+    /// adapt (mirrors `neural::Brain::mutate`'s activation re-roll).
+    pub fn mutate_activation(&mut self, rng: &mut impl RngExt, rate: f32) {
+        for n in self.nodes.iter_mut() {
+            if n.kind != NodeKind::Hidden {
+                continue;
+            }
+            if rng.random_range(0.0..1.0_f32) < rate {
+                n.activation = Activation::ALL[rng.random_range(0..Activation::ALL.len())];
+            }
+        }
+    }
+
     /// Randomly flip a small fraction of connections' enabled/disabled bit.
     /// Re-enabling a connection is only allowed if it keeps the topology
     /// acyclic, otherwise the toggle is skipped. Disabled connections may become
@@ -1107,6 +1122,44 @@ mod tests {
         // Exactly one connection should now be disabled (the one that was split).
         let disabled_count = genome.connections().iter().filter(|c| !c.enabled).count();
         assert_eq!(disabled_count, 1);
+    }
+
+    #[test]
+    fn mutate_activation_re_rolls_hidden_node_activations() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let mut genome = NeatGenome::new_minimal(3, 1, &mut tracker, &mut r);
+        // Grow a few hidden nodes so there is something to mutate.
+        for _ in 0..4 {
+            genome.mutate_add_node(&mut tracker, &mut r);
+        }
+        let before: Vec<Activation> = genome
+            .nodes()
+            .iter()
+            .map(|n| n.activation)
+            .collect();
+        // At rate 1.0 every hidden node re-rolls; inputs/outputs keep Tanh/Linear.
+        genome.mutate_activation(&mut r, 1.0);
+        let after: Vec<Activation> = genome
+            .nodes()
+            .iter()
+            .map(|n| n.activation)
+            .collect();
+        assert_eq!(before.len(), after.len());
+        for (i, n) in genome.nodes().iter().enumerate() {
+            if n.kind != NodeKind::Hidden {
+                assert_eq!(before[i], after[i], "non-hidden nodes must not mutate");
+            }
+        }
+        // With 4 hidden nodes at rate 1.0 over 12 variants, at least one
+        // should land on a different activation (P(fail) < 1e-3).
+        let hidden_changed = genome
+            .nodes()
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.kind == NodeKind::Hidden)
+            .any(|(i, _)| before[i] != after[i]);
+        assert!(hidden_changed, "rate 1.0 should change some activations");
     }
 
     #[test]

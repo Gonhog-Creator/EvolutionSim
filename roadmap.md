@@ -227,7 +227,7 @@ Goal: one framework, one theme, a Factorio/ONI-density layout: top bar, left/rig
 
 ### P6 — Gameplay depth (existing Tier-3 items, unchanged priorities)
 
-- [ ] Diverse activation functions (Sine, Gaussian, Differential, Multiply, Integrator, Inhibitory) with per-node activation gene in NEAT.
+- [x] Diverse activation functions. `Activation` now has 12 variants: the existing Tanh/Sigmoid/Linear/ReLU/Sine/Gaussian/Absolute/SoftSign/Latch plus new `Differential` (input derivative, stateful), `Multiply` (signed square), `Inhibitory` (inverted tanh); the roadmap's "Integrator" role is already covered by `Latch` (leaky integrator). NEAT gains `mutate_activation` (per-hidden-node re-roll at `NEAT_ACTIVATION_MUTATION_RATE = 0.04`, wired into `mutate_neat_genome`) so activations are no longer frozen at node creation. Brain visualizers color node outlines by activation and the NEAT summary reports diff/mult/inhib counts. Golden snapshot re-blessed (offspring RNG stream changed).
 - [ ] Recurrent NEAT (Brain level 5): recurrent connections, stability caps, visualizer support.
 - [ ] Lifetime learning (Hebbian plasticity) with reset at birth.
 - [ ] Flocking/Boids + kin recognition.

@@ -97,6 +97,10 @@ const NEAT_ADD_CONNECTION_RATE: f32 = 0.08;
 const NEAT_ADD_NODE_RATE: f32 = 0.03;
 /// Per-connection probability of flipping enabled/disabled for a NEAT child.
 const NEAT_TOGGLE_MUTATION_RATE: f32 = 0.02;
+/// Per-hidden-node probability of re-rolling the activation function for a
+/// NEAT child. Kept small: activation changes are more disruptive than
+/// weight perturbations since they alter a node's whole transfer shape.
+const NEAT_ACTIVATION_MUTATION_RATE: f32 = 0.04;
 /// Seconds of sim time between NEAT speciation passes. Speciation is
 /// observational (analytics) and also drives the periodic
 /// `InnovationTracker` dedup-window cleanup, so it runs on a coarse
@@ -924,6 +928,7 @@ fn mutate_neat_genome(
     rng: &mut impl RngExt,
 ) {
     genome.mutate_weights(rng, NEAT_MUTATION_RATE, NEAT_MUTATION_SIGMA);
+    genome.mutate_activation(rng, NEAT_ACTIVATION_MUTATION_RATE);
     if rng.random_range(0.0..1.0_f32) < NEAT_TOGGLE_MUTATION_RATE {
         genome.mutate_toggle_enabled(rng, 0.05);
     }

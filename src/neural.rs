@@ -220,6 +220,9 @@ pub enum Activation {
     Absolute = 6,
     SoftSign = 7,
     Latch = 8,
+    Differential = 9,
+    Multiply = 10,
+    Inhibitory = 11,
 }
 
 /// Retention factor for `Activation::Latch`'s leaky integration:
@@ -228,7 +231,7 @@ pub enum Activation {
 const LATCH_RETENTION: f32 = 0.9;
 
 impl Activation {
-    pub const ALL: [Activation; 9] = [
+    pub const ALL: [Activation; 12] = [
         Activation::Tanh,
         Activation::Sigmoid,
         Activation::Linear,
@@ -238,11 +241,15 @@ impl Activation {
         Activation::Absolute,
         Activation::SoftSign,
         Activation::Latch,
+        Activation::Differential,
+        Activation::Multiply,
+        Activation::Inhibitory,
     ];
 
     /// Apply the activation to a weighted input sum. `state` is this neuron's
-    /// persisted value from the previous tick; only `Latch` reads and updates
-    /// it, every other variant ignores it and stays a pure function of `x`.
+    /// persisted value from the previous tick; `Latch` uses it as a leaky
+    /// integrator and `Differential` uses it to store the previous raw input.
+    /// Every other variant ignores it and stays a pure function of `x`.
     #[inline]
     pub fn apply(self, x: f32, state: &mut f32) -> f32 {
         match self {
@@ -260,6 +267,19 @@ impl Activation {
                 *state = new_state;
                 new_state
             }
+            // First difference of the input signal — responds to change, not
+            // level. `state` stores the previous raw input.
+            Activation::Differential => {
+                let out = (x - *state).clamp(-1.0, 1.0);
+                *state = x;
+                out
+            }
+            // Signed square: multiplicative nonlinearity that preserves the
+            // sign of the weighted sum. Normalized so |x|<=3 maps to |out|<=3.
+            Activation::Multiply => (x * x.abs() / 3.0).clamp(-3.0, 3.0),
+            // Suppressor: flips the sign of the incoming signal so positive
+            // excitation becomes inhibition (and vice versa).
+            Activation::Inhibitory => -x.tanh(),
         }
     }
 
@@ -679,6 +699,40 @@ mod tests {
                 assert!(state.is_finite());
             }
         }
+    }
+
+    #[test]
+    fn differential_activation_responds_to_change_not_level() {
+        // Constant input should decay toward zero output after the first step;
+        // a jump should produce a spike proportional to the jump size.
+        let mut state = 0.0_f32;
+        let first = Activation::Differential.apply(1.0, &mut state);
+        assert!((first - 1.0).abs() < 1e-6, "first call sees the full step");
+        let settled = Activation::Differential.apply(1.0, &mut state);
+        assert!(settled.abs() < 1e-6, "constant input differentiates to zero");
+        let drop = Activation::Differential.apply(0.5, &mut state);
+        assert!(
+            (drop - (-0.5)).abs() < 1e-6,
+            "a 0.5 drop should produce -0.5, got {drop}"
+        );
+    }
+
+    #[test]
+    fn multiply_activation_preserves_sign_and_bounds() {
+        let mut state = 0.0_f32;
+        // x*|x|/3 keeps sign and bounds |out| <= |x| for |x| <= 3.
+        assert!(Activation::Multiply.apply(2.0, &mut state) > 0.0);
+        assert!(Activation::Multiply.apply(-2.0, &mut state) < 0.0);
+        assert!(Activation::Multiply.apply(3.0, &mut state).abs() <= 3.0);
+        assert!(Activation::Multiply.apply(100.0, &mut state).abs() <= 3.0);
+    }
+
+    #[test]
+    fn inhibitory_activation_inverts_signal() {
+        let mut state = 0.0_f32;
+        assert!(Activation::Inhibitory.apply(2.0, &mut state) < 0.0);
+        assert!(Activation::Inhibitory.apply(-2.0, &mut state) > 0.0);
+        assert!(Activation::Inhibitory.apply(0.0, &mut state).abs() < 1e-6);
     }
 
     #[test]

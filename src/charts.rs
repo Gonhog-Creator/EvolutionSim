@@ -505,6 +505,19 @@ impl Plugin for ChartsPlugin {
     }
 }
 
+/// Outline color for a neuron's activation gene in the brain visualizers.
+/// Plain functions keep the default gray; stateful/exotic variants get a hue.
+fn activation_outline_color(act: Activation) -> egui::Color32 {
+    match act {
+        Activation::Latch => egui::Color32::from_rgb(255, 165, 0),
+        Activation::Differential => egui::Color32::from_rgb(255, 215, 0),
+        Activation::Multiply => egui::Color32::from_rgb(186, 85, 211),
+        Activation::Inhibitory => egui::Color32::from_rgb(220, 80, 120),
+        Activation::Sine | Activation::Gaussian => egui::Color32::from_rgb(120, 180, 255),
+        _ => egui::Color32::from_gray(60),
+    }
+}
+
 fn charts_key_toggle(keys: Res<ButtonInput<KeyCode>>, mut open: ResMut<ChartsOpen>) {
     if keys.just_pressed(KeyCode::KeyG) {
         open.0 = !open.0;
@@ -2787,19 +2800,18 @@ pub fn draw_neural_network(
                 )
             };
             painter.circle_filled(pos, node_radius, color);
-            // Outline: orange for Latch neurons (only hidden layers have an
-            // activation type; inputs/outputs fall back to the default gray).
-            let is_latch = brain
-                .map(|b| match li {
-                    1 => b.act_h1[i] == Activation::Latch,
-                    2 => b.act_h2[i] == Activation::Latch,
-                    _ => false,
-                })
-                .unwrap_or(false);
-            let outline = if is_latch {
-                egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 165, 0))
-            } else {
-                egui::Stroke::new(0.5, egui::Color32::from_gray(60))
+            // Outline color encodes the neuron's activation gene (inputs and
+            // outputs have no activation type and keep the default gray).
+            let act = brain.map(|b| match li {
+                1 => b.act_h1[i],
+                2 => b.act_h2[i],
+                _ => Activation::Tanh,
+            });
+            let outline = match act {
+                Some(a) if li == 1 || li == 2 => {
+                    egui::Stroke::new(1.5, activation_outline_color(a))
+                }
+                _ => egui::Stroke::new(0.5, egui::Color32::from_gray(60)),
             };
             painter.circle_stroke(pos, node_radius, outline);
         }
@@ -3009,11 +3021,13 @@ pub fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32])
             )
         };
         painter.circle_filled(pos, node_radius, color);
-        let is_latch = node.kind == NodeKind::Hidden && node.activation == Activation::Latch;
-        let outline = if is_latch {
-            egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 165, 0))
-        } else {
-            egui::Stroke::new(0.5, egui::Color32::from_gray(60))
+        // Outline color encodes the per-node activation gene so the visualizer
+        // shows activation diversity at a glance.
+        let outline = match node.kind {
+            NodeKind::Hidden => {
+                egui::Stroke::new(1.5, activation_outline_color(node.activation))
+            }
+            _ => egui::Stroke::new(0.5, egui::Color32::from_gray(60)),
         };
         painter.circle_stroke(pos, node_radius, outline);
     }
@@ -3057,14 +3071,32 @@ pub fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32])
         .iter()
         .filter(|n| n.kind == NodeKind::Hidden && n.activation == Activation::Latch)
         .count();
+    // Compact per-activation counts for the non-default variants (the ones
+    // with a colored outline) so mutation progress is visible.
+    let interesting: [(Activation, &str); 3] = [
+        (Activation::Differential, "diff"),
+        (Activation::Multiply, "mult"),
+        (Activation::Inhibitory, "inhib"),
+    ];
+    let mut extra = String::new();
+    for (act, name) in interesting {
+        let n = nodes
+            .iter()
+            .filter(|node| node.kind == NodeKind::Hidden && node.activation == act)
+            .count();
+        if n > 0 {
+            extra.push_str(&format!(", {n} {name}"));
+        }
+    }
     ui.add_space(4.0);
     ui.label(format!(
-        "{} — {} nodes ({} hidden), {} connections ({} enabled), {} latch",
+        "{} — {} nodes ({} hidden), {} connections ({} enabled), {} latch{}",
         crate::neural::BrainLevel::SimpleNeat.name(),
         nodes.len(),
         hidden,
         genome.connections().len(),
         enabled,
-        latch
+        latch,
+        extra
     ));
 }
