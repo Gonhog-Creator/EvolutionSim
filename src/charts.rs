@@ -3089,6 +3089,16 @@ pub fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32])
         .iter()
         .filter(|n| n.kind == NodeKind::Hidden && n.activation == Activation::Latch)
         .count();
+    let recurrent = genome
+        .connections()
+        .iter()
+        .filter(|c| c.enabled && c.recurrent)
+        .count();
+    let plastic = genome
+        .connections()
+        .iter()
+        .filter(|c| c.enabled && c.plasticity != 0.0)
+        .count();
     // Compact per-activation counts for the non-default variants (the ones
     // with a colored outline) so mutation progress is visible.
     let interesting: [(Activation, &str); 3] = [
@@ -3108,13 +3118,15 @@ pub fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32])
     }
     ui.add_space(4.0);
     ui.label(format!(
-        "{} — {} nodes ({} hidden), {} connections ({} enabled), {} latch{}",
+        "{} — {} nodes ({} hidden), {} connections ({} enabled), {} latch{}, {} recur, {} plastic",
         crate::neural::BrainLevel::SimpleNeat.name(),
         nodes.len(),
         hidden,
         genome.connections().len(),
         enabled,
         latch,
-        extra
+        extra,
+        recurrent,
+        plastic
     ));
 }

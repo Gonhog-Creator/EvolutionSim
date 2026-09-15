@@ -934,7 +934,12 @@ fn mutate_neat_genome(
     rng: &mut impl RngExt,
     allow_recurrent: bool,
 ) {
-    genome.mutate_weights(rng, NEAT_MUTATION_RATE, NEAT_MUTATION_SIGMA);
+    genome.mutate_weights(
+        rng,
+        NEAT_MUTATION_RATE,
+        NEAT_MUTATION_SIGMA,
+        allow_recurrent,
+    );
     genome.mutate_activation(rng, NEAT_ACTIVATION_MUTATION_RATE);
     if rng.random_range(0.0..1.0_f32) < NEAT_TOGGLE_MUTATION_RATE {
         genome.mutate_toggle_enabled(rng, 0.05);

@@ -104,6 +104,13 @@ pub struct ConnectionGene {
     /// Only ever created when `BrainLevelUnlock::recurrent_neat` is on.
     #[serde(default)]
     pub recurrent: bool,
+    /// Hebbian learning rate for this synapse (lifetime learning, Level 5).
+    /// 0 = static weight; positive = Hebbian (fire-together-wire-together);
+    /// negative = anti-Hebbian (decorrelates pre/post). The learned component
+    /// lives in `NeatGenome::weight_delta` and resets at birth, so offspring
+    /// inherit the baseline genome, not the parent's learned state.
+    #[serde(default)]
+    pub plasticity: f32,
 }
 
 /// Maximum enabled recurrent connections per genome — the Level-5 stability
@@ -225,6 +232,12 @@ pub struct NeatGenome {
     /// (same rationale as `node_state`).
     #[serde(default)]
     values_prev: Vec<f32>,
+    /// Hebbian-learned weight offsets, parallel to `connections`. Effective
+    /// weight = `weight + weight_delta[i]`; the delta accumulates during
+    /// lifetime via `plasticity` and is cleared by `reset_state` at birth —
+    /// learned knowledge is NOT inherited.
+    #[serde(default)]
+    weight_delta: Vec<f32>,
     n_inputs: usize,
     /// Indices into `nodes` of the output nodes, in output order. Needed
     /// because output nodes aren't always at a fixed position range (e.g.
@@ -292,6 +305,7 @@ impl NeatGenome {
                     enabled: true,
                     innovation,
                     recurrent: false,
+                    plasticity: 0.0,
                 });
             }
         }
@@ -309,6 +323,7 @@ impl NeatGenome {
             incoming_recurrent: Vec::new(),
             values_scratch: Vec::new(),
             values_prev,
+            weight_delta: Vec::new(),
             n_inputs,
             output_indices,
         }
@@ -440,6 +455,7 @@ impl NeatGenome {
             incoming_recurrent: Vec::new(),
             values_scratch: Vec::new(),
             values_prev,
+            weight_delta: Vec::new(),
             n_inputs: N_INPUTS,
             output_indices,
         }
@@ -520,6 +536,7 @@ impl NeatGenome {
             incoming_recurrent,
             node_state,
             values_prev,
+            weight_delta,
             values_scratch,
             output_indices,
             ..
@@ -527,6 +544,7 @@ impl NeatGenome {
         let order = topo_cache.as_deref().unwrap_or(&[]);
         values_scratch.resize(nodes.len(), 0.0);
         values_prev.resize(nodes.len(), 0.0);
+        weight_delta.resize(connections.len(), 0.0);
         Self::compute_values_into(
             nodes,
             connections,
@@ -536,7 +554,17 @@ impl NeatGenome {
             inputs,
             node_state,
             values_prev,
+            weight_delta,
             values_scratch,
+        );
+        // Hebbian learning: plastic synapses drift by pre·post correlation.
+        Self::apply_hebbian(
+            connections,
+            incoming_edges,
+            incoming_recurrent,
+            values_scratch,
+            values_prev,
+            weight_delta,
         );
         // Recurrent edges read this snapshot on the next tick.
         values_prev.copy_from_slice(values_scratch);
@@ -572,6 +600,7 @@ impl NeatGenome {
             inputs,
             &mut scratch,
             &self.values_prev,
+            &self.weight_delta,
         )
     }
 
@@ -585,6 +614,7 @@ impl NeatGenome {
         inputs: &[f32],
         node_state: &mut [f32],
         values_prev: &[f32],
+        weight_delta: &[f32],
     ) -> Vec<f32> {
         let mut values = vec![0.0f32; nodes.len()];
         Self::compute_values_into(
@@ -596,6 +626,7 @@ impl NeatGenome {
             inputs,
             node_state,
             values_prev,
+            weight_delta,
             &mut values,
         );
         values
@@ -611,6 +642,7 @@ impl NeatGenome {
         inputs: &[f32],
         node_state: &mut [f32],
         values_prev: &[f32],
+        weight_delta: &[f32],
         values: &mut [f32],
     ) {
         for &idx in order {
@@ -631,13 +663,17 @@ impl NeatGenome {
                     let mut sum = 0.0f32;
                     for edge in &incoming_edges[idx] {
                         let conn = &connections[edge.conn_idx];
-                        sum += conn.weight * values[edge.src_idx];
+                        let w =
+                            conn.weight + weight_delta.get(edge.conn_idx).copied().unwrap_or(0.0);
+                        sum += w * values[edge.src_idx];
                     }
                     // Recurrent inputs read the previous tick's node values —
                     // a one-tick delay line that makes cyclic graphs evaluable.
                     for edge in &incoming_recurrent[idx] {
                         let conn = &connections[edge.conn_idx];
-                        sum += conn.weight * values_prev.get(edge.src_idx).copied().unwrap_or(0.0);
+                        let w =
+                            conn.weight + weight_delta.get(edge.conn_idx).copied().unwrap_or(0.0);
+                        sum += w * values_prev.get(edge.src_idx).copied().unwrap_or(0.0);
                     }
                     let act = if kind == NodeKind::Output {
                         Activation::Tanh
@@ -650,11 +686,53 @@ impl NeatGenome {
         }
     }
 
-    /// Clear all `Latch` node memory and the recurrent-edge delay buffer.
-    /// Call at birth, mirroring `neural::Brain::reset_latch_state`.
+    /// One Hebbian update step over every enabled connection: plastic
+    /// synapses accumulate `plasticity * pre * post` into `weight_delta`,
+    /// clamped so learned offsets stay bounded. `pre` is the source node's
+    /// current value (feedforward) or previous-tick value (recurrent);
+    /// `post` is the destination's current value.
+    fn apply_hebbian(
+        connections: &[ConnectionGene],
+        incoming_edges: &[Vec<IncomingEdge>],
+        incoming_recurrent: &[Vec<IncomingEdge>],
+        values: &[f32],
+        values_prev: &[f32],
+        weight_delta: &mut [f32],
+    ) {
+        const MAX_LEARNED_DELTA: f32 = 1.5;
+        for dst in 0..incoming_edges.len() {
+            let post = values[dst];
+            if post.abs() < 1e-6 {
+                continue;
+            }
+            for edge in incoming_edges[dst]
+                .iter()
+                .chain(incoming_recurrent[dst].iter())
+            {
+                let conn = &connections[edge.conn_idx];
+                if conn.plasticity == 0.0 {
+                    continue;
+                }
+                let pre = if conn.recurrent {
+                    values_prev.get(edge.src_idx).copied().unwrap_or(0.0)
+                } else {
+                    values[edge.src_idx]
+                };
+                let d = &mut weight_delta[edge.conn_idx];
+                *d = (*d + conn.plasticity * pre * post)
+                    .clamp(-MAX_LEARNED_DELTA, MAX_LEARNED_DELTA);
+            }
+        }
+    }
+
+    /// Clear all `Latch` node memory, the recurrent-edge delay buffer, and
+    /// any Hebbian-learned weight offsets. Call at birth, mirroring
+    /// `neural::Brain::reset_latch_state` — offspring inherit the baseline
+    /// genome, not the parent's learned synaptic state.
     pub fn reset_state(&mut self) {
         self.node_state.iter_mut().for_each(|s| *s = 0.0);
         self.values_prev.iter_mut().for_each(|v| *v = 0.0);
+        self.weight_delta.iter_mut().for_each(|d| *d = 0.0);
     }
 
     fn ensure_topo_order(&mut self) {
@@ -834,6 +912,14 @@ impl NeatGenome {
                 enabled: true,
                 innovation,
                 recurrent,
+                // New synapses get a small random Hebbian rate when Level 5
+                // is unlocked so plasticity is reachable without waiting for
+                // pure mutation drift.
+                plasticity: if allow_recurrent {
+                    rng.random_range(-0.15..0.15_f32)
+                } else {
+                    0.0
+                },
             });
             self.topo_cache = None;
             return true;
@@ -893,6 +979,7 @@ impl NeatGenome {
             enabled: true,
             innovation: inn1,
             recurrent: old_recurrent,
+            plasticity: 0.0,
         });
         let inn2 = tracker.connection_innovation(new_id, old_out);
         self.connections.push(ConnectionGene {
@@ -902,18 +989,31 @@ impl NeatGenome {
             enabled: true,
             innovation: inn2,
             recurrent: old_recurrent,
+            plasticity: 0.0,
         });
 
         self.topo_cache = None;
         true
     }
 
-    /// Perturb connection weights with Gaussian noise (mirrors
-    /// `neural::Brain::mutate`'s weight perturbation).
-    pub fn mutate_weights(&mut self, rng: &mut impl RngExt, rate: f32, sigma: f32) {
+    /// Perturb connection weights and plasticity rates with Gaussian noise
+    /// (mirrors `neural::Brain::mutate`'s weight perturbation). Plasticity is
+    /// clamped to ±0.5 — beyond that a synapse rewrites itself faster than
+    /// the sensory stream can carry signal. `allow_plasticity` is the Level-5
+    /// gate: when off, the plasticity gene stays at 0.
+    pub fn mutate_weights(
+        &mut self,
+        rng: &mut impl RngExt,
+        rate: f32,
+        sigma: f32,
+        allow_plasticity: bool,
+    ) {
         for c in self.connections.iter_mut() {
             if rng.random_range(0.0..1.0_f32) < rate {
                 c.weight = (c.weight + gaussian_f32(rng, sigma)).clamp(-3.0, 3.0);
+                if allow_plasticity {
+                    c.plasticity = (c.plasticity + gaussian_f32(rng, sigma * 0.1)).clamp(-0.5, 0.5);
+                }
             }
         }
     }
@@ -1149,6 +1249,7 @@ fn prune_and_push(
             enabled: true,
             innovation,
             recurrent: false,
+            plasticity: 0.0,
         });
     }
 }
@@ -1170,6 +1271,7 @@ fn push_bias_connection(
         enabled: true,
         innovation,
         recurrent: false,
+        plasticity: 0.0,
     });
 }
 
@@ -1292,6 +1394,40 @@ mod tests {
     /// pre-toggle graph, so two mutually-cyclic disabled edges could be
     /// re-enabled in one batch and form a 2-cycle. Sequential application
     /// keeps the feedforward subgraph acyclic — `forward` asserts on it.
+    /// Hebbian learning: a plastic synapse accumulates pre·post correlation
+    /// into `weight_delta` during the creature's lifetime, and `reset_state`
+    /// at birth returns the genome to its baseline (learned state is not
+    /// inherited).
+    #[test]
+    fn hebbian_learning_accumulates_and_resets_at_birth() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let mut genome = NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
+        // Make the first enabled connection plastic with a positive rate.
+        let ci = genome.connections.iter().position(|c| c.enabled).unwrap();
+        genome.connections[ci].plasticity = 0.3;
+        let baseline_delta = genome.weight_delta.get(ci).copied().unwrap_or(0.0);
+        let inputs = [0.7_f32; N_INPUTS];
+        for _ in 0..5 {
+            genome.forward(&inputs);
+        }
+        let learned = genome.weight_delta[ci];
+        assert!(
+            learned != baseline_delta,
+            "plastic synapse should accumulate a learned delta, got {learned}"
+        );
+        assert!(
+            learned.abs() <= 1.5,
+            "learned delta stays bounded: {learned}"
+        );
+        // Birth reset: offspring start from baseline weights.
+        genome.reset_state();
+        assert_eq!(
+            genome.weight_delta[ci], 0.0,
+            "reset_state must clear learned weight deltas"
+        );
+    }
+
     #[test]
     fn toggle_enabled_batch_cannot_create_cycles() {
         let mut tracker = InnovationTracker::new();
@@ -1306,7 +1442,7 @@ mod tests {
                     genome.mutate_add_connection(&mut tracker, &mut r, false);
                 }
                 2 => genome.mutate_toggle_enabled(&mut r, 0.1),
-                _ => genome.mutate_weights(&mut r, 0.2, 0.5),
+                _ => genome.mutate_weights(&mut r, 0.2, 0.5, true),
             }
             let out = genome.forward(&[0.1_f32; N_INPUTS]);
             for v in out {
@@ -1352,6 +1488,7 @@ mod tests {
             enabled: true,
             innovation: tracker.connection_innovation(bias_id, hidden_id),
             recurrent: false,
+            plasticity: 0.0,
         });
         genome.connections.push(ConnectionGene {
             in_node: hidden_id,
@@ -1360,6 +1497,7 @@ mod tests {
             enabled: true,
             innovation: tracker.connection_innovation(hidden_id, out_id),
             recurrent: false,
+            plasticity: 0.0,
         });
         genome.connections.push(ConnectionGene {
             in_node: hidden_id,
@@ -1368,6 +1506,7 @@ mod tests {
             enabled: true,
             innovation: tracker.connection_innovation(hidden_id, hidden_id),
             recurrent: true,
+            plasticity: 0.0,
         });
         genome.topo_cache = None;
 
@@ -1537,7 +1676,7 @@ mod tests {
         let mut r = rng();
         let mut genome = NeatGenome::new_minimal(3, 2, &mut tracker, &mut r);
         for _ in 0..50 {
-            genome.mutate_weights(&mut r, 1.0, 5.0);
+            genome.mutate_weights(&mut r, 1.0, 5.0, true);
         }
         for c in genome.connections() {
             assert!(c.weight >= -3.0 && c.weight <= 3.0);
@@ -1559,7 +1698,7 @@ mod tests {
             } else {
                 genome.mutate_toggle_enabled(&mut r, 0.2);
             }
-            genome.mutate_weights(&mut r, 0.5, 0.3);
+            genome.mutate_weights(&mut r, 0.5, 0.3, true);
             // forward() recomputes and validates the topological order, so a
             // cyclic topology would panic here.
             let inputs = [0.1_f32; N_INPUTS];
@@ -1585,7 +1724,7 @@ mod tests {
         let mut r = rng();
         let parent = NeatGenome::new_minimal(2, 1, &mut tracker, &mut r);
         let mut child = parent.clone();
-        child.mutate_weights(&mut r, 1.0, 5.0);
+        child.mutate_weights(&mut r, 1.0, 5.0, true);
         let key_a = parent.compatibility_key();
         let key_b = child.compatibility_key();
         let dist = NeatGenome::compatibility_distance(&key_a, &key_b);
@@ -1605,7 +1744,7 @@ mod tests {
         let mut r = rng();
         let fitter = NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
         let mut other = fitter.clone();
-        other.mutate_weights(&mut r, 1.0, 5.0);
+        other.mutate_weights(&mut r, 1.0, 5.0, true);
 
         let mut child = NeatGenome::crossover(&fitter, &other, &mut r);
         assert_eq!(child.node_count(), fitter.node_count());
@@ -1665,7 +1804,7 @@ mod tests {
                             genome.mutate_add_connection(&mut tracker, &mut r, false);
                         }
                         2 => genome.mutate_toggle_enabled(&mut r, 0.1),
-                        _ => genome.mutate_weights(&mut r, 0.2, 0.5),
+                        _ => genome.mutate_weights(&mut r, 0.2, 0.5, true),
                     }
                     // panics (assert inside topo_order) if a cycle formed.
                     let out = genome.forward(&[0.1_f32; N_INPUTS]);
@@ -1696,7 +1835,7 @@ mod tests {
                             genome.mutate_add_connection(&mut tracker, &mut r, true);
                         }
                         2 => genome.mutate_toggle_enabled(&mut r, 0.1),
-                        _ => genome.mutate_weights(&mut r, 0.2, 0.5),
+                        _ => genome.mutate_weights(&mut r, 0.2, 0.5, true),
                     }
                     let out = genome.forward(&[0.1_f32; N_INPUTS]);
                     for v in out {
@@ -1720,7 +1859,7 @@ mod tests {
                 let mut r = StdRng::seed_from_u64(seed);
                 let mut genome =
                     NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
-                genome.mutate_weights(&mut r, rate, sigma);
+                genome.mutate_weights(&mut r, rate, sigma, true);
                 for c in genome.connections() {
                     prop_assert!(c.weight.is_finite());
                 }
