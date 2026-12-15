@@ -1,7 +1,7 @@
 # EvolutionSim Roadmap
 
 Audited 2026-09-09 against commit `bd6d466` plus the current uncommitted stabilization changes.
-This file is the single source of truth for what is done, what is broken, and what to do next.
+For updated priorities and the current experimental boundary, start with [the living ocean plan](docs/ocean.md).
 It is written so that autonomous coding agents can pick up any task in Part C without further context.
 
 Decisions locked in by the owner (do not re-open without asking):
@@ -246,7 +246,7 @@ Goal: one framework, one theme, a Factorio/ONI-density layout: top bar, left/rig
 
 ### P7 — Advanced / research (unchanged)
 
-- [ ] **P7-0 Skeletal creature development system.** The current creature renderer places flat polygon sprites on top of each other, which reads as a collage rather than a living organism. The next-generation creature visual system should use a skeletal-first developmental approach: (1) a genome-defined skeleton (spine, ribs, limb bones) is laid out first, (2) body mass/flesh grows outward from the skeleton via a bounded procedural or learned developmental rule (inspired by tardigrade/NCA/CPPN approaches but not per-cell at runtime), (3) skin, markings, and surface detail are applied as a final layer, (4) the skeleton drives animation — joints bend, fins oscillate, tails sway — so the creature appears to move as a coherent body rather than a stack of static sprites. The skeleton must remain cosmetic (physics collider stays a single efficient box) and bounded for tens-of-thousands performance. Research needed: developmental grammar vs learned NCA vs CPPN pattern field; joint/rig representation; how to keep evolution open-ended while guaranteeing recognizable anatomy. This supersedes the flat-sprite P3-5 composer once prototyped.
+- [ ] **P7-0 Skeletal creature development system.** The current creature renderer places flat polygon sprites on top of each other, which reads as a collage rather than a living organism. The next-generation creature visual system should use a skeletal-first developmental approach: (1) a genome-defined skeleton (spine, ribs, limb bones) is laid out first, (2) body mass/flesh grows outward from the skeleton via a bounded procedural or learned developmental rule (inspired by tardigrade/NCA/CPPN approaches but not per-cell at runtime), (3) skin, markings, and surface detail are applied as a final layer, (4) the skeleton drives animation — joints bend, fins oscillate, tails sway — so the creature appears to move as a coherent body rather than a stack of static sprites. Joints must generate locomotion through physical interactions. Keep a coarse bound for neighbor searches and measure the cost of articulated bodies. See [the revised plan](docs/ocean.md). Research needed: developmental grammar vs learned NCA vs CPPN pattern field; joint/rig representation; how to keep evolution open-ended while guaranteeing recognizable anatomy. This supersedes the flat-sprite P3-5 composer once prototyped.
 - [ ] rtNEAT, HyperNEAT/CPPN, batch neural evaluation by topology hash.
 - [ ] Simulated hormones, motor pattern self-discovery, sensory channel evolution.
 - [ ] Diploid genetics, gene regulation, epigenetics.
