@@ -1,0 +1,40 @@
+# Can a family survive the night?
+
+Fifteen runs, each beginning with 64 swimmers and lasting 28,800 simulated seconds. We varied the living microbial biomass protected in each patch and the time between attempts to form new swimmers from that biomass. All runs started with the same three seeds in the order 7, 42, 91. [Final observations](../experiments/ocean/results.csv) include all failures.
+
+| Protected biomass | Founder attempts | Living swimmers at 8 h | From initial families | Living families | Highest generation ever |
+|---|---|---|---|---|---|
+| 1 | Off | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 4 / 7 / 4 |
+| 1 | Every 10 s | 7 / 7 / 25 | 0 / 0 / 0 | 4 / 5 / 10 | 11 / 12 / 6 |
+| 8 | Off | 56 / 10 / 0 | 56 / 10 / 0 | 1 / 1 / 0 | 385 / 357 / 7 |
+| 8 | Every 10 s | 41 / 33 / 42 | 0 / 0 / 0 | 10 / 10 / 8 | 45 / 35 / 32 |
+| 8 | Every 300 s | 31 / 23 / 60 | 30 / 22 / 0 | 2 / 2 / 2 | 381 / 375 / 235 |
+
+**Seed 91 is worth replaying.** With stronger protection and no additional founders, the population ended after 75 births. Occasional founders yielded 60 living swimmers after eight hours. Every one belonged to a newer family. In seeds 7 and 42, almost every surviving swimmer came from the initial population under the same rule.
+
+Recurring founders can both rescue a world and conceal failed inheritance. A protected reservoir gives producers room to recover after grazing. The threshold also changes when founders can form. These trials cannot separate all effects, and three seeds cannot establish a universal optimum. High generation counts alone say little about adaptation. Track whether descendants outperform ancestors in the same habitat, with shuffled controllers and inactive joints as controls.
+
+## Reproduce
+
+Run from the project root in PowerShell with Rust installed.
+
+```powershell
+rustc --edition 2024 -O experiments/ocean/main.rs -o ocean.exe
+$env:OCEAN_REFUGE = "8"
+$env:OCEAN_INTERVAL = "300"
+.\ocean.exe run 91 240 64 > recovery.csv
+.\ocean.exe run 91 240 64 closed > control.csv
+.\ocean.exe bench 10000 600
+```
+
+On Linux or macOS use `bash scripts/check_ocean.sh --overnight`. A day lasts 120 seconds. Run arguments are seed, days and initial population. The optional closed flag disables new founders only. Gas and donor exchange continue. Default refuge is 1 and interval is 10 seconds. Zero disables founder attempts. The CSV gives cumulative events and a sample every day. An empty final population and a temporary crash are different outcomes. Reproduction is deterministic on the tested build. Floating-point trajectories can diverge on other platforms.
+
+## What runs
+
+Three rigid links move through directional drag. Two joint drives inherit amplitudes, frequency and phase difference with mutation. The mouth must reach a shifting food zone. Maintenance, muscle use and work consume reserves. Each child receives 0.6 from a mature parent. New founders withdraw the same amount from producers. Death returns remaining reserves to detritus. The experiment checks population identity and carbon, phosphorus and oxygen budgets every simulated day. Rates and units are illustrative.
+
+Each patch begins with 12 producer units. The refuge represents inaccessible biomass. The world wraps and grows with initial population. Patches exchange gases with an external reservoir. There is no diffusion between patches. Grazers compete in iteration order, a potential advantage for incumbents. The population cap is twice the initial count. The next experiments should randomize access reproducibly and replace the hard refuge with crevices and spatial refuges.
+
+## Throughput
+
+An optimized single-process run in this workspace took 2.24 ms per tick at 5,000 and 4.20 ms at 10,000 over 600 ticks. Each 60 Hz tick includes two mechanical substeps. This ten-second window ends before maturity. No rendering, neural networks, body collisions, sensing, or interactive history are included. Use the [scale plan](scale.md) before setting a desktop population limit.
