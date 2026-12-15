@@ -22,7 +22,7 @@ use crate::neat::{
 };
 use crate::neural::{Brain, BrainSize};
 use crate::spatial::{SensorEntry, SensorSpatialHash, SpatialHash, rebuild_spatial_hash};
-use crate::state::{AppState, SimLog, SimSpeed, SimStats, SystemTimings, sim_active};
+use crate::state::{AppState, SimLog, SimStats, SystemTimings, sim_active};
 use crate::world::{LightGrid, WorldGrid, do_saturation, flags};
 use crate::world_mesh::DriftParticle;
 
@@ -168,10 +168,35 @@ impl Default for SimRng {
     }
 }
 
+/// Bevy adds one frame of virtual time after this system. Add only the extra
+/// ticks here so UI time stays unscaled and every physics step stays identical.
+fn queue_speed_ticks(
+    frame: Res<Time<Virtual>>,
+    mut fixed: ResMut<Time<Fixed>>,
+    speed: Res<crate::state::SimSpeed>,
+) {
+    let extra = match speed.0 {
+        3.0 => 2,
+        10.0 => 9,
+        _ => 0,
+    };
+    fixed.accumulate_overstep(frame.delta() * extra);
+}
+
+fn install_speed_clock(app: &mut App) {
+    app.add_systems(
+        RunFixedMainLoop,
+        queue_speed_ticks
+            .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop)
+            .run_if(sim_active),
+    );
+}
+
 pub struct SimulationPlugin;
 
 impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
+        install_speed_clock(app);
         app.insert_resource(SpatialHash::new(SPATIAL_CELL_SIZE))
             .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
             .init_resource::<InnovationTracker>()
@@ -213,7 +238,7 @@ impl Plugin for SimulationPlugin {
                     meat_fall_system,
                     meat_decay_system,
                     neat_speciation_system.after(reproduction_system),
-                    stats_system,
+                    stats_system.after(sensor_system),
                 )
                     .run_if(sim_active),
             )
@@ -435,7 +460,6 @@ pub fn movement_system(
     time: Res<Time>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
-    sim_speed: Res<SimSpeed>,
     mut query: Query<
         (
             &mut Position,
@@ -449,7 +473,7 @@ pub fn movement_system(
     mut timings: ResMut<SystemTimings>,
 ) {
     let _start = std::time::Instant::now();
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let half_w = world_width / 2.0;
@@ -517,7 +541,6 @@ pub fn forage_system(
     mut grid: ResMut<WorldGrid>,
     settings: Res<Settings>,
     spatial: Res<SpatialHash>,
-    sim_speed: Res<SimSpeed>,
     mut stats: ResMut<SimStats>,
     mut timings: ResMut<SystemTimings>,
     mut creature_forage: Query<
@@ -541,7 +564,7 @@ pub fn forage_system(
     mut already_eating: Local<HashSet<Entity>>,
 ) {
     let _start = std::time::Instant::now();
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
@@ -815,7 +838,6 @@ pub fn metabolism_system(
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
     settings: Res<Settings>,
-    sim_speed: Res<SimSpeed>,
     mut query: Query<
         (
             &Position,
@@ -830,7 +852,7 @@ pub fn metabolism_system(
     mut timings: ResMut<SystemTimings>,
 ) {
     let _start = std::time::Instant::now();
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let max_depth = settings.simulation.world_tiles_height as f32 * 0.5;
@@ -1326,10 +1348,9 @@ pub fn reproduction_system(
 
 pub fn health_regen_system(
     time: Res<Time>,
-    sim_speed: Res<SimSpeed>,
     mut query: Query<(&mut Health, &mut Energy, &CreaturePhenotype), With<Creature>>,
 ) {
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     for (mut health, mut energy, phenotype) in query.iter_mut() {
         if health.current < health.max {
             let regen = phenotype.0.regeneration * dt;
@@ -1349,7 +1370,6 @@ fn same_species(a: &crate::genome::SpeciesId, b: &crate::genome::SpeciesId) -> b
 
 pub fn attack_system(
     time: Res<Time>,
-    sim_speed: Res<SimSpeed>,
     spatial: Res<SpatialHash>,
     mut attacker_query: Query<
         (
@@ -1377,7 +1397,7 @@ pub fn attack_system(
     mut timings: ResMut<SystemTimings>,
 ) {
     let _start = std::time::Instant::now();
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
 
     // Advance cooldowns for all creatures.
     for (_, _, _, _, mut state, _, _) in attacker_query.iter_mut() {
@@ -1482,7 +1502,6 @@ pub fn microbe_system(
     mut grid: ResMut<WorldGrid>,
     env: MicrobeEnv,
     settings: Res<Settings>,
-    sim_speed: Res<SimSpeed>,
     mut rng: ResMut<SimRng>,
     mut stats: ResMut<SimStats>,
     mut log: ResMut<SimLog>,
@@ -1509,7 +1528,7 @@ pub fn microbe_system(
         respawn_accum,
     } = &mut *local;
     let _start = std::time::Instant::now();
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
@@ -1873,10 +1892,9 @@ pub fn meat_fall_system(
     time: Res<Time>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
-    sim_speed: Res<SimSpeed>,
     mut query: Query<(&mut Position, &mut Velocity), With<MeatDecay>>,
 ) {
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     const MEAT_GRAVITY: f32 = 8.0;
@@ -1908,12 +1926,11 @@ pub fn corpse_system(
     time: Res<Time>,
     settings: Res<Settings>,
     mut grid: ResMut<WorldGrid>,
-    sim_speed: Res<SimSpeed>,
     food_textures: Res<FoodTextures>,
     meat_count: Query<&MeatDecay>,
     mut query: Query<(Entity, &mut Position, &mut Velocity, &mut Corpse)>,
 ) {
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
@@ -2046,12 +2063,11 @@ pub const DECOMPOSITION_NUTRIENT_FRACTION: f32 = 0.5;
 pub fn meat_decay_system(
     mut commands: Commands,
     time: Res<Time>,
-    sim_speed: Res<SimSpeed>,
     settings: Res<Settings>,
     mut grid: ResMut<WorldGrid>,
     mut query: Query<(Entity, &mut MeatDecay, &Position, &FoodBud)>,
 ) {
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     for (entity, mut decay, pos, bud) in query.iter_mut() {
@@ -2078,10 +2094,9 @@ pub fn meat_decay_system(
 /// trajectories stay deterministic and easy to inspect.
 pub fn juvenile_growth_system(
     time: Res<Time>,
-    sim_speed: Res<SimSpeed>,
     mut query: Query<&mut JuvenileState, With<Creature>>,
 ) {
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     for mut juv in query.iter_mut() {
         if juv.elapsed < juv.period {
             juv.elapsed = (juv.elapsed + dt).min(juv.period);
@@ -2249,7 +2264,6 @@ pub fn memory_navigation_system(
 /// have been despawned since the last tick.
 pub fn memory_decay_system(
     time: Res<Time>,
-    sim_speed: Res<SimSpeed>,
     mut removed_positions: RemovedComponents<Position>,
     mut removed_creatures: RemovedComponents<Creature>,
     mut removed_food: RemovedComponents<FoodBud>,
@@ -2257,7 +2271,7 @@ pub fn memory_decay_system(
     mut timings: ResMut<SystemTimings>,
 ) {
     let _start = std::time::Instant::now();
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
 
     // Collect all entities removed since the last tick into a set. A single
     // entity may trigger multiple removals (e.g., both Position and Creature).
@@ -2280,7 +2294,6 @@ pub fn memory_decay_system(
 pub fn stats_system(
     time: Res<Time>,
     mut stats: ResMut<SimStats>,
-    sim_speed: Res<SimSpeed>,
     mut analytics: ResMut<AnalyticsData>,
     mut timings: ResMut<SystemTimings>,
     creature_query: Query<&CreaturePhenotype, With<Creature>>,
@@ -2305,7 +2318,7 @@ pub fn stats_system(
     stats.carnivores = carnivores;
     stats.microbes = microbe_count;
     stats.population = herbivores + omnivores + carnivores + microbe_count;
-    stats.elapsed += time.delta_secs() * sim_speed.0;
+    stats.advance_clock(time.delta());
 
     let brain_counts = if stats.elapsed - analytics.last_sample_time
         >= crate::analytics::SAMPLE_INTERVAL
@@ -2916,6 +2929,7 @@ mod tests {
     use crate::creature_ai::{NeuralActions, neural_attack_system, signal_emission_system};
     use crate::genome::FOOD_NUTRIENT;
     use crate::genome::{FOOD_MEAT, FOOD_PLANT, OFF_FOOD_MASK};
+    use crate::state::SimSpeed;
     use crate::world::{LightGrid, SignalGrid, update_light_grid};
     use bevy::asset::Handle;
     use bevy::image::Image;
@@ -2989,6 +3003,176 @@ mod tests {
         app
     }
 
+    #[test]
+    fn fixed_speed_matches_equal_ticks() {
+        use bevy::time::{TimePlugin, TimeUpdateStrategy};
+        use std::time::Duration;
+        fn run(speed: u32, frame_ms: u64) -> Vec<[u32; 6]> {
+            #[derive(Resource, Default)]
+            struct Trace(Vec<[u32; 6]>);
+            let mut app = App::new();
+            install_speed_clock(&mut app);
+            app.add_plugins(TimePlugin)
+                .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                    frame_ms,
+                )))
+                .insert_resource(Time::<Fixed>::from_hz(100.))
+                .insert_resource(State::new(AppState::InGame))
+                .init_resource::<crate::state::Paused>()
+                .insert_resource(SimSpeed(speed as f32))
+                .init_resource::<Settings>()
+                .init_resource::<SystemTimings>()
+                .init_resource::<AnalyticsData>()
+                .init_resource::<SimStats>()
+                .init_resource::<Trace>()
+                .insert_resource(WorldGrid::new(120, 120))
+                .add_systems(
+                    FixedUpdate,
+                    (
+                        movement_system,
+                        stats_system,
+                        |mut trace: ResMut<Trace>,
+                         stats: Res<SimStats>,
+                         query: Single<(&Position, &Velocity, &Energy)>| {
+                            let (p, v, e) = *query;
+                            trace.0.push(
+                                [stats.elapsed, p.0.x, p.0.y, v.0.x, v.0.y, e.current]
+                                    .map(f32::to_bits),
+                            );
+                        },
+                    )
+                        .chain()
+                        .run_if(sim_active),
+                );
+            let mut rng = StdRng::seed_from_u64(42);
+            let mut bundle =
+                CreatureBundle::new(Vec2::ZERO, Genome::from_rng(&mut rng), &mut rng, None);
+            bundle.velocity.0 = Vec2::new(20., 1.);
+            app.world_mut().spawn(bundle);
+            app.update();
+            for _ in 0..3000 / (frame_ms * speed as u64) {
+                app.update();
+            }
+            app.world_mut().resource_mut::<crate::state::Paused>().0 = true;
+            for _ in 0..5 {
+                app.update();
+            }
+            app.world_mut().remove_resource::<Trace>().unwrap().0
+        }
+        let reference = run(1, 10);
+        assert_eq!(reference.len(), 300);
+        for speed in [1, 3, 10] {
+            for ms in [5, 10, 20] {
+                let actual = run(speed, ms);
+                for (i, (a, b)) in reference.iter().zip(&actual).enumerate() {
+                    assert_eq!(
+                        a,
+                        b,
+                        "first divergence at tick {}, speed {speed}, frame {ms} ms",
+                        i + 1
+                    );
+                }
+                assert_eq!(actual.len(), reference.len());
+            }
+        }
+    }
+    #[test]
+    fn desktop_schedule_matches_across_frame_groupings() {
+        use bevy::time::{TimePlugin, TimeUpdateStrategy};
+        use std::time::Duration;
+        fn run(speed: f32, frame_ms: u64, frames: usize) -> Vec<Vec<u32>> {
+            #[derive(Resource, Default)]
+            struct History(Vec<Vec<u32>>);
+            fn record_tick(
+                mut history: ResMut<History>,
+                stats: Res<SimStats>,
+                q: Query<(&Position, &Energy, Option<&Velocity>, Option<&Creature>)>,
+            ) {
+                let mut rows: Vec<_> = q
+                    .iter()
+                    .map(|(p, e, v, c)| {
+                        let v = v.map_or(Vec2::ZERO, |x| x.0);
+                        [
+                            p.0.x.to_bits(),
+                            p.0.y.to_bits(),
+                            v.x.to_bits(),
+                            v.y.to_bits(),
+                            e.current.to_bits(),
+                            u32::from(c.is_some()),
+                        ]
+                    })
+                    .collect();
+                rows.sort_unstable();
+                let mut record = vec![
+                    stats.births as u32,
+                    stats.deaths as u32,
+                    stats.elapsed.to_bits(),
+                ];
+                record.extend(rows.into_iter().flatten());
+                history.0.push(record);
+            }
+
+            let mut app = App::new();
+            app.add_plugins((TimePlugin, SimulationPlugin))
+                .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                    frame_ms,
+                )))
+                .insert_resource(Time::<Fixed>::from_hz(100.))
+                .insert_resource(State::new(AppState::InGame))
+                .init_resource::<crate::state::Paused>()
+                .insert_resource(SimSpeed(speed))
+                .init_resource::<Settings>()
+                .init_resource::<SystemTimings>()
+                .init_resource::<AnalyticsData>()
+                .init_resource::<SimStats>()
+                .init_resource::<SimLog>()
+                .init_resource::<History>()
+                .insert_resource(WorldGrid::new(120, 120))
+                .insert_resource(LightGrid::new(120, 120))
+                .insert_resource(SignalGrid::new(120, 120))
+                .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(42)))
+                .insert_resource(FoodTextures {
+                    plant: default(),
+                    meat: default(),
+                    meat_decay: default(),
+                    spore: default(),
+                })
+                .insert_resource(CreatureTextures {
+                    body: default(),
+                    segment: default(),
+                    tail: default(),
+                    fin: default(),
+                    microbe: default(),
+                    microbe_phototroph: default(),
+                    microbe_chemotroph: default(),
+                })
+                .init_resource::<CreaturePartTextures>()
+                .add_systems(FixedLast, record_tick);
+            for i in 0..4 {
+                spawn_creature(&mut app, Vec2::new(i as f32 * 150., 0.), 96.);
+                spawn_microbe(
+                    &mut app,
+                    Vec2::new(i as f32 * 150., 80.),
+                    MicrobeType::Nutrient,
+                    30.,
+                );
+            }
+            app.update();
+            for _ in 0..frames {
+                app.update();
+            }
+            app.world_mut().remove_resource::<History>().unwrap().0
+        }
+        let baseline = run(1., 10, 300);
+        assert_eq!(baseline.len(), 300);
+        assert!(baseline.last().unwrap()[0] > 0);
+        for candidate in [run(3., 5, 200), run(10., 20, 15)] {
+            assert_eq!(candidate.len(), baseline.len());
+            for (tick, (a, b)) in baseline.iter().zip(candidate).enumerate() {
+                assert_eq!(*a, b, "tick {}", tick + 1);
+            }
+        }
+    }
     fn test_app() -> App {
         test_app_with_seed(42)
     }

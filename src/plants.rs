@@ -10,9 +10,7 @@ use crate::components::*;
 use crate::config::Settings;
 use crate::genome::{PlantGenome, PlantSpeciesId};
 use crate::plant_growth::{ScaParameters, SpaceColonization};
-use crate::state::{
-    AppState, SimLog, SimSpeed, SimStats, SystemTimings, TestScenarioMode, sim_active,
-};
+use crate::state::{AppState, SimLog, SimStats, SystemTimings, TestScenarioMode, sim_active};
 use crate::world::{LightGrid, TileKind, WorldGrid};
 
 /// Cap of plants per biome to bound entity count.
@@ -259,7 +257,7 @@ impl Plugin for PlantsPlugin {
             )
                 .run_if(sim_active),
         )
-        .add_systems(Update, sway_stems.run_if(sim_active));
+        .add_systems(FixedPreUpdate, sway_stems.run_if(sim_active));
     }
 }
 
@@ -2219,7 +2217,6 @@ fn grow_stalactites(
     mut commands: Commands,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
-    sim_speed: Res<SimSpeed>,
     _food_textures: Res<FoodTextures>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
@@ -2236,7 +2233,7 @@ fn grow_stalactites(
     )>,
 ) {
     let _start = std::time::Instant::now();
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
@@ -2440,7 +2437,6 @@ fn grow_l_systems(
     mut commands: Commands,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
-    sim_speed: Res<SimSpeed>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut timings: ResMut<SystemTimings>,
@@ -2458,7 +2454,7 @@ fn grow_l_systems(
     )>,
 ) {
     let _start = std::time::Instant::now();
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     for (
@@ -2677,7 +2673,6 @@ fn despawn_depleted_buds(
 /// Chemosynthesis consumes H2S or CH4 and produces O2.
 fn bud_growth_system(
     time: Res<Time>,
-    sim_speed: Res<SimSpeed>,
     settings: Res<Settings>,
     mut grid: ResMut<WorldGrid>,
     light_grid: Res<LightGrid>,
@@ -2686,7 +2681,7 @@ fn bud_growth_system(
     plant_phenotypes: Query<&PlantPhenotype>,
 ) {
     let _start = std::time::Instant::now();
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     for (mut bud, pos) in query.iter_mut() {
@@ -2902,7 +2897,6 @@ fn calculate_chemical_stress(h2s: f32, ch4: f32, chemo_efficiency: f32) -> f32 {
 fn continuous_budding(
     time: Res<Time>,
     mut commands: Commands,
-    sim_speed: Res<SimSpeed>,
     settings: Res<Settings>,
     _food_textures: Res<FoodTextures>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -2928,7 +2922,7 @@ fn continuous_budding(
     bud_query: Query<(Entity, &FoodBud, &Position)>,
 ) {
     let _start = std::time::Instant::now();
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
@@ -3088,8 +3082,9 @@ fn continuous_budding(
 /// Update stem transforms from the skeleton with per-segment bending, and move
 /// attached food buds so they follow their parent segment.
 fn sway_stems(
+    stats: Res<SimStats>,
+    mut attached: Local<bevy::ecs::entity::EntityHashMap<Vec<Entity>>>,
     time: Res<Time>,
-    sim_speed: Res<SimSpeed>,
     mut timings: ResMut<SystemTimings>,
     plant_query: Query<
         (
@@ -3104,12 +3099,27 @@ fn sway_stems(
     >,
     mut params: ParamSet<(
         Query<(&StemSegment, &mut Transform, Option<&mut StemGrowth>), Without<FoodBud>>,
-        Query<(&FoodBud, &mut Transform, &mut Position), (Without<StemSegment>, Without<Plant>)>,
+        Query<
+            (Entity, &FoodBud, &mut Transform, &mut Position),
+            (Without<StemSegment>, Without<Plant>),
+        >,
     )>,
 ) {
     let _start = std::time::Instant::now();
-    let t = time.elapsed_secs();
-    let dt = time.delta_secs() * sim_speed.0;
+    let t = stats.elapsed;
+    // Reuse per-plant buckets. Only attached buds are visited during each bend.
+    attached.retain(|plant, buds| {
+        buds.clear();
+        plant_query.contains(*plant)
+    });
+    for (entity, bud, _, _) in params.p1().iter() {
+        if let Some(plant) = bud.plant
+            && bud.attached_node.is_some()
+        {
+            attached.entry(plant).or_default().push(entity);
+        }
+    }
+    let dt = time.delta_secs();
 
     for (plant_entity, root_pos, phenotype, orientation, skeleton, node_entities) in
         plant_query.iter()
@@ -3174,10 +3184,14 @@ fn sway_stems(
         }
 
         // Move attached buds.
-        for (bud, mut transform, mut pos) in params.p1().iter_mut() {
-            if bud.plant != Some(plant_entity) {
+        let Some(ids) = attached.get(&plant_entity) else {
+            continue;
+        };
+        let mut buds = params.p1();
+        for &id in ids {
+            let Ok((_, bud, mut transform, mut pos)) = buds.get_mut(id) else {
                 continue;
-            }
+            };
             let Some(node_idx) = bud.attached_node else {
                 continue;
             };
@@ -3221,7 +3235,6 @@ const SPORE_CYCLE_ACTIVE_FRACTION: f32 = 0.15;
 fn spore_emission_system(
     mut commands: Commands,
     time: Res<Time>,
-    sim_speed: Res<SimSpeed>,
     settings: Res<Settings>,
     mut rng: ResMut<crate::sim::SimRng>,
     food_textures: Res<FoodTextures>,
@@ -3241,7 +3254,7 @@ fn spore_emission_system(
     existing_plants: Query<&Plant>,
 ) {
     let _start = std::time::Instant::now();
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     let total = existing_plants.iter().count();
     if total >= PLANT_POPULATION_CAP {
         timings.record("plant_spore", _start.elapsed());
@@ -3322,7 +3335,6 @@ fn spore_emission_system(
 fn spore_drift_system(
     mut commands: Commands,
     time: Res<Time>,
-    sim_speed: Res<SimSpeed>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
     mut timings: ResMut<SystemTimings>,
@@ -3335,7 +3347,7 @@ fn spore_drift_system(
     )>,
 ) {
     let _start = std::time::Instant::now();
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
     let world_w = settings.simulation.world_width;
     let world_h = settings.simulation.world_height;
     for (entity, mut spore, dispersal, mut pos, mut vel) in query.iter_mut() {
@@ -3916,9 +3928,9 @@ mod tests {
     fn sway_stems_runs_without_query_conflict() {
         let mut app = App::new();
         app.insert_resource(Time::<()>::default());
-        app.insert_resource(crate::state::SimSpeed::default());
+        app.init_resource::<SimStats>();
         app.insert_resource(crate::state::SystemTimings::default());
-        app.add_systems(Update, sway_stems);
+        app.add_systems(FixedPreUpdate, sway_stems);
 
         let skeleton = StemSkeleton {
             nodes: vec![
@@ -3979,23 +3991,36 @@ mod tests {
             .entity_mut(root)
             .insert(StemNodeEntities(vec![root, segment]));
 
-        app.world_mut().spawn((
-            FoodBud {
-                remaining: 1.0,
-                max_energy: 1.0,
-                base_size: 5.0,
-                is_meat: false,
-                growth_rate: 0.0,
-                plant: Some(root),
-                attached_node: Some(1),
-                offset_along: 0.5,
-            },
-            Transform::default(),
-            Position(Vec2::ZERO),
-        ));
+        let bud = app
+            .world_mut()
+            .spawn((
+                FoodBud {
+                    remaining: 1.0,
+                    max_energy: 1.0,
+                    base_size: 5.0,
+                    is_meat: false,
+                    growth_rate: 0.0,
+                    plant: Some(root),
+                    attached_node: Some(1),
+                    offset_along: 0.5,
+                },
+                Transform::default(),
+                Position(Vec2::ZERO),
+            ))
+            .id();
 
-        // One update is enough to validate the system parameters and queries.
-        app.update();
+        app.world_mut().run_schedule(FixedPreUpdate);
+        let first = app.world().get::<Position>(bud).unwrap().0;
+        assert!((first.length() - 10.).abs() < 1e-5);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs(10));
+        app.world_mut().run_schedule(FixedPreUpdate);
+        assert_eq!(app.world().get::<Position>(bud).unwrap().0, first);
+        app.world_mut().get_mut::<FoodBud>(bud).unwrap().plant = None;
+        app.world_mut().get_mut::<Position>(bud).unwrap().0 = Vec2::ZERO;
+        app.world_mut().run_schedule(FixedPreUpdate);
+        assert_eq!(app.world().get::<Position>(bud).unwrap().0, Vec2::ZERO);
     }
 
     #[test]

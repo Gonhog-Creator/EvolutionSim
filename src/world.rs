@@ -5,7 +5,7 @@ use rand::{RngExt, SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Settings;
-use crate::state::{AppState, DebugZones, SimSpeed, TestScenarioMode, sim_active};
+use crate::state::{AppState, DebugZones, TestScenarioMode, sim_active};
 
 /// Maximum thickness (in tiles) of the random stone border.
 const MAX_BORDER_THICKNESS: usize = 5;
@@ -1537,11 +1537,10 @@ fn shimmer_water_tiles(time: Res<Time>, mut query: Query<(&mut Sprite, &Transfor
 fn step_world_physics(
     mut grid: ResMut<WorldGrid>,
     time: Res<Time>,
-    sim_speed: Res<SimSpeed>,
     mut timings: ResMut<crate::state::SystemTimings>,
 ) {
     let _start = std::time::Instant::now();
-    grid.physics_step(time.delta_secs() * sim_speed.0);
+    grid.physics_step(time.delta_secs());
     timings.record("world_physics", _start.elapsed());
 }
 

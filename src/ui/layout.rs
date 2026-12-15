@@ -35,6 +35,7 @@ pub enum RightTab {
 pub fn layout_shell_system(
     mut ctx: EguiContexts,
     stats: Res<SimStats>,
+    tracker: Option<Res<crate::state::UpsTracker>>,
     mut paused: ResMut<Paused>,
     mut sim_speed: ResMut<SimSpeed>,
     mut layout: ResMut<UiLayout>,
@@ -77,7 +78,12 @@ pub fn layout_shell_system(
                     _ => 1.0,
                 };
             }
-            ui.label(speed_label);
+            let label=ui.label(speed_label);
+            if let Some(t)=&tracker {
+                label.on_hover_text(format!(
+                    "Requested speed {speed_label}\n{:.1} simulation updates/s\n{:.1} ms/frame\n{:.2} s of wall time skipped by the catch-up limit",
+                    t.current, t.frame_ms, t.clipped_seconds));
+            }
             ui.separator();
 
             // Population stats

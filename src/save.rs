@@ -2099,11 +2099,7 @@ fn performance_sampling_system(
     };
 
     // Push to in-memory time series.
-    let frame_time_ms = if ups.current > 0.0 {
-        1000.0 / ups.current
-    } else {
-        0.0
-    };
+    let frame_time_ms = ups.frame_ms;
     metrics.ups.push(t, ups.current);
     metrics.frame_time_ms.push(t, frame_time_ms);
     metrics.total_entities.push(t, total_entities as f32);

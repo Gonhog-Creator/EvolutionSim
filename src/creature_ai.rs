@@ -5,7 +5,7 @@ use crate::config::Settings;
 use crate::genome::{FoodType, Genome, SpeciesId};
 use crate::neural::{N_INPUTS, N_OUTPUTS};
 use crate::spatial::SpatialHash;
-use crate::state::{SimSpeed, SystemTimings};
+use crate::state::SystemTimings;
 use crate::world::{LightGrid, SignalGrid, WorldGrid};
 
 // ============================================================================
@@ -96,7 +96,7 @@ pub fn sensor_system(
     light_grid: Res<LightGrid>,
     signal_grid: Res<SignalGrid>,
     sensor_spatial: Res<crate::spatial::SensorSpatialHash>,
-    time: Res<Time>,
+    stats: Res<crate::state::SimStats>,
     mut timings: ResMut<SystemTimings>,
     mut creature_query: Query<
         (
@@ -136,7 +136,7 @@ pub fn sensor_system(
     let light_grid = &*light_grid;
     let signal_grid = &*signal_grid;
     let sensor_spatial = &*sensor_spatial;
-    let elapsed_secs = time.elapsed_secs();
+    let elapsed_secs = stats.elapsed;
 
     // Each creature writes only its own SensorArray — safe to parallelize.
     // `for_each_init` pools the neighbor scratch buffer per worker thread.
@@ -493,7 +493,6 @@ pub struct NeuralActions {
 #[allow(clippy::type_complexity)]
 pub fn motor_system(
     time: Res<Time>,
-    sim_speed: Res<SimSpeed>,
     mut timings: ResMut<SystemTimings>,
     mut query: Query<
         (
@@ -510,7 +509,7 @@ pub fn motor_system(
     >,
 ) {
     let _start = std::time::Instant::now();
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
 
     for (outputs, phenotype, body_plan, pos, memory_target, mut vel, mut steering, mut actions) in
         query.iter_mut()
