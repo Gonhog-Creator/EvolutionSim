@@ -25,6 +25,7 @@ pub struct UiLayout {
 pub enum RightTab {
     #[default]
     Analytics,
+    Families,
     Layers,
     Tools,
 }

@@ -13,6 +13,7 @@ use crate::biomes::Biome;
 use crate::components::*;
 use crate::config::Settings;
 use crate::genome::{Genome, PlantGenome, PlantSpeciesId};
+use crate::lineage::Lineage;
 use crate::neat::{BrainLevelUnlock, InnovationTracker, NeatSpeciation};
 use crate::plants::{self, BudTimer};
 use crate::state::{
@@ -30,7 +31,7 @@ const LOG_INTERVAL: f32 = 5.0;
 /// Simulated seconds between performance-log rows.
 const PERFORMANCE_LOG_INTERVAL: f32 = 1.0;
 /// Save format version for forward compatibility.
-const SAVE_VERSION: u32 = 9;
+const SAVE_VERSION: u32 = 10;
 
 const AUTOSAVE_DIR: &str = "saves";
 const AUTOSAVE_PREFIX: &str = "autosave";
@@ -69,10 +70,17 @@ type Migration = fn(&mut SaveData);
 /// Ordered migration table. Each entry `(n, f)` runs `f` on any save whose
 /// version is `<= n`, bringing it one version closer to [`SAVE_VERSION`].
 /// Add an entry whenever the `SaveData` format changes.
-static MIGRATIONS: &[(u32, Migration)] = &[
-    // No migrations yet — version 9 is the oldest format still accepted.
-    // When the format next changes, add e.g. `(9, migrate_9_to_10)` here.
-];
+static MIGRATIONS: &[(u32, Migration)] = &[(9, migrate_9_to_10)];
+
+fn migrate_9_to_10(data: &mut SaveData) {
+    // Legacy saves never recorded parents. Give each viable survivor a distinct
+    // imported root and leave species reconstruction to the original fallback.
+    for rec in &mut data.creatures {
+        if rec.genome.len() == 128 {
+            rec.lineage = data.analytics.families.imported();
+        }
+    }
+}
 
 /// Apply pending migrations to an accepted save and stamp it as current.
 /// Must be called only after [`verify_save_version`] returns `true`.
@@ -99,6 +107,10 @@ pub struct MemoryRecord {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct CreatureRecord {
+    #[serde(default)]
+    lineage: Lineage,
+    #[serde(default)]
+    species: Option<crate::genome::SpeciesId>,
     genome: Vec<u8>,
     x: f32,
     y: f32,
@@ -296,12 +308,29 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         &DietaryLock,
         &CreatureBrain,
         &CreatureMemory,
+        &Lineage,
+        &crate::genome::SpeciesId,
     )>();
     let creatures: Vec<CreatureRecord> = creatures_query
         .iter(world)
         .map(
-            |(genome, pos, velocity, energy, age, juvenile, health, diet, brain, memory)| {
+            |(
+                genome,
+                pos,
+                velocity,
+                energy,
+                age,
+                juvenile,
+                health,
+                diet,
+                brain,
+                memory,
+                lineage,
+                species,
+            )| {
                 CreatureRecord {
+                    lineage: *lineage,
+                    species: Some(*species),
                     genome: genome.0.bytes.to_vec(),
                     x: pos.0.x,
                     y: pos.0.y,
@@ -604,7 +633,12 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
         let genome = Genome { bytes };
         let id = world
             .spawn((
-                CreatureBundle::new(Vec2::new(rec.x, rec.y), genome.clone(), &mut load_rng, None),
+                CreatureBundle::new(
+                    Vec2::new(rec.x, rec.y),
+                    genome.clone(),
+                    &mut load_rng,
+                    rec.species,
+                ),
                 DespawnOnExit(AppState::InGame),
             ))
             .id();
@@ -615,6 +649,7 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
             )))
         });
         world.entity_mut(id).insert((
+            rec.lineage,
             Velocity(Vec2::new(rec.vx, rec.vy)),
             Energy {
                 current: rec.energy,
@@ -1053,6 +1088,8 @@ fn build_save_data(
             &DietaryLock,
             &CreatureBrain,
             &CreatureMemory,
+            &Lineage,
+            &crate::genome::SpeciesId,
         ),
         With<Creature>,
     >,
@@ -1077,8 +1114,23 @@ fn build_save_data(
     let creatures: Vec<CreatureRecord> = creature_query
         .iter()
         .map(
-            |(genome, pos, velocity, energy, age, juvenile, health, diet, brain, memory)| {
+            |(
+                genome,
+                pos,
+                velocity,
+                energy,
+                age,
+                juvenile,
+                health,
+                diet,
+                brain,
+                memory,
+                lineage,
+                species,
+            )| {
                 CreatureRecord {
+                    lineage: *lineage,
+                    species: Some(*species),
                     genome: genome.0.bytes.to_vec(),
                     x: pos.0.x,
                     y: pos.0.y,
@@ -1302,6 +1354,8 @@ fn autosave_system(
                 &DietaryLock,
                 &CreatureBrain,
                 &CreatureMemory,
+                &Lineage,
+                &crate::genome::SpeciesId,
             ),
             With<Creature>,
         >,
@@ -1396,6 +1450,8 @@ fn handle_save_request(
                 &DietaryLock,
                 &CreatureBrain,
                 &CreatureMemory,
+                &Lineage,
+                &crate::genome::SpeciesId,
             ),
             With<Creature>,
         >,
@@ -1643,11 +1699,12 @@ fn load_system(
 
         let id = commands
             .spawn((
-                CreatureBundle::new(Vec2::new(rec.x, rec.y), genome, &mut load_rng, None),
+                CreatureBundle::new(Vec2::new(rec.x, rec.y), genome, &mut load_rng, rec.species),
                 DespawnOnExit(AppState::InGame),
             ))
             .id();
         commands.entity(id).insert((
+            rec.lineage,
             Energy {
                 current: rec.energy,
                 max: rec.energy_max,
@@ -2709,6 +2766,8 @@ mod tests {
         let mut fixed = Brain::from_seed(123);
         fixed.size = BrainSize::Large;
         let fixed_record = CreatureRecord {
+            lineage: Lineage::default(),
+            species: None,
             genome: vec![0u8; 128],
             x: 0.0,
             y: 0.0,
@@ -2747,6 +2806,8 @@ mod tests {
         let mut tracker = InnovationTracker::new();
         let neat = NeatGenome::from_brain_pruned(&fixed, 8, &mut tracker);
         let neat_record = CreatureRecord {
+            lineage: Lineage::default(),
+            species: None,
             genome: vec![0u8; 128],
             x: 0.0,
             y: 0.0,
@@ -2828,15 +2889,18 @@ mod tests {
         assert_eq!(fs::read_to_string(&emergency_path).unwrap(), "slot1");
     }
 
-    /// The committed fixture save (`tests/fixtures/save_v9_minimal.ron`) — a
-    /// minimal but fully populated `SaveData` at the current format version.
+    /// Current-format fixture generator. Preserve the committed v9 fixture as a
+    /// permanent migration test.
     /// Regenerate with `WRITE_SAVE_FIXTURE=1 cargo test write_save_fixture`.
     fn minimal_fixture_data() -> SaveData {
         let mut rng = crate::sim::SimRng(ChaCha8Rng::seed_from_u64(0xF12A_0007));
         let _ = rng.0.random::<u64>(); // advance so the fixture isn't all-zero
 
         let genome = crate::genome::Genome::from_rng(&mut rng.0);
+        let mut analytics = AnalyticsData::default();
         let creature = CreatureRecord {
+            lineage: analytics.families.imported(),
+            species: Some(crate::genome::SpeciesId::from_genome(&genome)),
             genome: genome.bytes.to_vec(),
             x: 100.0,
             y: 50.0,
@@ -2938,7 +3002,7 @@ mod tests {
             microbes: vec![microbe],
             spores: vec![spore],
             world: None,
-            analytics: AnalyticsData::default(),
+            analytics,
             performance_metrics: PerformanceMetrics::default(),
             brain_level_unlock: BrainLevelUnlock::default_progression(),
             innovation_tracker: InnovationTracker::default(),
@@ -2955,7 +3019,7 @@ mod tests {
         }
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/save_v9_minimal.ron"
+            "/tests/fixtures/save_v10_minimal.ron"
         );
         std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
         let text =
@@ -2971,13 +3035,19 @@ mod tests {
             "/tests/fixtures/save_v9_minimal.ron"
         );
         let text = fs::read_to_string(path)
-            .expect("committed fixture save missing — run WRITE_SAVE_FIXTURE=1 cargo test write_save_fixture");
+            .expect("restore the committed v9 fixture from version control");
         let mut data: SaveData = ron::from_str(&text)
             .expect("fixture save must deserialize at the current format version");
         let mut log = SimLog::default();
         assert!(verify_save_version(&data, &mut log, 0.0));
         migrate_save(&mut data);
         assert_eq!(data.version, SAVE_VERSION);
+        let imported = data.creatures[0].lineage;
+        assert_ne!(imported.id, 0);
+        data.creatures[0].species = Some(crate::genome::SpeciesId(123456));
+        let mut data: SaveData = ron::from_str(&ron::to_string(&data).unwrap()).unwrap();
+        migrate_save(&mut data);
+        assert_eq!(data.creatures[0].lineage, imported);
 
         let mut world = World::new();
         world.insert_resource(FoodTextures {
@@ -2998,6 +3068,12 @@ mod tests {
         world.init_resource::<crate::state::PerformanceMetrics>();
 
         load_world(&mut world, data);
+        let (lineage, species) = world
+            .query::<(&Lineage, &crate::genome::SpeciesId)>()
+            .single(&world)
+            .unwrap();
+        assert_eq!(*lineage, imported);
+        assert_eq!(species.0, 123456);
 
         assert_eq!(
             world

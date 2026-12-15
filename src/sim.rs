@@ -208,7 +208,7 @@ impl Plugin for SimulationPlugin {
                         .after(attack_system)
                         .after(neural_attack_system),
                     microbe_system.after(forage_system),
-                    death_system,
+                    death_system.after(reproduction_system),
                     corpse_system,
                     meat_fall_system,
                     meat_decay_system,
@@ -321,12 +321,15 @@ fn spawn_initial_microbes(
     settings: Res<Settings>,
     mut grid: ResMut<WorldGrid>,
     mut stats: ResMut<SimStats>,
+    mut analytics: ResMut<AnalyticsData>,
     loaded: Res<crate::save::LoadedFromSave>,
     creature_textures: Res<CreatureTextures>,
 ) {
     if loaded.0 {
         return;
     }
+    *analytics = default();
+    *stats = default();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let w = settings.simulation.world_tiles_width;
@@ -1072,7 +1075,17 @@ pub fn reproduction_system(
             ),
             With<Creature>,
         >,
-        Query<(Entity, &Position, &Energy, &CreatureGenome, &CreatureBrain), With<Creature>>,
+        Query<
+            (
+                Entity,
+                &Position,
+                &Energy,
+                &CreatureGenome,
+                &CreatureBrain,
+                &crate::lineage::Lineage,
+            ),
+            With<Creature>,
+        >,
     )>,
     population: Query<&Creature>,
     mut nearby_buf: Local<Vec<Entity>>,
@@ -1089,7 +1102,7 @@ pub fn reproduction_system(
     snapshot.clear();
     {
         let mate_query = queries.p1();
-        for (other_entity, other_pos, other_energy, _, _) in mate_query.iter() {
+        for (other_entity, other_pos, other_energy, _, _, _) in mate_query.iter() {
             let fitness = other_energy.current / other_energy.max;
             snapshot.insert(other_entity, other_pos.0, fitness);
         }
@@ -1171,7 +1184,8 @@ pub fn reproduction_system(
         }
 
         let parent_query = queries.p1();
-        let Ok((_, _, _, parent_genome, parent_brain)) = parent_query.get(action.parent_entity)
+        let Ok((_, _, _, parent_genome, parent_brain, parent_line)) =
+            parent_query.get(action.parent_entity)
         else {
             continue;
         };
@@ -1179,7 +1193,7 @@ pub fn reproduction_system(
         // Body genome crossover only depends on whether a mate was found,
         // regardless of either creature's brain type.
         let mate_snapshot = action.mate_entity.and_then(|m| parent_query.get(m).ok());
-        let child_genome = if let Some((_, _, _, mate_genome, _)) = &mate_snapshot {
+        let child_genome = if let Some((_, _, _, mate_genome, _, _)) = &mate_snapshot {
             parent_genome.0.crossover_and_mutate(
                 &mate_genome.0,
                 &mut rng.0,
@@ -1207,7 +1221,7 @@ pub fn reproduction_system(
                 let mate_neat =
                     mate_snapshot
                         .as_ref()
-                        .and_then(|(e, _, _, _, brain)| match brain {
+                        .and_then(|(e, _, _, _, brain, _)| match brain {
                             CreatureBrain::Neat(g) => Some((*e, g.as_ref())),
                             _ => None,
                         });
@@ -1242,7 +1256,7 @@ pub fn reproduction_system(
             CreatureBrain::Fixed(parent_fixed) => {
                 let parent_fixed = parent_fixed.as_ref();
                 let mut child_fixed = match &mate_snapshot {
-                    Some((_, _, _, _, CreatureBrain::Fixed(mate_fixed))) => {
+                    Some((_, _, _, _, CreatureBrain::Fixed(mate_fixed), _)) => {
                         Brain::crossover_and_mutate(
                             parent_fixed,
                             mate_fixed.as_ref(),
@@ -1295,7 +1309,12 @@ pub fn reproduction_system(
         }
         commands
             .spawn((
-                CreatureBundle::new(spawn_pos, child_genome, &mut rng.0, Some(child_species)),
+                CreatureBundle {
+                    lineage: analytics
+                        .families
+                        .child(*parent_line, mate_snapshot.map_or(0, |m| m.5.id)),
+                    ..CreatureBundle::new(spawn_pos, child_genome, &mut rng.0, Some(child_species))
+                },
                 DespawnOnExit(AppState::InGame),
             ))
             .insert(child_brain);
@@ -1657,13 +1676,7 @@ pub fn microbe_system(
             (0.65, 0.95) // low prey density: 65% herb, 30% omni, 5% carn
         };
         let food_mask = if roll < t_herb {
-            // Herbivore/detritivore: plant + nutrient, biased by microbe type.
-            match microbe_type {
-                MicrobeType::Photosynthetic => {
-                    crate::genome::FOOD_PLANT | crate::genome::FOOD_NUTRIENT
-                }
-                MicrobeType::Nutrient => crate::genome::FOOD_NUTRIENT | crate::genome::FOOD_PLANT,
-            }
+            crate::genome::FOOD_PLANT | crate::genome::FOOD_NUTRIENT
         } else if roll < t_omni {
             // Omnivore: eats everything.
             crate::genome::FOOD_PLANT | crate::genome::FOOD_MEAT | crate::genome::FOOD_NUTRIENT
@@ -1675,7 +1688,17 @@ pub fn microbe_system(
         let phenotype = genome.decode();
         let species = analytics.register_birth(stats.elapsed, &genome, &phenotype, None);
         commands.spawn((
-            CreatureBundle::new(pos, genome, &mut rng.0, Some(species)),
+            {
+                let (x, y) = grid.world_to_tile(pos, world_width, world_height);
+                CreatureBundle {
+                    lineage: analytics.families.founder(
+                        microbe_type,
+                        grid.tile(x, y).biome,
+                        stats.elapsed,
+                    ),
+                    ..CreatureBundle::new(pos, genome, &mut rng.0, Some(species))
+                }
+            },
             DespawnOnExit(AppState::InGame),
         ));
         stats.births += 1;
@@ -1793,13 +1816,15 @@ pub fn death_system(
             &Health,
             &CreaturePhenotype,
             &SpeciesId,
+            &crate::lineage::Lineage,
         ),
         With<Creature>,
     >,
 ) {
     let _start = std::time::Instant::now();
-    for (entity, energy, age, health, phenotype, species_id) in query.iter() {
+    for (entity, energy, age, health, phenotype, species_id, line) in query.iter() {
         if energy.current <= 0.0 || age.0 >= MAX_AGE || health.current <= 0.0 {
+            analytics.families.death(*line, stats.elapsed);
             let reason = if health.current <= 0.0 {
                 stats.combat_deaths += 1;
                 "combat"
@@ -3462,9 +3487,13 @@ mod tests {
             }
             for (&id, &(pos, _)) in &snapshot.mates {
                 for space in [10.0, 60.0, 64.0, 97.0, rng.random_range(10.0..60.0)] {
-                    let expected = snapshot.mates.iter().any(|(&other, &(loc, _))| {
-                        other != id && loc.distance(pos) < space
-                    });
+                    let mut expected = false;
+                    for (&other, &(loc, _)) in &snapshot.mates {
+                        if other != id && loc.distance(pos) < space {
+                            expected = true;
+                            break;
+                        }
+                    }
                     assert_eq!(snapshot.crowded(id, pos, space), expected);
                 }
             }
@@ -4185,6 +4214,12 @@ mod tests {
             !creatures.is_empty(),
             "Photosynthetic microbes at the surface should evolve into creatures"
         );
+        let families = &app.world().resource::<AnalyticsData>().families;
+        assert!(families.photo > 0);
+        assert_eq!(
+            families.active.values().map(|f| f.living).sum::<u64>(),
+            creatures.len() as u64
+        );
         let mut herbivore = 0;
         let mut omnivore = 0;
         let mut carnivore = 0;
@@ -4404,6 +4439,7 @@ mod tests {
             .insert_resource(crate::save::LoadedFromSave(false))
             .insert_resource(CreatureTextures::default())
             .insert_resource(CreaturePartTextures::default())
+            .init_resource::<AnalyticsData>()
             .add_systems(Update, spawn_initial_microbes);
         app.update();
 

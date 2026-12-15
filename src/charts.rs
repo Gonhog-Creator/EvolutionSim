@@ -526,11 +526,98 @@ fn charts_key_toggle(keys: Res<ButtonInput<KeyCode>>, mut open: ResMut<ChartsOpe
         open.0 = !open.0;
     }
 }
+fn draw_families(
+    ui: &mut egui::Ui,
+    analytics: &mut AnalyticsData,
+    individuals: &Query<(Entity, &crate::lineage::Lineage)>,
+    selected: &mut Option<ResMut<crate::creature_inspect::SelectedCreature>>,
+    food: &mut Option<ResMut<crate::creature_inspect::SelectedFood>>,
+    follow: &mut Option<ResMut<crate::creature_inspect::FollowSelected>>,
+) {
+    let f = &analytics.families;
+    ui.heading("Family history");
+    ui.label(format!(
+        "Founders from light {}  ·  From nutrients {}  ·  Imported {}",
+        f.photo, f.chemo, f.imports
+    ));
+    ui.label(format!(
+        "Offspring {}  ·  Extinct families {}  ·  Deepest generation {}",
+        f.descendants, f.extinct, f.deepest
+    ));
+    ui.label("Each founder starts a family. Offspring follow the parent that paid for birth. A mate can pass on genes across families.");
+    ui.separator();
+    let mut rows: Vec<_> = f.active.iter().collect();
+    let rank = |&(&id, f): &(&u64, &crate::lineage::Family)| {
+        (
+            Some(id) != analytics.families.pinned,
+            std::cmp::Reverse(f.living),
+            id,
+        )
+    };
+    if rows.len() > 12 {
+        rows.select_nth_unstable_by_key(12, rank);
+        rows.truncate(12);
+    }
+    rows.sort_unstable_by_key(rank);
+    ui.strong("Largest families · pinned first");
+    let mut toggle = None;
+    for (&id, family) in rows {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(format!("#{}  ·  {} alive", id, family.living));
+            if ui
+                .button(if f.pinned == Some(id) { "Unpin" } else { "Pin" })
+                .clicked()
+            {
+                toggle = Some(id);
+            }
+            if family.living > 0
+                && ui.button("Follow youngest generation").clicked()
+                && let Some((e, _)) = individuals
+                    .iter()
+                    .filter(|(_, l)| l.root == id)
+                    .max_by_key(|(_, l)| (l.generation, l.id))
+            {
+                if let Some(x) = selected.as_mut() {
+                    x.0 = Some(e);
+                }
+                if let Some(x) = food.as_mut() {
+                    x.0 = None;
+                }
+                if let Some(x) = follow.as_mut() {
+                    x.0 = true;
+                }
+            }
+        });
+        if let Some((kind, biome)) = family.origin {
+            ui.label(format!(
+                "{kind:?} · {biome:?} · began at {:.0}s",
+                family.started
+            ));
+        } else {
+            ui.label("Imported · prior ancestry unknown");
+        }
+        ui.label(format!(
+            "Peak {} · All members {} · Deepest generation {}",
+            family.peak, family.total, family.depth
+        ));
+        if let Some(end) = family.ended {
+            ui.label(format!("Extinct at {end:.0}s"));
+        }
+        ui.separator();
+    }
+    if let Some(id) = toggle {
+        analytics.families.toggle(id);
+    }
+}
 
 fn charts_window_system(
     mut contexts: EguiContexts,
     mut p: ChartsPanelParams,
-    analytics: Res<AnalyticsData>,
+    mut analytics: ResMut<AnalyticsData>,
+    individuals: Query<(Entity, &crate::lineage::Lineage)>,
+    mut selected: Option<ResMut<crate::creature_inspect::SelectedCreature>>,
+    mut food: Option<ResMut<crate::creature_inspect::SelectedFood>>,
+    mut follow: Option<ResMut<crate::creature_inspect::FollowSelected>>,
     metrics: Res<PerformanceMetrics>,
     spectral_config: Res<crate::world::SpectralConfig>,
     mut timings: ResMut<crate::state::SystemTimings>,
@@ -555,6 +642,7 @@ fn charts_window_system(
             ui.horizontal(|ui| {
                 use crate::ui::layout::RightTab;
                 ui.selectable_value(&mut p.layout.right_tab, RightTab::Analytics, "Analytics");
+                ui.selectable_value(&mut p.layout.right_tab, RightTab::Families, "Families");
                 ui.selectable_value(&mut p.layout.right_tab, RightTab::Layers, "Layers");
                 ui.selectable_value(&mut p.layout.right_tab, RightTab::Tools, "Tools");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -568,6 +656,18 @@ fn charts_window_system(
 
             use crate::ui::layout::RightTab;
             match p.layout.right_tab {
+                RightTab::Families => {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        draw_families(
+                            ui,
+                            &mut analytics,
+                            &individuals,
+                            &mut selected,
+                            &mut food,
+                            &mut follow,
+                        );
+                    });
+                }
                 RightTab::Analytics => {
                     ui.horizontal_wrapped(|ui| {
                         ui.selectable_value(&mut *p.tab, ChartTab::Population, "Population");

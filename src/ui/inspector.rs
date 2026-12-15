@@ -27,7 +27,7 @@ pub fn inspector_panel_system(
     mut layout: ResMut<UiLayout>,
     selected_creature: Res<SelectedCreature>,
     selected_food: Res<SelectedFood>,
-    analytics: Res<AnalyticsData>,
+    mut analytics: ResMut<AnalyticsData>,
     nn_data: Res<NeuralNetData>,
     creature_query: Query<
         (
@@ -39,6 +39,7 @@ pub fn inspector_panel_system(
             &SpeciesId,
             &CreatureBrain,
             &CreatureGenome,
+            &crate::lineage::Lineage,
             Option<&JuvenileState>,
         ),
         With<Creature>,
@@ -100,9 +101,35 @@ pub fn inspector_panel_system(
                         species_id,
                         brain,
                         genome,
+                        line,
                         juvenile,
                     )) = creature_query.get(entity)
                     {
+                        if line.id != 0 {
+                            ui.strong(format!(
+                                "Individual #{} · Family #{} · Gen {}",
+                                line.id, line.root, line.generation
+                            ));
+                            if line.parent != 0 {
+                                ui.label(if line.mate == 0 {
+                                    format!("Parent #{}", line.parent)
+                                } else {
+                                    format!("Parents #{} and #{}", line.parent, line.mate)
+                                });
+                            }
+                            if ui
+                                .button(if analytics.families.pinned == Some(line.root) {
+                                    "Unpin family"
+                                } else {
+                                    "Pin family"
+                                })
+                                .clicked()
+                            {
+                                analytics.families.toggle(line.root);
+                                layout.right_panel_open = true;
+                                layout.right_tab = crate::ui::layout::RightTab::Families;
+                            }
+                        }
                         draw_creature(
                             ui,
                             entity,
@@ -365,10 +392,6 @@ fn draw_creature(
         };
         if ui.button(follow_label).clicked() {
             follow.0 = !follow.0;
-        }
-        if ui.button("Pin").clicked() {
-            // Pinning keeps the inspector on this entity even if selection changes.
-            // TODO: implement pinned-inspector list.
         }
     });
 }
