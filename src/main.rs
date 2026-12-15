@@ -1,31 +1,10 @@
 use bevy::prelude::*;
 use bevy::window::{PresentMode, WindowResolution};
+use evolution_sim::{
+    analytics, camera, charts, config, creature_inspect, plants, save, sim, state, ui, world,
+    world_gen, world_mesh,
+};
 use std::time::Duration;
-
-mod analytics;
-mod biomes;
-mod camera;
-mod charts;
-mod components;
-mod config;
-mod creature_ai;
-mod creature_inspect;
-mod genome;
-mod neat;
-mod neural;
-mod plant_growth;
-mod plants;
-mod save;
-mod sim;
-mod spatial;
-mod state;
-mod test_scenarios;
-#[cfg(test)]
-mod testing;
-mod ui;
-mod world;
-mod world_gen;
-mod world_mesh;
 
 fn main() {
     let settings = config::load_settings();

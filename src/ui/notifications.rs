@@ -122,7 +122,7 @@ pub fn toast_system(mut ctx: EguiContexts, mut toasts: ResMut<Toasts>, time: Res
 
                 egui::Frame::default()
                     .fill(fill)
-                    .stroke(egui::Stroke::new(1.0, accent))
+                    .stroke(egui::Stroke::new(1.0f32, accent))
                     .corner_radius(6.0)
                     .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {

@@ -76,10 +76,10 @@ fn band_response(band: f32, peak: f32, half_width: f32) -> f32 {
 fn spectral_signal(spectrum: &crate::world::LightSpectrum, peak: f32, half_width: f32) -> f32 {
     let mut num = 0.0f32;
     let mut den = 0.0f32;
-    for i in 0..crate::world::N_SPECTRAL_BANDS {
+    for (i, &intensity) in spectrum.bands.iter().enumerate() {
         let b = i as f32;
         let r = band_response(b, peak, half_width);
-        num += spectrum.bands[i] * r;
+        num += intensity * r;
         den += r;
     }
     if den < 0.001 {
@@ -234,8 +234,9 @@ pub fn sensor_system(
                 // Assign to nearest eye cone.
                 let mut best_eye = 0usize;
                 let mut best_diff = f32::INFINITY;
-                for i in 0..eye_count {
-                    let diff = angle_diff(rel_angle, phenotype.0.eye_angles[i]);
+                let eyes = &phenotype.0.eye_angles[..eye_count];
+                for (i, &direction) in eyes.iter().enumerate() {
+                    let diff = angle_diff(rel_angle, direction);
                     if diff < best_diff {
                         best_diff = diff;
                         best_eye = i;

@@ -994,6 +994,61 @@ fn finalize_fixed_child_brain(
     }
 }
 
+/// Snapshot after movement, before any parent pays its reproduction cost.
+/// The perception grid was built earlier, so it cannot safely exclude blockers.
+#[derive(Default)]
+pub struct ReproductionSnapshot {
+    mates: HashMap<Entity, (Vec2, f32)>,
+    cells: HashMap<(i32, i32), Vec<(Entity, Vec2)>>,
+}
+
+impl ReproductionSnapshot {
+    // Covers the current 10..60 personal-space range with one ring of neighbors.
+    const CELL: f32 = 64.0;
+
+    fn cell(pos: Vec2) -> (i32, i32) {
+        let cell = (pos / Self::CELL).floor().as_ivec2();
+        (cell.x, cell.y)
+    }
+
+    fn clear(&mut self) {
+        self.mates.clear();
+        // Reuse bucket allocations, dropping cells unused for a whole tick.
+        self.cells.retain(|_, bucket| {
+            let occupied = !bucket.is_empty();
+            bucket.clear();
+            occupied
+        });
+    }
+
+    fn insert(&mut self, entity: Entity, pos: Vec2, fitness: f32) {
+        self.mates.insert(entity, (pos, fitness));
+        let bucket = self.cells.entry(Self::cell(pos)).or_default();
+        bucket.push((entity, pos));
+    }
+
+    fn crowded(&self, entity: Entity, pos: Vec2, space: f32) -> bool {
+        let (x, y) = Self::cell(pos);
+        let r = (space / Self::CELL).ceil() as i32;
+        for row in y.saturating_sub(r)..=y.saturating_add(r) {
+            for col in x.saturating_sub(r)..=x.saturating_add(r) {
+                if let Some(bucket) = self.cells.get(&(col, row)) {
+                    for &(other, location) in bucket {
+                        if other != entity && location.distance(pos) < space {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn fitness(&self, entity: Entity) -> f32 {
+        self.mates.get(&entity).map_or(0.0, |&(_, fitness)| fitness)
+    }
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn reproduction_system(
     mut commands: Commands,
@@ -1021,7 +1076,7 @@ pub fn reproduction_system(
     )>,
     population: Query<&Creature>,
     mut nearby_buf: Local<Vec<Entity>>,
-    mut mate_fitness: Local<HashMap<Entity, f32>>,
+    mut snapshot: Local<ReproductionSnapshot>,
 ) {
     let _start = std::time::Instant::now();
     let pop = population.iter().count();
@@ -1031,13 +1086,12 @@ pub fn reproduction_system(
     }
 
     // Build fitness + position lookup maps (read-only pass).
-    mate_fitness.clear();
-    let mut mate_positions: HashMap<Entity, Vec2> = HashMap::new();
+    snapshot.clear();
     {
         let mate_query = queries.p1();
         for (other_entity, other_pos, other_energy, _, _) in mate_query.iter() {
-            mate_fitness.insert(other_entity, other_energy.current / other_energy.max);
-            mate_positions.insert(other_entity, other_pos.0);
+            let fitness = other_energy.current / other_energy.max;
+            snapshot.insert(other_entity, other_pos.0, fitness);
         }
     }
 
@@ -1064,15 +1118,7 @@ pub fn reproduction_system(
             }
 
             let space = phenotype.0.personal_space;
-            // Personal-space check using pre-collected positions.
-            let mut crowded = false;
-            for (&other_entity, &other_pos) in mate_positions.iter() {
-                if other_entity != entity && other_pos.distance(pos.0) < space {
-                    crowded = true;
-                    break;
-                }
-            }
-            if crowded {
+            if snapshot.crowded(entity, pos.0, space) {
                 continue;
             }
 
@@ -1088,10 +1134,7 @@ pub fn reproduction_system(
                 if other == entity {
                     continue;
                 }
-                let Some(&fitness) = mate_fitness.get(&other) else {
-                    continue;
-                };
-                let Some(&other_pos) = mate_positions.get(&other) else {
+                let Some(&(other_pos, fitness)) = snapshot.mates.get(&other) else {
                     continue;
                 };
                 let dist = pos.0.distance(other_pos);
@@ -1175,11 +1218,8 @@ pub fn reproduction_system(
                         if NeatGenome::compatibility_distance(&pk, &mk)
                             <= NEAT_COMPATIBILITY_THRESHOLD
                         {
-                            let parent_fit = mate_fitness
-                                .get(&action.parent_entity)
-                                .copied()
-                                .unwrap_or(0.0);
-                            let mate_fit = mate_fitness.get(&mate_entity).copied().unwrap_or(0.0);
+                            let parent_fit = snapshot.fitness(action.parent_entity);
+                            let mate_fit = snapshot.fitness(mate_entity);
                             if parent_fit >= mate_fit {
                                 NeatGenome::crossover(parent_genome_brain, mate_genome, &mut rng.0)
                             } else {
@@ -3386,6 +3426,52 @@ mod tests {
     }
 
     #[test]
+    fn personal_space_uses_current_positions_and_strict_distance() {
+        let mut world = World::new();
+        let a = world.spawn_empty().id();
+        let b = world.spawn_empty().id();
+        let mut snapshot = ReproductionSnapshot::default();
+        let pos = Vec2::new(-6.0, -8.0);
+        snapshot.insert(a, pos, 0.9);
+        assert!(!snapshot.crowded(a, pos, 10.0));
+        snapshot.insert(b, Vec2::ZERO, 0.1);
+        assert!(!snapshot.crowded(a, pos, 10.0));
+        assert!(snapshot.crowded(a, pos, 10.01));
+        snapshot.clear();
+        snapshot.insert(a, pos, 0.9);
+        snapshot.insert(b, Vec2::splat(500.0), 0.1);
+        assert!(!snapshot.crowded(a, pos, 60.0));
+        snapshot.clear();
+        snapshot.insert(a, pos, 0.9);
+        snapshot.insert(b, pos, 0.0);
+        assert!(snapshot.crowded(a, pos, 10.0));
+    }
+
+    #[test]
+    fn personal_space_matches_full_scan_across_cells_and_ticks() {
+        let mut world = World::new();
+        let ids: Vec<_> = (0..256).map(|_| world.spawn_empty().id()).collect();
+        let mut snapshot = ReproductionSnapshot::default();
+        let mut rng = ChaCha8Rng::seed_from_u64(2026);
+        for width in [1200.0_f32, 64.0, 900.0, 5.0, 2400.0] {
+            snapshot.clear();
+            for &id in &ids {
+                let x = rng.random_range(-width..width);
+                let y = rng.random_range(-width..width);
+                snapshot.insert(id, Vec2::new(x, y), 1.0);
+            }
+            for (&id, &(pos, _)) in &snapshot.mates {
+                for space in [10.0, 60.0, 64.0, 97.0, rng.random_range(10.0..60.0)] {
+                    let expected = snapshot.mates.iter().any(|(&other, &(loc, _))| {
+                        other != id && loc.distance(pos) < space
+                    });
+                    assert_eq!(snapshot.crowded(id, pos, space), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn creature_reproduces_when_energy_is_high() {
         let mut app = test_app();
         let _entity = spawn_creature(&mut app, Vec2::new(0.0, 0.0), 150.0);
@@ -4361,17 +4447,13 @@ mod tests {
         // Below the minimum latch count => still zero.
         let mut below = Brain::seed_survival();
         zero_latch_memory(&mut below);
-        for i in 0..(NEAT_GRADUATION_MIN_LATCH - 1) {
-            below.act_h1[i] = Activation::Latch;
-        }
+        below.act_h1[..NEAT_GRADUATION_MIN_LATCH - 1].fill(Activation::Latch);
         assert_eq!(neat_graduation_chance(&below), 0.0);
 
         // Some memory => a small positive, capped chance.
         let mut some = Brain::seed_survival();
         zero_latch_memory(&mut some);
-        for i in 0..NEAT_GRADUATION_MIN_LATCH {
-            some.act_h1[i] = Activation::Latch;
-        }
+        some.act_h1[..NEAT_GRADUATION_MIN_LATCH].fill(Activation::Latch);
         let c = neat_graduation_chance(&some);
         assert!(c > 0.0 && c <= NEAT_GRADUATION_MAX_CHANCE);
 

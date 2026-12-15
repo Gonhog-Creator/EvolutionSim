@@ -2030,11 +2030,11 @@ fn render_genealogy_tab(
                                     let mid = (top + bottom.to_vec2()) * 0.5;
                                     painter.line_segment(
                                         [bottom, mid],
-                                        egui::Stroke::new(1.5, line_color),
+                                        egui::Stroke::new(1.5f32, line_color),
                                     );
                                     painter.line_segment(
                                         [mid, top],
-                                        egui::Stroke::new(1.5, line_color),
+                                        egui::Stroke::new(1.5f32, line_color),
                                     );
                                 }
                             }
@@ -2074,9 +2074,9 @@ fn render_genealogy_tab(
                             };
 
                             let stroke = if is_selected {
-                                egui::Stroke::new(3.0, egui::Color32::YELLOW)
+                                egui::Stroke::new(3.0f32, egui::Color32::YELLOW)
                             } else {
-                                egui::Stroke::new(2.5, diet_color)
+                                egui::Stroke::new(2.5f32, diet_color)
                             };
 
                             let corner_radius = 6.0 * zoom;
@@ -2812,9 +2812,9 @@ pub fn draw_neural_network(
             });
             let outline = match act {
                 Some(a) if li == 1 || li == 2 => {
-                    egui::Stroke::new(1.5, activation_outline_color(a))
+                    egui::Stroke::new(1.5f32, activation_outline_color(a))
                 }
-                _ => egui::Stroke::new(0.5, egui::Color32::from_gray(60)),
+                _ => egui::Stroke::new(0.5f32, egui::Color32::from_gray(60)),
             };
             painter.circle_stroke(pos, node_radius, outline);
         }
@@ -3044,8 +3044,10 @@ pub fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32])
         // Outline color encodes the per-node activation gene so the visualizer
         // shows activation diversity at a glance.
         let outline = match node.kind {
-            NodeKind::Hidden => egui::Stroke::new(1.5, activation_outline_color(node.activation)),
-            _ => egui::Stroke::new(0.5, egui::Color32::from_gray(60)),
+            NodeKind::Hidden => {
+                egui::Stroke::new(1.5f32, activation_outline_color(node.activation))
+            }
+            _ => egui::Stroke::new(0.5f32, egui::Color32::from_gray(60)),
         };
         painter.circle_stroke(pos, node_radius, outline);
     }

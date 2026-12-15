@@ -120,28 +120,28 @@ pub fn apply_theme(ctx: &egui::Context) {
 
     // Widgets: dark fill with a visible border — chunky retro chrome.
     style.visuals.widgets.noninteractive.bg_fill = colors.panel;
-    style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, colors.muted);
-    style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BEVEL_LO);
+    style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0f32, colors.muted);
+    style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0f32, BEVEL_LO);
     style.visuals.widgets.inactive.bg_fill = colors.panel_light;
-    style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, colors.text);
-    style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BEVEL_HI);
+    style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0f32, colors.text);
+    style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0f32, BEVEL_HI);
     style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(0x45, 0x4b, 0x52);
-    style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, colors.accent);
-    style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, colors.accent);
+    style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0f32, colors.accent);
+    style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0f32, colors.accent);
     style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(0x4e, 0x54, 0x5c);
-    style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, colors.text);
-    style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, BEVEL_LO);
+    style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0f32, colors.text);
+    style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0f32, BEVEL_LO);
     style.visuals.widgets.open.bg_fill = colors.panel_light;
 
     // Selection.
     style.visuals.selection.bg_fill = colors.accent;
-    style.visuals.selection.stroke = egui::Stroke::new(1.0, colors.text);
+    style.visuals.selection.stroke = egui::Stroke::new(1.0f32, colors.text);
 
     // Hyperlinks.
     style.visuals.hyperlink_color = colors.accent;
 
     // Window border: a visible 2px highlight edge.
-    style.visuals.window_stroke = egui::Stroke::new(2.0, BEVEL_HI);
+    style.visuals.window_stroke = egui::Stroke::new(2.0f32, BEVEL_HI);
 
     // Spacing — a little chunkier than default.
     style.spacing.item_spacing = egui::vec2(SPACING[1], SPACING[1]);
@@ -164,22 +164,22 @@ pub fn paint_bevel(painter: &egui::Painter, rect: egui::Rect, raised: bool) {
     painter.hline(
         inner.left()..=inner.right(),
         inner.top(),
-        egui::Stroke::new(1.0, hi),
+        egui::Stroke::new(1.0f32, hi),
     );
     painter.vline(
         inner.left(),
         inner.top()..=inner.bottom(),
-        egui::Stroke::new(1.0, hi),
+        egui::Stroke::new(1.0f32, hi),
     );
     painter.hline(
         inner.left()..=inner.right(),
         inner.bottom(),
-        egui::Stroke::new(1.0, lo),
+        egui::Stroke::new(1.0f32, lo),
     );
     painter.vline(
         inner.right(),
         inner.top()..=inner.bottom(),
-        egui::Stroke::new(1.0, lo),
+        egui::Stroke::new(1.0f32, lo),
     );
 }
 
@@ -195,7 +195,7 @@ pub fn panel_frame() -> egui::Frame {
     let colors = ThemeColors::load();
     egui::Frame {
         fill: colors.panel,
-        stroke: egui::Stroke::new(1.0, BEVEL_HI),
+        stroke: egui::Stroke::new(1.0f32, BEVEL_HI),
         inner_margin: egui::Margin::same(SPACING_I8[2]),
         corner_radius: egui::CornerRadius::ZERO,
         ..egui::Frame::default()
@@ -245,7 +245,7 @@ pub fn retro_button_fill(
             painter.rect_stroke(
                 rect.shrink(0.5),
                 0.0,
-                egui::Stroke::new(1.0, colors.accent),
+                egui::Stroke::new(1.0f32, colors.accent),
                 egui::StrokeKind::Inside,
             );
         }
@@ -265,7 +265,7 @@ pub fn retro_button_fill(
 pub fn sunken_frame() -> egui::Frame {
     egui::Frame {
         fill: egui::Color32::from_rgb(0x10, 0x12, 0x15),
-        stroke: egui::Stroke::new(1.0, BEVEL_HI),
+        stroke: egui::Stroke::new(1.0f32, BEVEL_HI),
         inner_margin: egui::Margin::symmetric(SPACING_I8[1], SPACING_I8[0]),
         corner_radius: egui::CornerRadius::ZERO,
         ..egui::Frame::default()

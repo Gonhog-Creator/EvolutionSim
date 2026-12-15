@@ -1456,8 +1456,7 @@ pub(crate) fn compute_node_world_transforms(
     let mut angle = Vec::with_capacity(skeleton.nodes.len());
     pos.push(root_pos);
     angle.push(0.0f32);
-    for i in 1..skeleton.nodes.len() {
-        let node = &skeleton.nodes[i];
+    for node in skeleton.nodes.iter().skip(1) {
         let parent = node.parent.unwrap_or(0);
         let world_angle = angle[parent] + node.local_angle;
         let tip = pos[parent] + Vec2::from_angle(world_angle) * node.length;

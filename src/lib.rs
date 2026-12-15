@@ -1,8 +1,4 @@
-//! Library facade exposing internal modules for benchmarks and integration tests.
-//!
-//! The game itself runs from `main.rs`; this file re-declares the same modules
-//! as a library target so `cargo bench` / `cargo test --test ...` can link
-//! against simulation internals without duplicating code.
+//! Shared game modules for the desktop executable, previews, tests and benchmarks.
 
 pub mod analytics;
 pub mod biomes;
