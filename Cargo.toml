@@ -16,10 +16,11 @@ sha2 = "0.11.0"
 bevy_egui = "0.39"
 egui_plot = "0.34"
 
+tempfile = "3.14"
+
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }
 proptest = "1.5"
-tempfile = "3.14"
 
 [[bench]]
 name = "spatial_hash"

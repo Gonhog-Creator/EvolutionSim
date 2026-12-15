@@ -105,6 +105,8 @@ pub fn keyboard_controls(
     mut exit: MessageWriter<AppExit>,
     mut charts_open: ResMut<ChartsOpen>,
     mut layout: ResMut<UiLayout>,
+    mut dialog: Option<ResMut<crate::save::SaveDialogState>>,
+    mut settings: Option<ResMut<crate::ui::settings::SettingsState>>,
 ) {
     match state.get() {
         AppState::Menu => {
@@ -118,6 +120,39 @@ pub fn keyboard_controls(
             }
         }
         AppState::InGame => {
+            if let Some(d) = dialog.as_mut()
+                && d.open
+            {
+                if keys.just_pressed(KeyCode::Escape) {
+                    d.open = false;
+                }
+                return;
+            }
+            if let Some(s) = settings.as_mut()
+                && s.open
+            {
+                if keys.just_pressed(KeyCode::Escape) {
+                    s.open = false;
+                }
+                return;
+            }
+            if keys.just_pressed(KeyCode::F2) && !menu_open.0 {
+                layout.watch = !layout.watch;
+            }
+            if layout.watch && keys.just_pressed(KeyCode::Escape) {
+                layout.watch = false;
+                return;
+            }
+            if keys.just_pressed(KeyCode::KeyG) && !menu_open.0 {
+                layout.watch = false;
+                if layout.right_panel_open || charts_open.0 {
+                    layout.right_panel_open = false;
+                    charts_open.0 = false;
+                } else {
+                    layout.right_tab = crate::ui::layout::RightTab::Analytics;
+                    layout.right_panel_open = true;
+                }
+            }
             if keys.just_pressed(KeyCode::Escape) {
                 if charts_open.0 || layout.right_panel_open {
                     charts_open.0 = false;

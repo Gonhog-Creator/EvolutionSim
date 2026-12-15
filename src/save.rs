@@ -243,6 +243,8 @@ pub(crate) struct SporeRecord {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct WorldRecord {
+    #[serde(default)]
+    layout: Option<(u64, f32, f32)>,
     width: usize,
     height: usize,
     tiles: Vec<Tile>,
@@ -291,6 +293,13 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         let grid = world.resource::<WorldGrid>();
         let (w, h, tiles) = grid.export_tiles();
         WorldRecord {
+            layout: world.get_resource::<Settings>().map(|s| {
+                (
+                    s.simulation.seed,
+                    s.simulation.world_width,
+                    s.simulation.world_height,
+                )
+            }),
             width: w,
             height: h,
             tiles: tiles.to_vec(),
@@ -604,6 +613,21 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
 
     // Restore world grid.
     if let Some(world_rec) = &data.world {
+        if let Some(mut settings) = world.get_resource_mut::<Settings>() {
+            let cfg = &mut settings.simulation;
+            cfg.world_tiles_width = world_rec.width;
+            cfg.world_tiles_height = world_rec.height;
+            if world_rec.layout.is_none() {
+                // Previous builds used the default physical extents at all three tile counts.
+                cfg.world_width = Settings::default().simulation.world_width;
+                cfg.world_height = Settings::default().simulation.world_height;
+            }
+            if let Some((seed, width, height)) = world_rec.layout {
+                cfg.seed = seed;
+                cfg.world_width = width;
+                cfg.world_height = height;
+            }
+        }
         world.insert_resource(WorldGrid::from_tiles(
             world_rec.width,
             world_rec.height,
@@ -989,6 +1013,7 @@ pub struct SaveRequest {
 /// Resource controlling the save-name dialog overlay.
 #[derive(Resource, Default)]
 pub struct SaveDialogState {
+    pub replace: bool,
     pub open: bool,
     pub quit_after: bool,
     pub name: String,
@@ -998,6 +1023,49 @@ pub struct SaveDialogState {
 #[derive(Resource, Default)]
 pub struct PendingLoad {
     pub path: Option<String>,
+    prepared: Option<SaveData>,
+    pub message: Option<String>,
+}
+
+fn read_snapshot(path: &str) -> Result<SaveData, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("Cannot read this save. {e}"))?;
+    let data: SaveData =
+        ron::from_str(&text).map_err(|e| format!("Cannot decode this save. {e}"))?;
+    if data.version > SAVE_VERSION {
+        return Err(format!("Save version {} needs a newer game.", data.version));
+    }
+    let Some(grid) = &data.world else {
+        return Err("The terrain is missing.".into());
+    };
+    if grid.width == 0
+        || grid.height == 0
+        || grid.width.checked_mul(grid.height) != Some(grid.tiles.len())
+        || grid
+            .layout
+            .is_some_and(|(_, w, h)| !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0.)
+    {
+        return Err("The terrain dimensions are damaged.".into());
+    }
+    Ok(data)
+}
+
+impl PendingLoad {
+    pub fn prepare(&mut self, path: &str) -> bool {
+        self.path = None;
+        self.prepared = None;
+        match read_snapshot(path) {
+            Ok(data) => {
+                self.message = None;
+                self.path = Some(path.into());
+                self.prepared = Some(data);
+                true
+            }
+            Err(reason) => {
+                self.message = Some(reason);
+                false
+            }
+        }
+    }
 }
 
 /// Set to true during an OnEnter load so world-generation systems can skip.
@@ -1026,7 +1094,6 @@ impl Plugin for SavePlugin {
                     init_log,
                     init_performance_log,
                     init_autosave,
-                    apply_world_gen_seed,
                 ),
             )
             .add_systems(
@@ -1054,20 +1121,8 @@ impl Plugin for SavePlugin {
     }
 }
 
-/// When entering InGame from WorldGen, apply the chosen seed to Settings.
-fn apply_world_gen_seed(
-    mut settings: ResMut<Settings>,
-    gen_state: Res<crate::world_gen::WorldGenState>,
-    pending_load: Res<PendingLoad>,
-) {
-    // Only apply seed if we're not loading a save
-    if pending_load.path.is_none() {
-        settings.simulation.seed = gen_state.seed;
-    }
-}
-
-/// Build a `SaveData` snapshot from the current simulation state.
 fn build_save_data(
+    settings: &Settings,
     rng: &crate::sim::SimRng,
     stats: &SimStats,
     analytics: &AnalyticsData,
@@ -1271,6 +1326,11 @@ fn build_save_data(
 
     let (w, h, tiles_slice) = grid.export_tiles();
     let world = WorldRecord {
+        layout: Some((
+            settings.simulation.seed,
+            settings.simulation.world_width,
+            settings.simulation.world_height,
+        )),
         width: w,
         height: h,
         tiles: tiles_slice.to_vec(),
@@ -1295,29 +1355,27 @@ fn build_save_data(
     }
 }
 
-/// Serialize `SaveData` and write it to disk, logging the result.
-fn write_save_data(data: &SaveData, path: &str, stats: &SimStats) {
-    if let Err(e) = fs::create_dir_all("saves") {
-        error!("save: failed to create saves dir: {e}");
-        return;
-    }
-    match ron::ser::to_string_pretty(data, ron::ser::PrettyConfig::default()) {
-        Ok(text) => match fs::write(path, text) {
-            Ok(_) => {
-                info!(
-                    "save: wrote {} creatures, {} plants, {} stems, {} buds, {} microbes to {path}",
-                    data.creatures.len(),
-                    data.plants.len(),
-                    data.stems.len(),
-                    data.food_buds.len(),
-                    data.microbes.len(),
-                );
-                write_genealogy_log(&data.analytics, stats.elapsed, path);
-            }
-            Err(e) => error!("save: write failed: {e}"),
-        },
-        Err(e) => error!("save: serialize failed: {e}"),
-    }
+/// Keep the last working file until the complete replacement has been flushed.
+fn replace_snapshot(
+    path: &std::path::Path,
+    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    write(tmp.as_file_mut())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+fn write_save_data(data: &SaveData, path: &str, stats: &SimStats) -> Result<(), String> {
+    let text = ron::ser::to_string_pretty(data, ron::ser::PrettyConfig::default())
+        .map_err(|e| e.to_string())?;
+    replace_snapshot(path.as_ref(), |out| out.write_all(text.as_bytes()))
+        .map_err(|e| e.to_string())?;
+    write_genealogy_log(&data.analytics, stats.elapsed, path);
+    Ok(())
 }
 
 /// Computes the path for the given rotating autosave slot.
@@ -1394,6 +1452,7 @@ fn autosave_system(
 
     let _start = std::time::Instant::now();
     let data = build_save_data(
+        &settings,
         &rng,
         &stats,
         &analytics,
@@ -1411,7 +1470,11 @@ fn autosave_system(
     );
     let slots = settings.simulation.autosave_slots.max(1);
     let path = autosave_path(slot.index);
-    write_save_data(&data, &path, &stats);
+    if let Err(err) = write_save_data(&data, &path, &stats) {
+        timings.record("save", _start.elapsed());
+        toasts.error(time.elapsed_secs(), format!("Autosave failed. {err}"));
+        return;
+    }
     slot.index = (slot.index + 1) % slots;
     timings.record("save", _start.elapsed());
     toasts.success(time.elapsed_secs(), format!("Autosaved to {}", path));
@@ -1421,8 +1484,14 @@ fn autosave_system(
     let _ = AUTOSAVE_DIR_GLOBAL.set(AUTOSAVE_DIR.to_string());
 }
 
+pub(crate) fn manual_stem(name: &str) -> String {
+    name.trim()
+        .replace(|c: char| !c.is_alphanumeric() && c != '-' && c != '_', "_")
+}
+
 /// Handles save requests from the pause menu and quit-after-save.
 fn handle_save_request(
+    settings: Res<Settings>,
     mut save_request: ResMut<SaveRequest>,
     keys: Res<ButtonInput<KeyCode>>,
     mut next_state: ResMut<NextState<AppState>>,
@@ -1482,6 +1551,7 @@ fn handle_save_request(
 
     let _start = std::time::Instant::now();
     let data = build_save_data(
+        &settings,
         &rng,
         &stats,
         &analytics,
@@ -1503,9 +1573,16 @@ fn handle_save_request(
         .as_deref()
         .filter(|s| !s.is_empty())
         .unwrap_or("save");
-    let safe_name = name.replace(|c: char| !c.is_alphanumeric() && c != '-' && c != '_', "_");
+    let safe_name = manual_stem(name);
     let path = format!("saves/{safe_name}.ron");
-    write_save_data(&data, &path, &stats);
+    if let Err(err) = write_save_data(&data, &path, &stats) {
+        timings.record("save", _start.elapsed());
+        toasts.error(time.elapsed_secs(), format!("Could not save {path}. {err}"));
+        save_request.requested = false;
+        save_request.quit_after = false;
+        save_request.name = None;
+        return;
+    }
     timings.record("save", _start.elapsed());
     toasts.success(time.elapsed_secs(), format!("Saved to {}", path));
 
@@ -1529,21 +1606,19 @@ pub(crate) fn load_on_enter(world: &mut World) {
         }
     };
 
-    let text = match fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) => {
-            error!("load_on_enter: cannot read {path}: {e}");
-            return;
-        }
+    let mut data = match world.resource_mut::<PendingLoad>().prepared.take() {
+        Some(data) => data,
+        None => match read_snapshot(&path) {
+            Ok(data) => data,
+            Err(err) => {
+                world.resource_mut::<PendingLoad>().message = Some(err);
+                world
+                    .resource_mut::<NextState<AppState>>()
+                    .set(AppState::LoadSave);
+                return;
+            }
+        },
     };
-    let mut data: SaveData = match ron::from_str(&text) {
-        Ok(d) => d,
-        Err(e) => {
-            error!("load_on_enter: parse failed: {e}");
-            return;
-        }
-    };
-
     let elapsed = world.resource::<SimStats>().elapsed;
     let mut log = world.resource_mut::<SimLog>();
     if !verify_save_version(&data, &mut log, elapsed) {
@@ -1568,21 +1643,33 @@ fn load_system_exclusive(world: &mut World) {
         return;
     };
 
-    let text = match fs::read_to_string(&load_path) {
-        Ok(text) => text,
-        Err(error) => {
-            error!("load: cannot read {load_path}: {error}");
-            return;
-        }
-    };
-    let mut data: SaveData = match ron::from_str(&text) {
+    let mut data = match read_snapshot(&load_path) {
         Ok(data) => data,
-        Err(error) => {
-            error!("load: parse failed: {error}");
+        Err(err) => {
+            let t = world.resource::<Time>().elapsed_secs();
+            world
+                .resource_mut::<crate::ui::notifications::Toasts>()
+                .error(t, err);
             return;
         }
     };
-
+    if let Some(grid) = &data.world {
+        let cfg = &world.resource::<Settings>().simulation;
+        if (cfg.world_tiles_width, cfg.world_tiles_height) != (grid.width, grid.height)
+            || grid
+                .layout
+                .is_some_and(|(_, w, h)| (w, h) != (cfg.world_width, cfg.world_height))
+        {
+            let t = world.resource::<Time>().elapsed_secs();
+            world
+                .resource_mut::<crate::ui::notifications::Toasts>()
+                .error(
+                    t,
+                    "Different map size. Open this save from the Ocean Archive.",
+                );
+            return;
+        }
+    }
     let elapsed = world.resource::<SimStats>().elapsed;
     if !verify_save_version(&data, &mut world.resource_mut::<SimLog>(), elapsed) {
         return;
@@ -2835,6 +2922,58 @@ mod tests {
         }
     }
 
+    #[test]
+    fn prepared_snapshot_survives_file_change_and_rejects_bad_terrain() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("bay.ron");
+        let file = path.to_str().unwrap();
+        let mut data = minimal_fixture_data();
+        let grid = WorldGrid::new(12, 13);
+        data.world = Some(WorldRecord {
+            width: 12,
+            height: 13,
+            layout: Some((4242, 240., 260.)),
+            tiles: grid.export_tiles().2.to_vec(),
+        });
+        let mut pending = PendingLoad::default();
+        let write = |data: &SaveData| {
+            replace_snapshot(&path, |f| {
+                f.write_all(ron::to_string(data).unwrap().as_bytes())
+            })
+            .unwrap()
+        };
+        write(&data);
+        assert!(pending.prepare(file));
+        data.world.as_mut().unwrap().tiles.pop();
+        write(&data);
+        let snapshot = pending.prepared.take().unwrap();
+        assert_eq!(snapshot.world.as_ref().unwrap().tiles.len(), 156);
+        assert!(!pending.prepare(file));
+        assert!(pending.path.is_none());
+        data.version = SAVE_VERSION + 1;
+        write(&data);
+        assert!(read_snapshot(file).err().unwrap().contains("newer"));
+    }
+
+    #[test]
+    fn interrupted_write_preserves_previous_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("tank.ron");
+        replace_snapshot(&p, |f| f.write_all(b"original")).unwrap();
+        assert!(
+            replace_snapshot(&p, |f| {
+                f.write_all(b"incomplete")?;
+                Err(std::io::Error::other("disk full"))
+            })
+            .is_err()
+        );
+        assert_eq!(fs::read(&p).unwrap(), b"original");
+        replace_snapshot(&p, |f| f.write_all(b"replacement")).unwrap();
+        assert_eq!(fs::read(&p).unwrap(), b"replacement");
+        let mut pending = PendingLoad::default();
+        assert!(!pending.prepare(p.to_str().unwrap()));
+        assert!(pending.path.is_none() && pending.message.is_some());
+    }
     #[test]
     fn autosave_path_uses_correct_format() {
         assert_eq!(autosave_path(0), "saves/autosave-0.ron");

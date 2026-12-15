@@ -32,6 +32,11 @@ impl ThemeColors {
 
     /// Load theme colors from the palette YAML file at compile time.
     pub fn load() -> Self {
+        static COLORS: std::sync::OnceLock<ThemeColors> = std::sync::OnceLock::new();
+        *COLORS.get_or_init(Self::parse)
+    }
+
+    fn parse() -> Self {
         let yaml = include_str!("../../assets/style/palette.yaml");
         // Simple line-based parser for the `ui:` section.
         let mut panel = "#17232d";
@@ -92,8 +97,7 @@ const BEVEL_LO: egui::Color32 = egui::Color32::from_rgb(0x10, 0x12, 0x14);
 
 /// Apply the EvolutionSim theme to an egui context.
 ///
-/// Retro/90s Factorio-style: hard square corners, visible borders, dark
-/// gunmetal panels, amber accents, no shadows or rounded corners.
+/// Underwater instrument panels with restrained highlights.
 pub fn apply_theme(ctx: &egui::Context) {
     let colors = ThemeColors::load();
     let mut style = egui::Style::default();
@@ -104,8 +108,8 @@ pub fn apply_theme(ctx: &egui::Context) {
     style.visuals.extreme_bg_color = egui::Color32::from_rgb(0x14, 0x16, 0x19);
     style.visuals.faint_bg_color = colors.panel_light;
 
-    // Square corners everywhere — the retro look.
-    let square = egui::CornerRadius::ZERO;
+    // Keep controls compact for dense telemetry.
+    let square = egui::CornerRadius::same(5);
     style.visuals.widgets.noninteractive.corner_radius = square;
     style.visuals.widgets.inactive.corner_radius = square;
     style.visuals.widgets.hovered.corner_radius = square;
@@ -120,7 +124,7 @@ pub fn apply_theme(ctx: &egui::Context) {
 
     // Widgets: dark fill with a visible border — chunky retro chrome.
     style.visuals.widgets.noninteractive.bg_fill = colors.panel;
-    style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0f32, colors.muted);
+    style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0f32, colors.text);
     style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0f32, BEVEL_LO);
     style.visuals.widgets.inactive.bg_fill = colors.panel_light;
     style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0f32, colors.text);
@@ -134,7 +138,7 @@ pub fn apply_theme(ctx: &egui::Context) {
     style.visuals.widgets.open.bg_fill = colors.panel_light;
 
     // Selection.
-    style.visuals.selection.bg_fill = colors.accent;
+    style.visuals.selection.bg_fill = egui::Color32::from_rgb(23, 83, 86);
     style.visuals.selection.stroke = egui::Stroke::new(1.0f32, colors.text);
 
     // Hyperlinks.
@@ -216,49 +220,12 @@ pub fn retro_button_fill(
     fill: Option<egui::Color32>,
 ) -> egui::Response {
     let colors = ThemeColors::load();
-    let (rect, response) = ui.allocate_exact_size(min_size, egui::Sense::click());
-
-    let base = fill.unwrap_or(colors.panel_light);
-    let bg = if response.is_pointer_button_down_on() {
-        // Pressed: darker + sunken bevel.
-        egui::Color32::from_rgb(
-            base.r().saturating_sub(20),
-            base.g().saturating_sub(20),
-            base.b().saturating_sub(20),
-        )
-    } else if response.hovered() {
-        egui::Color32::from_rgb(
-            base.r().saturating_add(16),
-            base.g().saturating_add(16),
-            base.b().saturating_add(16),
-        )
-    } else {
-        base
-    };
-
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        painter.rect_filled(rect, 0.0, bg);
-        paint_bevel(painter, rect, !response.is_pointer_button_down_on());
-        if response.hovered() {
-            // Amber edge on hover.
-            painter.rect_stroke(
-                rect.shrink(0.5),
-                0.0,
-                egui::Stroke::new(1.0f32, colors.accent),
-                egui::StrokeKind::Inside,
-            );
-        }
-        let text_pos = egui::pos2(rect.center().x, rect.center().y);
-        painter.text(
-            text_pos,
-            egui::Align2::CENTER_CENTER,
-            label,
-            egui::FontId::monospace(14.0),
-            colors.text,
-        );
-    }
-    response
+    ui.add(
+        egui::Button::new(egui::RichText::new(label).strong().color(colors.text))
+            .min_size(min_size)
+            .fill(fill.unwrap_or(colors.panel_light))
+            .corner_radius(5),
+    )
 }
 
 /// A sunken (inset) input-field frame — dark fill + inverted bevel.
@@ -326,7 +293,7 @@ mod tests {
     #[test]
     fn theme_colors_load_from_yaml() {
         let colors = ThemeColors::load();
-        assert_eq!(colors.panel, egui::Color32::from_rgb(0x1e, 0x21, 0x26));
-        assert_eq!(colors.accent, egui::Color32::from_rgb(0xe8, 0xa3, 0x3d));
+        assert_eq!(colors.panel, egui::Color32::from_rgb(0x10, 0x20, 0x2b));
+        assert_eq!(colors.accent, egui::Color32::from_rgb(0x75, 0xe2, 0xcc));
     }
 }

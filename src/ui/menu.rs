@@ -15,6 +15,54 @@ use crate::state::AppState;
 use crate::ui::theme;
 use crate::world_gen::{SaveFileList, WorldGenState, format_datetime, random_seed};
 
+/// Decorative bathymetry. The home screen consumes no simulation randomness.
+fn paint_basin(ui: &egui::Ui) {
+    use egui::{Color32, Stroke, pos2};
+    let r = ui.max_rect();
+    let painter = ui.painter();
+    let xy = |u: f32, v: f32| pos2(r.left() + u * r.width(), r.top() + v * r.height());
+    let mut water = egui::Mesh::default();
+    for (y, col) in [
+        (0., Color32::from_rgb(19, 66, 79)),
+        (0.43, Color32::from_rgb(8, 29, 44)),
+        (1., Color32::from_rgb(3, 12, 25)),
+    ] {
+        water.colored_vertex(xy(0., y), col);
+        water.colored_vertex(xy(1., y), col);
+    }
+    water.indices.extend([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4]);
+    painter.add(water);
+    for band in 0..19 {
+        let j = band as f32;
+        let points = (0..=120)
+            .map(|i| {
+                let x = i as f32 / 120.;
+                let y = 0.58
+                    + 0.023 * j
+                    + 0.29 * (x * std::f32::consts::PI).sin()
+                    + 0.038 * (x * 22. + j * 0.15).sin()
+                    + 0.016 * (x * 47. + j * 0.12).cos();
+                xy(x, y)
+            })
+            .collect();
+        painter.add(egui::Shape::line(
+            points,
+            Stroke::new(1_f32, Color32::from_rgba_unmultiplied(83, 191, 186, 62)),
+        ));
+    }
+    for i in 0..160 {
+        let n = i as f32;
+        let x = (n * 0.618034).fract();
+        let y = (n * 1.812 + n.sin()).rem_euclid(1.);
+        if (x - 0.5).abs() > 0.21 || y < 0.12 {
+            painter.circle_filled(
+                xy(x, y),
+                0.7 + (n * 0.127).fract(),
+                Color32::from_rgba_unmultiplied(132, 245, 221, 85),
+            );
+        }
+    }
+}
 /// Render the egui main menu screen.
 #[allow(clippy::too_many_arguments)]
 pub fn main_menu_system(
@@ -26,6 +74,8 @@ pub fn main_menu_system(
     mut test_menu_open: Local<bool>,
     mut crash_report: ResMut<crate::save::CrashReport>,
     keyboard: Res<ButtonInput<KeyCode>>,
+    list: Res<SaveFileList>,
+    mut pending: ResMut<crate::save::PendingLoad>,
 ) {
     let Ok(ctx) = ctx.ctx_mut() else {
         return;
@@ -36,8 +86,9 @@ pub fn main_menu_system(
     egui::CentralPanel::default()
         .frame(egui::Frame::default().fill(egui::Color32::from_rgb(0x0d, 0x0f, 0x12)))
         .show(ctx, |ui| {
+            paint_basin(ui);
             ui.vertical_centered(|ui| {
-                ui.add_space(100.0);
+                ui.add_space((ui.available_height() * 0.16).min(130.));
                 ui.label(
                     egui::RichText::new("EVOLUTION SIM")
                         .strong()
@@ -46,18 +97,37 @@ pub fn main_menu_system(
                         .size(42.0),
                 );
                 ui.label(
-                    egui::RichText::new("an underwater evolution sandbox")
-                        .monospace()
-                        .color(colors.muted)
-                        .size(13.0),
+                    egui::RichText::new(
+                        "Observe an ocean. Follow a family. Discover what survived.",
+                    )
+                    .monospace()
+                    .color(colors.muted)
+                    .size(13.0),
                 );
-                ui.add_space(50.0);
+                ui.add_space(28.);
+                if let Some(f) = list.files.first() {
+                    if theme::retro_button_fill(
+                        ui,
+                        "CONTINUE",
+                        egui::vec2(240., 44.),
+                        Some(egui::Color32::from_rgb(24, 91, 92)),
+                    )
+                    .clicked()
+                    {
+                        open_world(&mut pending, &mut next_state, &f.path);
+                    }
+                    ui.weak(format!("{}   ·   {}", f.name, format_datetime(f.modified)));
+                    ui.add_space(10.);
+                }
+                if let Some(err) = &pending.message {
+                    ui.colored_label(colors.danger, err);
+                }
 
-                if theme::retro_button(ui, "NEW WORLD", egui::vec2(240.0, 38.0)).clicked() {
+                if theme::retro_button(ui, "NEW OCEAN", egui::vec2(240.0, 38.0)).clicked() {
                     next_state.set(AppState::WorldGen);
                 }
                 ui.add_space(10.0);
-                if theme::retro_button(ui, "LOAD SAVE", egui::vec2(240.0, 38.0)).clicked() {
+                if theme::retro_button(ui, "OCEAN ARCHIVE", egui::vec2(240.0, 38.0)).clicked() {
                     // Ctrl/Cmd+click opens the test-scenarios menu (dev feature).
                     if keyboard.pressed(KeyCode::ControlLeft)
                         || keyboard.pressed(KeyCode::ControlRight)
@@ -86,8 +156,8 @@ pub fn main_menu_system(
                 ui.set_max_width(420.0);
                 ui.label(
                     egui::RichText::new(
-                        "The last session ended unexpectedly. Your most recent autosave \
-                         was preserved as saves/emergency-save.ron.",
+                        "The last session ended unexpectedly. Check the Ocean Archive \
+                         for a recovery save.",
                     )
                     .monospace()
                     .size(12.0),
@@ -163,269 +233,343 @@ impl WorldSizePreset {
     }
 }
 
-/// Render the egui world gen screen — Factorio-style: a left "MAP GENERATION"
-/// control panel (seed, size, buttons) beside a live world preview.
-/// Writes the real `WorldGenState` (seed) and `Settings` (world size) so
-/// `apply_world_gen_seed` picks it up.
-pub fn world_gen_screen_system(
-    mut ctx: EguiContexts,
-    mut next_state: ResMut<NextState<AppState>>,
-    mut gen_state: ResMut<WorldGenState>,
-    mut settings: ResMut<Settings>,
-    mut size_preset: Local<WorldSizePreset>,
-    mut images: ResMut<Assets<Image>>,
-    mut preview_tex: Local<Option<(Handle<Image>, egui::TextureId)>>,
-) {
-    // Regenerate the preview when the seed or size changes.
-    let (pw, ph) = size_preset.dims();
-    let settings_changed =
-        settings.simulation.world_tiles_width != pw || settings.simulation.world_tiles_height != ph;
-    if settings_changed {
-        settings.simulation.world_tiles_width = pw;
-        settings.simulation.world_tiles_height = ph;
-    }
-    if gen_state.preview_seed != gen_state.seed || settings_changed {
-        let image = crate::world_gen::create_preview_image(gen_state.seed, &settings);
-        let handle = images.add(image);
-        let tex_id = ctx.add_image(bevy_egui::EguiTextureHandle::Strong(handle.clone()));
-        *preview_tex = Some((handle, tex_id));
-        gen_state.preview_seed = gen_state.seed;
-    }
-
-    let Ok(ctx) = ctx.ctx_mut() else {
-        return;
-    };
-    theme::apply_theme(ctx);
-    let colors = theme::ThemeColors::load();
-
-    egui::CentralPanel::default()
-        .frame(egui::Frame::default().fill(egui::Color32::from_rgb(0x0d, 0x0f, 0x12)))
-        .show(ctx, |ui| {
-            // Center the whole layout vertically.
-            ui.vertical_centered(|ui| {
-                ui.add_space(24.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    // ── Left control panel ──
-                    ui.vertical(|ui| {
-                        theme::panel_frame().show(ui, |ui| {
-                            ui.set_width(340.0);
-                            ui.set_min_height(ui.available_height() - 24.0);
-
-                    ui.label(
-                        egui::RichText::new("MAP GENERATION")
-                            .strong()
-                            .monospace()
-                            .color(colors.accent)
-                            .size(22.0),
-                    );
-                    ui.separator();
-                    ui.add_space(8.0);
-
-                    ui.label(
-                        egui::RichText::new("Seed")
-                            .monospace()
-                            .color(colors.muted)
-                            .size(12.0),
-                    );
-                    ui.horizontal(|ui| {
-                        theme::sunken_frame().show(ui, |ui| {
-                            let resp = ui.add(
-                                egui::TextEdit::singleline(&mut gen_state.seed_str)
-                                    .desired_width(190.0)
-                                    .font(egui::FontId::monospace(14.0))
-                                    .frame(false),
-                            );
-                            if resp.changed() {
-                                gen_state.seed =
-                                    gen_state.seed_str.parse::<u64>().unwrap_or(0);
-                            }
-                        });
-                        if theme::retro_button(ui, "RND", egui::vec2(60.0, 28.0)).clicked() {
-                            gen_state.seed = random_seed();
-                            gen_state.seed_str = gen_state.seed.to_string();
-                        }
-                    });
-                    ui.add_space(14.0);
-
-                    ui.label(
-                        egui::RichText::new("World Size")
-                            .monospace()
-                            .color(colors.muted)
-                            .size(12.0),
-                    );
-                    ui.horizontal(|ui| {
-                        for preset in [
-                            WorldSizePreset::Small,
-                            WorldSizePreset::Medium,
-                            WorldSizePreset::Large,
-                        ] {
-                            let selected = *size_preset == preset;
-                            let label = match preset {
-                                WorldSizePreset::Small => "S",
-                                WorldSizePreset::Medium => "M",
-                                WorldSizePreset::Large => "L",
-                            };
-                            let fill = if selected {
-                                Some(egui::Color32::from_rgb(0x4a, 0x5e, 0x3a))
-                            } else {
-                                None
-                            };
-                            if theme::retro_button_fill(
-                                ui,
-                                label,
-                                egui::vec2(48.0, 28.0),
-                                fill,
-                            )
-                            .clicked()
-                            {
-                                *size_preset = preset;
-                            }
-                        }
-                        ui.label(
-                            egui::RichText::new(match *size_preset {
-                                WorldSizePreset::Small => "80x80",
-                                WorldSizePreset::Medium => "120x120",
-                                WorldSizePreset::Large => "160x160",
-                            })
-                            .monospace()
-                            .color(colors.muted)
-                            .size(11.0),
-                        );
-                    });
-                    ui.add_space(14.0);
-
-                    ui.label(
-                        egui::RichText::new("Options")
-                            .monospace()
-                            .color(colors.muted)
-                            .size(12.0),
-                    );
-                    ui.label(
-                        egui::RichText::new(
-                            "Biomes, ores, and water are generated\nfrom the seed. Same seed = same world.",
-                        )
-                        .monospace()
-                        .color(colors.text)
-                        .size(11.0),
-                    );
-
-                    // Push buttons to the bottom.
-                    let remaining = ui.available_height() - 84.0;
-                    if remaining > 0.0 {
-                        ui.add_space(remaining);
-                    }
-
-                    ui.separator();
-                    ui.add_space(8.0);
-                    let valid = !gen_state.seed_str.is_empty();
-                    ui.add_enabled_ui(valid, |ui| {
-                        if theme::retro_button_fill(
-                            ui,
-                            "GENERATE",
-                            egui::vec2(160.0, 34.0),
-                            Some(egui::Color32::from_rgb(0x2e, 0x5e, 0x2e)),
-                        )
-                        .clicked()
-                        {
-                            next_state.set(AppState::InGame);
-                        }
-                    });
-                    ui.add_space(6.0);
-                    if theme::retro_button(ui, "BACK", egui::vec2(160.0, 30.0)).clicked() {
-                        next_state.set(AppState::Menu);
-                    }
-                    });
-                });
-
-                // ── Right: live world preview + legend ──
-                ui.add_space(10.0);
-                ui.vertical(|ui| {
-                    ui.set_width(ui.available_width());
-                    if let Some((_, tex_id)) = preview_tex.as_ref() {
-                        let avail = ui.available_size();
-                        let side = (avail.x.min(avail.y - 60.0)).max(64.0);
-                        theme::panel_frame().show(ui, |ui| {
-                            ui.add(
-                                egui::Image::new((*tex_id, egui::vec2(side, side)))
-                                    .corner_radius(0.0),
-                            );
-                        });
-                        ui.add_space(6.0);
-                        ui.label(
-                            egui::RichText::new(format!("SEED: {}", gen_state.seed))
-                                .monospace()
-                                .color(colors.muted)
-                                .size(11.0),
-                        );
-                    } else {
-                        ui.label("generating preview...");
-                    }
-                });
-                });
-            });
-        });
+#[derive(Default)]
+pub struct Survey {
+    size: WorldSizePreset,
+    layer: usize,
+    preview: Option<(
+        u64,
+        usize,
+        usize,
+        crate::world::WorldGrid,
+        egui::TextureHandle,
+    )>,
 }
 
-/// Render the egui load/save screen. Lists `SaveFileList` (populated by
-/// `refresh_save_file_list` on state enter); clicking a save sets
-/// `PendingLoad.path` and transitions to InGame.
-pub fn load_save_screen_system(
+fn survey_texture(
+    ctx: &egui::Context,
+    grid: &crate::world::WorldGrid,
+    layer: usize,
+) -> egui::TextureHandle {
+    let mut pixels = Vec::with_capacity(grid.width * grid.height);
+    for y in 0..grid.height {
+        for x in 0..grid.width {
+            let t = grid.tile(x, y);
+            let (r, g, b) = crate::world_gen::tile_color(&t.kind, t.biome);
+            let v = match layer {
+                1 => (t.temperature + 10.) / 60.,
+                2 => t.oxygen / 12.,
+                3 => t.nutrients,
+                _ => 0.,
+            }
+            .clamp(0., 1.);
+            let color = if layer == 0 {
+                egui::Color32::from_rgb(r, g, b)
+            } else if layer == 1 {
+                egui::Color32::from_rgb(
+                    (32. + 220. * v) as u8,
+                    (70. + 86. * v) as u8,
+                    (193. - 150. * v) as u8,
+                )
+            } else {
+                egui::Color32::from_rgb(
+                    (8. + 85. * v) as u8,
+                    (24. + 207. * v) as u8,
+                    (46. + 140. * v) as u8,
+                )
+            };
+            pixels.push(color);
+        }
+    }
+    ctx.load_texture(
+        "world-survey",
+        egui::ColorImage::new([grid.width, grid.height], pixels),
+        egui::TextureOptions::NEAREST,
+    )
+}
+
+pub fn world_gen_screen_system(
     mut ctx: EguiContexts,
-    mut next_state: ResMut<NextState<AppState>>,
-    save_list: Res<SaveFileList>,
-    mut pending_load: ResMut<crate::save::PendingLoad>,
+    mut next: ResMut<NextState<AppState>>,
+    mut draft: ResMut<WorldGenState>,
+    mut settings: ResMut<Settings>,
+    mut survey: Local<Survey>,
+    mut scenario: ResMut<crate::state::TestScenarioMode>,
 ) {
-    let Ok(ctx) = ctx.ctx_mut() else {
-        return;
-    };
+    let Ok(ctx) = ctx.ctx_mut() else { return };
     theme::apply_theme(ctx);
-    let colors = theme::ThemeColors::load();
+    draw_survey(
+        ctx,
+        &mut next,
+        &mut draft,
+        &mut settings,
+        &mut survey,
+        &mut scenario,
+    );
+}
 
-    egui::CentralPanel::default()
-        .frame(egui::Frame::default().fill(egui::Color32::from_rgb(0x0d, 0x0f, 0x12)))
+fn draw_survey(
+    ctx: &egui::Context,
+    next: &mut NextState<AppState>,
+    draft: &mut WorldGenState,
+    settings: &mut Settings,
+    survey: &mut Survey,
+    scenario: &mut crate::state::TestScenarioMode,
+) {
+    let c = theme::ThemeColors::load();
+    egui::SidePanel::left("survey-controls")
+        .exact_width(280.)
+        .resizable(false)
         .show(ctx, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(60.0);
-                ui.label(
-                    egui::RichText::new("LOAD SAVE")
-                        .strong()
-                        .monospace()
-                        .color(colors.accent)
-                        .size(28.0),
-                );
-                ui.add_space(24.0);
-
-                if save_list.files.is_empty() {
-                    ui.label(
-                        egui::RichText::new(
-                            "No save files found.\nPress F5 or Save Game in-game to create a save.",
-                        )
-                        .monospace()
-                        .color(colors.muted),
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_space(24.);
+                ui.colored_label(c.accent, "NEW OCEAN");
+                ui.heading("Choose a habitat");
+                ui.label("Explore the starting conditions before life takes hold.");
+                ui.add_space(20.);
+                ui.strong("World seed");
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut draft.seed_str).desired_width(165.));
+                    if ui.button("Reroll").clicked() {
+                        draft.seed_str = random_seed().to_string();
+                    }
+                });
+                let seed = draft.seed_str.trim().parse::<u64>();
+                if seed.is_err() {
+                    ui.colored_label(
+                        c.warning,
+                        "Enter a whole number from 0 to 18446744073709551615.",
                     );
-                } else {
-                    egui::ScrollArea::vertical()
-                        .max_height(420.0)
-                        .show(ui, |ui| {
-                            for file in &save_list.files {
-                                let datetime = format_datetime(file.modified);
-                                let label = format!("{:<20}  {}", file.name, datetime);
-                                if theme::retro_button(ui, &label, egui::vec2(520.0, 32.0))
-                                    .clicked()
-                                {
-                                    bevy::log::info!("load_save: selected {}", file.name);
-                                    pending_load.path = Some(file.path.clone());
-                                    next_state.set(AppState::InGame);
-                                }
-                                ui.add_space(4.0);
-                            }
-                        });
                 }
-                ui.add_space(20.0);
-                if theme::retro_button(ui, "BACK", egui::vec2(160.0, 32.0)).clicked() {
-                    next_state.set(AppState::Menu);
+                ui.add_space(16.);
+                ui.strong("Basin size");
+                for (size, name) in [
+                    (WorldSizePreset::Small, "Cove"),
+                    (WorldSizePreset::Medium, "Bay"),
+                    (WorldSizePreset::Large, "Sea"),
+                ] {
+                    let (w, h) = size.dims();
+                    ui.selectable_value(
+                        &mut survey.size,
+                        size,
+                        format!("{name}   ·   {w} × {h} tiles"),
+                    );
+                }
+                ui.add_space(20.);
+                ui.label("Hover over the survey to inspect a tile. The world starts paused.");
+                ui.add_space(12.);
+                if ui
+                    .add_enabled(
+                        seed.is_ok(),
+                        egui::Button::new("Create ocean").min_size(egui::vec2(215., 38.)),
+                    )
+                    .clicked()
+                    && let Ok(seed) = seed
+                {
+                    draft.seed = seed;
+                    let (w, h) = survey.size.dims();
+                    let cfg = &mut settings.simulation;
+                    cfg.seed = seed;
+                    cfg.world_tiles_width = w;
+                    cfg.world_tiles_height = h;
+                    cfg.world_width = w as f32 * 20.;
+                    cfg.world_height = h as f32 * 20.;
+                    *scenario = crate::state::TestScenarioMode::None;
+                    next.set(AppState::InGame);
+                }
+                if ui.button("Back to home").clicked() {
+                    next.set(AppState::Menu);
                 }
             });
         });
+    egui::CentralPanel::default().show(ctx, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (i, label) in ["Terrain", "Temperature", "Oxygen", "Nutrients"]
+                .iter()
+                .enumerate()
+            {
+                ui.selectable_value(&mut survey.layer, i, *label);
+            }
+        });
+        let Ok(seed) = draft.seed_str.trim().parse::<u64>() else {
+            return;
+        };
+        let (w, h) = survey.size.dims();
+        if survey
+            .preview
+            .as_ref()
+            .is_none_or(|p| (p.0, p.1, p.2) != (seed, w, survey.layer))
+        {
+            let grid = crate::world_gen::generate_basin(seed, w, h);
+            let texture = survey_texture(ctx, &grid, survey.layer);
+            survey.preview = Some((seed, w, survey.layer, grid, texture));
+        }
+        let (_, _, _, grid, texture) = survey.preview.as_ref().unwrap();
+        let side = ui
+            .available_width()
+            .min(ui.available_height() - 60.)
+            .max(32.);
+        ui.vertical_centered(|ui| {
+            let response = ui.add(
+                egui::Image::new((texture.id(), egui::Vec2::splat(side)))
+                    .sense(egui::Sense::hover()),
+            );
+            ui.label(
+                [
+                    "Terrain and biomes",
+                    "Blue   −10 °C   to   amber   50 °C",
+                    "Dark   0   to   bright   12 mg/L",
+                    "Dark   depleted   to   bright   full",
+                ][survey.layer],
+            );
+            if let Some(p) = response.hover_pos() {
+                let uv = (p - response.rect.min) / side;
+                let x = ((uv.x * w as f32) as usize).min(w - 1);
+                let y = ((uv.y * h as f32) as usize).min(h - 1);
+                let t = grid.tile(x, y);
+                ui.monospace(format!(
+                    "({x}, {y})   {:?}   {:?}   {:.1} °C   O₂ {:.1} mg/L   Food {:.0}%",
+                    t.biome,
+                    t.kind,
+                    t.temperature,
+                    t.oxygen,
+                    t.nutrients * 100.
+                ));
+            }
+        });
+    });
+}
+
+fn open_world(pending: &mut crate::save::PendingLoad, next: &mut NextState<AppState>, path: &str) {
+    if pending.prepare(path) {
+        next.set(AppState::InGame);
+    }
+}
+
+pub fn load_save_screen_system(
+    mut ctx: EguiContexts,
+    mut next: ResMut<NextState<AppState>>,
+    mut list: ResMut<SaveFileList>,
+    mut pending: ResMut<crate::save::PendingLoad>,
+    mut search: Local<String>,
+    mut filter: Local<usize>,
+) {
+    let Ok(ctx) = ctx.ctx_mut() else { return };
+    theme::apply_theme(ctx);
+    let c = theme::ThemeColors::load();
+    egui::CentralPanel::default().show(ctx, |ui| {
+        ui.add_space(16.);
+        ui.horizontal(|ui| {
+            if ui.button("Home").clicked() {
+                pending.message = None;
+                next.set(AppState::Menu);
+            }
+            ui.heading("Ocean archive");
+            if ui.button("Refresh").clicked() {
+                list.files = crate::world_gen::scan_save_files();
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut *search).hint_text("Find a save"));
+            for (i, name) in ["All", "Manual", "Autosaves", "Recovery"]
+                .iter()
+                .enumerate()
+            {
+                ui.selectable_value(&mut *filter, i, *name);
+            }
+        });
+        if let Some(m) = &pending.message {
+            ui.colored_label(c.danger, m);
+        }
+        ui.separator();
+        let term = search.trim().to_lowercase();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let mut shown = 0;
+            for f in &list.files {
+                let kind = if f.name == "emergency-save" {
+                    3
+                } else if f.name.starts_with("autosave-") {
+                    2
+                } else {
+                    1
+                };
+                if (*filter != 0 && kind != *filter) || !f.name.to_lowercase().contains(&term) {
+                    continue;
+                }
+                shown += 1;
+                ui.push_id(&f.path, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Open").clicked() {
+                            open_world(&mut pending, &mut next, &f.path);
+                        }
+                        ui.strong(&f.name);
+                        ui.colored_label(c.accent, ["", "Manual", "Autosave", "Recovery"][kind]);
+                        ui.label(format_datetime(f.modified));
+                        ui.weak(format!("{:.1} MB", f.bytes as f64 / 1e6));
+                    });
+                    ui.separator();
+                });
+            }
+            if shown == 0 {
+                ui.label(if list.files.is_empty() {
+                    "No saved oceans yet. Press F5 in a world for a quick save."
+                } else {
+                    "No matches. Try another name or filter."
+                });
+            }
+        });
+    });
+}
+
+#[test]
+fn survey_draws_all_sizes_and_layers_without_committing_draft() {
+    let ctx = egui::Context::default();
+    let mut settings = Settings::default();
+    let mut draft = WorldGenState {
+        seed_str: "4242".into(),
+        ..default()
+    };
+    let mut next = NextState::default();
+    let mut scenario = default();
+    let mut survey = Survey::default();
+    for size in [
+        WorldSizePreset::Small,
+        WorldSizePreset::Medium,
+        WorldSizePreset::Large,
+    ] {
+        survey.size = size;
+        for layer in 0..4 {
+            survey.layer = layer;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280., 720.),
+                )),
+                ..default()
+            };
+            let output = ctx.run(input, |ctx| {
+                theme::apply_theme(ctx);
+                draw_survey(
+                    ctx,
+                    &mut next,
+                    &mut draft,
+                    &mut settings,
+                    &mut survey,
+                    &mut scenario,
+                );
+            });
+            assert!(!output.shapes.is_empty());
+            let preview = survey.preview.as_ref().unwrap();
+            assert_eq!(
+                (preview.0, preview.1, preview.2),
+                (4242, size.dims().0, layer)
+            );
+            assert_eq!(preview.4.size(), [size.dims().0, size.dims().1]);
+        }
+    }
+    assert_eq!(
+        settings.simulation.seed,
+        Settings::default().simulation.seed
+    );
+    assert_eq!(settings.simulation.world_tiles_width, 120);
 }

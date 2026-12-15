@@ -19,3 +19,5 @@ With Rust and rustfmt installed, run `bash scripts/check_ocean.sh`. Add `--overn
 [Simulation timing](docs/timing.md) explains fast-forward behavior, the speed tooltip and the replay checks.
 
 Start with the [implementation plan](docs/ocean.md). The supporting notes cover [origins and microbial motion](docs/origins.md), [development and intelligence](docs/anatomy.md), [nutrient accounting](docs/cycles.md) and [scale](docs/scale.md). The [existing backlog](roadmap.md) records earlier work.
+
+See the [game design proposal](docs/game-design.md) for discovery chapters, map exploration, checkpoints and the overnight recap.

@@ -23,7 +23,7 @@ pub fn pause_menu_system(
     mut save_dialog: ResMut<SaveDialogState>,
     mut settings: ResMut<SettingsState>,
 ) {
-    if !menu_open.0 {
+    if !menu_open.0 || save_dialog.open || settings.open {
         return;
     }
     let Ok(ctx) = ctx.ctx_mut() else {
@@ -63,12 +63,14 @@ pub fn pause_menu_system(
                     save_dialog.open = true;
                     save_dialog.quit_after = false;
                     save_dialog.name.clear();
+                    save_dialog.replace = false;
                 }
                 ui.add_space(4.0);
                 if theme::retro_button(ui, "SAVE & QUIT", egui::vec2(180.0, 32.0)).clicked() {
                     save_dialog.open = true;
                     save_dialog.quit_after = true;
                     save_dialog.name.clear();
+                    save_dialog.replace = false;
                 }
                 ui.add_space(4.0);
                 if theme::retro_button(ui, "SETTINGS", egui::vec2(180.0, 32.0)).clicked() {
@@ -129,6 +131,25 @@ pub fn save_dialog_system(
                             .font(egui::FontId::monospace(13.0))
                             .frame(false),
                     );
+                    if response.changed() {
+                        save_dialog.replace = false;
+                    }
+                    let stem = crate::save::manual_stem(&save_dialog.name);
+                    let lower = stem.to_lowercase();
+                    let reserved = lower.starts_with("autosave-") || lower == "emergency-save";
+                    let exists = std::path::Path::new("saves")
+                        .join(format!("{stem}.ron"))
+                        .exists();
+                    if reserved {
+                        ui.colored_label(
+                            theme::ThemeColors::load().warning,
+                            "Choose a name outside the recovery slots.",
+                        );
+                    } else if exists {
+                        ui.checkbox(&mut save_dialog.replace, format!("Replace {stem}.ron"));
+                    } else if !stem.is_empty() {
+                        ui.weak(format!("{stem}.ron"));
+                    }
                     let enter_pressed =
                         response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
@@ -139,7 +160,8 @@ pub fn save_dialog_system(
                             save_dialog.open = false;
                         }
                         let name = save_dialog.name.trim().to_string();
-                        let can_save = !name.is_empty();
+                        let can_save =
+                            !name.is_empty() && !reserved && (!exists || save_dialog.replace);
                         let quit_after = save_dialog.quit_after;
                         ui.add_enabled_ui(can_save, |ui| {
                             let confirm_label = if quit_after { "SAVE & QUIT" } else { "SAVE" };

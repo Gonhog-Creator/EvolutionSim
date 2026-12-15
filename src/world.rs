@@ -1243,28 +1243,7 @@ pub fn init_world(
                 crate::test_scenarios::generate_plant_diversity_grid()
             }
             TestScenarioMode::None => {
-                let mut grid = WorldGrid::new(w, h);
-
-                // ── Multi-biome generation: assigns biomes (Voronoi-style),
-                // applies ambient (fluid + temperature + oxygen), scatters
-                // biome-specific solids, places features (vents, magma pockets,
-                // nutrient seeps), and marks BIOME_PLANT_ZONE flags. ──
-                let mut biome_rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0xB10E_5EED);
-                crate::biomes::generate_world_biomes(
-                    &mut grid,
-                    &mut biome_rng,
-                    settings.simulation.seed,
-                );
-
-                // Hard stone border around the map for confinement (overlays biomes at edges).
-                let mut rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0x5701_4E20);
-                grid.generate_stone_border(&mut rng);
-
-                // Legacy zone flags for debug overlays and the existing kelp/stalactite logic.
-                grid.detect_plant_zones();
-                grid.detect_stalactite_zones();
-
-                grid
+                crate::world_gen::generate_basin(settings.simulation.seed, w, h)
             }
         };
         commands.insert_resource(grid);

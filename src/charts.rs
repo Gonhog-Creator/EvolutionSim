@@ -487,23 +487,27 @@ impl Plugin for ChartsPlugin {
                     crate::ui::menu::world_gen_screen_system.run_if(in_state(AppState::WorldGen)),
                     crate::ui::menu::load_save_screen_system.run_if(in_state(AppState::LoadSave)),
                     // In-game layout and panels
-                    crate::ui::layout::layout_shell_system.run_if(in_state(AppState::InGame)),
-                    crate::ui::inspector::inspector_panel_system.run_if(in_state(AppState::InGame)),
+                    crate::ui::layout::layout_shell_system
+                        .run_if(in_state(AppState::InGame))
+                        .run_if(crate::ui::layout::panels_visible),
+                    crate::ui::inspector::inspector_panel_system
+                        .run_if(in_state(AppState::InGame))
+                        .run_if(crate::ui::layout::panels_visible),
                     crate::ui::pause_menu::pause_menu_system.run_if(in_state(AppState::InGame)),
                     crate::ui::pause_menu::save_dialog_system.run_if(in_state(AppState::InGame)),
                     crate::ui::settings::settings_screen_system.run_if(in_state(AppState::InGame)),
-                    charts_window_system.run_if(in_state(AppState::InGame)),
+                    charts_window_system
+                        .run_if(in_state(AppState::InGame))
+                        .run_if(crate::ui::layout::panels_visible),
                     crate::ui::notifications::toast_system.run_if(in_state(AppState::InGame)),
-                    crate::ui::onboarding::onboarding_system.run_if(in_state(AppState::InGame)),
+                    crate::ui::onboarding::onboarding_system
+                        .run_if(in_state(AppState::InGame))
+                        .run_if(crate::ui::layout::panels_visible),
                 ),
             )
             .add_systems(
                 Update,
-                (
-                    charts_key_toggle,
-                    crate::ui::onboarding::onboarding_keys_system,
-                )
-                    .run_if(in_state(AppState::InGame)),
+                crate::ui::onboarding::onboarding_keys_system.run_if(in_state(AppState::InGame)),
             );
     }
 }
@@ -521,11 +525,6 @@ fn activation_outline_color(act: Activation) -> egui::Color32 {
     }
 }
 
-fn charts_key_toggle(keys: Res<ButtonInput<KeyCode>>, mut open: ResMut<ChartsOpen>) {
-    if keys.just_pressed(KeyCode::KeyG) {
-        open.0 = !open.0;
-    }
-}
 fn draw_families(
     ui: &mut egui::Ui,
     analytics: &mut AnalyticsData,

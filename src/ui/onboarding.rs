@@ -90,7 +90,7 @@ pub fn onboarding_system(
                     ),
                     (
                         "Analytics",
-                        "Press G to open the right-hand Analytics panel.",
+                        "Pin a family to follow descendants. F2 hides the panels.",
                     ),
                     (
                         "Layers",
