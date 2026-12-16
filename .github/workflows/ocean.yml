@@ -1,0 +1,18 @@
+name: Ocean checks
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mechanics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.0 --profile minimal --component rustfmt
+      - run: bash scripts/check_ocean.sh
+        env:
+          RUSTUP_TOOLCHAIN: 1.100.0

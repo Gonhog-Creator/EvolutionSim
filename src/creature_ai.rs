@@ -5,7 +5,7 @@ use crate::config::Settings;
 use crate::genome::{FoodType, Genome, SpeciesId};
 use crate::neural::{N_INPUTS, N_OUTPUTS};
 use crate::spatial::SpatialHash;
-use crate::state::{SimSpeed, SystemTimings};
+use crate::state::SystemTimings;
 use crate::world::{LightGrid, SignalGrid, WorldGrid};
 
 // ============================================================================
@@ -76,10 +76,10 @@ fn band_response(band: f32, peak: f32, half_width: f32) -> f32 {
 fn spectral_signal(spectrum: &crate::world::LightSpectrum, peak: f32, half_width: f32) -> f32 {
     let mut num = 0.0f32;
     let mut den = 0.0f32;
-    for i in 0..crate::world::N_SPECTRAL_BANDS {
+    for (i, &intensity) in spectrum.bands.iter().enumerate() {
         let b = i as f32;
         let r = band_response(b, peak, half_width);
-        num += spectrum.bands[i] * r;
+        num += intensity * r;
         den += r;
     }
     if den < 0.001 {
@@ -96,7 +96,7 @@ pub fn sensor_system(
     light_grid: Res<LightGrid>,
     signal_grid: Res<SignalGrid>,
     sensor_spatial: Res<crate::spatial::SensorSpatialHash>,
-    time: Res<Time>,
+    stats: Res<crate::state::SimStats>,
     mut timings: ResMut<SystemTimings>,
     mut creature_query: Query<
         (
@@ -136,14 +136,11 @@ pub fn sensor_system(
     let light_grid = &*light_grid;
     let signal_grid = &*signal_grid;
     let sensor_spatial = &*sensor_spatial;
-    let elapsed_secs = time.elapsed_secs();
+    let elapsed_secs = stats.elapsed;
 
     // Each creature writes only its own SensorArray — safe to parallelize.
-    // `for_each_init` pools the neighbor scratch buffer per worker thread.
-    creature_query.par_iter_mut().for_each_init(
-        Vec::<crate::spatial::SensorEntry>::new,
-        |nearby_buf,
-         (
+    creature_query.par_iter_mut().for_each(
+        |(
             entity,
             pos,
             vel,
@@ -175,9 +172,6 @@ pub fn sensor_system(
             let probe_range = vision_range.max(80.0);
             let my_color = phenotype.0.color;
 
-            nearby_buf.clear();
-            sensor_spatial.query_nearby(pos.0, probe_range, nearby_buf);
-
             // Per-eye tracking: max 2 eyes, unused slots stay zero.
             let mut eye_creature_dist = [f32::INFINITY; 2];
             let mut eye_creature_entity: [Option<Entity>; 2] = [None; 2];
@@ -202,7 +196,7 @@ pub fn sensor_system(
             let density_radius = 80.0;
             let density_radius_sq = density_radius * density_radius;
 
-            for &entry in nearby_buf.iter() {
+            for entry in sensor_spatial.nearby_buckets(pos.0, probe_range).flatten() {
                 if entry.entity == entity {
                     continue;
                 }
@@ -234,8 +228,9 @@ pub fn sensor_system(
                 // Assign to nearest eye cone.
                 let mut best_eye = 0usize;
                 let mut best_diff = f32::INFINITY;
-                for i in 0..eye_count {
-                    let diff = angle_diff(rel_angle, phenotype.0.eye_angles[i]);
+                let eyes = &phenotype.0.eye_angles[..eye_count];
+                for (i, &direction) in eyes.iter().enumerate() {
+                    let diff = angle_diff(rel_angle, direction);
                     if diff < best_diff {
                         best_diff = diff;
                         best_eye = i;
@@ -492,7 +487,6 @@ pub struct NeuralActions {
 #[allow(clippy::type_complexity)]
 pub fn motor_system(
     time: Res<Time>,
-    sim_speed: Res<SimSpeed>,
     mut timings: ResMut<SystemTimings>,
     mut query: Query<
         (
@@ -509,7 +503,7 @@ pub fn motor_system(
     >,
 ) {
     let _start = std::time::Instant::now();
-    let dt = time.delta_secs() * sim_speed.0;
+    let dt = time.delta_secs();
 
     for (outputs, phenotype, body_plan, pos, memory_target, mut vel, mut steering, mut actions) in
         query.iter_mut()

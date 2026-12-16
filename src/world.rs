@@ -5,7 +5,7 @@ use rand::{RngExt, SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Settings;
-use crate::state::{AppState, DebugZones, SimSpeed, TestScenarioMode, sim_active};
+use crate::state::{AppState, DebugZones, TestScenarioMode, sim_active};
 
 /// Maximum thickness (in tiles) of the random stone border.
 const MAX_BORDER_THICKNESS: usize = 5;
@@ -941,7 +941,10 @@ impl Plugin for WorldPlugin {
             )
             .add_systems(
                 FixedUpdate,
-                (step_world_physics, update_light_grid, step_signals).run_if(sim_active),
+                (step_world_physics, update_light_grid, step_signals)
+                    .chain()
+                    .in_set(crate::sim::OceanPhase::Water)
+                    .run_if(sim_active),
             )
             .add_systems(
                 Update,
@@ -1243,28 +1246,7 @@ pub fn init_world(
                 crate::test_scenarios::generate_plant_diversity_grid()
             }
             TestScenarioMode::None => {
-                let mut grid = WorldGrid::new(w, h);
-
-                // ── Multi-biome generation: assigns biomes (Voronoi-style),
-                // applies ambient (fluid + temperature + oxygen), scatters
-                // biome-specific solids, places features (vents, magma pockets,
-                // nutrient seeps), and marks BIOME_PLANT_ZONE flags. ──
-                let mut biome_rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0xB10E_5EED);
-                crate::biomes::generate_world_biomes(
-                    &mut grid,
-                    &mut biome_rng,
-                    settings.simulation.seed,
-                );
-
-                // Hard stone border around the map for confinement (overlays biomes at edges).
-                let mut rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0x5701_4E20);
-                grid.generate_stone_border(&mut rng);
-
-                // Legacy zone flags for debug overlays and the existing kelp/stalactite logic.
-                grid.detect_plant_zones();
-                grid.detect_stalactite_zones();
-
-                grid
+                crate::world_gen::generate_basin(settings.simulation.seed, w, h)
             }
         };
         commands.insert_resource(grid);
@@ -1537,11 +1519,10 @@ fn shimmer_water_tiles(time: Res<Time>, mut query: Query<(&mut Sprite, &Transfor
 fn step_world_physics(
     mut grid: ResMut<WorldGrid>,
     time: Res<Time>,
-    sim_speed: Res<SimSpeed>,
     mut timings: ResMut<crate::state::SystemTimings>,
 ) {
     let _start = std::time::Instant::now();
-    grid.physics_step(time.delta_secs() * sim_speed.0);
+    grid.physics_step(time.delta_secs());
     timings.record("world_physics", _start.elapsed());
 }
 

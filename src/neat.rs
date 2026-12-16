@@ -202,7 +202,7 @@ struct IncomingEdge {
     conn_idx: usize,
 }
 
-/// A single evolvable NEAT brain. Feedforward-only (see module docs).
+/// A single evolvable NEAT brain with optional one-tick recurrent edges.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NeatGenome {
     nodes: Vec<NodeGene>,
@@ -211,8 +211,10 @@ pub struct NeatGenome {
     /// Per-node persisted state, parallel to `nodes` (only meaningful for
     /// nodes using `Activation::Latch`).
     node_state: Vec<f32>,
-    /// Cached evaluation order (indices into `nodes`), invalidated whenever
-    /// topology changes.
+    /// The order and both incoming edge lists form a single derived cache.
+    /// Ignore any order saved by earlier versions so the first evaluation
+    /// rebuilds all three together, even when it comes from the inspector.
+    #[serde(skip)]
     topo_cache: Option<Vec<usize>>,
     /// Per-destination-node incoming edges, parallel to `nodes`. Rebuilt
     /// together with `topo_cache` so forward passes are O(connections).
@@ -370,25 +372,25 @@ impl NeatGenome {
         });
 
         let mut h1_ids = Vec::with_capacity(h1_count);
-        for i in 0..h1_count {
+        for &activation in &brain.act_h1[..h1_count] {
             let id = tracker.alloc_node_id();
             id_to_index.insert(id, nodes.len());
             h1_ids.push(id);
             nodes.push(NodeGene {
                 id,
                 kind: NodeKind::Hidden,
-                activation: brain.act_h1[i],
+                activation,
             });
         }
         let mut h2_ids = Vec::with_capacity(h2_count);
-        for i in 0..h2_count {
+        for &activation in &brain.act_h2[..h2_count] {
             let id = tracker.alloc_node_id();
             id_to_index.insert(id, nodes.len());
             h2_ids.push(id);
             nodes.push(NodeGene {
                 id,
                 kind: NodeKind::Hidden,
-                activation: brain.act_h2[i],
+                activation,
             });
         }
         let mut output_ids = Vec::with_capacity(N_OUTPUTS);
@@ -1426,6 +1428,64 @@ mod tests {
             genome.weight_delta[ci], 0.0,
             "reset_state must clear learned weight deltas"
         );
+    }
+
+    #[test]
+    fn warmed_neat_brain_resumes_after_ron_roundtrip() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let mut brain = NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
+        assert!(brain.mutate_add_node(&mut tracker, &mut r));
+        let hidden = brain.nodes.last_mut().unwrap();
+        hidden.activation = Activation::Latch;
+        let id = hidden.id;
+        brain.connections.push(ConnectionGene {
+            in_node: id,
+            out_node: id,
+            weight: 0.4,
+            enabled: true,
+            innovation: tracker.connection_innovation(id, id),
+            recurrent: true,
+            plasticity: 0.1,
+        });
+        let warmup = [0.5; N_INPUTS];
+        for _ in 0..8 {
+            brain.forward(&warmup);
+        }
+        assert!(brain.node_state.iter().any(|&v| v != 0.0));
+        assert!(*brain.weight_delta.last().unwrap() > 0.0);
+
+        let saved = ron::ser::to_string(&brain).unwrap();
+        assert!(!saved.contains("topo_cache"));
+        // Older saves persisted the order but omitted both edge lists.
+        let order = ron::ser::to_string(&brain.topo_cache).unwrap();
+        let legacy = saved.replacen("nodes:", &format!("topo_cache:{order},nodes:"), 1);
+        assert!(legacy.contains("topo_cache:Some("));
+
+        for record in [saved, legacy] {
+            let mut control = brain.clone();
+            let mut loaded: NeatGenome = ron::from_str(&record).unwrap();
+            assert!(loaded.topo_cache.is_none());
+            assert_eq!(loaded.values_prev, control.values_prev);
+            assert_eq!(loaded.weight_delta, control.weight_delta);
+            assert_eq!(loaded.node_state, control.node_state);
+            if record.contains("topo_cache") {
+                // The inspector can evaluate a loaded brain before the next tick.
+                let preview = loaded.forward_with_activations(&warmup);
+                assert_eq!(preview, control.forward_with_activations(&warmup));
+            }
+            for tick in 0..100 {
+                let inputs = [tick as f32 * 0.01 - 0.5; N_INPUTS];
+                assert_eq!(loaded.forward(&inputs), control.forward(&inputs));
+                assert_eq!(loaded.values_prev, control.values_prev);
+                assert_eq!(loaded.weight_delta, control.weight_delta);
+                assert_eq!(loaded.node_state, control.node_state);
+            }
+            loaded.reset_state();
+            assert!(loaded.values_prev.iter().all(|&v| v == 0.0));
+            assert!(loaded.weight_delta.iter().all(|&v| v == 0.0));
+            assert!(loaded.node_state.iter().all(|&v| v == 0.0));
+        }
     }
 
     #[test]

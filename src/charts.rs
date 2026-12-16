@@ -484,26 +484,32 @@ impl Plugin for ChartsPlugin {
                     crate::ui::theme::apply_theme_system,
                     // Menu screens (non-InGame states)
                     crate::ui::menu::main_menu_system.run_if(in_state(AppState::Menu)),
+                    crate::ui::menu::lab_system.run_if(in_state(AppState::Lab)),
                     crate::ui::menu::world_gen_screen_system.run_if(in_state(AppState::WorldGen)),
                     crate::ui::menu::load_save_screen_system.run_if(in_state(AppState::LoadSave)),
                     // In-game layout and panels
-                    crate::ui::layout::layout_shell_system.run_if(in_state(AppState::InGame)),
-                    crate::ui::inspector::inspector_panel_system.run_if(in_state(AppState::InGame)),
+                    crate::ui::layout::layout_shell_system
+                        .run_if(in_state(AppState::InGame))
+                        .run_if(crate::ui::layout::panels_visible),
+                    crate::ui::inspector::inspector_panel_system
+                        .run_if(in_state(AppState::InGame))
+                        .run_if(crate::ui::layout::panels_visible),
                     crate::ui::pause_menu::pause_menu_system.run_if(in_state(AppState::InGame)),
                     crate::ui::pause_menu::save_dialog_system.run_if(in_state(AppState::InGame)),
                     crate::ui::settings::settings_screen_system.run_if(in_state(AppState::InGame)),
-                    charts_window_system.run_if(in_state(AppState::InGame)),
+                    charts_window_system
+                        .run_if(in_state(AppState::InGame))
+                        .run_if(crate::ui::layout::panels_visible),
                     crate::ui::notifications::toast_system.run_if(in_state(AppState::InGame)),
-                    crate::ui::onboarding::onboarding_system.run_if(in_state(AppState::InGame)),
-                ),
+                    crate::ui::onboarding::onboarding_system
+                        .run_if(in_state(AppState::InGame))
+                        .run_if(crate::ui::layout::panels_visible),
+                )
+                    .chain(),
             )
             .add_systems(
                 Update,
-                (
-                    charts_key_toggle,
-                    crate::ui::onboarding::onboarding_keys_system,
-                )
-                    .run_if(in_state(AppState::InGame)),
+                crate::ui::onboarding::onboarding_keys_system.run_if(in_state(AppState::InGame)),
             );
     }
 }
@@ -521,16 +527,260 @@ fn activation_outline_color(act: Activation) -> egui::Color32 {
     }
 }
 
-fn charts_key_toggle(keys: Res<ButtonInput<KeyCode>>, mut open: ResMut<ChartsOpen>) {
-    if keys.just_pressed(KeyCode::KeyG) {
-        open.0 = !open.0;
+fn journal_clock(seconds: f32) -> String {
+    let s = seconds as u64;
+    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+fn journal_entry(
+    ui: &mut egui::Ui,
+    event: &crate::journal::Entry,
+    families: &mut crate::lineage::Families,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.monospace(journal_clock(event.seconds));
+        ui.label(&event.text);
+        if let Some(id) = event.root
+            && families.active.get(&id).is_none_or(|f| f.living == 0)
+        {
+            ui.weak(format!("Family #{id} · extinct"));
+        }
+        if let Some(id) = event.root
+            && families.active.get(&id).is_some_and(|f| f.living > 0)
+        {
+            let verb = if families.pinned == Some(id) {
+                "Unpin"
+            } else {
+                "Pin"
+            };
+            if ui
+                .small_button(format!("{verb} #{id}"))
+                .on_hover_text("Use Families to follow a living member.")
+                .clicked()
+            {
+                families.toggle(id);
+            }
+        }
+    });
+    ui.separator();
+}
+
+fn draw_journal(ui: &mut egui::Ui, analytics: &mut AnalyticsData) {
+    let colors = crate::ui::theme::ThemeColors::load();
+    let journal = &mut analytics.journal;
+    let families = &mut analytics.families;
+    ui.heading("Ocean journal");
+    let Some(now) = journal.latest else {
+        ui.label("Press Play to begin recording this ocean.");
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.monospace(journal_clock(now.seconds));
+        ui.weak("simulation time");
+        if ui
+            .button("Bookmark now")
+            .on_hover_text("Start a new comparison from this moment. Recent events are kept.")
+            .clicked()
+        {
+            journal.mark();
+            // Selection may have changed since the last tick while paused.
+            if let Some(start) = journal.bookmark.as_mut() {
+                start.pin = families
+                    .pinned
+                    .and_then(|id| families.active.get(&id).map(|f| (id, f.living)));
+            }
+        }
+    });
+    ui.separator();
+
+    egui::ScrollArea::vertical()
+        .id_salt("ocean_journal")
+        .show(ui, |ui| {
+            if let Some(start) = journal.bookmark {
+                ui.colored_label(
+                    colors.accent,
+                    format!(
+                        "Since {}   ·   {} elapsed",
+                        journal_clock(start.seconds),
+                        journal_clock(now.seconds - start.seconds)
+                    ),
+                );
+                ui.strong(format!(
+                    "{} → {} creatures",
+                    start.population, now.population
+                ));
+                ui.label(format!("Low {}   ·   High {}", journal.low, journal.high));
+                if start.living_families > 0 {
+                    let (count, members) = start.surviving_families(families);
+                    ui.label(format!("{count} of {} bookmarked families survive · {members} living members",start.living_families))
+                        .on_hover_text("Membership follows the parent that funded birth. Genes may survive through mates.");
+                    if count == 0 && now.population > 0 {
+                        ui.colored_label(colors.warning,"All families present at the bookmark have died out.");
+                    }
+                }
+                if let Some((id, initial)) = start.pin {
+                    let alive = families.active.get(&id).map_or(0, |f| f.living);
+                    ui.label(format!(
+                        "Family #{id} at bookmark   ·   {initial} → {alive} alive"
+                    ));
+                }
+                let photo = now.photo.saturating_sub(start.photo);
+                let chemo = now.chemo.saturating_sub(start.chemo);
+                let offspring = now.offspring.saturating_sub(start.offspring);
+                let crashes = now.crashes.saturating_sub(start.crashes);
+                let recoveries = now.recoveries.saturating_sub(start.recoveries);
+                ui.add_space(6.);
+                ui.label(format!(
+                    "{offspring} offspring   ·   {} new founders",
+                    photo + chemo
+                ));
+                ui.weak(format!(
+                    "Founder origins   ·   Light {photo}   ·   Nutrients {chemo}"
+                ));
+                ui.label(format!(
+                    "{} families went extinct",
+                    now.extinct.saturating_sub(start.extinct)
+                ));
+                ui.label(format!(
+                    "Generation record   {} → {}",
+                    start.deepest, now.deepest
+                ));
+                if crashes > 0 || recoveries > 0 {
+                    ui.colored_label(
+                        colors.warning,
+                        format!(
+                            "Population reached zero {crashes} times   ·   Recoveries {recoveries}"
+                        ),
+                    );
+                }
+                ui.label(format!(
+                    "Deaths   ·   Starvation {}   ·   Age {}   ·   Combat {}",
+                    now.starvation.saturating_sub(start.starvation),
+                    now.age.saturating_sub(start.age),
+                    now.combat.saturating_sub(start.combat)
+                ));
+                ui.separator();
+            }
+            let guide = egui::CollapsingHeader::new(format!("Field guide · {}", journal.firsts.len())).id_salt("ocean_firsts");
+            guide.show(ui, |ui| {
+                if journal.firsts.is_empty(){
+                    ui.weak("First observations will appear here as the ocean develops.");
+                } else {
+                    ui.weak("First observations stay here after the timeline rolls over.");
+                    for event in &journal.firsts {
+                        journal_entry(ui,event,families);
+                    }
+                }
+            });
+            ui.separator();
+            ui.strong("Recent events · newest first");
+            if journal.events.is_empty() {
+                ui.weak("No events recorded yet.");
+            }
+            for event in journal.events.iter().rev() {
+                journal_entry(ui,event,families);
+            }
+            if journal.dropped > 0 {
+                ui.weak(format!(
+                    "{} older events have left the journal.",
+                    journal.dropped
+                ));
+            }
+        });
+}
+
+fn draw_families(
+    ui: &mut egui::Ui,
+    analytics: &mut AnalyticsData,
+    individuals: &Query<(Entity, &crate::lineage::Lineage)>,
+    selected: &mut Option<ResMut<crate::creature_inspect::SelectedCreature>>,
+    food: &mut Option<ResMut<crate::creature_inspect::SelectedFood>>,
+    follow: &mut Option<ResMut<crate::creature_inspect::FollowSelected>>,
+) {
+    let f = &analytics.families;
+    ui.heading("Family history");
+    ui.label(format!(
+        "Founders from light {}  ·  From nutrients {}  ·  Imported {}",
+        f.photo, f.chemo, f.imports
+    ));
+    ui.label(format!(
+        "Offspring {}  ·  Extinct families {}  ·  Deepest generation {}",
+        f.descendants, f.extinct, f.deepest
+    ));
+    ui.label("Each founder starts a family. Offspring follow the parent that paid for birth. A mate can pass on genes across families.");
+    ui.separator();
+    let mut rows: Vec<_> = f.active.iter().collect();
+    let rank = |&(&id, f): &(&u64, &crate::lineage::Family)| {
+        (
+            Some(id) != analytics.families.pinned,
+            std::cmp::Reverse(f.living),
+            id,
+        )
+    };
+    if rows.len() > 12 {
+        rows.select_nth_unstable_by_key(12, rank);
+        rows.truncate(12);
+    }
+    rows.sort_unstable_by_key(rank);
+    ui.strong("Largest families · pinned first");
+    let mut toggle = None;
+    for (&id, family) in rows {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(format!("#{}  ·  {} alive", id, family.living));
+            if ui
+                .button(if f.pinned == Some(id) { "Unpin" } else { "Pin" })
+                .clicked()
+            {
+                toggle = Some(id);
+            }
+            if family.living > 0
+                && ui.button("Follow youngest generation").clicked()
+                && let Some((e, _)) = individuals
+                    .iter()
+                    .filter(|(_, l)| l.root == id)
+                    .max_by_key(|(_, l)| (l.generation, l.id))
+            {
+                if let Some(x) = selected.as_mut() {
+                    x.0 = Some(e);
+                }
+                if let Some(x) = food.as_mut() {
+                    x.0 = None;
+                }
+                if let Some(x) = follow.as_mut() {
+                    x.0 = true;
+                }
+            }
+        });
+        if let Some((kind, biome)) = family.origin {
+            ui.label(format!(
+                "{kind:?} · {biome:?} · began at {:.0}s",
+                family.started
+            ));
+        } else {
+            ui.label("Imported · prior ancestry unknown");
+        }
+        ui.label(format!(
+            "Peak {} · All members {} · Deepest generation {}",
+            family.peak, family.total, family.depth
+        ));
+        if let Some(end) = family.ended {
+            ui.label(format!("Extinct at {end:.0}s"));
+        }
+        ui.separator();
+    }
+    if let Some(id) = toggle {
+        analytics.families.toggle(id);
     }
 }
 
 fn charts_window_system(
     mut contexts: EguiContexts,
     mut p: ChartsPanelParams,
-    analytics: Res<AnalyticsData>,
+    mut analytics: ResMut<AnalyticsData>,
+    individuals: Query<(Entity, &crate::lineage::Lineage)>,
+    mut selected: Option<ResMut<crate::creature_inspect::SelectedCreature>>,
+    mut food: Option<ResMut<crate::creature_inspect::SelectedFood>>,
+    mut follow: Option<ResMut<crate::creature_inspect::FollowSelected>>,
     metrics: Res<PerformanceMetrics>,
     spectral_config: Res<crate::world::SpectralConfig>,
     mut timings: ResMut<crate::state::SystemTimings>,
@@ -551,23 +801,35 @@ fn charts_window_system(
         .resizable(true)
         .default_width(460.0)
         .show(ctx, |ui| {
-            // ── Right-panel tab strip: Analytics | Layers | Tools ──
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 use crate::ui::layout::RightTab;
-                ui.selectable_value(&mut p.layout.right_tab, RightTab::Analytics, "Analytics");
+                ui.selectable_value(&mut p.layout.right_tab, RightTab::Analytics, "Charts");
+                ui.selectable_value(&mut p.layout.right_tab, RightTab::Families, "Families");
+                ui.selectable_value(&mut p.layout.right_tab, RightTab::Journal, "Journal");
                 ui.selectable_value(&mut p.layout.right_tab, RightTab::Layers, "Layers");
                 ui.selectable_value(&mut p.layout.right_tab, RightTab::Tools, "Tools");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("x").clicked() {
-                        p.open.0 = false;
-                        p.layout.right_panel_open = false;
-                    }
-                });
+                if ui.small_button("×").on_hover_text("Close panel").clicked() {
+                    p.open.0 = false;
+                    p.layout.right_panel_open = false;
+                }
             });
             ui.separator();
 
             use crate::ui::layout::RightTab;
             match p.layout.right_tab {
+                RightTab::Journal => draw_journal(ui, &mut analytics),
+                RightTab::Families => {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        draw_families(
+                            ui,
+                            &mut analytics,
+                            &individuals,
+                            &mut selected,
+                            &mut food,
+                            &mut follow,
+                        );
+                    });
+                }
                 RightTab::Analytics => {
                     ui.horizontal_wrapped(|ui| {
                         ui.selectable_value(&mut *p.tab, ChartTab::Population, "Population");
@@ -684,7 +946,10 @@ fn render_layers_tab(
         });
     ui.add_space(8.0);
 
-    crate::ui::theme::section_header(ui, "Tile Painter");
+    if !crate::ui::legacy::developer_terrain_enabled() {
+        return;
+    }
+    crate::ui::theme::section_header(ui, "Developer tile painter");
     ui.checkbox(
         &mut tile_creator.active,
         "Enable tile painter (drag to paint)",
@@ -2030,11 +2295,11 @@ fn render_genealogy_tab(
                                     let mid = (top + bottom.to_vec2()) * 0.5;
                                     painter.line_segment(
                                         [bottom, mid],
-                                        egui::Stroke::new(1.5, line_color),
+                                        egui::Stroke::new(1.5f32, line_color),
                                     );
                                     painter.line_segment(
                                         [mid, top],
-                                        egui::Stroke::new(1.5, line_color),
+                                        egui::Stroke::new(1.5f32, line_color),
                                     );
                                 }
                             }
@@ -2074,9 +2339,9 @@ fn render_genealogy_tab(
                             };
 
                             let stroke = if is_selected {
-                                egui::Stroke::new(3.0, egui::Color32::YELLOW)
+                                egui::Stroke::new(3.0f32, egui::Color32::YELLOW)
                             } else {
-                                egui::Stroke::new(2.5, diet_color)
+                                egui::Stroke::new(2.5f32, diet_color)
                             };
 
                             let corner_radius = 6.0 * zoom;
@@ -2812,9 +3077,9 @@ pub fn draw_neural_network(
             });
             let outline = match act {
                 Some(a) if li == 1 || li == 2 => {
-                    egui::Stroke::new(1.5, activation_outline_color(a))
+                    egui::Stroke::new(1.5f32, activation_outline_color(a))
                 }
-                _ => egui::Stroke::new(0.5, egui::Color32::from_gray(60)),
+                _ => egui::Stroke::new(0.5f32, egui::Color32::from_gray(60)),
             };
             painter.circle_stroke(pos, node_radius, outline);
         }
@@ -3044,8 +3309,10 @@ pub fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32])
         // Outline color encodes the per-node activation gene so the visualizer
         // shows activation diversity at a glance.
         let outline = match node.kind {
-            NodeKind::Hidden => egui::Stroke::new(1.5, activation_outline_color(node.activation)),
-            _ => egui::Stroke::new(0.5, egui::Color32::from_gray(60)),
+            NodeKind::Hidden => {
+                egui::Stroke::new(1.5f32, activation_outline_color(node.activation))
+            }
+            _ => egui::Stroke::new(0.5f32, egui::Color32::from_gray(60)),
         };
         painter.circle_stroke(pos, node_radius, outline);
     }
@@ -3129,4 +3396,28 @@ pub fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32])
         recurrent,
         plastic
     ));
+}
+
+#[test]
+fn journal_draws_without_mutating_history() {
+    let ctx = egui::Context::default();
+    let mut data = AnalyticsData::default();
+    for populated in [false, true] {
+        if populated {
+            let root = data.families.imported();
+            data.journal.latest = Some(crate::journal::Snapshot::default());
+            data.journal.mark();
+            data.journal.events.push_back(crate::journal::Entry {
+                seconds: 1.,
+                text: "Observation".into(),
+                root: Some(root.id),
+            });
+        }
+        let before = ron::to_string(&data.journal).unwrap();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| draw_journal(ui, &mut data));
+        });
+        assert!(!output.shapes.is_empty());
+        assert_eq!(before, ron::to_string(&data.journal).unwrap());
+    }
 }

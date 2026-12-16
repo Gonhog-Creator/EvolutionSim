@@ -9,6 +9,7 @@ use std::time::Duration;
 pub enum AppState {
     #[default]
     Menu,
+    Lab,
     WorldGen,
     LoadSave,
     InGame,
@@ -41,6 +42,8 @@ pub struct SimStats {
     pub carnivores: usize,
     pub microbes: usize,
     pub elapsed: f32,
+    /// Exact accumulated fixed-step durations. Old saves seed this from elapsed.
+    pub elapsed_ns: u64,
     pub births: u64,
     pub deaths: u64,
     pub starvation_deaths: u64,
@@ -51,6 +54,32 @@ pub struct SimStats {
     pub nutrients_eaten: f32,
     pub buds_grown: u64,
     pub biogenesis: u64,
+}
+
+impl SimStats {
+    pub fn advance_clock(&mut self, step: Duration) {
+        if self.elapsed_ns == 0 && self.elapsed > 0. {
+            self.elapsed_ns = (self.elapsed as f64 * 1e9).round() as u64;
+        }
+        self.elapsed_ns = self.elapsed_ns.saturating_add(step.as_nanos() as u64);
+        self.elapsed = Duration::from_nanos(self.elapsed_ns).as_secs_f32();
+    }
+}
+
+#[test]
+fn clock_advances_even_after_many_days() {
+    let mut stats = SimStats {
+        elapsed: 524288.,
+        ..default()
+    };
+    let step = Duration::from_nanos(16_666_667);
+    for _ in 0..60 {
+        stats.advance_clock(step);
+    }
+    assert_eq!(stats.elapsed, 524289.);
+    let mut loaded: SimStats = ron::from_str(&ron::to_string(&stats).unwrap()).unwrap();
+    loaded.advance_clock(step);
+    assert_eq!(loaded.elapsed_ns, stats.elapsed_ns + 16_666_667);
 }
 
 /// Ring-buffer event log for debug analysis.
@@ -100,8 +129,7 @@ pub struct TerrainMeshDirty(pub bool);
 #[derive(Resource, Default)]
 pub struct DisableCameraDrag(pub bool);
 
-/// Real-time UPS tracker based on actual frame delta times (like Factorio).
-/// Measures the simulation's ability to keep up, not just FixedUpdate step count.
+/// Fixed updates per wall second, with frame latency measured independently.
 #[derive(Resource)]
 pub struct UpsTracker {
     pub current: f32,
@@ -109,16 +137,22 @@ pub struct UpsTracker {
     pub history_idx: usize,
     pub accumulated_time: f32,
     pub frame_count: u32,
+    pub updates: u32,
+    pub frame_ms: f32,
+    pub clipped_seconds: f64,
 }
 
 impl Default for UpsTracker {
     fn default() -> Self {
         Self {
-            current: 60.0,
+            current: 0.0,
             history: [60.0; 60],
             history_idx: 0,
             accumulated_time: 0.0,
             frame_count: 0,
+            updates: 0,
+            frame_ms: 0.,
+            clipped_seconds: 0.,
         }
     }
 }

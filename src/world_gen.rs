@@ -1,14 +1,10 @@
 #![allow(clippy::type_complexity, clippy::too_many_arguments, dead_code)]
 use std::fs;
-use std::time::Instant;
 
-use bevy::asset::RenderAssetUsages;
-use bevy::image::Image;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::biomes::{Biome, generate_world_biomes};
-use crate::config::Settings;
+
 use crate::state::AppState;
 use crate::world::{TileKind, WorldGrid};
 
@@ -18,9 +14,6 @@ use crate::world::{TileKind, WorldGrid};
 pub struct WorldGenState {
     pub seed: u64,
     pub seed_str: String,
-    pub preview_seed: u64,
-    pub cursor_blink: bool,
-    pub last_blink: Instant,
 }
 
 impl Default for WorldGenState {
@@ -29,9 +22,6 @@ impl Default for WorldGenState {
         Self {
             seed,
             seed_str: seed.to_string(),
-            preview_seed: u64::MAX,
-            cursor_blink: true,
-            last_blink: Instant::now(),
         }
     }
 }
@@ -45,6 +35,7 @@ pub struct SaveFileList {
 pub struct SaveFileInfo {
     pub name: String,
     pub path: String,
+    pub bytes: u64,
     pub modified: std::time::SystemTime,
 }
 
@@ -56,6 +47,13 @@ impl Plugin for WorldGenPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WorldGenState>()
             .init_resource::<SaveFileList>()
+            .add_systems(
+                OnEnter(AppState::Menu),
+                (
+                    refresh_save_file_list,
+                    |mut mode: ResMut<crate::state::TestScenarioMode>| *mode = default(),
+                ),
+            )
             .add_systems(OnEnter(AppState::LoadSave), refresh_save_file_list);
     }
 }
@@ -87,42 +85,20 @@ pub fn random_seed() -> u64 {
     z ^ (z >> 31)
 }
 
-pub fn create_preview_image(seed: u64, settings: &Settings) -> Image {
+pub fn generate_basin(seed: u64, w: usize, h: usize) -> WorldGrid {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
-    let w = settings.simulation.world_tiles_width;
-    let h = settings.simulation.world_tiles_height;
     let mut grid = WorldGrid::new(w, h);
     let mut rng = StdRng::seed_from_u64(seed ^ 0xB10E_5EED);
     generate_world_biomes(&mut grid, &mut rng, seed);
     let mut border_rng = StdRng::seed_from_u64(seed ^ 0x5701_4E20);
     grid.generate_stone_border(&mut border_rng);
-    let mut pixels = vec![0u8; w * h * 4];
-    for y in 0..h {
-        for x in 0..w {
-            let tile = grid.tile(x, y);
-            let (r, g, b) = tile_color(&tile.kind, tile.biome);
-            let idx = (y * w + x) * 4;
-            pixels[idx] = r;
-            pixels[idx + 1] = g;
-            pixels[idx + 2] = b;
-            pixels[idx + 3] = 255;
-        }
-    }
-    Image::new(
-        Extent3d {
-            width: w as u32,
-            height: h as u32,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        pixels,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::all(),
-    )
+    grid.detect_plant_zones();
+    grid.detect_stalactite_zones();
+    grid
 }
 
-fn tile_color(kind: &TileKind, biome: Biome) -> (u8, u8, u8) {
+pub(crate) fn tile_color(kind: &TileKind, biome: Biome) -> (u8, u8, u8) {
     match kind {
         TileKind::Air => (10, 10, 15),
         TileKind::Water => biome_water_color(biome),
@@ -152,7 +128,7 @@ pub fn scan_save_files() -> Vec<SaveFileInfo> {
     if let Ok(entries) = fs::read_dir("saves") {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "ron") {
+            if path.is_file() && path.extension().is_some_and(|ext| ext == "ron") {
                 let name = path
                     .file_stem()
                     .and_then(|s| s.to_str())
@@ -164,6 +140,7 @@ pub fn scan_save_files() -> Vec<SaveFileInfo> {
                     .and_then(|m| m.modified())
                     .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
                 files.push(SaveFileInfo {
+                    bytes: entry.metadata().map_or(0, |m| m.len()),
                     name,
                     path: path_str,
                     modified,
@@ -189,12 +166,28 @@ pub fn format_datetime(time: std::time::SystemTime) -> String {
     let time_of_day = secs % 86400;
     let hours = time_of_day / 3600;
     let minutes = (time_of_day % 3600) / 60;
-    let year = 1970 + (days / 365);
-    let day_of_year = days % 365;
-    let month = (day_of_year / 30) + 1;
-    let day = (day_of_year % 30) + 1;
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}",
-        year, month, day, hours, minutes
-    )
+    // Gregorian 400-year cycles, with March at the start of each year.
+    let z = days + 719468;
+    let era = z / 146097;
+    let d = z % 146097;
+    let y = (d - d / 1460 + d / 36524 - d / 146096) / 365;
+    let doy = d - (365 * y + y / 4 - y / 100);
+    let m = (5 * doy + 2) / 153;
+    let day = doy - (153 * m + 2) / 5 + 1;
+    let month = (m + 2) % 12 + 1;
+    let year = era * 400 + y + u64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}  {hours:02}:{minutes:02} UTC")
+}
+
+#[test]
+fn archive_dates_include_leap_days() {
+    use std::time::{Duration, SystemTime};
+    assert_eq!(
+        format_datetime(SystemTime::UNIX_EPOCH),
+        "1970-01-01  00:00 UTC"
+    );
+    assert_eq!(
+        format_datetime(SystemTime::UNIX_EPOCH + Duration::from_secs(1709164800)),
+        "2024-02-29  00:00 UTC"
+    );
 }
