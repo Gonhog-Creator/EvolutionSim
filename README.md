@@ -14,9 +14,17 @@ This branch writes v10 saves. Keep a copy of v9 saves before opening them. Impor
 
 Once life is established, pin a creature and open **Journal → Bookmark now**. Press F2 to watch. Return to compare living families, new founders, population extremes and recoveries. The [journal guide](docs/journal.md) explains how to interpret these records and how to retain a checkpoint.
 
-## Try the separate research model
+## Swimmer Lab
 
-With Rust and rustfmt installed, run `bash scripts/check_ocean.sh`. Add `--overnight` to run the 15 long trials. The [experiment report](docs/experiment.md) includes Windows commands, measurements and caveats. The desktop game still uses its existing locomotion, feeding and chemistry.
+Open **Swimmer Lab** from Home. The white end of each swimmer takes in food. Select one and enable **Zoom & follow** to watch the joints bend and the reserve change. Families share colors, but colors repeat. Check the family number to confirm ancestry. When a swimmer dies, look for a living relative in its inspector.
+
+Choose **Size / restart…** to start with 36, 64, 576, 5,000 or 10,000 swimmers. For an experiment, start 64 swimmers with seed 91. Compare new founders off and every five minutes. Watch how many survivors still belong to the original families. An empty tank can recover only if new founders are enabled and enough microbes remain.
+
+Home suspends the lab for this session. Restarting the experiment or closing the application discards it. Use **New Ocean** for persistent worlds, brains and the journal.
+
+## Run experiments from the terminal
+
+With Rust and rustfmt installed, run `bash scripts/check_ocean.sh`. Add `--overnight` to run the 15 long trials. The [experiment report](docs/experiment.md) includes Windows commands, measurements and caveats. The main ocean still uses its existing locomotion, feeding and chemistry.
 
 ## Development
 

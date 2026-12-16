@@ -50,6 +50,35 @@ fn paint_basin(ui: &egui::Ui) {
             Stroke::new(1_f32, Color32::from_rgba_unmultiplied(83, 191, 186, 62)),
         ));
     }
+    // Match the articulated silhouettes in the lab without running a second tank.
+    if r.width() >= 720. {
+        let unit = (r.width() / 1200.).min(1.6);
+        for (u, v, size, angle) in [
+            (0.18, 0.47, 28., -0.50_f32),
+            (0.215, 0.52, 16., -0.31),
+            (0.106, 0.45, 13., -0.62),
+            (0.132, 0.575, 19., -0.41),
+            (0.84, 0.38, 20., 2.8),
+            (0.80, 0.335, 15., 2.95),
+            (0.90, 0.29, 11., 2.63),
+        ] {
+            let scale = size * unit;
+            let dir = egui::Vec2::angled(angle) * scale;
+            let head = xy(u, v);
+            let bend = dir.rot90() * (u * 56.).sin();
+            crate::lab::swimmer(
+                painter,
+                [
+                    head - dir * 3. + bend * 0.28,
+                    head - dir * 2. - bend * 0.27,
+                    head - dir,
+                    head,
+                ],
+                scale,
+                Color32::from_rgb(70, 168, 165),
+            );
+        }
+    }
     for i in 0..160 {
         let n = i as f32;
         let x = (n * 0.618034).fract();
@@ -60,6 +89,18 @@ fn paint_basin(ui: &egui::Ui) {
                 0.7 + (n * 0.127).fract(),
                 Color32::from_rgba_unmultiplied(132, 245, 221, 85),
             );
+        }
+    }
+}
+pub fn lab_system(
+    mut ctx: EguiContexts,
+    mut lab: Local<crate::lab::Lab>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    if let Ok(ctx) = ctx.ctx_mut() {
+        theme::apply_theme(ctx);
+        if crate::lab::draw(ctx, &mut lab) {
+            next.set(AppState::Menu);
         }
     }
 }
@@ -88,7 +129,7 @@ pub fn main_menu_system(
         .show(ctx, |ui| {
             paint_basin(ui);
             ui.vertical_centered(|ui| {
-                ui.add_space((ui.available_height() * 0.16).min(130.));
+                ui.add_space(((ui.available_height() - 382.) * 0.36).clamp(4., 130.));
                 ui.label(
                     egui::RichText::new("EVOLUTION SIM")
                         .strong()
@@ -140,6 +181,15 @@ pub fn main_menu_system(
                     }
                 }
                 ui.add_space(10.0);
+                if theme::retro_button(ui, "SWIMMER LAB", egui::vec2(240., 38.))
+                    .on_hover_text(
+                        "Explore joint-powered swimming in a separate experimental tank.",
+                    )
+                    .clicked()
+                {
+                    next_state.set(AppState::Lab);
+                }
+                ui.add_space(10.);
                 if theme::retro_button(ui, "QUIT", egui::vec2(240.0, 38.0)).clicked() {
                     exit.write(AppExit::Success);
                 }
@@ -458,65 +508,106 @@ pub fn load_save_screen_system(
     theme::apply_theme(ctx);
     let c = theme::ThemeColors::load();
     egui::CentralPanel::default().show(ctx, |ui| {
-        ui.add_space(16.);
-        ui.horizontal(|ui| {
-            if ui.button("Home").clicked() {
-                pending.message = None;
-                next.set(AppState::Menu);
-            }
-            ui.heading("Ocean archive");
-            if ui.button("Refresh").clicked() {
-                list.files = crate::world_gen::scan_save_files();
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut *search).hint_text("Find a save"));
-            for (i, name) in ["All", "Manual", "Autosaves", "Recovery"]
-                .iter()
-                .enumerate()
-            {
-                ui.selectable_value(&mut *filter, i, *name);
-            }
-        });
-        if let Some(m) = &pending.message {
-            ui.colored_label(c.danger, m);
-        }
-        ui.separator();
-        let term = search.trim().to_lowercase();
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            let mut shown = 0;
-            for f in &list.files {
-                let kind = if f.name == "emergency-save" {
-                    3
-                } else if f.name.starts_with("autosave-") {
-                    2
-                } else {
-                    1
-                };
-                if (*filter != 0 && kind != *filter) || !f.name.to_lowercase().contains(&term) {
-                    continue;
+        let margin = ((ui.available_width() - 820.) * 0.5).max(8.);
+        ui.horizontal_top(|ui| {
+            ui.add_space(margin);
+            ui.vertical(|ui| {
+                ui.set_max_width(ui.available_width().min(820.));
+                ui.add_space(32.);
+                ui.colored_label(
+                    c.accent,
+                    format!("OCEAN ARCHIVE    /    {} saved", list.files.len()),
+                );
+                ui.add_space(6.);
+                ui.horizontal(|ui| {
+                    if ui.button("Home").clicked() {
+                        pending.message = None;
+                        next.set(AppState::Menu);
+                    }
+                    ui.heading("Resume an ocean");
+                    if ui.button("Refresh").clicked() {
+                        list.files = crate::world_gen::scan_save_files();
+                    }
+                });
+                ui.add_space(14.);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut *search).hint_text("Find a save"));
+                    for (i, name) in ["All", "Manual", "Autosaves", "Recovery"]
+                        .iter()
+                        .enumerate()
+                    {
+                        ui.selectable_value(&mut *filter, i, *name);
+                    }
+                });
+                if let Some(m) = &pending.message {
+                    ui.colored_label(c.danger, m);
                 }
-                shown += 1;
-                ui.push_id(&f.path, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button("Open").clicked() {
-                            open_world(&mut pending, &mut next, &f.path);
+                ui.separator();
+                let term = search.trim().to_lowercase();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let mut shown = 0;
+                    for f in &list.files {
+                        let kind = if f.name == "emergency-save" {
+                            3
+                        } else if f.name.starts_with("autosave-") {
+                            2
+                        } else {
+                            1
+                        };
+                        if (*filter != 0 && kind != *filter)
+                            || !f.name.to_lowercase().contains(&term)
+                        {
+                            continue;
                         }
-                        ui.strong(&f.name);
-                        ui.colored_label(c.accent, ["", "Manual", "Autosave", "Recovery"][kind]);
-                        ui.label(format_datetime(f.modified));
-                        ui.weak(format!("{:.1} MB", f.bytes as f64 / 1e6));
-                    });
-                    ui.separator();
+                        shown += 1;
+                        ui.push_id(&f.path, |ui| {
+                            egui::Frame::new()
+                                .inner_margin(14)
+                                .corner_radius(6)
+                                .fill(c.panel_light)
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        if theme::retro_button_fill(
+                                            ui,
+                                            "Open",
+                                            egui::vec2(84., 36.),
+                                            Some(egui::Color32::from_rgb(23, 83, 86)),
+                                        )
+                                        .clicked()
+                                        {
+                                            open_world(&mut pending, &mut next, &f.path);
+                                        }
+                                        ui.add_space(6.);
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(&f.name).strong().size(16.),
+                                            );
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.colored_label(
+                                                    c.accent,
+                                                    ["", "Manual", "Autosave", "Recovery"][kind],
+                                                );
+                                                ui.label(format_datetime(f.modified));
+                                                ui.label(format!(
+                                                    "·  {:.1} MB",
+                                                    f.bytes as f64 / 1e6
+                                                ));
+                                            });
+                                        });
+                                    });
+                                });
+                        });
+                    }
+                    if shown == 0 {
+                        ui.label(if list.files.is_empty() {
+                            "No saved oceans yet. Press F5 in a world for a quick save."
+                        } else {
+                            "No matches. Try another name or filter."
+                        });
+                    }
                 });
-            }
-            if shown == 0 {
-                ui.label(if list.files.is_empty() {
-                    "No saved oceans yet. Press F5 in a world for a quick save."
-                } else {
-                    "No matches. Try another name or filter."
-                });
-            }
+            });
         });
     });
 }

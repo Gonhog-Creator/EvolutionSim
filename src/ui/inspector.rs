@@ -11,8 +11,8 @@ use bevy_egui::{EguiContexts, egui};
 
 use crate::analytics::AnalyticsData;
 use crate::charts::{
-    ChartTab, ChartsOpen, SelectedSpecies, draw_creature_preview, draw_neat_network,
-    draw_neural_network, stat_bar,
+    ChartTab, SelectedSpecies, draw_creature_preview, draw_neat_network, draw_neural_network,
+    stat_bar,
 };
 use crate::components::*;
 use crate::creature_inspect::{FollowSelected, NeuralNetData, SelectedCreature, SelectedFood};
@@ -48,7 +48,6 @@ pub fn inspector_panel_system(
     food_query: Query<(&FoodBud, &Position), With<FoodBud>>,
     plant_query: Query<(&PlantPhenotype, &Position, &PlantSpecies, &PlantGrowth), With<Plant>>,
     mut follow: ResMut<FollowSelected>,
-    mut charts_open: ResMut<ChartsOpen>,
     mut chart_tab: ResMut<ChartTab>,
     mut selected_species: ResMut<SelectedSpecies>,
     mut prev_selection: Local<(Option<Entity>, Option<Entity>)>,
@@ -82,7 +81,11 @@ pub fn inspector_panel_system(
             ui.horizontal(|ui| {
                 ui.heading("Inspector");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("x").clicked() {
+                    if ui
+                        .small_button("×")
+                        .on_hover_text("Close Inspector")
+                        .clicked()
+                    {
                         layout.left_panel_open = false;
                     }
                 });
@@ -132,7 +135,6 @@ pub fn inspector_panel_system(
                         }
                         draw_creature(
                             ui,
-                            entity,
                             energy,
                             health,
                             age,
@@ -145,7 +147,7 @@ pub fn inspector_panel_system(
                             &analytics,
                             &nn_data,
                             &mut follow,
-                            &mut charts_open,
+                            &mut layout,
                             &mut chart_tab,
                             &mut selected_species,
                         );
@@ -185,7 +187,6 @@ pub fn inspector_panel_system(
 #[allow(clippy::too_many_arguments)]
 fn draw_creature(
     ui: &mut egui::Ui,
-    entity: Entity,
     energy: &Energy,
     health: &Health,
     age: &Age,
@@ -198,7 +199,7 @@ fn draw_creature(
     analytics: &AnalyticsData,
     nn_data: &NeuralNetData,
     follow: &mut FollowSelected,
-    charts_open: &mut ChartsOpen,
+    layout: &mut UiLayout,
     chart_tab: &mut ChartTab,
     selected_species: &mut SelectedSpecies,
 ) {
@@ -220,10 +221,15 @@ fn draw_creature(
             (ph.color[2] * 255.0) as u8,
         );
         ui.painter().rect_filled(rect, 2.0, swatch);
-        if ui.link(species_name).clicked() {
+        if ui
+            .link(species_name)
+            .on_hover_text("Open species genealogy")
+            .clicked()
+        {
             selected_species.0 = Some(*species_id);
             *chart_tab = ChartTab::Genealogy;
-            charts_open.0 = true;
+            layout.right_tab = crate::ui::layout::RightTab::Analytics;
+            layout.right_panel_open = true;
         }
         ui.label(
             egui::RichText::new(format!("L{}", brain.level() as u8))
@@ -231,11 +237,6 @@ fn draw_creature(
                 .size(11.0),
         );
     });
-    ui.label(
-        egui::RichText::new(format!("{:?}", entity))
-            .color(colors.muted)
-            .size(10.0),
-    );
     ui.add_space(4.0);
 
     // Body plan mini-preview
@@ -309,24 +310,37 @@ fn draw_creature(
     stat_row(ui, "Species pop.", &pop.to_string());
     ui.add_space(4.0);
 
+    // ── Follow / Pin ──
+    ui.horizontal(|ui| {
+        let follow_label = if follow.0 {
+            "Unfollow (F)"
+        } else {
+            "Follow (F)"
+        };
+        if ui.button(follow_label).clicked() {
+            follow.0 = !follow.0;
+        }
+    });
     // ── Genome hex strip ──
-    theme::section_header(ui, "Genome Bytes");
-    egui::Grid::new("genome_hex")
-        .num_columns(16)
-        .show(ui, |ui| {
-            for (i, b) in genome.0.bytes.iter().enumerate() {
-                let label = ui.label(
-                    egui::RichText::new(format!("{:02x}", b))
-                        .family(egui::FontFamily::Monospace)
-                        .size(9.0)
-                        .color(colors.text),
-                );
-                label.on_hover_text(format!("byte {} = {} (0x{:02x})", i, b, b));
-                if i % 16 == 15 {
-                    ui.end_row();
+    ui.collapsing("Raw genome bytes", |ui| {
+        egui::Grid::new("genome_hex")
+            .num_columns(8)
+            .min_col_width(16.)
+            .show(ui, |ui| {
+                for (i, b) in genome.0.bytes.iter().enumerate() {
+                    let label = ui.label(
+                        egui::RichText::new(format!("{:02x}", b))
+                            .family(egui::FontFamily::Monospace)
+                            .size(9.0)
+                            .color(colors.text),
+                    );
+                    label.on_hover_text(format!("byte {} = {} (0x{:02x})", i, b, b));
+                    if i % 8 == 7 {
+                        ui.end_row();
+                    }
                 }
-            }
-        });
+            });
+    });
     ui.add_space(4.0);
 
     // ── Traits ──
@@ -382,18 +396,6 @@ fn draw_creature(
         );
     }
     ui.add_space(4.0);
-
-    // ── Follow / Pin ──
-    ui.horizontal(|ui| {
-        let follow_label = if follow.0 {
-            "Unfollow (F)"
-        } else {
-            "Follow (F)"
-        };
-        if ui.button(follow_label).clicked() {
-            follow.0 = !follow.0;
-        }
-    });
 }
 
 fn draw_microbe(ui: &mut egui::Ui, energy: &Energy, pos: &Position, microbe_type: &MicrobeType) {

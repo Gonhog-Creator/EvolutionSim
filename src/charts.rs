@@ -484,6 +484,7 @@ impl Plugin for ChartsPlugin {
                     crate::ui::theme::apply_theme_system,
                     // Menu screens (non-InGame states)
                     crate::ui::menu::main_menu_system.run_if(in_state(AppState::Menu)),
+                    crate::ui::menu::lab_system.run_if(in_state(AppState::Lab)),
                     crate::ui::menu::world_gen_screen_system.run_if(in_state(AppState::WorldGen)),
                     crate::ui::menu::load_save_screen_system.run_if(in_state(AppState::LoadSave)),
                     // In-game layout and panels
@@ -503,7 +504,8 @@ impl Plugin for ChartsPlugin {
                     crate::ui::onboarding::onboarding_system
                         .run_if(in_state(AppState::InGame))
                         .run_if(crate::ui::layout::panels_visible),
-                ),
+                )
+                    .chain(),
             )
             .add_systems(
                 Update,

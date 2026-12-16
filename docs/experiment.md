@@ -38,3 +38,11 @@ Each patch begins with 12 producer units. The refuge represents inaccessible bio
 ## Throughput
 
 An optimized single-process run in this workspace took 2.24 ms per tick at 5,000 and 4.20 ms at 10,000 over 600 ticks. Each 60 Hz tick includes two mechanical substeps. This ten-second window ends before maturity. No rendering, neural networks, body collisions, sensing, or interactive history are included. Use the [scale plan](scale.md) before setting a desktop population limit.
+
+## Desktop lab and scale
+
+The desktop lab and CLI share the step function in [model.rs](../experiments/ocean/model.rs). Desktop defaults are seed 42, 36 swimmers, refuge 8 and a founder attempt every 10 seconds. Use the same starting count when comparing treatments because it also sets the tank area. The CLI defaults to refuge 1, so set OCEAN_REFUGE=8 to match the desktop.
+
+A second optimized CLI sample over 600 ticks measured 2.18, 4.04 and 42.92 ms per tick at 5,000, 10,000 and 100,000 initial swimmers respectively. These are short throughput measurements on a shared machine. At 100,000 the model alone exceeds the 16.67 ms budget for real-time 60 Hz simulation. The desktop offers up to 10,000 initial swimmers and caps live animals at twice the starting count.
+
+At low magnification, marks show body orientation. Zoom follows the selected animal across periodic boundaries and culls distant bodies before joint rendering. Camera changes never affect the physics. The lab stops scheduling additional steps once it has spent 10 ms stepping in a frame. A single step can exceed that budget. Under load the lab discards excess wall time and flags the slowdown. Compare experiments at equal simulated times.

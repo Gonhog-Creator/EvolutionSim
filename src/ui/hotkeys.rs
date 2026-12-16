@@ -7,8 +7,8 @@ use bevy::app::AppExit;
 use bevy::prelude::*;
 
 use crate::charts::ChartsOpen;
-use crate::state::{AppState, DebugMenuOpen, PauseMenuOpen, Paused, SimSpeed};
-use crate::ui::layout::UiLayout;
+use crate::state::{AppState, PauseMenuOpen, Paused, SimSpeed};
+use crate::ui::layout::{RightTab, UiLayout};
 
 /// One hotkey binding: human label + the key that triggers it.
 #[derive(Debug, Clone)]
@@ -29,6 +29,36 @@ impl Default for Keymap {
         Self {
             bindings: vec![
                 Binding {
+                    action: "Pan camera",
+                    key: KeyCode::KeyW,
+                    key_label: "WASD / arrows",
+                },
+                Binding {
+                    action: "Zoom",
+                    key: KeyCode::Equal,
+                    key_label: "Scroll / + / −",
+                },
+                Binding {
+                    action: "Watch mode",
+                    key: KeyCode::F2,
+                    key_label: "F2",
+                },
+                Binding {
+                    action: "Journal",
+                    key: KeyCode::KeyJ,
+                    key_label: "J",
+                },
+                Binding {
+                    action: "Layers",
+                    key: KeyCode::KeyL,
+                    key_label: "L",
+                },
+                Binding {
+                    action: "Quick load · replaces current ocean",
+                    key: KeyCode::F9,
+                    key_label: "F9",
+                },
+                Binding {
                     action: "Pause / Play",
                     key: KeyCode::Space,
                     key_label: "Space",
@@ -39,7 +69,7 @@ impl Default for Keymap {
                     key_label: "Tab",
                 },
                 Binding {
-                    action: "Slow down",
+                    action: "Cycle speed backwards",
                     key: KeyCode::Tab,
                     key_label: "Shift+Tab",
                 },
@@ -54,12 +84,12 @@ impl Default for Keymap {
                     key_label: "G",
                 },
                 Binding {
-                    action: "Debug menu",
+                    action: "Tools panel",
                     key: KeyCode::KeyM,
                     key_label: "M",
                 },
                 Binding {
-                    action: "Save game",
+                    action: "Quick save",
                     key: KeyCode::F5,
                     key_label: "F5",
                 },
@@ -79,6 +109,19 @@ impl Default for Keymap {
 }
 
 impl Keymap {
+    pub fn show(&self, ui: &mut bevy_egui::egui::Ui) {
+        let accent = crate::ui::theme::ThemeColors::load().accent;
+        bevy_egui::egui::Grid::new("controls")
+            .num_columns(2)
+            .striped(true)
+            .show(ui, |ui| {
+                for b in &self.bindings {
+                    ui.colored_label(accent, b.key_label);
+                    ui.label(b.action);
+                    ui.end_row();
+                }
+            });
+    }
     /// Look up the key label for an action name (for tooltips).
     pub fn label_for(&self, action: &str) -> Option<&'static str> {
         self.bindings
@@ -90,9 +133,6 @@ impl Keymap {
 
 /// Global keyboard controls (moved from legacy.rs in P4-11).
 ///
-/// Menu: Esc quits. WorldGen/LoadSave: Esc returns to Menu.
-/// InGame: Esc closes panels (charts > debug > pause menu), Space pauses,
-/// M toggles the debug flag, Tab/Shift+Tab cycles sim speed.
 #[allow(clippy::too_many_arguments)]
 pub fn keyboard_controls(
     keys: Res<ButtonInput<KeyCode>>,
@@ -100,7 +140,7 @@ pub fn keyboard_controls(
     mut next_state: ResMut<NextState<AppState>>,
     mut paused: ResMut<Paused>,
     mut menu_open: ResMut<PauseMenuOpen>,
-    mut debug_open: ResMut<DebugMenuOpen>,
+    mut onboarding: ResMut<crate::ui::onboarding::OnboardingState>,
     mut sim_speed: ResMut<SimSpeed>,
     mut exit: MessageWriter<AppExit>,
     mut charts_open: ResMut<ChartsOpen>,
@@ -114,7 +154,7 @@ pub fn keyboard_controls(
                 exit.write(AppExit::Success);
             }
         }
-        AppState::WorldGen | AppState::LoadSave => {
+        AppState::WorldGen | AppState::Lab | AppState::LoadSave => {
             if keys.just_pressed(KeyCode::Escape) {
                 next_state.set(AppState::Menu);
             }
@@ -133,44 +173,57 @@ pub fn keyboard_controls(
             {
                 if keys.just_pressed(KeyCode::Escape) {
                     s.open = false;
+                    s.working = None;
                 }
                 return;
             }
-            if keys.just_pressed(KeyCode::F2) && !menu_open.0 {
+            let escape = keys.just_pressed(KeyCode::Escape);
+            if onboarding.show_onboarding && keys.just_pressed(KeyCode::Space) && !escape {
+                onboarding.show_onboarding = false;
+                paused.0 = false;
+                return;
+            }
+            if onboarding.help_open || onboarding.show_onboarding {
+                if escape {
+                    onboarding.help_open = false;
+                    onboarding.show_onboarding = false;
+                }
+                return;
+            }
+            if menu_open.0 {
+                if escape {
+                    menu_open.0 = false;
+                    paused.0 = false;
+                }
+                return;
+            }
+            if keys.just_pressed(KeyCode::F2) {
                 layout.watch = !layout.watch;
             }
-            if layout.watch && keys.just_pressed(KeyCode::Escape) {
-                layout.watch = false;
+            if escape {
+                if layout.watch {
+                    layout.watch = false;
+                } else if charts_open.0 || layout.right_panel_open {
+                    charts_open.0 = false;
+                    layout.right_panel_open = false;
+                } else {
+                    menu_open.0 = true;
+                    paused.0 = true;
+                }
                 return;
             }
-            if keys.just_pressed(KeyCode::KeyG) && !menu_open.0 {
-                layout.watch = false;
-                if layout.right_panel_open || charts_open.0 {
-                    layout.right_panel_open = false;
-                    charts_open.0 = false;
-                } else {
-                    layout.right_tab = crate::ui::layout::RightTab::Analytics;
-                    layout.right_panel_open = true;
-                }
-            }
-            if keys.just_pressed(KeyCode::Escape) {
-                if charts_open.0 || layout.right_panel_open {
-                    charts_open.0 = false;
-                    layout.right_panel_open = false;
-                } else if debug_open.0 {
-                    debug_open.0 = false;
-                } else {
-                    let menu_open = &mut menu_open.0;
-                    *menu_open = !*menu_open;
-                    paused.0 = *menu_open;
+            for (key, tab) in [
+                (KeyCode::KeyG, RightTab::Analytics),
+                (KeyCode::KeyJ, RightTab::Journal),
+                (KeyCode::KeyL, RightTab::Layers),
+                (KeyCode::KeyM, RightTab::Tools),
+            ] {
+                if keys.just_pressed(key) {
+                    layout.toggle_panel(tab, &mut charts_open);
                 }
             }
             if keys.just_pressed(KeyCode::Space) {
                 paused.0 = !paused.0;
-                menu_open.0 = false;
-            }
-            if keys.just_pressed(KeyCode::KeyM) {
-                debug_open.0 = !debug_open.0;
             }
             if keys.just_pressed(KeyCode::Tab) {
                 let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
@@ -192,4 +245,20 @@ pub fn keyboard_controls(
             }
         }
     }
+}
+
+/// Bevy still receives raw input when egui owns a modal. Gate world controls
+/// separately from pause so a player can inspect a frozen ocean.
+pub(crate) fn world_input_enabled(
+    state: Res<State<AppState>>,
+    menu: Option<Res<PauseMenuOpen>>,
+    save: Option<Res<crate::save::SaveDialogState>>,
+    settings: Option<Res<crate::ui::settings::SettingsState>>,
+    guide: Option<Res<crate::ui::onboarding::OnboardingState>>,
+) -> bool {
+    *state.get() == AppState::InGame
+        && !menu.is_some_and(|m| m.0)
+        && !save.is_some_and(|s| s.open)
+        && !settings.is_some_and(|s| s.open)
+        && !guide.is_some_and(|s| s.help_open || s.show_onboarding)
 }

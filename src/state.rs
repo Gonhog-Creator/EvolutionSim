@@ -9,6 +9,7 @@ use std::time::Duration;
 pub enum AppState {
     #[default]
     Menu,
+    Lab,
     WorldGen,
     LoadSave,
     InGame,

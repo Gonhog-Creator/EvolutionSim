@@ -206,17 +206,29 @@ impl SensorSpatialHash {
         }
     }
 
+    /// Visit only cells overlapping the probe square, in row-major order.
+    /// Borrow whole buckets so sensing can skip copying every candidate.
+    /// Callers still check squared distance to reject the corners.
+    pub(crate) fn nearby_buckets(
+        &self,
+        pos: Vec2,
+        radius: f32,
+    ) -> impl Iterator<Item = &[SensorEntry]> {
+        // Round outward so a point on the range boundary is never lost to
+        // floating-point subtraction when computing the exact distance.
+        let extent = Vec2::splat(radius.next_up());
+        let (left, top) = self.world_to_cell(pos - extent);
+        let (right, bottom) = self.world_to_cell(pos + extent);
+        (top..=bottom).flat_map(move |y| {
+            (left..=right).filter_map(move |x| self.buckets.get(&(x, y)).map(Vec::as_slice))
+        })
+    }
+
     /// Query nearby entries into a reusable buffer.
     pub fn query_nearby(&self, pos: Vec2, radius: f32, out: &mut Vec<SensorEntry>) {
         out.clear();
-        let center = self.world_to_cell(pos);
-        let r = (radius / self.cell_size).ceil() as i32;
-        for dy in -r..=r {
-            for dx in -r..=r {
-                if let Some(entries) = self.buckets.get(&(center.0 + dx, center.1 + dy)) {
-                    out.extend(entries.iter().copied());
-                }
-            }
+        for entries in self.nearby_buckets(pos, radius) {
+            out.extend_from_slice(entries);
         }
     }
 }

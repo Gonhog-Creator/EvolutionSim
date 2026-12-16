@@ -21,7 +21,7 @@ use crate::neat::{
     BrainLevelUnlock, InnovationTracker, NEAT_COMPATIBILITY_THRESHOLD, NeatGenome, NeatSpeciation,
 };
 use crate::neural::{Brain, BrainSize};
-use crate::spatial::{SensorEntry, SensorSpatialHash, SpatialHash, rebuild_spatial_hash};
+use crate::spatial::{SensorSpatialHash, SpatialHash, rebuild_spatial_hash};
 use crate::state::{AppState, SimLog, SimStats, SystemTimings, sim_active};
 use crate::world::{LightGrid, WorldGrid, do_saturation, flags};
 use crate::world_mesh::DriftParticle;
@@ -2147,14 +2147,13 @@ pub fn memory_formation_system(
     let sensor_spatial = &*sensor_spatial;
 
     // Each creature only writes its own CreatureMemory — safe to parallelize.
-    // `for_each_init` pools the neighbor scratch buffer per worker thread.
-    creature_query.par_iter_mut().for_each_init(
-        Vec::<SensorEntry>::new,
-        |nearby_buf, (entity, pos, species_id, _energy, mut memory)| {
-            nearby_buf.clear();
-            sensor_spatial.query_nearby(pos.0, MEMORY_FORMATION_RADIUS, nearby_buf);
-
-            for entry in nearby_buf.iter() {
+    creature_query
+        .par_iter_mut()
+        .for_each(|(entity, pos, species_id, _energy, mut memory)| {
+            for entry in sensor_spatial
+                .nearby_buckets(pos.0, MEMORY_FORMATION_RADIUS)
+                .flatten()
+            {
                 if entry.entity == entity {
                     continue;
                 }
@@ -2211,8 +2210,7 @@ pub fn memory_formation_system(
                     ));
                 }
             }
-        },
-    );
+        });
 
     timings.record("memory_formation", _start.elapsed());
 }

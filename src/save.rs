@@ -1099,8 +1099,19 @@ impl Plugin for SavePlugin {
             .add_systems(
                 Update,
                 (
-                    load_system_exclusive,
-                    handle_save_request,
+                    // Explicit UI requests still work while a dialog owns the keyboard.
+                    load_system_exclusive.run_if(
+                        (|load: Res<PendingLoad>| load.path.is_some()).or(
+                            bevy::input::common_conditions::input_just_pressed(KeyCode::F9)
+                                .and(crate::ui::hotkeys::world_input_enabled),
+                        ),
+                    ),
+                    handle_save_request.run_if(
+                        (|save: Res<SaveRequest>| save.requested).or(
+                            bevy::input::common_conditions::input_just_pressed(KeyCode::F5)
+                                .and(crate::ui::hotkeys::world_input_enabled),
+                        ),
+                    ),
                     autosave_system,
                     handle_performance_export,
                 )

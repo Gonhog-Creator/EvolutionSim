@@ -32,8 +32,19 @@ pub enum RightTab {
     Tools,
 }
 
+impl UiLayout {
+    pub fn toggle_panel(&mut self, tab: RightTab, charts: &mut crate::charts::ChartsOpen) {
+        let visible = !self.watch && self.right_tab == tab && (self.right_panel_open || charts.0);
+        self.watch = false;
+        charts.0 = false;
+        self.right_panel_open = !visible;
+        self.right_tab = tab;
+    }
+}
+
 /// Render the egui layout shell: TopPanel + BottomBar.
 /// Left/Right panels are rendered by their respective modules.
+#[allow(clippy::too_many_arguments)]
 pub fn layout_shell_system(
     mut ctx: EguiContexts,
     stats: Res<SimStats>,
@@ -42,11 +53,12 @@ pub fn layout_shell_system(
     mut sim_speed: ResMut<SimSpeed>,
     mut layout: ResMut<UiLayout>,
     mut charts: ResMut<crate::charts::ChartsOpen>,
+    mut menu: ResMut<crate::state::PauseMenuOpen>,
+    mut help: ResMut<crate::ui::onboarding::OnboardingState>,
 ) {
     let Ok(ctx) = ctx.ctx_mut() else {
         return;
     };
-    theme::apply_theme(ctx);
 
     let palette = theme::ThemeColors::load();
     egui::TopBottomPanel::top("top_panel").show(ctx, |ui| {
@@ -80,6 +92,14 @@ pub fn layout_shell_system(
                 ));
             ui.label(format!("{} microbes", stats.microbes));
             ui.weak(format!("{} births   {} deaths", stats.births, stats.deaths));
+            if ui
+                .button("Menu")
+                .on_hover_text("Pause and save · Esc")
+                .clicked()
+            {
+                menu.0 = true;
+                paused.0 = true;
+            }
         });
     });
     egui::TopBottomPanel::bottom("bottom_bar").show(ctx, |ui| {
@@ -94,9 +114,7 @@ pub fn layout_shell_system(
             ] {
                 let selected = layout.right_tab == tab && (layout.right_panel_open || charts.0);
                 if ui.selectable_label(selected, label).clicked() {
-                    charts.0 = false;
-                    layout.right_panel_open = !selected;
-                    layout.right_tab = tab;
+                    layout.toggle_panel(tab, &mut charts);
                 }
             }
             ui.separator();
@@ -107,7 +125,10 @@ pub fn layout_shell_system(
             {
                 layout.watch = true;
             }
-            ui.weak("WASD pan    Scroll zoom    F follow    Esc menu");
+            if ui.button("Help   F1").clicked() {
+                help.help_open = true;
+            }
+            ui.weak("WASD pan    Scroll zoom    F follow");
         });
     });
 }

@@ -139,11 +139,8 @@ pub fn sensor_system(
     let elapsed_secs = stats.elapsed;
 
     // Each creature writes only its own SensorArray — safe to parallelize.
-    // `for_each_init` pools the neighbor scratch buffer per worker thread.
-    creature_query.par_iter_mut().for_each_init(
-        Vec::<crate::spatial::SensorEntry>::new,
-        |nearby_buf,
-         (
+    creature_query.par_iter_mut().for_each(
+        |(
             entity,
             pos,
             vel,
@@ -175,9 +172,6 @@ pub fn sensor_system(
             let probe_range = vision_range.max(80.0);
             let my_color = phenotype.0.color;
 
-            nearby_buf.clear();
-            sensor_spatial.query_nearby(pos.0, probe_range, nearby_buf);
-
             // Per-eye tracking: max 2 eyes, unused slots stay zero.
             let mut eye_creature_dist = [f32::INFINITY; 2];
             let mut eye_creature_entity: [Option<Entity>; 2] = [None; 2];
@@ -202,7 +196,7 @@ pub fn sensor_system(
             let density_radius = 80.0;
             let density_radius_sq = density_radius * density_radius;
 
-            for &entry in nearby_buf.iter() {
+            for entry in sensor_spatial.nearby_buckets(pos.0, probe_range).flatten() {
                 if entry.entity == entity {
                     continue;
                 }
