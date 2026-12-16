@@ -1,5 +1,7 @@
 # Can a family survive the night?
 
+The original CLI experiment below uses uniform bodies and rhythm alone. See [desktop results](#desktop-neural-trials) for inherited anatomy and neural control.
+
 Fifteen runs, each beginning with 64 swimmers and lasting 28,800 simulated seconds. We varied the living microbial biomass protected in each patch and the time between attempts to form new swimmers from that biomass. All runs started with the same three seeds in the order 7, 42, 91. [Final observations](../experiments/ocean/results.csv) include all failures.
 
 | Protected biomass | Founder attempts | Living swimmers at 8 h | From initial families | Living families | Highest generation ever |
@@ -41,8 +43,33 @@ An optimized single-process run in this workspace took 2.24 ms per tick at 5,000
 
 ## Desktop lab and scale
 
-The desktop lab and CLI share the step function in [model.rs](../experiments/ocean/model.rs). Desktop defaults are seed 42, 36 swimmers, refuge 8 and a founder attempt every 10 seconds. Use the same starting count when comparing treatments because it also sets the tank area. The CLI defaults to refuge 1, so set OCEAN_REFUGE=8 to match the desktop.
+The desktop lab and CLI share the step function in [model.rs](../experiments/ocean/model.rs). Desktop defaults are seed 42, 36 swimmers, refuge 8 and a founder attempt every 10 seconds. Use the same starting count when comparing treatments because it also sets the tank area. The CLI defaults to refuge 1. Setting OCEAN_REFUGE=8 matches the refuge parameter only. Its uniform rods and rhythm-only controller preserve the reference experiment.
 
 A second optimized CLI sample over 600 ticks measured 2.18, 4.04 and 42.92 ms per tick at 5,000, 10,000 and 100,000 initial swimmers respectively. These are short throughput measurements on a shared machine. At 100,000 the model alone exceeds the 16.67 ms budget for real-time 60 Hz simulation. The desktop offers up to 10,000 initial swimmers and caps live animals at twice the starting count.
 
 At low magnification, marks show body orientation. Zoom follows the selected animal across periodic boundaries and culls distant bodies before joint rendering. Camera changes never affect the physics. The lab stops scheduling additional steps once it has spent 10 ms stepping in a frame. A single step can exceed that budget. Under load the lab discards excess wall time and flags the slowdown. Compare experiments at equal simulated times.
+
+## Desktop neural trials
+
+Reproduce with `cargo test --locked --lib lab::tests::compare_controllers -- --ignored --nocapture`. The output prepends starting population, seed, founder interval in seconds, mode and ms/tick to the CLI data columns. Elapsed times exclude scene creation, rendering and UI. The sample below used a shared Linux workspace with nine available logical CPUs and an optimized development build. The brain runs at 10 Hz per animal with the updates staggered. Physics runs at 120 Hz. Above 1,023 animals, Rayon can split sensing and swimming across workers. Feeding and reproduction stay ordered.
+
+| Initial animals | Mixed | Fixed | NEAT | Rhythm only |
+|---|---:|---:|---:|---:|
+| 5,000 | 1.73 ms | 2.03 ms | 2.20 ms | 1.01 ms |
+| 10,000 | 3.01 ms | 3.09 ms | 3.14 ms | 1.81 ms |
+
+These 600-tick samples use seed 42 with the first extra founder attempt at the end. They exclude offspring and growing NEAT topologies. Treat small timing differences as noise. Frame rate and sustained overnight performance remain unmeasured.
+
+### Survival after 20 simulated minutes
+
+Each mixed run started with 64 swimmers. Entries show the remaining population by seed. The original founding families were extinct in **all nine** runs. A founder attempt at exactly 1,200 seconds can contribute the only survivor. Record the ages and births before interpreting the final count.
+
+| Founder attempts | Seed 7 | Seed 42 | Seed 91 |
+|---|---:|---:|---:|
+| Off | 0 | 0 | 0 |
+| Every 10 seconds | 31 | 45 | 33 |
+| Every 300 seconds | 1 | 1 | 26 |
+
+With seed 42 and 10-second attempts, mixed, fixed, NEAT and rhythm-only runs ended with 45, 23, 35 and 46 swimmers. Matching founder bodies across treatments still allows later births and food consumption to diverge. One seed cannot rank controllers. Family 88 in the mixed tank produced swimmer 488 at generation 10. Compared with its founder it gained a fourth eye and lost its tail fin pair. A controlled replay would be needed to attribute survival to those changes.
+
+Next, measure food encounters and the energy needed to mature by family, and compare siblings with identical bodies and different controllers. Increasing founder supply alone can hide the loss of inherited adaptations.

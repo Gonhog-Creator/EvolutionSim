@@ -2,7 +2,7 @@
 #[path = "cycles.rs"]
 mod cycles;
 #[path = "swimmer.rs"]
-mod swimmer;
+pub(crate) mod swimmer;
 
 use cycles::{C_PER_P, Patch};
 use std::collections::BTreeSet;
@@ -55,7 +55,41 @@ impl Rhythm {
     }
 }
 
-pub(crate) struct Grazer {
+// A controller owns its inherited anatomy and its neural state. The unit
+// implementation keeps the dependency-free rhythm experiment reproducible.
+pub(crate) trait Controller: Sized {
+    type Pool;
+    fn move_all(animals: &mut [Grazer<Self>], water: &Water<'_>) {
+        for animal in animals {
+            animal.prepare(water);
+        }
+    }
+    fn spawn(pool: &mut Self::Pool, parent: Option<&Self>, body: &mut Swimmer) -> Self;
+    fn update(&mut self, _body: &Swimmer, _reserve: f64, _phase: f64, _water: &Water<'_>) {}
+    // Tail bias, neck bias, tail gain, neck gain, rhythmic frequency adjustment.
+    fn output(&self) -> [f64; 5] {
+        [0.; 5]
+    }
+    fn maintenance(&self) -> f64 {
+        0.
+    }
+}
+impl Controller for () {
+    type Pool = ();
+    fn spawn(_: &mut (), _: Option<&Self>, _: &mut Swimmer) -> Self {}
+}
+#[allow(dead_code)]
+pub(crate) struct Water<'a> {
+    pub(crate) patches: &'a [Patch],
+    pub(crate) side: usize,
+    pub(crate) tick: usize,
+    pub(crate) refuge: f64,
+}
+
+pub(crate) struct Grazer<C: Controller> {
+    pub(crate) controller: C,
+    bill: f64,
+    mouth: [f64; 2],
     pub(crate) id: u64,
     pub(crate) body: Swimmer,
     pub(crate) genes: Rhythm,
@@ -66,34 +100,58 @@ pub(crate) struct Grazer {
     pub(crate) generation: usize,
 }
 
-impl Grazer {
-    fn new(x: f64, y: f64, genes: Rhythm, root: u64, generation: usize, rng: &mut Rng) -> Self {
+impl<C: Controller> Grazer<C> {
+    fn new(
+        x: f64,
+        y: f64,
+        genes: Rhythm,
+        root: u64,
+        generation: usize,
+        rng: &mut Rng,
+        inheritance: (&mut C::Pool, Option<&C>),
+    ) -> Self {
+        let mut body = Swimmer {
+            x,
+            y,
+            angles: [TAU * rng.unit(); 3],
+            ..Swimmer::default()
+        };
+        let controller = C::spawn(inheritance.0, inheritance.1, &mut body);
         Self {
             id: 0,
-            body: Swimmer {
-                x,
-                y,
-                angles: [TAU * rng.unit(); 3],
-                ..Swimmer::default()
-            },
+            body,
+            controller,
             genes,
             root,
             generation,
             phase: TAU * rng.unit(),
             age: 0,
             reserve: ENDOWMENT,
+            bill: 0.,
+            mouth: [0.; 2],
         }
     }
 
+    pub(crate) fn prepare(&mut self, water: &Water<'_>) {
+        if (water.tick + self.id as usize).is_multiple_of(6) {
+            self.controller
+                .update(&self.body, self.reserve, self.phase, water);
+        }
+        let span = water.side as f64 * WIDTH;
+        self.bill = self.swim(span);
+        self.mouth = self.body.joints()[3].map(|v| v.rem_euclid(span));
+    }
     fn swim(&mut self, span: f64) -> f64 {
         self.age += 1;
-        let mut cost = 0.007 / HZ as f64;
+        let mut cost = (0.007 + self.controller.maintenance()) / HZ as f64;
+        let [t, n, tg, ng, rate] = self.controller.output();
         for _ in 0..2 {
             let drive = [
-                self.genes.strength[0] * self.phase.sin(),
-                self.genes.strength[1] * (self.phase + self.genes.lag).sin(),
+                self.genes.strength[0] * ((1. + 0.45 * tg) * self.phase.sin() + 0.38 * t),
+                self.genes.strength[1]
+                    * ((1. + 0.45 * ng) * (self.phase + self.genes.lag).sin() + 0.38 * n),
             ];
-            self.phase = (self.phase + TAU * self.genes.frequency * DT) % TAU;
+            self.phase = (self.phase + TAU * self.genes.frequency * (1. + 0.35 * rate) * DT) % TAU;
             let work = self.body.step(drive);
             cost += 0.00017 * work + 0.0002 * DT * (drive[0].abs() + drive[1].abs());
         }
@@ -113,12 +171,13 @@ pub(crate) struct Counts {
     pub(crate) peak_generation: usize,
 }
 
-pub(crate) struct Ocean {
+pub(crate) struct Ocean<C: Controller = ()> {
+    pool: C::Pool,
     pub(crate) refuge: f64,
     pub(crate) side: usize,
     pub(crate) patches: Vec<Patch>,
-    pub(crate) animals: Vec<Grazer>,
-    newborns: Vec<Grazer>,
+    pub(crate) animals: Vec<Grazer<C>>,
+    newborns: Vec<Grazer<C>>,
     pub(crate) capacity: usize,
     pub(crate) seed_count: u64,
     pub(crate) counts: Counts,
@@ -142,12 +201,18 @@ pub(crate) fn harvest(patch: &mut Patch, request: f64, refuge: f64) -> f64 {
     amount
 }
 
-impl Ocean {
+impl Ocean<()> {
     pub(crate) fn new(seed: u64, n: usize, refuge: f64) -> Self {
+        Self::with_pool(seed, n, refuge, ())
+    }
+}
+impl<C: Controller> Ocean<C> {
+    pub(crate) fn with_pool(seed: u64, n: usize, refuge: f64, pool: C::Pool) -> Self {
         let side = (n as f64 / 4.0).sqrt().ceil() as usize;
         let p = Patch::example();
         let size = (side * side) as f64;
         let mut tank = Self {
+            pool,
             side,
             refuge,
             patches: vec![p; side * side],
@@ -180,7 +245,15 @@ impl Ocean {
         let x = ((i % self.side) as f64 + r.unit()) * WIDTH;
         let y = ((i / self.side) as f64 + r.unit()) * WIDTH;
         self.counts.founders += 1;
-        let mut founder = Grazer::new(x, y, Rhythm::random(r), self.counts.founders, 0, r);
+        let mut founder = Grazer::<C>::new(
+            x,
+            y,
+            Rhythm::random(r),
+            self.counts.founders,
+            0,
+            r,
+            (&mut self.pool, None),
+        );
         founder.id = self.counts.births + self.counts.founders;
         self.animals.push(founder);
     }
@@ -195,11 +268,21 @@ impl Ocean {
                 self.oxygen += f.gas_o2 + f.fixed_photo - f.fixed_chemo - f.respiration - f.decay;
             }
         }
-        let span = self.side as f64 * WIDTH;
         let slots = self.capacity - self.animals.len();
+        // Every sense samples the same pre-feeding snapshot. Only the independent
+        // steps may run in parallel. Resolve contested meals and births in order.
+        C::move_all(
+            &mut self.animals,
+            &Water {
+                patches: &self.patches,
+                side: self.side,
+                tick: self.tick,
+                refuge: self.refuge,
+            },
+        );
         for a in &mut self.animals {
-            let cost = a.swim(span);
-            let [x, y] = a.body.joints()[3].map(|z| z.rem_euclid(span));
+            let cost = a.bill;
+            let [x, y] = a.mouth;
             let col = ((x / WIDTH) as usize).min(self.side - 1);
             let row = ((y / WIDTH) as usize).min(self.side - 1);
             let p = &mut self.patches[row * self.side + col];
@@ -233,6 +316,7 @@ impl Ocean {
                     a.root,
                     a.generation + 1,
                     &mut self.mutation,
+                    (&mut self.pool, Some(&a.controller)),
                 );
                 self.counts.births += 1;
                 child.id = self.counts.births + self.counts.founders;

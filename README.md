@@ -20,7 +20,11 @@ Open **Swimmer Lab** from Home. The white end of each swimmer takes in food. Sel
 
 Choose **Size / restart…** to start with 36, 64, 576, 5,000 or 10,000 swimmers. For an experiment, start 64 swimmers with seed 91. Compare new founders off and every five minutes. Watch how many survivors still belong to the original families. An empty tank can recover only if new founders are enabled and enough microbes remain.
 
-Home suspends the lab for this session. Restarting the experiment or closing the application discards it. Use **New Ocean** for persistent worlds, brains and the journal.
+Use **Deepest lineage** to follow a living swimmer with the most generations since founding. Open **Anatomy and ancestry** to compare it with its founder. **Show only this family** hides other swimmers without removing their competition. **Skeleton** exposes the moving joints. **Senses and muscle commands** shows the food signal and neural outputs.
+
+Mixed mode alternates fixed and NEAT founders. Fixed, NEAT and Rhythm only let you replay the same starting bodies with one controller type. Mutations can change the number of eyes and paired fins, body proportions, joint stiffness and neural wiring.
+
+Home suspends the lab for this session. Restarting the experiment or closing the application discards it. Use **New Ocean** for persistent worlds and the journal.
 
 ## Run experiments from the terminal
 

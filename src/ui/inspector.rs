@@ -1,7 +1,7 @@
 //! egui Inspector docked in the LeftPanel (P4-6).
 //!
 //! Shows the selected creature/microbe/food: species header, vitals bars,
-//! diet, body plan preview, brain level, traits, lineage, plus Follow/Pin
+//! diet, body plan preview, brain structure, traits, lineage, plus Follow/Pin
 //! buttons. Replaces the floating creature info windows.
 
 #![allow(dead_code, clippy::type_complexity)]
@@ -232,9 +232,12 @@ fn draw_creature(
             layout.right_panel_open = true;
         }
         ui.label(
-            egui::RichText::new(format!("L{}", brain.level() as u8))
-                .color(colors.warning)
-                .size(11.0),
+            egui::RichText::new(match brain {
+                CreatureBrain::Fixed(_) => "Fixed",
+                CreatureBrain::Neat(_) => "NEAT",
+            })
+            .color(colors.warning)
+            .size(11.0),
         );
     });
     ui.add_space(4.0);
@@ -289,19 +292,6 @@ fn draw_creature(
         "Gen. complexity",
         &format!("{:.1}", genetic_complexity(ph, bp)),
     );
-    stat_row(ui, "Brain", brain.level().name());
-    if let CreatureBrain::Fixed(b) = brain {
-        stat_row(
-            ui,
-            "Size class",
-            &format!(
-                "{} ({} hidden)",
-                b.size.name(),
-                b.size.h1_count() + b.size.h2_count()
-            ),
-        );
-    }
-    stat_row(ui, "Latch neurons", &brain.latch_neuron_count().to_string());
     let pop = analytics
         .species_population
         .get(species_id)
@@ -381,6 +371,7 @@ fn draw_creature(
 
     // ── Brain graph (from NeuralNetData snapshot) ──
     theme::section_header(ui, "Brain");
+    draw_brain_stats(ui, brain, nn_data);
     if nn_data.valid {
         if let Some(ref g) = nn_data.neat_genome {
             let values = nn_data.neat_values.as_deref().unwrap_or(&[]);
@@ -396,6 +387,74 @@ fn draw_creature(
         );
     }
     ui.add_space(4.0);
+}
+
+fn draw_brain_stats(ui: &mut egui::Ui, brain: &CreatureBrain, nn_data: &NeuralNetData) {
+    // Count nonzero activations in the same sample shown by the graph.
+    // A missing sample is different from a completely silent network.
+    let (hidden, active) = match brain {
+        CreatureBrain::Fixed(b) => {
+            let h1 = b.size.h1_count();
+            let h2 = b.size.h2_count();
+            stat_row(ui, "Fixed network", b.size.name());
+            stat_row(ui, "Hidden layers", &format!("{h1} + {h2}"));
+            let active = (nn_data.valid
+                && nn_data
+                    .brain
+                    .as_ref()
+                    .is_some_and(|sample| sample.size == b.size))
+            .then(|| {
+                let sample = &nn_data.activations;
+                sample.hidden1[..h1]
+                    .iter()
+                    .chain(&sample.hidden2[..h2])
+                    .filter(|&&v| v != 0.0)
+                    .count()
+            });
+            (h1 + h2, active)
+        }
+        CreatureBrain::Neat(g) => {
+            let mut enabled = 0;
+            let mut recurrent = 0;
+            let mut plastic = 0;
+            for link in g.connections().iter().filter(|link| link.enabled) {
+                enabled += 1;
+                recurrent += usize::from(link.recurrent);
+                plastic += usize::from(link.plasticity != 0.0);
+            }
+            stat_row(
+                ui,
+                "Enabled links",
+                &format!("{enabled} / {}", g.connection_count()),
+            );
+            stat_row(ui, "Recurrent links", &recurrent.to_string());
+            stat_row(ui, "Plastic synapses", &plastic.to_string());
+            let active = nn_data
+                .neat_values
+                .as_deref()
+                .filter(|values| nn_data.valid && values.len() == g.node_count())
+                .map(|values| {
+                    g.nodes()
+                        .iter()
+                        .zip(values)
+                        .filter(|(node, value)| {
+                            node.kind == crate::neat::NodeKind::Hidden && **value != 0.0
+                        })
+                        .count()
+                });
+            (g.hidden_node_count(), active)
+        }
+    };
+    if let Some(active) = active {
+        stat_row(ui, "Active hidden", &format!("{active} / {hidden}"));
+    } else {
+        stat_row(ui, "Hidden neurons", &hidden.to_string());
+    }
+    stat_row(
+        ui,
+        "Memory (latches)",
+        &brain.latch_neuron_count().to_string(),
+    );
 }
 
 fn draw_microbe(ui: &mut egui::Ui, energy: &Energy, pos: &Position, microbe_type: &MicrobeType) {

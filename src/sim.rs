@@ -968,7 +968,7 @@ pub fn neat_speciation_system(
 /// each with a small independent probability so topology grows gradually.
 /// `allow_recurrent` (Brain Level 5) lets cycle-forming edges be added as
 /// recurrent connections reading previous-tick values.
-fn mutate_neat_genome(
+pub(crate) fn mutate_neat_genome(
     genome: &mut NeatGenome,
     tracker: &mut InnovationTracker,
     rng: &mut impl RngExt,

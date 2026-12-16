@@ -19,6 +19,7 @@ pub mod plants;
 pub mod preview;
 pub mod save;
 pub mod sim;
+mod skin;
 pub mod spatial;
 pub mod state;
 pub mod test_scenarios;

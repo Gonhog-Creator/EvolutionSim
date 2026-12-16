@@ -1,9 +1,13 @@
-//! Standalone observer for the same deterministic experiment as the ocean CLI.
+//! Desktop anatomy and brain experiment sharing the CLI mechanics.
+mod control;
 use bevy_egui::egui::{self, Color32 as C, Painter, Pos2, RichText, Stroke, vec2};
+use control::{Mode, Pilot, Pool};
 #[allow(dead_code)]
 #[path = "../experiments/ocean/model.rs"]
 mod model;
-use model::{DAY, Grazer, HZ, Ocean, WIDTH};
+use model::{DAY, HZ, WIDTH};
+type Ocean = model::Ocean<Pilot>;
+type Grazer = model::Grazer<Pilot>;
 
 const SEA: C = C::from_rgb(8, 24, 34);
 const MINT: C = C::from_rgb(117, 226, 204);
@@ -11,6 +15,11 @@ const GOLD: C = C::from_rgb(255, 210, 123);
 
 pub struct Lab {
     tank: Ocean,
+    mode: Mode,
+    draft_mode: Mode,
+    skeleton: bool,
+    kin_only: bool,
+    magnification: f32,
     seed: u64,
     selected: u64,
     family: u64,
@@ -29,13 +38,18 @@ pub struct Lab {
 
 impl Default for Lab {
     fn default() -> Self {
-        Self::new(42, 36, 10)
+        Self::new(42, 36, 10, Mode::Mixed)
     }
 }
 impl Lab {
-    fn new(seed: u64, starting: usize, interval: usize) -> Self {
+    fn new(seed: u64, starting: usize, interval: usize, mode: Mode) -> Self {
         Self {
-            tank: Ocean::new(seed, starting, 8.),
+            tank: Ocean::with_pool(seed, starting, 8., Pool::new(seed, mode)),
+            mode,
+            draft_mode: mode,
+            skeleton: false,
+            kin_only: false,
+            magnification: 1.55,
             starting,
             interval,
             draft_seed: seed,
@@ -143,6 +157,9 @@ pub fn draw(ctx: &egui::Context, lab: &mut Lab) -> bool {
                     ui.selectable_value(&mut lab.starting, n, n.to_string());
                 }
             });
+            ui.label("Neural control");
+            ui.horizontal_wrapped(|ui|{for mode in Mode::ALL{ui.selectable_value(&mut lab.draft_mode,mode,mode.name());}});
+            ui.label("Mixed alternates fixed and NEAT founders. Offspring inherit the parent’s brain type.");
             ui.label("New founder attempts");
             ui.horizontal_wrapped(|ui| {
                 for (seconds, label) in [(0, "Off"), (10, "Every 10 s"), (300, "Every 5 min")] {
@@ -155,7 +172,7 @@ pub fn draw(ctx: &egui::Context, lab: &mut Lab) -> bool {
                     lab.reset = false;
                 }
                 if ui.button("Start experiment").clicked() {
-                    *lab = Lab::new(lab.draft_seed, lab.starting, lab.draft_interval);
+                    *lab = Lab::new(lab.draft_seed, lab.starting, lab.draft_interval,lab.draft_mode);
                 }
             });
         });
@@ -175,28 +192,17 @@ fn family(root: u64) -> C {
 }
 
 pub(crate) fn swimmer(p: &Painter, points: [Pos2; 4], scale: f32, color: C) {
-    let tail = points[0] - points[1];
-    for sign in [-1., 1.] {
-        p.line_segment(
-            [
-                points[0],
-                points[0] + tail * 0.26 + tail.rot90() * sign * 0.21,
-            ],
-            Stroke::new(scale * 0.14, color),
-        );
-    }
-    for (i, pair) in points.windows(2).enumerate() {
-        let width = [0.16, 0.32, 0.43][i] * scale;
-        let line = [pair[0], pair[1]];
-        p.line_segment(line, Stroke::new(width + 2., SEA));
-        p.line_segment(line, Stroke::new(width, color));
-    }
-    for joint in &points[1..3] {
-        p.circle_filled(*joint, scale * 0.085, SEA);
-    }
-    let head = points[3];
-    p.circle_filled(head, scale * 0.115, C::WHITE);
-    p.circle_filled(head, scale * 0.068, SEA);
+    crate::skin::draw(
+        p,
+        points,
+        scale,
+        color,
+        [0.75, 1.2, 1.1],
+        [0.7, 0., 0.5],
+        0.5,
+        2,
+        false,
+    );
 }
 
 fn water(p: &Painter, r: egui::Rect, lab: &mut Lab, pointer: Option<Pos2>) {
@@ -208,7 +214,7 @@ fn water(p: &Painter, r: egui::Rect, lab: &mut Lab, pointer: Option<Pos2>) {
         None
     };
     let zoom = if target.is_some() {
-        (t.side as f32 / 2.).max(2.)
+        (t.side as f32 / 2.).max(2.) * lab.magnification
     } else {
         1.
     };
@@ -226,7 +232,7 @@ fn water(p: &Painter, r: egui::Rect, lab: &mut Lab, pointer: Option<Pos2>) {
             r.min + v * scale
         }
     };
-    let visible = r.expand(2.2 * scale);
+    let visible = r.expand(3.1 * scale);
     let day = t.tick % DAY < DAY / 2;
     p.rect_filled(
         r,
@@ -286,6 +292,9 @@ fn water(p: &Painter, r: egui::Rect, lab: &mut Lab, pointer: Option<Pos2>) {
     let mut best = (scale * 0.85).max(10.);
     let mut highlight = None;
     for a in &t.animals {
+        if lab.kin_only && a.root != lab.family {
+            continue;
+        }
         let body = vec2(a.body.x as f32, a.body.y as f32);
         let center = project(body);
         if !visible.contains(center) {
@@ -335,7 +344,18 @@ fn water(p: &Painter, r: egui::Rect, lab: &mut Lab, pointer: Option<Pos2>) {
                         }
                     }
                 }
-                swimmer(p, shifted, scale, family(a.root));
+                let form = a.controller.form;
+                crate::skin::draw(
+                    p,
+                    shifted,
+                    scale,
+                    family(a.root),
+                    form.widths,
+                    form.fins,
+                    form.pattern,
+                    form.eyes,
+                    lab.skeleton,
+                );
                 if lab.selected == a.id && r.contains(center + offset) {
                     highlight = Some(center + offset);
                 }
@@ -373,6 +393,34 @@ fn inspector(ui: &mut egui::Ui, lab: &mut Lab) {
     }
     let initial = t.animals.iter().filter(|a| a.root <= t.seed_count).count();
     ui.label(format!("{initial} from initial families    ·    Peak gen {}", t.counts.peak_generation)).on_hover_text("Counts original founders and all their living descendants. Later founders can replace extinct families.");
+    let fixed = t
+        .animals
+        .iter()
+        .filter(|a| {
+            matches!(
+                a.controller.brain,
+                Some(crate::components::CreatureBrain::Fixed(_))
+            )
+        })
+        .count();
+    if initial == 0 {
+        ui.colored_label(GOLD, "No original family survives.");
+        if t.animals.is_empty() {
+            ui.label(if lab.interval == 0 {
+                "No new founders. Restart to begin again."
+            } else {
+                "Waiting for microbes to fund a new founder."
+            });
+        }
+    }
+    if lab.mode != Mode::Rhythm {
+        ui.label(format!(
+            "{fixed} fixed   ·   {} NEAT",
+            t.animals.len() - fixed
+        ));
+    } else {
+        ui.label("Rhythm only");
+    }
     if lab.interval == 0 {
         ui.label("Closed to new founders");
     } else {
@@ -409,8 +457,14 @@ fn inspector(ui: &mut egui::Ui, lab: &mut Lab) {
             ui.label(format!("Family {} is extinct.", lab.family));
         }
     }
-    ui.horizontal(|ui| {
-        ui.label("Inspect");
+    ui.horizontal_wrapped(|ui| {
+        if ui.add_enabled(!t.animals.is_empty(),egui::Button::new("Deepest lineage"))
+          .on_hover_text("Follow a living swimmer with the most generations since its founder. Ties go to the newest birth.")
+          .clicked() && let Some(next)=t.animals.iter().max_by_key(|a|(a.generation,a.id)) {
+            lab.selected=next.id;
+            lab.family=next.root;
+            lab.focus=true;
+        }
         if ui
             .add_enabled(!t.animals.is_empty(), egui::Button::new("Next swimmer"))
             .clicked()
@@ -427,15 +481,21 @@ fn inspector(ui: &mut egui::Ui, lab: &mut Lab) {
     ui.separator();
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut lab.focus, "Zoom & follow");
-        ui.checkbox(&mut lab.food, "Feeding zones");
+        ui.checkbox(&mut lab.food, "Food");
+        ui.checkbox(&mut lab.skeleton, "Skeleton");
     });
+    ui.checkbox(&mut lab.kin_only, "Show only this family")
+        .on_hover_text("Other families keep living and competing for food.");
+    if lab.focus {
+        ui.add(egui::Slider::new(&mut lab.magnification, 1.0..=2.6).text("Detail"));
+    }
     if t.side >= 12 {
         ui.label("Select a mark to inspect a swimmer. Green marks show food. At this scale, bodies may appear as short lines.");
     } else {
         ui.label("Click a swimmer to inspect it. Its white tip must enter a green patch to eat. Food shifts every 30 seconds.");
     }
     ui.collapsing("How evolution works",|ui|{
-        ui.label("Two powered joints bend three links. Drag turns bending into motion. Strong strokes cost energy. After 20 seconds, a swimmer with 1.30 reserve can split off a child with a slightly altered rhythm. When enabled, new founders draw from microbial reserves.");
+        ui.label("Two powered joints bend three links. Drag turns bending into motion. Offspring can inherit changes to body proportions, fins, eyes and joint stiffness. When present, brains adjust muscle force and rhythm ten times per second. New founders consume microbial reserves.");
     });
     ui.separator();
     ui.horizontal_wrapped(|ui| {
@@ -443,6 +503,7 @@ fn inspector(ui: &mut egui::Ui, lab: &mut Lab) {
         if ui.button("Size / restart…").clicked() {
             lab.draft_seed = lab.seed;
             lab.draft_interval = lab.interval;
+            lab.draft_mode = lab.mode;
             lab.starting = t.seed_count as usize;
             lab.reset = true;
         }
@@ -473,6 +534,89 @@ fn details(ui: &mut egui::Ui, a: &Grazer, t: &Ocean) {
             .fill(C::from_rgb(22, 111, 97))
             .text(format!("Reserve   {:.2} / 2.00", a.reserve)),
     );
+    let pilot = &a.controller;
+    let form = pilot.form;
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(MINT, pilot.name());
+        ui.label(format!(
+            "·   {} {}   ·   {:.2} length",
+            form.eyes,
+            if form.eyes == 1 { "eye" } else { "eyes" },
+            form.lengths.iter().sum::<f64>()
+        ));
+    });
+    ui.collapsing("Anatomy and ancestry", |ui| {
+        let base = pilot.original;
+        ui.label("Founder above, selected swimmer below. Both use the same scale.");
+        let width = ui.available_width().min(300.);
+        let scale = width / 5.4;
+        for f in [base, form] {
+            let (r, _) = ui.allocate_exact_size(vec2(width, scale * 2.18), egui::Sense::hover());
+            let mut points = [r.center(); 4];
+            points[0].x = r.left() + scale * 1.1;
+            for i in 0..3 {
+                points[i + 1] = points[i] + vec2(f.lengths[i] as f32 * scale, 0.);
+            }
+            crate::skin::draw(
+                ui.painter(),
+                points,
+                scale,
+                family(a.root),
+                f.widths,
+                f.fins,
+                f.pattern,
+                f.eyes,
+                false,
+            );
+        }
+        ui.label("Tail → trunk → head");
+        for (label, values) in [
+            ("Length", form.lengths),
+            ("Founder", base.lengths),
+            ("Width", form.widths),
+            ("Founder", base.widths),
+            ("Fin", form.fins),
+            ("Founder", base.fins),
+        ] {
+            ui.monospace(format!(
+                "{label:8} {:.2}   {:.2}   {:.2}",
+                values[0], values[1], values[2]
+            ));
+        }
+        ui.label(format!(
+            "Eyes   {} → {}   ·   Fin pairs   {} → {}",
+            base.eyes,
+            form.eyes,
+            base.fins.iter().filter(|v| **v > 0.).count(),
+            form.fins.iter().filter(|v| **v > 0.).count()
+        ));
+        ui.label(format!(
+            "Joint stiffness   {:.2} / {:.2}",
+            form.stiffness[0], form.stiffness[1]
+        ));
+    });
+    if let Some(b) = &pilot.brain {
+        ui.collapsing("Senses and muscle commands", |ui| {
+            let (hidden, links, latches) = b.metabolic_counts();
+            ui.label(format!(
+                "{hidden} hidden   ·   {links} links   ·   {latches} memory"
+            ));
+            ui.label("Food signal by eye");
+            for (i, x) in pilot.light[..form.eyes].iter().enumerate() {
+                ui.add(egui::ProgressBar::new(*x).text(format!(
+                    "Eye {}    {:.0}%",
+                    i + 1,
+                    x * 100.
+                )));
+            }
+            for (name, d) in ["Tail bias", "Neck bias", "Tail gain", "Neck gain", "Tempo"]
+                .iter()
+                .zip(pilot.drive)
+            {
+                ui.monospace(format!("{name:12} {d:+.2}"));
+            }
+        });
+    }
     egui::Grid::new("lab_vitals").num_columns(2).show(ui, |ui| {
         for (name, value) in [
             ("Age", format!("{} s", a.age / HZ)),
@@ -480,7 +624,7 @@ fn details(ui: &mut egui::Ui, a: &Grazer, t: &Ocean) {
                 "Speed",
                 format!("{:.2} links/s", a.body.vx.hypot(a.body.vy)),
             ),
-            ("Rhythm", format!("{:.2} Hz", a.genes.frequency)),
+            ("Base rhythm", format!("{:.2} Hz", a.genes.frequency)),
             ("Phase lag", format!("{:.0}°", a.genes.lag.to_degrees())),
             (
                 "Joint drive",
@@ -492,4 +636,51 @@ fn details(ui: &mut egui::Ui, a: &Grazer, t: &Ocean) {
             ui.end_row();
         }
     });
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identical_founders_receive_different_neural_commands() {
+        let mut baseline = Lab::new(42, 36, 10, Mode::Rhythm);
+        let mut mixed = Lab::new(42, 36, 10, Mode::Mixed);
+        for (a, b) in baseline.tank.animals.iter().zip(&mixed.tank.animals) {
+            assert_eq!(a.body, b.body);
+            assert_eq!(a.controller.form.eyes, b.controller.form.eyes);
+        }
+        for _ in 0..HZ {
+            baseline.tank.advance(0);
+            mixed.tank.advance(0);
+        }
+        for i in 0..2 {
+            let a = &mixed.tank.animals[i];
+            assert_ne!(a.controller.drive, [0.; 5]);
+            assert_ne!(a.body.angles, baseline.tank.animals[i].body.angles);
+        }
+    }
+
+    #[test]
+    #[ignore = "Timing and ancestry study. See docs/experiment.md."]
+    fn compare_controllers() {
+        for (n, ticks) in [(5000, 600), (10000, 600), (64, 72000)] {
+            for mode in Mode::ALL {
+                trial(n, ticks, 42, 10, mode);
+            }
+        }
+        for seed in [7, 42, 91] {
+            for interval in [0, 10, 300] {
+                trial(64, 72000, seed, interval, Mode::Mixed);
+            }
+        }
+    }
+    fn trial(n: usize, ticks: usize, seed: u64, interval: usize, mode: Mode) {
+        let mut lab = Lab::new(seed, n, interval, mode);
+        let start = std::time::Instant::now();
+        for _ in 0..ticks {
+            lab.tank.advance(interval * HZ);
+        }
+        let ms = start.elapsed().as_secs_f64() * 1000. / ticks as f64;
+        println!("{n},{seed},{interval},{mode:?},{ms:.3},{}", lab.tank.row());
+    }
 }
