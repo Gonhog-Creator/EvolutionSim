@@ -4,6 +4,23 @@
 
 The source observations below refer to the [September desktop baseline](https://github.com/Gonhog-Creator/EvolutionSim/tree/f465a04b997467718c91a3c7d860ec59ed1de2bf). The proposed rules, budgets and trials are hypotheses for development. They have no claim to be calibrated biological constants.
 
+## Current gap to distinct, evolving animals
+
+The [desktop ocean](../src/genome.rs) can vary segment offsets, scale, silhouettes, fins and organs. Its [motor system](../src/creature_ai.rs) still converts two drive outputs to speed and turn. It also adds a steering bias from remembered targets. Neither visual complexity nor a successful chase proves the animal discovered an effective swimming stroke.
+
+The [lab](../experiments/ocean/model.rs) demonstrates a narrower capability. Every animal inherits a rhythm for two powered joints on the same three-link body. Neither desktop brain runs in the lab. The [mechanics](../experiments/ocean/swimmer.rs) share joint endpoints. The gaps seen on screen come from dark per-link outlines and joint dots in the [painter](../src/lab.rs). Increasing the population does nothing to expand the space of possible anatomies.
+
+### Brain integration constraint
+
+The [brain component](../src/components.rs) dispatches to a [fixed network](../src/neural.rs) or [NEAT graph](../src/neat.rs). Both use 34 inputs and five outputs. The [birth logic](../src/sim.rs) allows a fixed parent's child to acquire a pruned graph once the parent has at least four memory neurons. The probability is 0.05 times the fraction of hidden neurons with that activation. This threshold is a design choice. The inspector reports all NEAT graphs as level 3 even when recurrence or plasticity is present. Track enabled recurrent edges, plastic synapses and active nodes directly when evaluating behavior.
+
+### Proposed creature system inside Bevy
+
+1. Generate a connected skeleton with inherited link lengths, widths, branching attachments, joint limits and muscle strengths. Validate attachments and mass before spawning.
+2. Bind local sensors and muscles to stable part identities. A duplicated appendage should inherit useful wiring. Start by letting the brain modulate local rhythm and torque with joint feedback. Remove direct velocity control and steering assists for this experiment.
+3. At close range, generate a continuous tapered skin around the skeleton with shared seams and rounded joins. Draw joints only in a diagnostic overlay. Cache the mesh layout per anatomy, then deform it with the pose. At a distance simplify the drawing while preserving simulated mechanics.
+4. Compare two related body plans in the same habitat. Record movement per unit of energy, food captured and surviving descendants. Disable muscle drive in still water to check for hidden propulsion. A meaningful milestone is a heritable shape change that alters a feeding strategy and its energetic cost.
+
 ## Evidence and its limits
 
 | Observation | Design implication |
