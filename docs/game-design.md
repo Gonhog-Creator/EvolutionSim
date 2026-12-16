@@ -6,13 +6,19 @@ Start with one illuminated drop. Leave the tank running while you sleep. When yo
 
 Keep **one continuous world**. Present discoveries as chapters in the history of an ocean. Each family can take a different path. A motionless filter feeder, a drifting colony and an active hunter can all thrive at the same time.
 
+## Current design decisions
+
+The player is an observer with a full view of the ocean. Choose starting conditions before play. Keep geology fixed, allow chemistry and populations to change, and keep all current habitats aquatic. The old tile painter is available only with the developer environment variable `EVOLUTIONSIM_DEV_TERRAIN=1`. A future exception for intervention is introducing a preserved specimen into an experimental copy with explicit provenance.
+
+Prefer planar biology for now. Evaluate rendered depth and a separate specimen viewer before considering volumetric movement. Compare both designs at equal population and habitat density, including sensing, joints, environmental fields and save times. Treat the chapters below as observations. Map locks, live geological edits and land animals are outside the active plan.
+
 ## What is on this branch
 
 The desktop has Continue, New Ocean, Ocean Archive, a shared map generator and survey, direct speed controls, a panel dock and F2 Watch mode. The player can pin a family and select a descendant. The archive filters and searches existing files, with recovery and autosave categories based on filenames. Continue selects the newest file by modification time. It can be an autosave.
 
 Saves now use temporary files in the destination directory, flush the new data and replace the old file after successful writing. The save dialog shows the normalized filename, reserves recovery names and requests confirmation for an existing target. New saves record seed and physical bounds. Old saves lack that metadata. Their original seed cannot be inferred and the loader assumes the historical default physical extent for older standard maps. Files missing terrain cannot be opened as playable worlds. Use the archive when switching map sizes. Loading and writing remain synchronous.
 
-Everything below is a proposed direction. The mechanical swimmer model still runs separately.
+The [per-ocean journal](journal.md) records a bookmark comparison, significant events and a persistent field guide. The remaining ideas below are proposals. The mechanical swimmer model still runs separately.
 
 ## Three approaches to progression
 
@@ -22,7 +28,7 @@ Everything below is a proposed direction. The mechanical swimmer model still run
 | Reveal the map by body size | A satisfying sense of growing into a larger world | Rewards size even when a smaller body is fitter. Fast growth can reveal terrain an animal has never visited. |
 | Discovery chapters and habitat exploration | The player sees places through actual ecological events. Independent lineages retain their own histories. | Needs good event selection, camera transitions and an escape from slow starts. |
 
-Choose the third. Provide **Free observation** with the entire map visible from the start and **Expedition** with an initially narrow view. Both should run identical simulation rules. Begin with free observation as the default for an overnight world.
+If optional exploration is revisited, evaluate the third. Provide **Free observation** with the entire map visible from the start and **Expedition** with an initially narrow view. Both should run identical simulation rules. Begin with free observation as the default for an overnight world.
 
 ### How Expedition works
 
@@ -74,7 +80,7 @@ Each entry needs **Show location**, **Inspect evidence** and, when a checkpoint 
 | Twin basins | Two connected habitats with different nutrient supply | Close the passage in a branch and compare divergence. |
 | Beneath the ice | Narrow light windows and sparse food | Compare stationary feeding with active search. |
 
-Build Twin basins first. One passage gives the player an obvious intervention with a visible consequence. Both sides should remain viable before interaction. Check connectivity, usable water, resource supply and whether the selected starting conditions are possible. Warn about hostile worlds without automatically removing them.
+Build Twin basins first. Let the player configure the passage before starting a run. Both sides should remain viable before interaction. Check connectivity, usable water, resource supply and whether the selected starting conditions are possible. Warn about hostile worlds without automatically removing them.
 
 ## Save architecture
 
@@ -86,7 +92,7 @@ Write and verify the snapshot before publishing a small manifest. Recover an int
 
 1. **World identity and checkpoint isolation.** Alternate saves between two worlds, exhaust each rotation and prove both retain a recoverable history. Interrupt writes and verify the previous file survives.
 2. **Continuity.** Compare the same seed at equal tick counts across live play, a restored checkpoint and a branch before intervention. Include RNG, neural state, plant attachments, chemical fields and pending actions.
-3. **Since you left.** Record a bookmark, bounded event summaries and three ranked changes. An empty night should say so. Test an extinction, a recovery and an uneventful run.
+3. **Since you left.** Extend the existing bookmark and timeline with three ranked changes. An empty night should say so. Test an extinction, a recovery and an uneventful run.
 4. **Twin basins.** Support one edit, opening or closing a passage. Verify deterministic regeneration and undo, then compare a pair of checkpoints.
 5. **Expedition.** Add regional discovery and family-specific trails. Run paired seeds with exploration enabled and disabled. The physical histories must match.
 6. **Microscope.** Introduce the movement experiment into an opt-in tank. Keep realistic scale changes and separate microbial propulsion from the articulated toy swimmer.

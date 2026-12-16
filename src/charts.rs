@@ -525,6 +525,168 @@ fn activation_outline_color(act: Activation) -> egui::Color32 {
     }
 }
 
+fn journal_clock(seconds: f32) -> String {
+    let s = seconds as u64;
+    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+fn journal_entry(
+    ui: &mut egui::Ui,
+    event: &crate::journal::Entry,
+    families: &mut crate::lineage::Families,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.monospace(journal_clock(event.seconds));
+        ui.label(&event.text);
+        if let Some(id) = event.root
+            && families.active.get(&id).is_none_or(|f| f.living == 0)
+        {
+            ui.weak(format!("Family #{id} · extinct"));
+        }
+        if let Some(id) = event.root
+            && families.active.get(&id).is_some_and(|f| f.living > 0)
+        {
+            let verb = if families.pinned == Some(id) {
+                "Unpin"
+            } else {
+                "Pin"
+            };
+            if ui
+                .small_button(format!("{verb} #{id}"))
+                .on_hover_text("Use Families to follow a living member.")
+                .clicked()
+            {
+                families.toggle(id);
+            }
+        }
+    });
+    ui.separator();
+}
+
+fn draw_journal(ui: &mut egui::Ui, analytics: &mut AnalyticsData) {
+    let colors = crate::ui::theme::ThemeColors::load();
+    let journal = &mut analytics.journal;
+    let families = &mut analytics.families;
+    ui.heading("Ocean journal");
+    let Some(now) = journal.latest else {
+        ui.label("Press Play to begin recording this ocean.");
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.monospace(journal_clock(now.seconds));
+        ui.weak("simulation time");
+        if ui
+            .button("Bookmark now")
+            .on_hover_text("Start a new comparison from this moment. Recent events are kept.")
+            .clicked()
+        {
+            journal.mark();
+            // Selection may have changed since the last tick while paused.
+            if let Some(start) = journal.bookmark.as_mut() {
+                start.pin = families
+                    .pinned
+                    .and_then(|id| families.active.get(&id).map(|f| (id, f.living)));
+            }
+        }
+    });
+    ui.separator();
+
+    egui::ScrollArea::vertical()
+        .id_salt("ocean_journal")
+        .show(ui, |ui| {
+            if let Some(start) = journal.bookmark {
+                ui.colored_label(
+                    colors.accent,
+                    format!(
+                        "Since {}   ·   {} elapsed",
+                        journal_clock(start.seconds),
+                        journal_clock(now.seconds - start.seconds)
+                    ),
+                );
+                ui.strong(format!(
+                    "{} → {} creatures",
+                    start.population, now.population
+                ));
+                ui.label(format!("Low {}   ·   High {}", journal.low, journal.high));
+                if start.living_families > 0 {
+                    let (count, members) = start.surviving_families(families);
+                    ui.label(format!("{count} of {} bookmarked families survive · {members} living members",start.living_families))
+                        .on_hover_text("Membership follows the parent that funded birth. Genes may survive through mates.");
+                    if count == 0 && now.population > 0 {
+                        ui.colored_label(colors.warning,"All families present at the bookmark have died out.");
+                    }
+                }
+                if let Some((id, initial)) = start.pin {
+                    let alive = families.active.get(&id).map_or(0, |f| f.living);
+                    ui.label(format!(
+                        "Family #{id} at bookmark   ·   {initial} → {alive} alive"
+                    ));
+                }
+                let photo = now.photo.saturating_sub(start.photo);
+                let chemo = now.chemo.saturating_sub(start.chemo);
+                let offspring = now.offspring.saturating_sub(start.offspring);
+                let crashes = now.crashes.saturating_sub(start.crashes);
+                let recoveries = now.recoveries.saturating_sub(start.recoveries);
+                ui.add_space(6.);
+                ui.label(format!(
+                    "{offspring} offspring   ·   {} new founders",
+                    photo + chemo
+                ));
+                ui.weak(format!(
+                    "Founder origins   ·   Light {photo}   ·   Nutrients {chemo}"
+                ));
+                ui.label(format!(
+                    "{} families went extinct",
+                    now.extinct.saturating_sub(start.extinct)
+                ));
+                ui.label(format!(
+                    "Generation record   {} → {}",
+                    start.deepest, now.deepest
+                ));
+                if crashes > 0 || recoveries > 0 {
+                    ui.colored_label(
+                        colors.warning,
+                        format!(
+                            "Population reached zero {crashes} times   ·   Recoveries {recoveries}"
+                        ),
+                    );
+                }
+                ui.label(format!(
+                    "Deaths   ·   Starvation {}   ·   Age {}   ·   Combat {}",
+                    now.starvation.saturating_sub(start.starvation),
+                    now.age.saturating_sub(start.age),
+                    now.combat.saturating_sub(start.combat)
+                ));
+                ui.separator();
+            }
+            let guide = egui::CollapsingHeader::new(format!("Field guide · {}", journal.firsts.len())).id_salt("ocean_firsts");
+            guide.show(ui, |ui| {
+                if journal.firsts.is_empty(){
+                    ui.weak("First observations will appear here as the ocean develops.");
+                } else {
+                    ui.weak("First observations stay here after the timeline rolls over.");
+                    for event in &journal.firsts {
+                        journal_entry(ui,event,families);
+                    }
+                }
+            });
+            ui.separator();
+            ui.strong("Recent events · newest first");
+            if journal.events.is_empty() {
+                ui.weak("No events recorded yet.");
+            }
+            for event in journal.events.iter().rev() {
+                journal_entry(ui,event,families);
+            }
+            if journal.dropped > 0 {
+                ui.weak(format!(
+                    "{} older events have left the journal.",
+                    journal.dropped
+                ));
+            }
+        });
+}
+
 fn draw_families(
     ui: &mut egui::Ui,
     analytics: &mut AnalyticsData,
@@ -637,24 +799,23 @@ fn charts_window_system(
         .resizable(true)
         .default_width(460.0)
         .show(ctx, |ui| {
-            // ── Right-panel tab strip: Analytics | Layers | Tools ──
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 use crate::ui::layout::RightTab;
-                ui.selectable_value(&mut p.layout.right_tab, RightTab::Analytics, "Analytics");
+                ui.selectable_value(&mut p.layout.right_tab, RightTab::Analytics, "Charts");
                 ui.selectable_value(&mut p.layout.right_tab, RightTab::Families, "Families");
+                ui.selectable_value(&mut p.layout.right_tab, RightTab::Journal, "Journal");
                 ui.selectable_value(&mut p.layout.right_tab, RightTab::Layers, "Layers");
                 ui.selectable_value(&mut p.layout.right_tab, RightTab::Tools, "Tools");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("x").clicked() {
-                        p.open.0 = false;
-                        p.layout.right_panel_open = false;
-                    }
-                });
+                if ui.small_button("×").on_hover_text("Close panel").clicked() {
+                    p.open.0 = false;
+                    p.layout.right_panel_open = false;
+                }
             });
             ui.separator();
 
             use crate::ui::layout::RightTab;
             match p.layout.right_tab {
+                RightTab::Journal => draw_journal(ui, &mut analytics),
                 RightTab::Families => {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         draw_families(
@@ -783,7 +944,10 @@ fn render_layers_tab(
         });
     ui.add_space(8.0);
 
-    crate::ui::theme::section_header(ui, "Tile Painter");
+    if !crate::ui::legacy::developer_terrain_enabled() {
+        return;
+    }
+    crate::ui::theme::section_header(ui, "Developer tile painter");
     ui.checkbox(
         &mut tile_creator.active,
         "Enable tile painter (drag to paint)",
@@ -3230,4 +3394,28 @@ pub fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32])
         recurrent,
         plastic
     ));
+}
+
+#[test]
+fn journal_draws_without_mutating_history() {
+    let ctx = egui::Context::default();
+    let mut data = AnalyticsData::default();
+    for populated in [false, true] {
+        if populated {
+            let root = data.families.imported();
+            data.journal.latest = Some(crate::journal::Snapshot::default());
+            data.journal.mark();
+            data.journal.events.push_back(crate::journal::Entry {
+                seconds: 1.,
+                text: "Observation".into(),
+                root: Some(root.id),
+            });
+        }
+        let before = ron::to_string(&data.journal).unwrap();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| draw_journal(ui, &mut data));
+        });
+        assert!(!output.shapes.is_empty());
+        assert_eq!(before, ron::to_string(&data.journal).unwrap());
+    }
 }

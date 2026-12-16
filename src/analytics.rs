@@ -499,6 +499,7 @@ impl GenealogyTree {
 #[derive(Resource, Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AnalyticsData {
+    pub journal: crate::journal::Journal,
     pub families: crate::lineage::Families,
     pub population: TimeSeries,
     pub births: TimeSeries,

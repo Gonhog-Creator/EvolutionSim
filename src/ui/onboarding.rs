@@ -92,9 +92,10 @@ pub fn onboarding_system(
                         "Analytics",
                         "Pin a family to follow descendants. F2 hides the panels.",
                     ),
+                    ("Journal", "Bookmark an ocean before leaving it to run."),
                     (
                         "Layers",
-                        "The Layers tab shows debug overlays and the tile painter.",
+                        "Inspect light, temperature and nutrients in Layers.",
                     ),
                 ] {
                     ui.horizontal(|ui| {

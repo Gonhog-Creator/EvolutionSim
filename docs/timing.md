@@ -23,3 +23,11 @@ Run `cargo test --locked --lib` to include these cases.
 | throughput_counts_ticks_separately_from_render_frames | Simulate 20 frames/s with 60 updates/s and 200 ms discarded wall time. |
 
 The scheduled trial uses fixed test terrain and placeholder textures. It does not exercise GPU rendering, an OS-minimized window, full plant ecology or the entire save graph. Remaining review should include an interactive 60 Hz tank, minimize and resume, then compare an uninterrupted run with a checkpoint restart at the same tick. Compare stable individual IDs and controller state in addition to the existing physical observations.
+
+## Journal and system ordering
+
+The journal test exposed an intermittent third-tick difference when running the full suite. Several systems that update shared state had no specified relative order. The desktop now steps water, plants and animals in sequence. Within the animal phase, sensing precedes action, costs precede reproduction, and population accounting follows births and deaths. Initial plant spawning follows microbial initialization so plants get a consistent random stream. Work within a system, including parallel brain evaluation, can still use multiple workers.
+
+This ordering can change an old world's future trajectory. It also limits opportunities for concurrent execution between systems. Recheck throughput with a full rendered ecosystem before raising the population cap. The numerical swimmer benchmark does not include this schedule.
+
+The desktop schedule test now tracks journal observations against the actual live population on every tick. It bookmarks the accelerated runs, compares their physical traces with an unmarked run, serializes the 3× world and verifies the bookmark and clock after restoring it. The test does not claim bit-for-bit equivalence of every field after a restart.

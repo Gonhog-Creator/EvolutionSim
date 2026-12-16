@@ -239,7 +239,9 @@ impl Plugin for PlantsPlugin {
             OnEnter(AppState::InGame),
             (
                 spawn_test_plants_system.after(crate::world::init_world),
-                spawn_plants.after(crate::world::init_world),
+                spawn_plants
+                    .after(crate::world::init_world)
+                    .after(crate::sim::spawn_initial_microbes),
             ),
         )
         .add_systems(
@@ -255,6 +257,8 @@ impl Plugin for PlantsPlugin {
                 spore_drift_system,
                 spore_germination_system,
             )
+                .chain()
+                .in_set(crate::sim::OceanPhase::Plants)
                 .run_if(sim_active),
         )
         .add_systems(FixedPreUpdate, sway_stems.run_if(sim_active));

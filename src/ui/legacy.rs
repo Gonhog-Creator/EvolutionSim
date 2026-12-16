@@ -155,7 +155,7 @@ fn sync_disable_camera_drag(
     tile_creator: Res<DebugTileCreator>,
     mut disable_drag: ResMut<DisableCameraDrag>,
 ) {
-    disable_drag.0 = tile_creator.active;
+    disable_drag.0 = developer_terrain_enabled() && tile_creator.active;
 }
 
 // ── Tile Painter ─────────────────────────────────────────────────────────────
@@ -195,7 +195,10 @@ fn tile_creator_paint(
     mut grid: ResMut<WorldGrid>,
     mut dirty: ResMut<TerrainMeshDirty>,
 ) {
-    if !tile_creator.active || !mouse_input.pressed(MouseButton::Left) {
+    if !developer_terrain_enabled()
+        || !tile_creator.active
+        || !mouse_input.pressed(MouseButton::Left)
+    {
         return;
     }
     // Don't paint when the pointer is over an egui panel.
@@ -285,4 +288,10 @@ fn throughput_counts_ticks_separately_from_render_frames() {
     assert!((t.current - 60.).abs() < 0.001);
     assert!((t.frame_ms - 50.).abs() < 0.001);
     assert!((t.clipped_seconds - 0.2).abs() < 0.0001);
+}
+
+/// Keep terrain immutable in ordinary play. Development sessions opt in at startup.
+pub(crate) fn developer_terrain_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("EVOLUTIONSIM_DEV_TERRAIN").as_deref() == Ok("1"))
 }

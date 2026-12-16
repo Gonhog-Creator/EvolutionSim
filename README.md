@@ -10,6 +10,10 @@ Individual numbers last for one world. Both body parents are shown when availabl
 
 This branch writes v10 saves. Keep a copy of v9 saves before opening them. Imported creatures start separate roots of unknown ancestry. Older builds cannot read v10 saves.
 
+## Leave an ocean running
+
+Once life is established, pin a creature and open **Journal → Bookmark now**. Press F2 to watch. Return to compare living families, new founders, population extremes and recoveries. The [journal guide](docs/journal.md) explains how to interpret these records and how to retain a checkpoint.
+
 ## Try the separate research model
 
 With Rust and rustfmt installed, run `bash scripts/check_ocean.sh`. Add `--overnight` to run the 15 long trials. The [experiment report](docs/experiment.md) includes Windows commands, measurements and caveats. The desktop game still uses its existing locomotion, feeding and chemistry.

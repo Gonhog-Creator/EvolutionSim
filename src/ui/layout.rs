@@ -27,6 +27,7 @@ pub enum RightTab {
     #[default]
     Analytics,
     Families,
+    Journal,
     Layers,
     Tools,
 }
@@ -85,6 +86,7 @@ pub fn layout_shell_system(
         ui.horizontal_wrapped(|ui| {
             ui.toggle_value(&mut layout.left_panel_open, "Inspector");
             for (tab, label) in [
+                (RightTab::Journal, "Journal"),
                 (RightTab::Families, "Families"),
                 (RightTab::Analytics, "Charts"),
                 (RightTab::Layers, "Layers"),

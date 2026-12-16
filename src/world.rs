@@ -941,7 +941,10 @@ impl Plugin for WorldPlugin {
             )
             .add_systems(
                 FixedUpdate,
-                (step_world_physics, update_light_grid, step_signals).run_if(sim_active),
+                (step_world_physics, update_light_grid, step_signals)
+                    .chain()
+                    .in_set(crate::sim::OceanPhase::Water)
+                    .run_if(sim_active),
             )
             .add_systems(
                 Update,

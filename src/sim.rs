@@ -192,11 +192,28 @@ fn install_speed_clock(app: &mut App) {
     );
 }
 
+/// Explicit phases keep resource contention from deciding which system sees
+/// a meal, birth or death first. Parallel work inside each system is unchanged.
+#[derive(SystemSet, Hash, PartialEq, Eq, Clone, Copy, Debug)]
+pub(crate) enum OceanPhase {
+    Water,
+    Plants,
+    Animals,
+}
+
 pub struct SimulationPlugin;
 
 impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         install_speed_clock(app);
+        app.configure_sets(
+            FixedUpdate,
+            (OceanPhase::Water, OceanPhase::Plants, OceanPhase::Animals).chain(),
+        );
+        app.add_systems(
+            FixedPostUpdate,
+            crate::journal::record_tick.run_if(sim_active),
+        );
         app.insert_resource(SpatialHash::new(SPATIAL_CELL_SIZE))
             .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
             .init_resource::<InnovationTracker>()
@@ -214,42 +231,40 @@ impl Plugin for SimulationPlugin {
             .add_systems(
                 FixedUpdate,
                 (
-                    rebuild_spatial_hash,
-                    sensor_system.after(rebuild_spatial_hash),
-                    neural_ai_system.after(sensor_system),
-                    motor_system.after(neural_ai_system),
-                    signal_emission_system.after(motor_system),
-                    movement_system.after(motor_system),
-                    forage_system
-                        .after(rebuild_spatial_hash)
-                        .before(death_system),
-                    metabolism_system,
-                    health_regen_system,
-                    attack_system.after(movement_system),
-                    neural_attack_system.after(movement_system),
-                    reproduction_system
-                        .after(metabolism_system)
-                        .after(forage_system)
-                        .after(attack_system)
-                        .after(neural_attack_system),
-                    microbe_system.after(forage_system),
-                    death_system.after(reproduction_system),
-                    corpse_system,
-                    meat_fall_system,
-                    meat_decay_system,
-                    neat_speciation_system.after(reproduction_system),
-                    stats_system.after(sensor_system),
+                    // Sense and act on the same beginning-of-step neighborhood.
+                    (
+                        rebuild_spatial_hash,
+                        sensor_system,
+                        neural_ai_system,
+                        memory_formation_system,
+                        memory_decay_system,
+                        memory_navigation_system,
+                        motor_system,
+                        signal_emission_system,
+                        forage_system,
+                        movement_system,
+                    )
+                        .chain(),
+                    // Resolve costs before paying for birth. Flush removals before counting.
+                    (
+                        metabolism_system,
+                        juvenile_growth_system,
+                        health_regen_system,
+                        attack_system,
+                        neural_attack_system,
+                        reproduction_system,
+                        death_system,
+                        microbe_system,
+                        corpse_system,
+                        meat_fall_system,
+                        meat_decay_system,
+                        neat_speciation_system,
+                        stats_system,
+                    )
+                        .chain(),
                 )
-                    .run_if(sim_active),
-            )
-            .add_systems(
-                FixedUpdate,
-                (
-                    memory_formation_system.after(sensor_system),
-                    memory_decay_system.after(memory_formation_system),
-                    memory_navigation_system.after(memory_decay_system),
-                    juvenile_growth_system,
-                )
+                    .chain()
+                    .in_set(OceanPhase::Animals)
                     .run_if(sim_active),
             )
             .add_systems(
@@ -341,7 +356,7 @@ fn load_plant_textures(mut commands: Commands, asset_server: Res<AssetServer>) {
     });
 }
 
-fn spawn_initial_microbes(
+pub(crate) fn spawn_initial_microbes(
     mut commands: Commands,
     settings: Res<Settings>,
     mut grid: ResMut<WorldGrid>,
@@ -1329,12 +1344,22 @@ pub fn reproduction_system(
                 break;
             }
         }
+        let lineage = analytics
+            .families
+            .child(*parent_line, mate_snapshot.map_or(0, |m| m.5.id));
+        let origin = analytics
+            .families
+            .active
+            .get(&lineage.root)
+            .and_then(|f| f.origin.map(|(_, b)| b));
+        let (x, y) = grid.world_to_tile(spawn_pos, world_width, world_height);
+        analytics
+            .journal
+            .child(lineage, grid.tile(x, y).biome, origin);
         commands
             .spawn((
                 CreatureBundle {
-                    lineage: analytics
-                        .families
-                        .child(*parent_line, mate_snapshot.map_or(0, |m| m.5.id)),
+                    lineage,
                     ..CreatureBundle::new(spawn_pos, child_genome, &mut rng.0, Some(child_species))
                 },
                 DespawnOnExit(AppState::InGame),
@@ -1709,12 +1734,13 @@ pub fn microbe_system(
         commands.spawn((
             {
                 let (x, y) = grid.world_to_tile(pos, world_width, world_height);
+                let biome = grid.tile(x, y).biome;
+                let lineage = analytics
+                    .families
+                    .founder(microbe_type, biome, stats.elapsed);
+                analytics.journal.founder(lineage, microbe_type, biome);
                 CreatureBundle {
-                    lineage: analytics.families.founder(
-                        microbe_type,
-                        grid.tile(x, y).biome,
-                        stats.elapsed,
-                    ),
+                    lineage,
                     ..CreatureBundle::new(pos, genome, &mut rng.0, Some(species))
                 }
             },
@@ -3086,8 +3112,14 @@ mod tests {
             fn record_tick(
                 mut history: ResMut<History>,
                 stats: Res<SimStats>,
+                analytics: Res<AnalyticsData>,
+                creatures: Query<(), With<Creature>>,
                 q: Query<(&Position, &Energy, Option<&Velocity>, Option<&Creature>)>,
             ) {
+                let observation = analytics.journal.latest.expect("missing fixed tick");
+                assert_eq!(observation.population, creatures.iter().count());
+                assert_eq!(observation.seconds, stats.elapsed);
+                assert_eq!(observation.offspring, analytics.families.descendants);
                 let mut rows: Vec<_> = q
                     .iter()
                     .map(|(p, e, v, c)| {
@@ -3126,6 +3158,7 @@ mod tests {
                 .init_resource::<AnalyticsData>()
                 .init_resource::<SimStats>()
                 .init_resource::<SimLog>()
+                .init_resource::<crate::state::PerformanceMetrics>()
                 .init_resource::<History>()
                 .insert_resource(WorldGrid::new(120, 120))
                 .insert_resource(LightGrid::new(120, 120))
@@ -3149,7 +3182,13 @@ mod tests {
                 .init_resource::<CreaturePartTextures>()
                 .add_systems(FixedLast, record_tick);
             for i in 0..4 {
-                spawn_creature(&mut app, Vec2::new(i as f32 * 150., 0.), 96.);
+                let creature = spawn_creature(&mut app, Vec2::new(i as f32 * 150., 0.), 96.);
+                let lineage = app
+                    .world_mut()
+                    .resource_mut::<AnalyticsData>()
+                    .families
+                    .imported();
+                app.world_mut().entity_mut(creature).insert(lineage);
                 spawn_microbe(
                     &mut app,
                     Vec2::new(i as f32 * 150., 80.),
@@ -3158,10 +3197,42 @@ mod tests {
                 );
             }
             app.update();
-            for _ in 0..frames {
+            for frame in 0..frames {
                 app.update();
+                // Only mark the accelerated runs. The physical traces must still match.
+                if speed > 1. && frame == frames / 2 {
+                    app.world_mut()
+                        .resource_mut::<AnalyticsData>()
+                        .journal
+                        .mark();
+                }
             }
-            app.world_mut().remove_resource::<History>().unwrap().0
+            let history = app.world_mut().remove_resource::<History>().unwrap().0;
+            if speed == 3. {
+                let journal = &app.world().resource::<AnalyticsData>().journal;
+                let marked = journal.bookmark.unwrap().seconds;
+                let end = journal.latest.unwrap().seconds;
+                assert!(marked > 1. && marked < end);
+                let saved = crate::save::save_world(app.world_mut());
+                let encoded = ron::to_string(&saved).unwrap();
+                app.world_mut().insert_resource(AnalyticsData::default());
+                crate::save::load_world(app.world_mut(), ron::from_str(&encoded).unwrap());
+                assert_eq!(
+                    app.world()
+                        .resource::<AnalyticsData>()
+                        .journal
+                        .latest
+                        .unwrap()
+                        .seconds,
+                    end
+                );
+                app.init_resource::<History>();
+                app.update();
+                let journal = &app.world().resource::<AnalyticsData>().journal;
+                assert_eq!(journal.bookmark.unwrap().seconds, marked);
+                assert!(journal.latest.unwrap().seconds > end);
+            }
+            history
         }
         let baseline = run(1., 10, 300);
         assert_eq!(baseline.len(), 300);
