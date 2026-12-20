@@ -2,6 +2,17 @@
 
 Leave a desktop ocean running. Pick a founder, follow its descendants and find out what changed while you were away.
 
+## Download a desktop playtest
+
+Sign in to GitHub and open the [Desktop playtest runs](https://github.com/Gonhog-Creator/EvolutionSim/actions?query=workflow%3A%22Desktop+playtest%22). Choose a recent successful run for this branch. Under **Artifacts**, download the ZIP for your computer. The workflow keeps artifacts for 30 days.
+
+- **Windows x64** — Extract the whole folder to a writable location and launch EvolutionSim.exe. Keep assets beside the executable. Preserve the old folder when updating so you keep your settings and saves.
+- **Mac with Apple silicon** — Unzip and open EvolutionSim.app. The app uses ~/Library/Application Support/EvolutionSim for writable data.
+
+These developer builds lack publisher certification. The Mac app is ad hoc signed and has no Apple notarization. If your operating system blocks a build, you can build the branch locally using the command below.
+
+For the new vision experiment, choose **Swimmer Lab → Size / restart… → Reef vision and contact bites → Start experiment**. The [vision guide](docs/vision.md) explains what each eye sees, how to compare descendants and how to run the separate browser experiment.
+
 ## Explore a family
 
 Run `cargo run --locked --release` from a full checkout with Rust and the Bevy platform dependencies installed. Select a creature in the tank and click **Pin family**. Press **G** and open **Families** to revisit the pinned lineage or find a living member of another large family. The camera targets the living member with the highest generation and breaks ties by latest ID. Click again when the target dies.
