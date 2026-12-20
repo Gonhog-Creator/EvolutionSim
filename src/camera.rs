@@ -1,5 +1,6 @@
 use crate::config::Settings;
 use crate::state::DisableCameraDrag;
+use crate::ui::hotkeys::world_input_enabled;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use bevy_egui::EguiContexts;
@@ -35,15 +36,21 @@ impl Plugin for CameraPlugin {
             .add_systems(
                 Update,
                 (
-                    pan_camera,
-                    zoom_camera,
-                    drag_camera,
+                    (pan_camera, zoom_camera, drag_camera).run_if(world_input_enabled),
+                    cancel_drag.run_if(not(world_input_enabled)),
                     clamp_camera_position
                         .after(pan_camera)
                         .after(zoom_camera)
                         .after(drag_camera),
                 ),
             );
+    }
+}
+
+// Prevent a held mouse button from resuming an old drag after a modal closes.
+fn cancel_drag(mut drag: ResMut<CameraDragState>) {
+    if drag.press_pos.is_some() || drag.dragging {
+        *drag = default();
     }
 }
 

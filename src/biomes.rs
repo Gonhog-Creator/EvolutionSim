@@ -306,8 +306,6 @@ impl Biome {
         }
     }
 
-    /// Tint applied to `Water` tiles inside this biome (the water sprite color).
-    #[allow(dead_code)]
     /// Water tint color for this biome. Currently unused by the renderer
     /// after removing opaque per-biome water blobs; retained for future
     /// terrain-aware depth shading (P3-4).

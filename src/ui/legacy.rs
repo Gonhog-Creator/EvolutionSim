@@ -88,6 +88,7 @@ impl Plugin for UiPlugin {
             .init_resource::<DebugTileCreator>()
             .init_resource::<crate::state::TestScenarioMode>()
             .add_systems(OnEnter(AppState::InGame), start_paused)
+            .add_systems(FixedLast, count_update.run_if(crate::state::sim_active))
             .add_systems(
                 Update,
                 (
@@ -115,22 +116,36 @@ fn start_paused(
     sim_speed.0 = 1.0;
 }
 
-/// Feed the real-time UPS tracker from frame delta times.
-fn track_frame_time(time: Res<Time>, mut tracker: ResMut<UpsTracker>) {
-    let dt = time.delta_secs();
-    tracker.accumulated_time += dt;
-    tracker.frame_count += 1;
+fn count_update(mut tracker: ResMut<UpsTracker>) {
+    tracker.updates += 1;
+}
 
-    // Update every ~0.5 seconds for responsive display
+fn track_frame_time(
+    time: Res<Time<Real>>,
+    frame: Res<Time<Virtual>>,
+    mut tracker: ResMut<UpsTracker>,
+    state: Res<State<AppState>>,
+    paused: Res<Paused>,
+) {
+    if *state.get() != AppState::InGame {
+        *tracker = default();
+        return;
+    }
+    if !paused.0 {
+        tracker.clipped_seconds += time.delta().saturating_sub(frame.delta()).as_secs_f64();
+    }
+    tracker.accumulated_time += time.delta_secs();
+    tracker.frame_count += 1;
     if tracker.accumulated_time >= 0.5 {
-        let avg_dt = tracker.accumulated_time / tracker.frame_count.max(1) as f32;
-        let ups = 1.0 / avg_dt;
+        tracker.frame_ms = 1000. * tracker.accumulated_time / tracker.frame_count as f32;
+        let ups = tracker.updates as f32 / tracker.accumulated_time;
         let idx = tracker.history_idx;
         tracker.current = ups;
         tracker.history[idx] = ups;
         tracker.history_idx = (idx + 1) % tracker.history.len();
-        tracker.accumulated_time = 0.0;
+        tracker.accumulated_time = 0.;
         tracker.frame_count = 0;
+        tracker.updates = 0;
     }
 }
 
@@ -140,7 +155,7 @@ fn sync_disable_camera_drag(
     tile_creator: Res<DebugTileCreator>,
     mut disable_drag: ResMut<DisableCameraDrag>,
 ) {
-    disable_drag.0 = tile_creator.active;
+    disable_drag.0 = developer_terrain_enabled() && tile_creator.active;
 }
 
 // ── Tile Painter ─────────────────────────────────────────────────────────────
@@ -180,7 +195,10 @@ fn tile_creator_paint(
     mut grid: ResMut<WorldGrid>,
     mut dirty: ResMut<TerrainMeshDirty>,
 ) {
-    if !tile_creator.active || !mouse_input.pressed(MouseButton::Left) {
+    if !developer_terrain_enabled()
+        || !tile_creator.active
+        || !mouse_input.pressed(MouseButton::Left)
+    {
         return;
     }
     // Don't paint when the pointer is over an egui panel.
@@ -243,4 +261,37 @@ fn paint_tile(grid: &mut WorldGrid, x: usize, y: usize, kind: TileKind) {
         TileKind::HeatSink => tile.temperature = -2.0,
         _ => {}
     }
+}
+
+#[test]
+fn throughput_counts_ticks_separately_from_render_frames() {
+    let mut app = App::new();
+    app.insert_resource(Time::<Real>::default())
+        .insert_resource(Time::<Virtual>::default())
+        .insert_resource(State::new(AppState::InGame))
+        .init_resource::<Paused>()
+        .init_resource::<UpsTracker>()
+        .add_systems(FixedLast, count_update)
+        .add_systems(Update, track_frame_time);
+    let w = app.world_mut();
+    w.resource_mut::<Time<Real>>()
+        .advance_by(std::time::Duration::from_millis(50));
+    w.resource_mut::<Time<Virtual>>()
+        .advance_by(std::time::Duration::from_millis(30));
+    for _ in 0..10 {
+        for _ in 0..3 {
+            w.run_schedule(FixedLast);
+        }
+        w.run_schedule(Update);
+    }
+    let t = w.resource::<UpsTracker>();
+    assert!((t.current - 60.).abs() < 0.001);
+    assert!((t.frame_ms - 50.).abs() < 0.001);
+    assert!((t.clipped_seconds - 0.2).abs() < 0.0001);
+}
+
+/// Keep terrain immutable in ordinary play. Development sessions opt in at startup.
+pub(crate) fn developer_terrain_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("EVOLUTIONSIM_DEV_TERRAIN").as_deref() == Ok("1"))
 }

@@ -51,11 +51,14 @@ impl Plugin for CreatureInspectPlugin {
             .add_systems(
                 Update,
                 (
-                    creature_click_system,
-                    food_click_system,
-                    food_hover_system,
-                    creature_hover_system,
-                    camera_follow_system,
+                    (
+                        creature_click_system,
+                        food_click_system,
+                        food_hover_system,
+                        creature_hover_system,
+                        camera_follow_system,
+                    )
+                        .run_if(crate::ui::hotkeys::world_input_enabled),
                     collect_nn_data,
                     selection_ring_system,
                 )
@@ -319,6 +322,9 @@ fn food_hover_system(
     let Ok(ctx) = egui_ctx.ctx_mut() else {
         return;
     };
+    if ctx.wants_pointer_input() {
+        return;
+    }
     let Ok(window) = windows.single() else {
         return;
     };

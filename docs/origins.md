@@ -1,0 +1,90 @@
+# Before the first swimmer
+
+**Design proposal for EvolutionSim.** Keep microbial production alive throughout a run. Give the player a microscope, a colony view and the full ocean. All three look into the same history. A new family can emerge at a vent while a very old family hunts near the surface.
+
+A good first observation is a speck that keeps leaving a patch of food. Switch on its trail. Is the surrounding water moving, is it jostling randomly, or is it spending energy to move? Show those three contributions separately. Then follow its descendants to find out whether motion actually paid for itself.
+
+## What Earth suggests
+
+| Observation | Design decision |
+|---|---|
+| A [2024 reconstruction of the last universal common ancestor](https://pubmed.ncbi.nlm.nih.gov/38997462/) infers an anaerobic organism with a substantial genome in an existing ecosystem. The first life and its energy source remain uncertain. | Start after the origin of life. The simple microbial background represents unresolved diversity. A founder is the first individual the game records in detail. Calling that event *abiogenesis* would imply life arose from nonliving matter. |
+| [Light capture predates the documented buildup of atmospheric oxygen](https://pmc.ncbi.nlm.nih.gov/articles/PMC11194577/). Some phototrophs produce no oxygen. [Modern vent communities](https://oceanexplorer.noaa.gov/ocean-fact/photochemo/) can instead use chemical energy, including reactions that consume oxygen. | Begin with a modern-like teaching tank supplied by light and vents. Label the actual pathways shown. A low-oxygen early-ocean scenario needs a separately accounted anaerobic source before it can sustain production in the dark. |
+| [Bacterial flagella, archaeal archaella and eukaryotic cilia evolved independently](https://doi.org/10.1093/femsre/fuaa006). The first two rotate, while motile cilia bend. The eukaryotic structures commonly called flagella belong to the cilium family. | Offer selectable physical functions such as rotary propulsion and a traveling bend. Avoid a mandatory evolutionary ladder from bacterial flagellum to animal tail. |
+| Comparative work suggests [stepwise elaboration of the bacterial motor](https://pubmed.ncbi.nlm.nih.gov/17438286/). A [2026 preprint](https://pubmed.ncbi.nlm.nih.gov/42327108/) infers considerable complexity before major bacterial diversification. These reconstructions cannot supply a film of the first successful stroke. | Compress the unresolved history of each propulsive organ into a heritable ability with construction and operating costs. Let efficiency, placement, sensing and control change subsequently. Label this compression in the inspector. |
+| [Cell groups can arise through aggregation or daughters remaining together](https://pubmed.ncbi.nlm.nih.gov/23746639/). [The origins of animal cell differentiation](https://pmc.ncbi.nlm.nih.gov/articles/PMC6089241/) remain an active research problem. | Begin with daughters remaining attached. It makes the cost of supporting a larger body and the history of each branch easy to trace. Allow breakup and a return to solitary life. |
+
+## Three views, one world
+
+1. **Patch.** Track two cheap sources of microbial biomass per habitat, initially without individual genomes or brains. Production requires resources and creates a measurable local pool. The player sees light, dissolved inorganic carbon, oxygen, one limiting nutrient and a vent resource. Keep a ledger of transfers to detritus and grazers. Treat temperature as a modifier of rates. A hot tile cannot supply unlimited food just because it is hot.
+2. **Microscope.** Occasionally reserve part of a patch's actual biomass for an explicitly tracked family. Its first member has an ID and a small set of heritable traits, including radius, attachment tendency, surface allocated to propulsion and sensitivity to recent change. A zero-propulsion state is valid. A family that never swims can persist by feeding in place. This is the smallest change that makes it possible to watch motility evolve while retaining a cheap microbial background.
+3. **Colony and ocean.** Let daughters stay attached and share a bounded resource pool. Represent the colony by a small set of connected regions with exposed area and internal transport costs. An outer surface can gather material or generate force. Interior biomass still consumes resources. Once a body needs articulated motion, instantiate a bounded mechanical skeleton with the same mass, reserve, identity and parent history. Retain the simpler forms alongside it. The transition must work unattended.
+
+Each view can be unlocked by a recorded first occurrence. Let the player revisit any view. Zoom, camera position and opening an inspector must leave all future outcomes unchanged. If microscopic activity is represented by samples drawn from a population, mark the samples as illustrations. Only real tracked individuals can be pinned as ancestors.
+
+### A fair start for movement
+
+Allow a newly expressed propulsive organ to generate a weak, repeatable stroke. Its bearer can still spend more than it earns, point the wrong way, lose the organ or become stationary. A simple temporal sensor can change how long it continues in a direction, an abstraction of [temporal comparisons in chemotaxis](https://pmc.ncbi.nlm.nih.gov/articles/PMC1166586/). It measures the concentration where the organism is now and compares it with its recent measurements. It never reads the location of the nearest resource.
+
+For larger bodies, give the controller local time, joint angle, load and sensory signals. Inherit each actuator's baseline rhythm and allow its amplitude to be zero. The controller changes timing, force and coordination. Forces and contacts determine travel. Compare this starter against an otherwise identical world with no starter rhythm. Keep both viable as experiments until the time to an established family is measured.
+
+## Motion at two scales
+
+At the reviewed [desktop snapshot](https://github.com/Gonhog-Creator/EvolutionSim/blob/f465a04b997467718c91a3c7d860ec59ed1de2bf/src/sim.rs#L1475-L1515), microbial drift adds random velocity proportional to the timestep, applies fixed damping each update and then integrates velocity. This gives visible wandering with timestep-dependent statistics. The [environment grid](https://github.com/Gonhog-Creator/EvolutionSim/blob/f465a04b997467718c91a3c7d860ec59ed1de2bf/src/world.rs#L129) assumes meter-scale tiles. Literal microscopic motion would be nearly invisible there.
+
+**Microscope reference.** For a dilute suspension of spherical particles in an unbounded simple fluid, use the [translational](https://doi.org/10.1039/D4SM00422A) and [rotational](https://pubmed.ncbi.nlm.nih.gov/38995242/) Stokes–Einstein relations as a baseline. Let `a` be radius in meters, `η` dynamic viscosity in Pa·s, `T` absolute temperature in kelvin and `kB` the Boltzmann constant. Constrain the game's heading to a plane. With independent standard normal draws per component and step,
+
+~~~text
+D  = kB T / (6 π η a)
+Dr = kB T / (8 π η a³)
+Δx = (water velocity + active velocity) Δt + √(2 D Δt) (ξx, ξy)
+Δθ = active angular rate Δt + √(2 Dr Δt) ξθ
+~~~
+
+For this small-body approximation, active velocity relative to the water comes from balancing propulsive force against resistance. For a sphere it is force divided by `6 π η a`. Charge for the actuator even if an obstacle prevents motion. Brownian displacement and passive transport carry no muscle cost. The model ignores wall effects and changes of drag due to shape. Never convert random displacement divided by a tiny timestep into an apparent muscular power bill.
+
+For a passive sphere of radius 0.5 μm, with `T = 293.15 K` and `η = 0.001 Pa·s`, the benchmark is `D ≈ 0.429 μm²/s`, `Dr ≈ 1.288 rad²/s` and a two-dimensional root-mean-square displacement of about **1.31 μm in one second**. Doubling radius halves translational diffusivity and cuts rotational diffusivity eightfold. This gives the player a reason to care about size before any brain appears.
+
+Store microscopic positions as local offsets inside a patch. Adding micrometer steps to large world coordinates in single precision can lose them entirely. Convert units explicitly at patch boundaries. For the ocean view, draw a concentration overlay and magnified representative marks. One meter of water and one micrometer of movement cannot both occupy an honest pixel at the same zoom.
+
+**Physical regime.** Use Reynolds number `Re = ρ U L / η` as a diagnostic, with density `ρ`, reference speed relative to the water `U` and characteristic length `L`. In water at the example viscosity and density 1,000 kg/m³, a 2 μm body moving at 20 μm/s has Re ≈ 0.00004. A 1 cm body at 10 cm/s has Re ≈ 1,000. At the first scale, a perfectly reciprocal stroke in an ideal Newtonian fluid at negligible inertia produces no net translation over its cycle, as [Purcell explained](https://doi.org/10.1119/1.10903). A rotating helix or a sequence of differently timed bends can break that symmetry.
+
+Use a dissipative, force-balanced approximation at microscopic scale. For an articulated swimmer, test inertial links with directional fluid resistance and joint torques. Both leave out important fluid dynamics. Compare overlapping trials before choosing a transition. Do not switch models every time a moving creature slows to a stop. Base the decision on body development and a reference speed, record it in the save, and test for discontinuities in work and displacement.
+
+## Keep a tank alive without faking a successful lineage
+
+The [existing origin check](https://github.com/Gonhog-Creator/EvolutionSim/blob/f465a04b997467718c91a3c7d860ec59ed1de2bf/src/sim.rs#L1527-L1549) encourages new arrivals when the population is low. Keep the recovery option. Charge the source patch only after an origin has successfully reserved a population slot. A new origin receives its own root ID and records patch, inputs, tick and assistance status. A change of body representation never creates another root.
+
+For a rate `λ` per simulated second, the chance of at least one event in an interval is `1 − exp(−λ Δt)`. A one-event check undercounts births over long intervals. Use fixed ticks or scheduled event times, especially at fast-forward. One near-empty patch should not steal the whole world's birth budget through iteration order.
+
+On return, show **new arrivals**, **families with surviving grandchildren**, **extinct branches** and **first observed changes** separately. Mark censored families that appeared too late to assess. Keep a short trail around each first occurrence and the conditions preceding it. Calling a phenotype successful requires survival or reproduction evidence beyond its first appearance.
+
+## Acceptance experiments
+
+| Setup | Expected evidence |
+|---|---|
+| 10,000 independent passive tracers in unbounded still water for one second, then repeat at half the timestep | Near-zero mean displacement. Mean squared distance within 5% of `4 D t` at both resolutions. For planar headings, mean `cos(Δθ)` approaches `exp(−Dr t)`. |
+| Passive tracers in uniform flow, Brownian noise disabled | Travel equals flow times duration. No actuator work. |
+| Reciprocal bend versus traveling bend in the ideal low-Re fixture | Reciprocal displacement tends to zero under refinement. A coordinated stroke can translate. Reversing a full stroke in time reverses the displacement under the same ideal assumptions. |
+| A dark patch with no external inflow or chemical source | Reserves can be recycled or depleted. No spontaneous increase in the tracked carbon total. |
+| One family changes representation while pinned | Same ID, ancestry and inventories before and after, with all remodeling loss explicitly charged. |
+| Matched runs with and without recurring founders after the first wave | Show births and surviving descendant counts independently of immigration. An extinct branch stays extinct. |
+| Same seed and commands, microscope open versus closed | Identical authoritative state at every sampled tick. Compare identical tick counts at each display speed. |
+
+**Formula check independent of the game.** A NumPy reference calculation for the 0.5 μm example gave mean squared distances of 1.700 and 1.717 μm² at 60 and 120 steps per simulated second, against a prediction of 1.718 μm². These are reference results for an ideal passive sphere. The desktop simulation needs its own test.
+
+```python
+import numpy as np
+
+for hz in (60, 120):
+    rng = np.random.default_rng(42)
+    state = np.zeros((3, 10_000))  # x, y in micrometers and heading in radians
+    D = np.array([0.42943956455, 0.42943956455, 1.28831869366])[:, None]
+    for _ in range(hz):
+        state += rng.standard_normal(state.shape) * np.sqrt(2 * D / hz)
+    msd = (state[:2] ** 2).sum(axis=0).mean()
+    assert abs(msd / (4 * D[0, 0]) - 1) < 0.05
+    print(hz, msd)
+```
+
+For the first playable milestone, build one bright shelf and one dark vent pocket. Ask whether a player can explain how a family reached the second patch, what it spent getting there, and how its descendants survived the night. Delay more metabolic pathways until the simple budget closes.

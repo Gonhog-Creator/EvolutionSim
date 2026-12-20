@@ -1,7 +1,7 @@
 //! egui Inspector docked in the LeftPanel (P4-6).
 //!
 //! Shows the selected creature/microbe/food: species header, vitals bars,
-//! diet, body plan preview, brain level, traits, lineage, plus Follow/Pin
+//! diet, body plan preview, brain structure, traits, lineage, plus Follow/Pin
 //! buttons. Replaces the floating creature info windows.
 
 #![allow(dead_code, clippy::type_complexity)]
@@ -11,8 +11,8 @@ use bevy_egui::{EguiContexts, egui};
 
 use crate::analytics::AnalyticsData;
 use crate::charts::{
-    ChartTab, ChartsOpen, SelectedSpecies, draw_creature_preview, draw_neat_network,
-    draw_neural_network, stat_bar,
+    ChartTab, SelectedSpecies, draw_creature_preview, draw_neat_network, draw_neural_network,
+    stat_bar,
 };
 use crate::components::*;
 use crate::creature_inspect::{FollowSelected, NeuralNetData, SelectedCreature, SelectedFood};
@@ -27,7 +27,7 @@ pub fn inspector_panel_system(
     mut layout: ResMut<UiLayout>,
     selected_creature: Res<SelectedCreature>,
     selected_food: Res<SelectedFood>,
-    analytics: Res<AnalyticsData>,
+    mut analytics: ResMut<AnalyticsData>,
     nn_data: Res<NeuralNetData>,
     creature_query: Query<
         (
@@ -39,6 +39,7 @@ pub fn inspector_panel_system(
             &SpeciesId,
             &CreatureBrain,
             &CreatureGenome,
+            &crate::lineage::Lineage,
             Option<&JuvenileState>,
         ),
         With<Creature>,
@@ -47,7 +48,6 @@ pub fn inspector_panel_system(
     food_query: Query<(&FoodBud, &Position), With<FoodBud>>,
     plant_query: Query<(&PlantPhenotype, &Position, &PlantSpecies, &PlantGrowth), With<Plant>>,
     mut follow: ResMut<FollowSelected>,
-    mut charts_open: ResMut<ChartsOpen>,
     mut chart_tab: ResMut<ChartTab>,
     mut selected_species: ResMut<SelectedSpecies>,
     mut prev_selection: Local<(Option<Entity>, Option<Entity>)>,
@@ -81,7 +81,11 @@ pub fn inspector_panel_system(
             ui.horizontal(|ui| {
                 ui.heading("Inspector");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("x").clicked() {
+                    if ui
+                        .small_button("×")
+                        .on_hover_text("Close Inspector")
+                        .clicked()
+                    {
                         layout.left_panel_open = false;
                     }
                 });
@@ -100,12 +104,37 @@ pub fn inspector_panel_system(
                         species_id,
                         brain,
                         genome,
+                        line,
                         juvenile,
                     )) = creature_query.get(entity)
                     {
+                        if line.id != 0 {
+                            ui.strong(format!(
+                                "Individual #{} · Family #{} · Gen {}",
+                                line.id, line.root, line.generation
+                            ));
+                            if line.parent != 0 {
+                                ui.label(if line.mate == 0 {
+                                    format!("Parent #{}", line.parent)
+                                } else {
+                                    format!("Parents #{} and #{}", line.parent, line.mate)
+                                });
+                            }
+                            if ui
+                                .button(if analytics.families.pinned == Some(line.root) {
+                                    "Unpin family"
+                                } else {
+                                    "Pin family"
+                                })
+                                .clicked()
+                            {
+                                analytics.families.toggle(line.root);
+                                layout.right_panel_open = true;
+                                layout.right_tab = crate::ui::layout::RightTab::Families;
+                            }
+                        }
                         draw_creature(
                             ui,
-                            entity,
                             energy,
                             health,
                             age,
@@ -118,7 +147,7 @@ pub fn inspector_panel_system(
                             &analytics,
                             &nn_data,
                             &mut follow,
-                            &mut charts_open,
+                            &mut layout,
                             &mut chart_tab,
                             &mut selected_species,
                         );
@@ -158,7 +187,6 @@ pub fn inspector_panel_system(
 #[allow(clippy::too_many_arguments)]
 fn draw_creature(
     ui: &mut egui::Ui,
-    entity: Entity,
     energy: &Energy,
     health: &Health,
     age: &Age,
@@ -171,7 +199,7 @@ fn draw_creature(
     analytics: &AnalyticsData,
     nn_data: &NeuralNetData,
     follow: &mut FollowSelected,
-    charts_open: &mut ChartsOpen,
+    layout: &mut UiLayout,
     chart_tab: &mut ChartTab,
     selected_species: &mut SelectedSpecies,
 ) {
@@ -193,22 +221,25 @@ fn draw_creature(
             (ph.color[2] * 255.0) as u8,
         );
         ui.painter().rect_filled(rect, 2.0, swatch);
-        if ui.link(species_name).clicked() {
+        if ui
+            .link(species_name)
+            .on_hover_text("Open species genealogy")
+            .clicked()
+        {
             selected_species.0 = Some(*species_id);
             *chart_tab = ChartTab::Genealogy;
-            charts_open.0 = true;
+            layout.right_tab = crate::ui::layout::RightTab::Analytics;
+            layout.right_panel_open = true;
         }
         ui.label(
-            egui::RichText::new(format!("L{}", brain.level() as u8))
-                .color(colors.warning)
-                .size(11.0),
+            egui::RichText::new(match brain {
+                CreatureBrain::Fixed(_) => "Fixed",
+                CreatureBrain::Neat(_) => "NEAT",
+            })
+            .color(colors.warning)
+            .size(11.0),
         );
     });
-    ui.label(
-        egui::RichText::new(format!("{:?}", entity))
-            .color(colors.muted)
-            .size(10.0),
-    );
     ui.add_space(4.0);
 
     // Body plan mini-preview
@@ -261,19 +292,6 @@ fn draw_creature(
         "Gen. complexity",
         &format!("{:.1}", genetic_complexity(ph, bp)),
     );
-    stat_row(ui, "Brain", brain.level().name());
-    if let CreatureBrain::Fixed(b) = brain {
-        stat_row(
-            ui,
-            "Size class",
-            &format!(
-                "{} ({} hidden)",
-                b.size.name(),
-                b.size.h1_count() + b.size.h2_count()
-            ),
-        );
-    }
-    stat_row(ui, "Latch neurons", &brain.latch_neuron_count().to_string());
     let pop = analytics
         .species_population
         .get(species_id)
@@ -282,24 +300,37 @@ fn draw_creature(
     stat_row(ui, "Species pop.", &pop.to_string());
     ui.add_space(4.0);
 
+    // ── Follow / Pin ──
+    ui.horizontal(|ui| {
+        let follow_label = if follow.0 {
+            "Unfollow (F)"
+        } else {
+            "Follow (F)"
+        };
+        if ui.button(follow_label).clicked() {
+            follow.0 = !follow.0;
+        }
+    });
     // ── Genome hex strip ──
-    theme::section_header(ui, "Genome Bytes");
-    egui::Grid::new("genome_hex")
-        .num_columns(16)
-        .show(ui, |ui| {
-            for (i, b) in genome.0.bytes.iter().enumerate() {
-                let label = ui.label(
-                    egui::RichText::new(format!("{:02x}", b))
-                        .family(egui::FontFamily::Monospace)
-                        .size(9.0)
-                        .color(colors.text),
-                );
-                label.on_hover_text(format!("byte {} = {} (0x{:02x})", i, b, b));
-                if i % 16 == 15 {
-                    ui.end_row();
+    ui.collapsing("Raw genome bytes", |ui| {
+        egui::Grid::new("genome_hex")
+            .num_columns(8)
+            .min_col_width(16.)
+            .show(ui, |ui| {
+                for (i, b) in genome.0.bytes.iter().enumerate() {
+                    let label = ui.label(
+                        egui::RichText::new(format!("{:02x}", b))
+                            .family(egui::FontFamily::Monospace)
+                            .size(9.0)
+                            .color(colors.text),
+                    );
+                    label.on_hover_text(format!("byte {} = {} (0x{:02x})", i, b, b));
+                    if i % 8 == 7 {
+                        ui.end_row();
+                    }
                 }
-            }
-        });
+            });
+    });
     ui.add_space(4.0);
 
     // ── Traits ──
@@ -340,6 +371,7 @@ fn draw_creature(
 
     // ── Brain graph (from NeuralNetData snapshot) ──
     theme::section_header(ui, "Brain");
+    draw_brain_stats(ui, brain, nn_data);
     if nn_data.valid {
         if let Some(ref g) = nn_data.neat_genome {
             let values = nn_data.neat_values.as_deref().unwrap_or(&[]);
@@ -355,22 +387,74 @@ fn draw_creature(
         );
     }
     ui.add_space(4.0);
+}
 
-    // ── Follow / Pin ──
-    ui.horizontal(|ui| {
-        let follow_label = if follow.0 {
-            "Unfollow (F)"
-        } else {
-            "Follow (F)"
-        };
-        if ui.button(follow_label).clicked() {
-            follow.0 = !follow.0;
+fn draw_brain_stats(ui: &mut egui::Ui, brain: &CreatureBrain, nn_data: &NeuralNetData) {
+    // Count nonzero activations in the same sample shown by the graph.
+    // A missing sample is different from a completely silent network.
+    let (hidden, active) = match brain {
+        CreatureBrain::Fixed(b) => {
+            let h1 = b.size.h1_count();
+            let h2 = b.size.h2_count();
+            stat_row(ui, "Fixed network", b.size.name());
+            stat_row(ui, "Hidden layers", &format!("{h1} + {h2}"));
+            let active = (nn_data.valid
+                && nn_data
+                    .brain
+                    .as_ref()
+                    .is_some_and(|sample| sample.size == b.size))
+            .then(|| {
+                let sample = &nn_data.activations;
+                sample.hidden1[..h1]
+                    .iter()
+                    .chain(&sample.hidden2[..h2])
+                    .filter(|&&v| v != 0.0)
+                    .count()
+            });
+            (h1 + h2, active)
         }
-        if ui.button("Pin").clicked() {
-            // Pinning keeps the inspector on this entity even if selection changes.
-            // TODO: implement pinned-inspector list.
+        CreatureBrain::Neat(g) => {
+            let mut enabled = 0;
+            let mut recurrent = 0;
+            let mut plastic = 0;
+            for link in g.connections().iter().filter(|link| link.enabled) {
+                enabled += 1;
+                recurrent += usize::from(link.recurrent);
+                plastic += usize::from(link.plasticity != 0.0);
+            }
+            stat_row(
+                ui,
+                "Enabled links",
+                &format!("{enabled} / {}", g.connection_count()),
+            );
+            stat_row(ui, "Recurrent links", &recurrent.to_string());
+            stat_row(ui, "Plastic synapses", &plastic.to_string());
+            let active = nn_data
+                .neat_values
+                .as_deref()
+                .filter(|values| nn_data.valid && values.len() == g.node_count())
+                .map(|values| {
+                    g.nodes()
+                        .iter()
+                        .zip(values)
+                        .filter(|(node, value)| {
+                            node.kind == crate::neat::NodeKind::Hidden && **value != 0.0
+                        })
+                        .count()
+                });
+            (g.hidden_node_count(), active)
         }
-    });
+    };
+    if let Some(active) = active {
+        stat_row(ui, "Active hidden", &format!("{active} / {hidden}"));
+    } else {
+        stat_row(ui, "Hidden neurons", &hidden.to_string());
+    }
+    stat_row(
+        ui,
+        "Memory (latches)",
+        &brain.latch_neuron_count().to_string(),
+    );
 }
 
 fn draw_microbe(ui: &mut egui::Ui, energy: &Energy, pos: &Position, microbe_type: &MicrobeType) {

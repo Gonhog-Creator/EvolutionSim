@@ -137,7 +137,6 @@ pub struct Creature;
 pub struct Microbe;
 
 /// Metabolic strategy of a microbe, determining how it gains energy.
-/// Influences the diet of creatures that emerge from it via abiogenesis.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MicrobeType {
     /// Chemotroph — absorbs dissolved nutrients from the tile (like early Earth chemotrophs).
@@ -951,6 +950,7 @@ pub struct PlantGrowth {
 
 #[derive(Bundle)]
 pub struct CreatureBundle {
+    pub lineage: crate::lineage::Lineage,
     pub creature: Creature,
     pub position: Position,
     pub velocity: Velocity,
@@ -1001,6 +1001,7 @@ impl CreatureBundle {
         let body_plan = genome.build_body_plan();
         Self {
             creature: Creature,
+            lineage: default(),
             position: Position(position),
             velocity: Velocity(Vec2::ZERO),
             energy: Energy {
