@@ -1,7 +1,12 @@
 //! Desktop anatomy and brain experiment sharing the CLI mechanics.
 mod control;
+#[allow(dead_code)]
+#[path = "../experiments/vision/optics.rs"]
+mod optics;
+mod vision;
 use bevy_egui::egui::{self, Color32 as C, Painter, Pos2, RichText, Stroke, vec2};
 use control::{Mode, Pilot, Pool};
+use vision::{Reef, View};
 #[allow(dead_code)]
 #[path = "../experiments/ocean/model.rs"]
 mod model;
@@ -15,6 +20,9 @@ const GOLD: C = C::from_rgb(255, 210, 123);
 
 pub struct Lab {
     tank: Ocean,
+    reef: Option<Reef>,
+    draft_reef: bool,
+    view: View,
     mode: Mode,
     draft_mode: Mode,
     skeleton: bool,
@@ -42,8 +50,20 @@ impl Default for Lab {
     }
 }
 impl Lab {
+    fn step(&mut self) {
+        if self.tank.tick.is_multiple_of(6)
+            && let Some(reef) = &mut self.reef
+        {
+            reef.observe(&mut self.tank);
+        }
+        self.tank.advance(self.interval * HZ);
+    }
+
     fn new(seed: u64, starting: usize, interval: usize, mode: Mode) -> Self {
         Self {
+            reef: None,
+            draft_reef: false,
+            view: View::Family,
             tank: Ocean::with_pool(seed, starting, 8., Pool::new(seed, mode)),
             mode,
             draft_mode: mode,
@@ -80,7 +100,7 @@ pub fn draw(ctx: &egui::Context, lab: &mut Lab) -> bool {
                     lab.limited = true;
                     break;
                 }
-                lab.tank.advance(lab.interval * HZ);
+                lab.step();
             }
             lab.fraction = lab.fraction.fract();
         }
@@ -112,7 +132,7 @@ pub fn draw(ctx: &egui::Context, lab: &mut Lab) -> bool {
                         lab.paused = !lab.paused;
                     }
                     if lab.paused && ui.button("Step").clicked() {
-                        lab.tank.advance(lab.interval * HZ);
+                        lab.step();
                     }
                 });
             });
@@ -160,6 +180,10 @@ pub fn draw(ctx: &egui::Context, lab: &mut Lab) -> bool {
             ui.label("Neural control");
             ui.horizontal_wrapped(|ui|{for mode in Mode::ALL{ui.selectable_value(&mut lab.draft_mode,mode,mode.name());}});
             ui.label("Mixed alternates fixed and NEAT founders. Offspring inherit the parent’s brain type.");
+            ui.checkbox(&mut lab.draft_reef,"Reef vision and contact bites");
+            if lab.draft_reef{
+                ui.label("Eyes can detect nearby swimmers. Wider jaws can take food from smaller swimmers on contact.");
+            }
             ui.label("New founder attempts");
             ui.horizontal_wrapped(|ui| {
                 for (seconds, label) in [(0, "Off"), (10, "Every 10 s"), (300, "Every 5 min")] {
@@ -172,7 +196,9 @@ pub fn draw(ctx: &egui::Context, lab: &mut Lab) -> bool {
                     lab.reset = false;
                 }
                 if ui.button("Start experiment").clicked() {
+                    let reef=lab.draft_reef;
                     *lab = Lab::new(lab.draft_seed, lab.starting, lab.draft_interval,lab.draft_mode);
+                    if reef{lab.reef=Some(Reef::default());}
                 }
             });
         });
@@ -300,6 +326,13 @@ fn water(p: &Painter, r: egui::Rect, lab: &mut Lab, pointer: Option<Pos2>) {
         if !visible.contains(center) {
             continue;
         }
+        let pigment = a.controller.pigment.skin;
+        let shade = |value: f32| C::from_gray((value.sqrt() * 210. + 25.) as u8);
+        let color = match lab.view {
+            View::Family => family(a.root),
+            View::Back => shade(pigment.back),
+            View::Belly => shade(pigment.belly),
+        };
         // At colony scale the three links cover just a few pixels.
         if scale < 5. {
             if let Some(pos) = pointer {
@@ -313,7 +346,7 @@ fn water(p: &Painter, r: egui::Rect, lab: &mut Lab, pointer: Option<Pos2>) {
             let dir = egui::Vec2::angled(a.body.angles[1] as f32) * scale.max(1.2);
             p.line_segment(
                 [center - dir, center + dir],
-                Stroke::new((scale * 0.6).max(1.5), family(a.root)),
+                Stroke::new((scale * 0.6).max(1.5), color),
             );
             if lab.selected == a.id {
                 highlight = Some(center);
@@ -349,7 +382,7 @@ fn water(p: &Painter, r: egui::Rect, lab: &mut Lab, pointer: Option<Pos2>) {
                     p,
                     shifted,
                     scale,
-                    family(a.root),
+                    color,
                     form.widths,
                     form.fins,
                     form.pattern,
@@ -425,6 +458,18 @@ fn inspector(ui: &mut egui::Ui, lab: &mut Lab) {
         ui.label("Closed to new founders");
     } else {
         ui.label(format!("Founder attempt every {} s", lab.interval));
+    }
+    if let Some(reef) = &lab.reef {
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut lab.view, View::Family, "Family");
+            ui.selectable_value(&mut lab.view, View::Back, "Back");
+            ui.selectable_value(&mut lab.view, View::Belly, "Belly");
+        });
+        ui.label(format!(
+            "{} bites   ·   {:.2} reserve transferred",
+            reef.bites, reef.transferred
+        ));
+        ui.weak("Back and belly show reflectance. The camera never affects detection.");
     }
     ui.collapsing("Water chemistry",|ui|{
         let mut oxygen=0.;
@@ -504,6 +549,7 @@ fn inspector(ui: &mut egui::Ui, lab: &mut Lab) {
             lab.draft_seed = lab.seed;
             lab.draft_interval = lab.interval;
             lab.draft_mode = lab.mode;
+            lab.draft_reef = lab.reef.is_some();
             lab.starting = t.seed_count as usize;
             lab.reset = true;
         }
@@ -536,6 +582,20 @@ fn details(ui: &mut egui::Ui, a: &Grazer, t: &Ocean) {
     );
     let pilot = &a.controller;
     let form = pilot.form;
+    if let Some(strength) = pilot.neighbors {
+        let pigment = pilot.pigment;
+        ui.collapsing("Camouflage and sight",|ui|{
+            ui.label(format!("Height   {:+.2}    ·    Founder → now",pigment.height));
+            for (label,base,now) in [("Back",pigment.founder.back,pigment.skin.back),("Belly",pigment.founder.belly,pigment.skin.belly)]{
+                ui.monospace(format!("{label:7} {:.0}% → {:.0}%",100.*base,100.*now));
+            }
+            ui.label("Strongest swimmer signal by eye");
+            for (i,v) in strength[..form.eyes].iter().enumerate(){
+                ui.add(egui::ProgressBar::new(*v).text(format!("Eye {}    {:.1}%",i+1,v*100.)));
+            }
+            ui.weak("Light, distance and viewing angle change contrast. Rhythmic swimmers have bite reflexes but no brain.");
+        });
+    }
     ui.horizontal_wrapped(|ui| {
         ui.colored_label(MINT, pilot.name());
         ui.label(format!(

@@ -14,10 +14,13 @@ fn prepare_mac_app() -> std::io::Result<Option<String>> {
     if !executable.ends_with("Contents/MacOS/EvolutionSim") {
         return Ok(None);
     }
-    let assets = executable.ancestors().nth(2).unwrap().join("Resources/assets");
+    let assets = executable
+        .ancestors()
+        .nth(2)
+        .unwrap()
+        .join("Resources/assets");
     let home = std::env::var_os("HOME").ok_or_else(|| std::io::Error::other("Missing home"))?;
-    let data = std::path::PathBuf::from(home)
-        .join("Library/Application Support/EvolutionSim");
+    let data = std::path::PathBuf::from(home).join("Library/Application Support/EvolutionSim");
     std::fs::create_dir_all(data.join("assets/config"))?;
     let settings = data.join(config::SETTINGS_PATH);
     if !settings.exists() {

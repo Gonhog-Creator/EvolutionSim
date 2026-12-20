@@ -104,6 +104,8 @@ impl Form {
 }
 
 pub(super) struct Pilot {
+    pub pigment: super::vision::Pigment,
+    pub neighbors: Option<[f32; 4]>,
     pub form: Form,
     pub original: Form,
     pub brain: Option<CreatureBrain>,
@@ -200,6 +202,11 @@ impl Controller for Pilot {
             cost += 0.000012 * (units + memory) as f64 + 0.00000055 * links as f64;
         }
         Self {
+            pigment: super::vision::Pigment::new(
+                pool.seed ^ pool.births.wrapping_mul(0x517cc1b727220a95),
+                parent.map(|p| p.pigment),
+            ),
+            neighbors: None,
             form,
             original: parent.map_or(form, |p| p.original),
             brain,
@@ -239,12 +246,12 @@ impl Controller for Pilot {
         ]);
         // Each receptor samples a near and a far point in its own direction.
         // No global nearest-food query or steering assist.
-        let bearings: &[f64] = match self.form.eyes {
-            1 => &[0.],
-            2 => &[-0.58, 0.58],
-            3 => &[-0.91, 0.91, 0.],
-            _ => &[-1.23, 1.23, -0.32, 0.32],
-        };
+        let bearings = super::vision::bearings(self.form.eyes);
+        // The experimental last eye bank uses -1 for an absent eye and
+        // 0..1 for another swimmer's visible contrast, preserving 34 inputs.
+        if self.neighbors.is_some() {
+            inputs[22..26].fill(-1.);
+        }
         for (i, angle) in bearings.iter().enumerate() {
             let (dy, dx) = (b.angles[2] + angle).sin_cos();
             let brightness = if daylight { 1. } else { 0.18 };
@@ -253,7 +260,7 @@ impl Controller for Pilot {
             self.light[i] = near.max(far);
             inputs[14 + i] = near;
             inputs[18 + i] = far;
-            inputs[22 + i] = 1.;
+            inputs[22 + i] = self.neighbors.map_or(1., |signals| signals[i]);
         }
         for i in 0..3 {
             inputs[26 + i] = (b.lengths[i] - 1.) as f32;
