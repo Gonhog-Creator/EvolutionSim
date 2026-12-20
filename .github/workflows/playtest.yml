@@ -1,0 +1,82 @@
+name: Desktop playtest
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/playtest.yml'
+      - 'src/**'
+      - 'experiments/ocean/*.rs'
+      - 'assets/**'
+      - 'Cargo.*'
+permissions:
+  contents: read
+concurrency:
+  group: playtest-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  desktop:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.0 --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: playtest-1.100-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            playtest-1.100-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-
+      - run: cargo +1.100.0 build --locked --release --bin evolution_sim
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path EvolutionSim | Out-Null
+          Copy-Item target/release/evolution_sim.exe EvolutionSim/EvolutionSim.exe
+          Copy-Item -Recurse assets EvolutionSim/assets
+          Copy-Item README.md EvolutionSim/
+          Compress-Archive -Path EvolutionSim -DestinationPath EvolutionSim-Windows-x64.zip
+      - if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=EvolutionSim.app
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp target/release/evolution_sim "$app/Contents/MacOS/EvolutionSim"
+          lipo -verify_arch arm64 "$app/Contents/MacOS/EvolutionSim"
+          cp -R assets "$app/Contents/Resources/"
+          cat > "$app/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>EvolutionSim</string>
+          <key>CFBundleIdentifier</key><string>com.gonhog.evolutionsim.playtest</string>
+          <key>CFBundleName</key><string>EvolutionSim</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleShortVersionString</key><string>0.1.0</string>
+          <key>CFBundleVersion</key><string>1</string>
+          <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          ditto -c -k --keepParent "$app" EvolutionSim-Mac-Apple-Silicon.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          path: EvolutionSim-*.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
