@@ -66,7 +66,7 @@ For the pending entity tool, check that both logs contain `trow,` before running
 
 | Ticket | Smallest useful task | Pass condition |
 |---|---|---|
-| ECO-7a | Test comparator inputs with missing ticks, duplicate rows and identical truncated files. | Invalid traces fail distinctly. A changed field names seed and tick. A complete self-comparison passes. |
+| ECO-7a | Closed. Comparator failures are distinct: exit 2 with a message naming the offending file plus seed and tick for missing, duplicate, malformed and empty traces; a divergence still exits 1 naming seed, field and tick. Coverage in [test_compare_reef_trace.py](../scripts/test_compare_reef_trace.py) (9 tests, `python scripts/test_compare_reef_trace.py`). Real `trace7_ent` pair still reproduces 2026@2, 42@51, 777@71. | Invalid traces fail distinctly. A changed field names seed and tick. A complete self-comparison passes. |
 | ECO-7b | Reproduce one divergence and identify the first writer. | Repeat one-minute open and closed runs twice each for all three seeds. Compare non-timing fields and traces. Confirm with ten-minute runs before promoting a baseline. |
 | ECO-8a | Test no effort with accessible food, effort with unreachable food, wrong diet, and successful bite. | Each observed animal tick is classified once. Attempts and opportunities remain independent. Audit on/off leaves simulation results unchanged. |
 | ECO-8b | Test full, nearly full and empty reserves for each food source. | With 0.25 headroom and 1 gross gain, record 0.25 credited and 0.75 overflow. No negative credit or invented resource. |
