@@ -165,10 +165,10 @@ fn creature_click_system(
         // Find the closest creature within its bounding box.
         let mut best: Option<(Entity, f32)> = None;
         for (entity, pos, bbox, tr, plan) in creature_query.iter() {
-            if let Some(dist) = pick_distance(world_pos - pos.0, bbox, tr, plan, pad) {
-                if best.is_none_or(|(_, d)| dist < d) {
-                    best = Some((entity, dist));
-                }
+            if let Some(dist) = pick_distance(world_pos - pos.0, bbox, tr, plan, pad)
+                && best.is_none_or(|(_, d)| dist < d)
+            {
+                best = Some((entity, dist));
             }
         }
 
@@ -456,10 +456,10 @@ fn creature_hover_system(
         if selected.0 == Some(entity) {
             continue;
         }
-        if let Some(dist) = pick_distance(world_pos - pos.0, bbox, tr, plan, pad) {
-            if hovered.is_none_or(|(_, d)| dist < d) {
-                hovered = Some((entity, dist));
-            }
+        if let Some(dist) = pick_distance(world_pos - pos.0, bbox, tr, plan, pad)
+            && hovered.is_none_or(|(_, d)| dist < d)
+        {
+            hovered = Some((entity, dist));
         }
     }
 

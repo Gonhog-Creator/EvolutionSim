@@ -2,7 +2,7 @@
 
 ## Resume desktop development
 
-**2026-12-21·Active task ECO-1·Two failing tests.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
+**2026-12-21·Active task ECO-3·Founding model closed.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
 
 **Small-context start.** Read [project rules](AGENTS.md), this section and [the current experiment](docs/ecology.md#microbial-founding-investigation). Check the relevant part of [the living ocean plan](docs/ocean.md) before changing rules. Skip the historical inventory and full logs until needed.
 
@@ -19,24 +19,25 @@ The handoff was taken against `302cf97` plus **uncommitted** edits in [src/sim.r
 
 | ID | Work in order | Evidence needed to close |
 |---|---|---|
-| ECO-1 | Test the pending microbe-to-founder transfer. Start with one blocked placement test using the existing test app. | Force an actual attempt where the center is open but the full collider and fallback positions fail. After deferred commands, the source survives with its pre-transfer balance and no new family. Then cover success, cloning and saturated uptake as specified in [the experiment notes](docs/ecology.md#microbial-founding-investigation). |
-| ECO-2 | Diagnose the two failures below before changing rates. Trace first divergence from the committed code with the same seeds. | Separate founder diet at birth from differential survival. Explain changed energy, births and deaths. Retain coverage of both recruitment and survival. Review all golden differences and pass the suite. |
+| ECO-1 ✅ | Closed 2026-12-21. Test the microbe-to-founder founding path. | `founder_fallback_position` unit tests force the open-center, fallback and all-blocked attempts without RNG. `founding_placement_gates_founder_creation` pairs open and sealed worlds on one seed so the blocked twin cannot pass vacuously; the sealed source keeps its balance with no birth or family. `founding_and_cloning_coexist_in_one_tick` (seed 127) accounts for both descendants. `saturated_nutrient_microbe_does_not_drain_tile` and `nutrient_uptake_debit_matches_credit_at_capacity` cover the uptake clamp. |
+| ECO-2 ✅ | Closed 2026-12-21. Diagnose the two failures before changing rates. | Root cause: the queued patch transferred only the microbe's remaining energy (30–60) to the founder instead of the standard birth draw (0.7–1.0 × max) used by every other birth path. Underfunded founders starved before reproducing, which collapsed `nutrient_rich_seed_42_6000` (6→1 animals) and shifted the diet test's survivor mix through differential survival. Fix: keep the placement-before-debit and uptake-clamp hunks, drop the transfer; the source microbe is consumed as the founding charge, mirroring the parental charge in `reproduction_system`. Goldens unchanged; suite green (202 passed, 5 ignored). |
 | ECO-3 | Audit initial seeding and ongoing tile respawn separately. Track tile debit, new biomass, outside inputs and losses. | Test poor, rich, dark and illuminated water, blocked tiles and a full population. Rejected spawns cost zero. Successful spawns leave any surplus and have a documented funding source. |
 | ECO-4 | Repeat matched open and closed reef runs. Investigate seed 2026 repeatability first. | Compare non-timing rows on repeat, then run 10 minutes for 42, 777 and 2026 in each condition. Record introductions, original roots, offspring, starvation, food and mean/p95 update time alongside [baseline rows](experiments/reef/results.csv). |
 | ECO-5 | Follow [the longer plan](docs/ecology.md#next-tasks-in-order) once recruitment is understood. | Explain family loss, fund plant buds, test adaptation under reversed gradients, profile scale and test vision with controls. Track each separately. |
 
-**Reproduce ECO-1/2** from the checkout in PowerShell with golden regeneration disabled. These commands are diagnostic until ECO-2 closes.
+**Verify the founding fix** from the checkout in PowerShell with golden regeneration disabled.
 
 ```powershell
 $env:Path="$HOME\.cargo\bin;$env:Path"
 Remove-Item Env:REGENERATE_GOLDEN -ErrorAction SilentlyContinue
-cargo test --locked --release --lib microbe -- --nocapture
-cargo test --locked --release --lib abiogenesis_produces_diet_biased_creatures -- --nocapture
-cargo test --locked --release --lib golden_snapshot_regression -- --nocapture
+cargo test --locked --release --lib founding
+cargo test --locked --release --lib microbe
+cargo test --locked --release --lib abiogenesis_produces_diet_biased_creatures
+cargo test --locked --release --lib golden_snapshot_regression
 cargo test --locked --release --lib --tests
 ```
 
-**Last recorded run** had 193 passed, 2 failed and 5 ignored in the library. Seed 42 at tick 4,000 had 3 herbivores among 10 survivors. At tick 6,000 the separate `nutrient_rich_seed_42_6000` scenario changed from 6 animals / 8 births / 3 deaths to 1 / 2 / 2. Neither result establishes the cause. Preserve both reproducers.
+**Last recorded run** (2026-12-21, founding model closed): 202 passed, 0 failed, 5 ignored in the library; fmt, clippy `-D warnings` and the 3-minute soak/stress ignored tests all green. The two previously failing tests (`abiogenesis_produces_diet_biased_creatures`, `golden_snapshot_regression`) pass with unchanged golden snapshots. Clippy also picked up two pre-existing lint failures at HEAD (`creature_inspect.rs` collapsible ifs, `render_plants.rs` type complexity) from toolchain drift; both fixed mechanically.
 
 ### How to continue between runs
 

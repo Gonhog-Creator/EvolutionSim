@@ -73,15 +73,14 @@ fn spawn_plants(
 }
 
 // Use one scale per genotype so that seedling and adult remain comparable.
-fn frame_plants(
-    roots: Query<(Entity, &Position), With<Plant>>,
-    mut parts: Query<(
-        &mut Transform,
-        Option<&PlantBase>,
-        Option<&StemSegment>,
-        Option<&FoodBud>,
-    )>,
-) {
+type FramePartsData = (
+    &'static mut Transform,
+    Option<&'static PlantBase>,
+    Option<&'static StemSegment>,
+    Option<&'static FoodBud>,
+);
+
+fn frame_plants(roots: Query<(Entity, &Position), With<Plant>>, mut parts: Query<FramePartsData>) {
     for (root, pos) in &roots {
         let center = pos.0;
         let mut extent = Vec2::splat(14.);

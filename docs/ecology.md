@@ -1,4 +1,4 @@
-# EvolutionSim • ecology handoff
+﻿# EvolutionSim • ecology handoff
 
 Read this first, then AGENTS.md. The Windows checkout is C:\Users\josem\PycharmProjects\EvolutionSim on codex/living-ocean-foundations. Check git status and git log before work. Keep the user's active session and saves intact. The desktop simulation, Swimmer Lab and experiments/ocean are different models. This page concerns the desktop.
 
@@ -69,7 +69,13 @@ Prioritize a resource audit before tuning rates. In microbe_system the microbe i
 
 ### Working copy at handoff·2026-12-21
 
-See [the active queue](../roadmap.md#continuous-development-queue). The paragraph above describes the committed code at `302cf97`. The local [simulation diff](../src/sim.rs) queues the source entity, checks placement before debiting it, transfers its remaining energy on success and limits nutrient uptake to remaining capacity. The bundle constructor still draws a starting energy that the override discards. Check RNG order before refactoring. No focused transfer tests have been added yet.
+See [the active queue](../roadmap.md#continuous-development-queue). The paragraph above describes the committed code at `302cf97`. The working copy now keeps the placement-before-debit check and the uptake clamp from that patch, drops the energy transfer (see the diagnosis below) and adds the founding regression tests. No golden snapshots changed.
+
+**Diagnosis·2026-12-21·ECO-2 closed.** The queued energy transfer was the sole cause of both failures. A microbe holds at most 60 energy while the standard birth draw funds 0.7–1.0 × the founder's max (≥ 70 for the smallest body), so transfer-only founders started underfed, could not reach the 0.65 × max reproduction threshold and starved. That collapsed `nutrient_rich_seed_42_6000` (6 animals / 8 births → 1 / 2) and shifted the diet test's survivor mix through differential survival, not birth bias. An isolation run with the transfer removed passed both tests.
+
+**Revised founding model.** Placement is checked before the source is touched (`founder_fallback_position`: own position when the adult collider fits, otherwise eight radial fallbacks, else no founding). On success the source microbe is consumed as the founding charge — the analogue of the parental `0.5 × max` charge in `reproduction_system` — and the founder is funded by the standard birth draw like every other birth path. Nutrient uptake is clamped to remaining capacity so tile debit equals credited energy. The microbe's stored energy is therefore spent, not carried over; strict conservation at founding remains an open design question for the owner.
+
+**Test coverage (ECO-1).** `founder_fallback_position` unit tests force the open-center, fallback and all-blocked attempts deterministically (no RNG). `founding_placement_gates_founder_creation` pairs open and sealed worlds on one seed: the open twin founds (proving the roll fires), the sealed twin keeps the source at its pre-founding balance with no birth, family or founder. `founding_and_cloning_coexist_in_one_tick` (seed 127) accounts for both descendants when the clone charge and a successful roll land on the same tick. `saturated_nutrient_microbe_does_not_drain_tile` and `nutrient_uptake_debit_matches_credit_at_capacity` cover full and nearly full stores. Suite green: 202 passed, 5 ignored, goldens unchanged.
 
 **ECO-1 test design.** Use `test_app_with_seed`, `spawn_microbe` and `step` near the existing microbial tests. Isolate the placement decision or record an actual queued attempt so a missed random roll cannot pass the blocked test. Compare at the transfer boundary after ordinary uptake, maintenance and any clone charge.
 

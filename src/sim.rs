@@ -1534,6 +1534,25 @@ pub fn attack_system(
     timings.record("attack", _start.elapsed());
 }
 
+/// Placement for a newly founded creature: the microbe's own position when its
+/// adult collider fits, otherwise one of eight radial fallback offsets. Returns
+/// `None` when every candidate is blocked, which leaves the source microbe
+/// alive with its pre-founding energy balance.
+fn founder_fallback_position(
+    grid: &WorldGrid,
+    pos: Vec2,
+    half: f32,
+    world_width: f32,
+    world_height: f32,
+) -> Option<Vec2> {
+    if !grid.is_blocked_aabb(pos, half, half, world_width, world_height) {
+        return Some(pos);
+    }
+    (0..8)
+        .map(|k| pos + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * half * 1.5)
+        .find(|&p| !grid.is_blocked_aabb(p, half, half, world_width, world_height))
+}
+
 pub fn microbe_system(
     mut commands: Commands,
     time: Res<Time>,
@@ -1580,7 +1599,7 @@ pub fn microbe_system(
 
     let population = query.iter().count();
     let mut clone_positions: Vec<(Vec2, MicrobeType)> = Vec::new();
-    let mut evolve_positions: Vec<(Vec2, MicrobeType, u32, u32)> = Vec::new();
+    let mut evolve_positions: Vec<(Entity, Vec2, MicrobeType, u32, u32)> = Vec::new();
 
     for (entity, microbe_type, mut pos, mut vel, mut energy) in query.iter_mut() {
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
@@ -1591,7 +1610,9 @@ pub fn microbe_system(
             // Energy gain depends on microbe metabolic strategy.
             match microbe_type {
                 MicrobeType::Nutrient => {
-                    let absorbed = (tile.nutrients * MICROBE_ABSORB_RATE * dt).min(tile.nutrients);
+                    let absorbed = (tile.nutrients * MICROBE_ABSORB_RATE * dt)
+                        .min(tile.nutrients)
+                        .min((energy.max - energy.current).max(0.0));
                     tile.nutrients -= absorbed;
                     energy.current = (energy.current + absorbed).min(energy.max);
                 }
@@ -1661,8 +1682,13 @@ pub fn microbe_system(
                     nearby_plants += 1;
                 }
             }
-            energy.current = 0.0; // Consume the microbe.
-            evolve_positions.push((pos.0, *microbe_type, nearby_creatures, nearby_plants));
+            evolve_positions.push((
+                entity,
+                pos.0,
+                *microbe_type,
+                nearby_creatures,
+                nearby_plants,
+            ));
         }
 
         // Despawn if energy depleted.
@@ -1717,7 +1743,7 @@ pub fn microbe_system(
     //   ~5% carnivore / ~30% omnivore / ~65% herbivore by default
     //   up to ~30% carnivore / ~40% omnivore when surrounded by many creatures.
     // Photosynthetic microbes bias toward plant-eating; nutrient microbes bias toward nutrient-eating.
-    for (pos, microbe_type, nearby_creatures, nearby_plants) in evolve_positions {
+    for (microbe_entity, pos, microbe_type, nearby_creatures, nearby_plants) in evolve_positions {
         if grid.is_blocked_at(pos, world_width, world_height) {
             continue;
         }
@@ -1746,20 +1772,20 @@ pub fn microbe_system(
         let phenotype = genome.decode();
         // A microbe can occupy a crevice too narrow for its adult collider.
         let half = (4. * phenotype.size).clamp(2., 12.);
-        let mut pos = pos;
-        if grid.is_blocked_aabb(pos, half, half, world_width, world_height) {
-            let open = (0..8)
-                .map(|k| {
-                    pos + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * half * 1.5
-                })
-                .find(|&p| !grid.is_blocked_aabb(p, half, half, world_width, world_height));
-            let Some(clear) = open else { continue };
-            pos = clear;
-        }
+        let Some(spawn_pos) =
+            founder_fallback_position(&grid, pos, half, world_width, world_height)
+        else {
+            continue;
+        };
+        // The source microbe is consumed as the founding charge, mirroring the
+        // parental energy charge in reproduction_system; the founder itself is
+        // funded by the standard birth draw in CreatureBundle::new, like every
+        // other birth path.
+        commands.entity(microbe_entity).try_despawn();
         let species = analytics.register_birth(stats.elapsed, &genome, &phenotype, None);
         commands.spawn((
             {
-                let (x, y) = grid.world_to_tile(pos, world_width, world_height);
+                let (x, y) = grid.world_to_tile(spawn_pos, world_width, world_height);
                 let biome = grid.tile(x, y).biome;
                 let lineage = analytics
                     .families
@@ -1767,7 +1793,7 @@ pub fn microbe_system(
                 analytics.journal.founder(lineage, microbe_type, biome);
                 CreatureBundle {
                     lineage,
-                    ..CreatureBundle::new(pos, genome, &mut rng.0, Some(species))
+                    ..CreatureBundle::new(spawn_pos, genome, &mut rng.0, Some(species))
                 }
             },
             DespawnOnExit(AppState::InGame),
@@ -1777,7 +1803,7 @@ pub fn microbe_system(
             stats.elapsed,
             &format!(
                 "EVOLUTION: microbe evolved into creature at ({:.0}, {:.0})",
-                pos.x, pos.y
+                spawn_pos.x, spawn_pos.y
             ),
         );
     }
@@ -4593,6 +4619,304 @@ mod tests {
             "Should have cloned photosynthetic microbes, found {}",
             photosynthetic_count
         );
+    }
+
+    // ── Microbe-to-founder founding tests (ECO-1) ──
+
+    fn tile_center(
+        grid: &WorldGrid,
+        tx: usize,
+        ty: usize,
+        world_width: f32,
+        world_height: f32,
+    ) -> Vec2 {
+        let tile_w = world_width / grid.width as f32;
+        let tile_h = world_height / grid.height as f32;
+        Vec2::new(
+            (tx as f32 + 0.5) * tile_w - world_width / 2.0,
+            world_height / 2.0 - (ty as f32 + 0.5) * tile_h,
+        )
+    }
+
+    #[test]
+    fn founder_placement_uses_open_center() {
+        let grid = WorldGrid::new(120, 120);
+        let (w, h) = (2400.0f32, 2400.0f32);
+        let pos = tile_center(&grid, 60, 100, w, h);
+        assert_eq!(founder_fallback_position(&grid, pos, 8.0, w, h), Some(pos));
+    }
+
+    #[test]
+    fn founder_placement_falls_back_to_clear_offset() {
+        let mut grid = WorldGrid::new(120, 120);
+        let (w, h) = (2400.0f32, 2400.0f32);
+        // Stone wall on the +x side of tile (60, 100).
+        for dy in [-1isize, 0, 1] {
+            grid.tile_mut(61, (100isize + dy) as usize).kind = crate::world::TileKind::Stone;
+        }
+        let center = tile_center(&grid, 60, 100, w, h);
+        let pos = center + Vec2::new(9.0, 0.0);
+        // The center point is open water but the adult collider hits the wall.
+        assert!(!grid.is_blocked_at(pos, w, h));
+        assert!(grid.is_blocked_aabb(pos, 8.0, 8.0, w, h));
+        let placed = founder_fallback_position(&grid, pos, 8.0, w, h).unwrap();
+        assert!(
+            !grid.is_blocked_aabb(placed, 8.0, 8.0, w, h),
+            "fallback must be clear of the wall"
+        );
+    }
+
+    #[test]
+    fn founder_placement_fails_when_all_candidates_blocked() {
+        let mut grid = WorldGrid::new(120, 120);
+        let (w, h) = (2400.0f32, 2400.0f32);
+        // Seal tile (60, 100) with stone on all eight sides.
+        for dx in [-1isize, 0, 1] {
+            for dy in [-1isize, 0, 1] {
+                if dx != 0 || dy != 0 {
+                    let tx = (60isize + dx) as usize;
+                    let ty = (100isize + dy) as usize;
+                    grid.tile_mut(tx, ty).kind = crate::world::TileKind::Stone;
+                }
+            }
+        }
+        let center = tile_center(&grid, 60, 100, w, h);
+        // The center point is open water, but the adult collider and every
+        // radial fallback overlap the surrounding stone. A founder this size
+        // (half 8) cannot be placed, so the source microbe must survive.
+        let pos = center + Vec2::new(9.9, 0.0);
+        assert!(!grid.is_blocked_at(pos, w, h));
+        assert_eq!(founder_fallback_position(&grid, pos, 8.0, w, h), None);
+    }
+
+    #[test]
+    fn founding_placement_gates_founder_creation() {
+        let (w, h) = (2400.0f32, 2400.0f32);
+        let mut open = test_app();
+        let deep = tile_center(open.world().resource::<WorldGrid>(), 60, 100, w, h);
+        spawn_microbe(&mut open, deep, MicrobeType::Photosynthetic, 35.0);
+        let mut founded = false;
+        for _ in 0..6000 {
+            step(&mut open, 1);
+            let creatures = open
+                .world_mut()
+                .query::<&Creature>()
+                .iter(open.world())
+                .count();
+            if creatures > 0 {
+                founded = true;
+                break;
+            }
+        }
+        assert!(founded, "open water should eventually produce a founder");
+        assert_eq!(
+            open.world_mut()
+                .query::<&Creature>()
+                .iter(open.world())
+                .count(),
+            1
+        );
+        assert_eq!(
+            open.world_mut()
+                .query::<&Microbe>()
+                .iter(open.world())
+                .count(),
+            0,
+            "founding must consume the source microbe"
+        );
+        let stats = open.world().resource::<SimStats>();
+        assert_eq!(stats.births, 1);
+        assert_eq!(stats.biogenesis, 0);
+        let families = &open.world().resource::<AnalyticsData>().families;
+        assert_eq!(families.photo, 1);
+        let mut q = open.world_mut().query::<(&Energy, &CreaturePhenotype)>();
+        let (energy, phenotype) = q.iter(open.world()).next().unwrap();
+        assert!((energy.max - (60.0 + 40.0 * phenotype.0.size)).abs() < 1e-3);
+        assert!(
+            energy.current >= 0.7 * energy.max - 1e-3 && energy.current <= energy.max,
+            "founder must be funded by the standard birth draw, got {} / {}",
+            energy.current,
+            energy.max
+        );
+
+        // Sealed twin: same seed, same microbe, but sealed into stone so every
+        // founding attempt is rejected before the source is touched.
+        let mut sealed = test_app();
+        {
+            let mut grid = sealed.world_mut().resource_mut::<WorldGrid>();
+            for dx in [-1isize, 0, 1] {
+                for dy in [-1isize, 0, 1] {
+                    let tx = (60isize + dx) as usize;
+                    let ty = (100isize + dy) as usize;
+                    grid.tile_mut(tx, ty).kind = crate::world::TileKind::Stone;
+                }
+            }
+        }
+        spawn_microbe(&mut sealed, deep, MicrobeType::Photosynthetic, 35.0);
+        step(&mut sealed, 6000);
+        let source_energy = sealed
+            .world_mut()
+            .query::<&Energy>()
+            .iter(sealed.world())
+            .next()
+            .unwrap()
+            .current;
+        assert!(
+            (source_energy - 35.0).abs() < 1e-3,
+            "sealed microbe must keep its pre-founding balance, got {}",
+            source_energy
+        );
+        assert_eq!(
+            sealed
+                .world_mut()
+                .query::<&Creature>()
+                .iter(sealed.world())
+                .count(),
+            0,
+            "no founder may appear when placement always fails"
+        );
+        let stats = sealed.world().resource::<SimStats>();
+        assert_eq!(stats.births, 0);
+        let families = &sealed.world().resource::<AnalyticsData>().families;
+        assert_eq!(families.photo, 0, "no new family without a founder");
+    }
+
+    #[test]
+    fn founding_and_cloning_coexist_in_one_tick() {
+        // Seed 127 rolls a successful founding on the first tick, while the
+        // source also pays the clone charge in that tick, so both descendants
+        // must be accounted for.
+        let mut app = test_app_with_seed(127);
+        {
+            let mut light_grid = app.world_mut().resource_mut::<LightGrid>();
+            let spectrum = crate::world::LightSpectrum::full(1.0);
+            for level in light_grid.levels.iter_mut() {
+                level.spectrum = spectrum;
+            }
+        }
+        let source = spawn_microbe(
+            &mut app,
+            Vec2::new(0.0, 0.0),
+            MicrobeType::Photosynthetic,
+            55.0,
+        );
+        step(&mut app, 1);
+        let stats = app.world().resource::<SimStats>();
+        assert_eq!(stats.biogenesis, 1, "the clone must be recorded");
+        assert_eq!(stats.births, 1, "the founder must be recorded");
+        assert!(app.world().get::<Microbe>(source).is_none());
+        assert_eq!(
+            app.world_mut()
+                .query::<&Microbe>()
+                .iter(app.world())
+                .count(),
+            1,
+            "exactly one clone child remains"
+        );
+        let mut q = app.world_mut().query::<(&Energy, &Microbe)>();
+        let (energy, _) = q.iter(app.world()).next().unwrap();
+        assert!(
+            (energy.current - MICROBE_CLONE_COST).abs() < 1e-4,
+            "clone child must hold the clone cost, got {}",
+            energy.current
+        );
+        let mut q = app.world_mut().query::<(&Energy, &CreaturePhenotype)>();
+        let (energy, phenotype) = q.iter(app.world()).next().unwrap();
+        assert!((energy.max - (60.0 + 40.0 * phenotype.0.size)).abs() < 1e-3);
+        assert!(
+            energy.current >= 0.7 * energy.max - 1e-3 && energy.current <= energy.max,
+            "founder must be funded by the standard birth draw, got {} / {}",
+            energy.current,
+            energy.max
+        );
+    }
+
+    #[test]
+    fn saturated_nutrient_microbe_does_not_drain_tile() {
+        let mut app = test_app();
+        let initial = 100.0f32;
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            grid.tile_mut(60, 60).nutrients = initial;
+        }
+        let center = tile_center(app.world().resource::<WorldGrid>(), 60, 60, 2400.0, 2400.0);
+        // Nearby sentinels keep the saturated microbe from cloning so uptake is
+        // isolated from the clone charge. Each sentinel sits in its own tile so
+        // only the target draws from the enriched tile.
+        for offset in [
+            (15.0, 0.0),
+            (-15.0, 0.0),
+            (0.0, 15.0),
+            (0.0, -15.0),
+            (15.0, 9.0),
+        ] {
+            spawn_microbe(
+                &mut app,
+                center + Vec2::new(offset.0, offset.1),
+                MicrobeType::Nutrient,
+                5.0,
+            );
+        }
+        let entity = spawn_microbe(&mut app, center, MicrobeType::Nutrient, MICROBE_MAX_ENERGY);
+        step(&mut app, 1);
+        let energy = app.world_mut().get::<Energy>(entity).unwrap().current;
+        let grid = app.world().resource::<WorldGrid>();
+        let nutrients = grid.tile(60, 60).nutrients;
+        assert!(
+            (energy - MICROBE_MAX_ENERGY).abs() < 1e-4,
+            "saturated microbe must stay at max, got {}",
+            energy
+        );
+        assert!(
+            (nutrients - initial).abs() < 1e-4,
+            "saturated microbe must not drain the tile, got {}",
+            nutrients
+        );
+    }
+
+    #[test]
+    fn nutrient_uptake_debit_matches_credit_at_capacity() {
+        let mut app = test_app();
+        let initial = 100.0f32;
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            grid.tile_mut(60, 60).nutrients = initial;
+        }
+        let center = tile_center(app.world().resource::<WorldGrid>(), 60, 60, 2400.0, 2400.0);
+        for offset in [
+            (15.0, 0.0),
+            (-15.0, 0.0),
+            (0.0, 15.0),
+            (0.0, -15.0),
+            (15.0, 9.0),
+        ] {
+            spawn_microbe(
+                &mut app,
+                center + Vec2::new(offset.0, offset.1),
+                MicrobeType::Nutrient,
+                5.0,
+            );
+        }
+        let start = MICROBE_MAX_ENERGY - 0.01;
+        let entity = spawn_microbe(&mut app, center, MicrobeType::Nutrient, start);
+        step(&mut app, 1);
+        let energy = app.world_mut().get::<Energy>(entity).unwrap().current;
+        let grid = app.world().resource::<WorldGrid>();
+        let nutrients = grid.tile(60, 60).nutrients;
+        let debit = initial - nutrients;
+        let credit = energy - start;
+        assert!(
+            (debit - credit).abs() < 1e-4,
+            "tile debit must equal credited uptake, debit {} credit {}",
+            debit,
+            credit
+        );
+        assert!(
+            debit > 0.0 && debit < initial * MICROBE_ABSORB_RATE / 60.0,
+            "uptake must be limited by remaining capacity, debit {}",
+            debit
+        );
+        assert!((energy - MICROBE_MAX_ENERGY).abs() < 1e-3);
     }
 
     // ── Abiogenesis diet bias tests ──
