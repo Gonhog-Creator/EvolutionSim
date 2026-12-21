@@ -1,0 +1,77 @@
+# EvolutionSim desktop audit for local coding agents
+
+Reviewed 2026-12-21 at `37c7045` on `codex/living-ocean-foundations`. This is a dated review. [Roadmap](../roadmap.md#continuous-development-queue) owns current priority. [Project rules](../AGENTS.md) and [experiment notes](ecology.md#eco-7-tick-trace) supply constraints and evidence. Preserve saves and other agents' edits. Work on one ticket at a time and commit locally.
+
+## Start here
+
+```powershell
+git status -sb
+git log -4 --oneline
+git diff HEAD -- src/sim.rs
+rg -n 'fn (reef_trial|forage_system|reproduction_system|microbe_system)|struct FamilyAudit|hungry_ticks|gained_nutrient' src/sim.rs
+```
+
+At review time another worker had added per-entity output in [sim.rs](../src/sim.rs) and an untracked `scripts/compare_reef_entities.py`. Check whether that work has landed. Avoid simultaneous edits to the same files. If replay work is occupied, draft ECO-8 test cases separately. The old `302cf97` worktree instructions are obsolete.
+
+### Concurrent species-order change to verify
+
+The working tree also changed [genealogy](../src/analytics.rs) to BTreeMap and added ordering to [SpeciesId](../src/genome.rs). In register_birth, a matching parent takes priority. Otherwise the first eligible living representative wins. Sorting makes that fallback stable, but lowest ID and nearest genetic match are different policies. Keep the change isolated. Test opposite insertion orders with two eligible representatives, parent priority and extinction exclusion. Check old saves and both restore paths. Repeat identical reef traces before attributing the position drift to classification. This patch was under active development during review.
+
+## Findings by decision
+
+1. **Do not tune starvation yet.** In [ECO-6](../experiments/reef/results_eco6.csv) closed populations at ten minutes were 0 / 0 / 12. In [ECO-7](../experiments/reef/results_eco7.csv) they were 1 / 0 / 300 for the same seed order 42 / 777 / 2026. The ceiling is 300. Counting corpses accounted for one or two animals in five samples. It cannot explain this spread. Treat the ECO-4 repeatability result as historical. The current cause is unknown.
+2. **Fix the meaning of hunger.** In `forage_system`, `eat_effort < 0.01` skips the audit entirely. `hungry_ticks` currently means an attempted tick without a recorded meal. It misses animals that never try and does not measure energy deficit. Keep separate counters for observed ticks, low reserves, attempts, edible encounters and successful ingestion. Measure opportunities independently of the action gate. Reuse the existing nearby query and apply actual reach, diet and remaining-food checks. Keep additional work behind the optional audit resource.
+3. **Separate intake from stored energy.** Bud, meat, microbe and tile paths clamp stored energy at twice capacity but add nominal gains to counters. Measure actual credit as post-bite minus pre-bite energy. Keep gross intake for comparison, report overflow, and split microbes from tile nutrients. Do not silently change chart or save semantics. First measure whether clipping occurs in real runs.
+4. **Trace external inputs.** ECO-6 funds offspring from the mother and transfers source energy to new founders. ECO-3 still imports 30 energy per successful microbe spawn while consuming half the tile nutrients. Reef imports, nutrient regeneration, initial bud reserves and the corpse meat floor also need separate entries. Closed founders suppress introductions of animals only. Never sum nutrient units and energy without a declared conversion. See [cycles](cycles.md), [origins](origins.md) and [plants](plants.md).
+5. **Keep the evolutionary claim narrow.** An introduced founder is a new random family. Reproduction and inheritance are separate events. Track surviving original roots, living descendants by generation, time to first meal, and lifetime offspring. At the cap, report rejected reproduction attempts. Compare trait distributions within surviving families before claiming adaptation.
+
+## ECO-7 replay procedure
+
+Use the same binary, settings and duration twice. The existing trace switch tests whether the variable exists, so setting it to zero still enables tracing. Use fresh log names and keep Ollama unloaded during benchmarks.
+
+```powershell
+$env:Path="$HOME\.cargo\bin;$env:Path"
+$env:REEF_MINUTES="1"
+$env:REEF_CLOSED="1"
+$run = [guid]::NewGuid().ToString("N")
+New-Item -ItemType Directory -Force logs | Out-Null
+$a = "logs/$run-a.log"
+$b = "logs/$run-b.log"
+try {
+    foreach ($log in @($a,$b)) {
+        $env:REEF_TRACE="1"
+        cargo test --locked --release --lib reef_trial -- --ignored --nocapture *> $log
+        if ($LASTEXITCODE -ne 0) { throw "Trial failed in $log" }
+        if ((Select-String -Path $log -Pattern '^trace,' | Measure-Object).Count -ne 10800) { throw "Incomplete trace in $log" }
+    }
+} finally {
+    Remove-Item Env:REEF_TRACE -ErrorAction SilentlyContinue
+}
+python scripts/compare_reef_trace.py $a $b
+```
+
+[Trace comparator](../scripts/compare_reef_trace.py) returns 0 for matching observations, 1 for divergence and 2 for input errors. Two passing Cargo tests alone prove neither complete traces nor repeatability. The refreshed local pair `trace7_ent1.log` and `trace7_ent2.log` showed one changed shared entity at each seed's first observed difference. Energy matched in each pair. IDs are local to these runs.
+
+| Seed | Tick | Entity bits | First changed position bits (hex) |
+|---|---|---|---|
+| 2026 | 2 | 00000000fffffe47 | X c22afd66 vs c22afd65, Y equal |
+| 42 | 51 | 00000000fffffe6b | X c35b286b vs c35b286c, Y 4329c11b vs 4329c11c |
+| 777 | 71 | 00000000fffffe3e | X c38904e2 vs c38904e3, Y 433be3a0 vs 433be39f |
+
+Each changed coordinate differed by one representable float step. Start by identifying the entity type, then compare velocity, acceleration or steering inputs and position before and after movement on ticks 1-2. Inspect iteration order in any floating-point sums. The trace does not capture all internal state, so earlier differences remain possible. Do not round coordinates to hide the symptom.
+
+For the pending entity tool, check that both logs contain `trow,` before running `python scripts/compare_reef_entities.py $a $b`. Its reviewed version stops after the first differing seed/tick in sorted order and covers only ticks 1-90. Report the first difference per seed. Compare sorted physical values without entity IDs as a second check, then match by stable lineage where possible. If only IDs differ, inspect allocation order. If physical state differs, isolate position, energy or remaining food and sample before and after the responsible system. Equal RNG offsets do not prove identical random values. Avoid changing simulation order without a reproducer.
+
+## Small assignments and acceptance tests
+
+| Ticket | Smallest useful task | Pass condition |
+|---|---|---|
+| ECO-7a | Test comparator inputs with missing ticks, duplicate rows and identical truncated files. | Invalid traces fail distinctly. A changed field names seed and tick. A complete self-comparison passes. |
+| ECO-7b | Reproduce one divergence and identify the first writer. | Repeat one-minute open and closed runs twice each for all three seeds. Compare non-timing fields and traces. Confirm with ten-minute runs before promoting a baseline. |
+| ECO-8a | Test no effort with accessible food, effort with unreachable food, wrong diet, and successful bite. | Each observed animal tick is classified once. Attempts and opportunities remain independent. Audit on/off leaves simulation results unchanged. |
+| ECO-8b | Test full, nearly full and empty reserves for each food source. | With 0.25 headroom and 1 gross gain, record 0.25 credited and 0.75 overflow. No negative credit or invented resource. |
+| ECO-9 | Inventory every bud constructor in [plants.rs](../src/plants.rs), including preview and load paths. | Establish a funded initial-bud rule, prove no double charging after restore, test darkness and empty reserves. |
+
+## Handoff format
+
+Record base commit, changed files, seed, mode, ticks, first difference, command, result, unresolved risk and next ticket. Use [local agent instructions](local-agents.md) for bounded excerpts. Escalate persistent-state migrations, conflicting energy units and unresolved scheduling dependencies with the smallest failing example. Avoid regenerating goldens to hide uncertainty. No changes to rendering or biology are needed for the first diagnostic tickets.

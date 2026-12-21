@@ -2,7 +2,7 @@
 
 ## Resume desktop development
 
-**Active task ECO-7 - Isolate the first differing entity on seed 2026.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
+**Active task ECO-7 - Trace the first position difference on seed 2026, tick 2.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
 
 **Small-context start.** Read [project rules](AGENTS.md), this section and [the current experiment](docs/ecology.md#microbial-founding-investigation). Check the relevant part of [the living ocean plan](docs/ocean.md) before changing rules. Skip the historical inventory and full logs until needed.
 
@@ -13,18 +13,23 @@ git diff HEAD -- src/sim.rs
 rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produces|golden_snapshot_regression|reef_trial)' src/sim.rs
 ```
 
-The handoff was taken against `302cf97` plus **uncommitted** edits in [src/sim.rs](src/sim.rs). A fresh clone will lack those edits. Check for `query.get_mut(microbe_entity)` and the uptake capacity clamp before assuming the patch is present. If absent, inspect later commits first. Preserve unrelated edits, saves and any running game.
+**Local models start with [the desktop audit](docs/audit.md).** Reviewed at `37c7045`. Recheck Git for concurrent diagnostics before editing. The latest entity pair shows a one-step floating-point difference in X before the observed random-stream offsets diverge. Trace the input that first differs before changing food rates. Preserve running games, saves and unrelated work.
 
 ### Continuous development queue
 
 | ID | Work in order | Evidence needed to close |
 |---|---|---|
-| ECO-1 ✅ | Closed 2026-12-21. Test the microbe-to-founder founding path. | `founder_fallback_position` unit tests force the open-center, fallback and all-blocked attempts without RNG. `founding_placement_gates_founder_creation` pairs open and sealed worlds on one seed so the blocked twin cannot pass vacuously; the sealed source keeps its balance with no birth or family. `founding_and_cloning_coexist_in_one_tick` (seed 127) accounts for both descendants. `saturated_nutrient_microbe_does_not_drain_tile` and `nutrient_uptake_debit_matches_credit_at_capacity` cover the uptake clamp. |
-| ECO-2 ✅ | Closed 2026-12-21. Diagnose the two failures before changing rates. | Root cause: the queued patch transferred only the microbe's remaining energy (30–60) to the founder instead of the standard birth draw (0.7–1.0 × max) used by every other birth path. Underfunded founders starved before reproducing, which collapsed `nutrient_rich_seed_42_6000` (6→1 animals) and shifted the diet test's survivor mix through differential survival. Fix: keep the placement-before-debit and uptake-clamp hunks, drop the transfer; the source microbe is consumed as the founding charge, mirroring the parental charge in `reproduction_system`. Goldens unchanged; suite green (202 passed, 5 ignored). |
-| ECO-3 ✅ | Closed 2026-12-21. Audit initial seeding and ongoing tile respawn separately. Track tile debit, new biomass, outside inputs and losses. | Both paths now share one documented rule: a successful spawn consumes half the tile's nutrient store (surplus stays) and grants 30 energy as an explicit outside subsidy; rejected spawns cost zero (tile untouched, accumulator preserved). `initial_seeding_halves_rich_tiles_and_skips_poor_water` and `initial_seeding_skipped_when_world_loaded_from_save` cover seeding; `respawn_skips_poor_water_and_costs_nothing`, `respawn_rich_illuminated_water_spawns_phototroph_leaving_surplus`, `respawn_rich_dark_water_spawns_chemotroph_leaving_surplus`, `respawn_skips_blocked_tiles_at_zero_cost` and `respawn_full_population_spawns_nothing` cover the respawn matrix. One golden reblessed (see ecology handoff). |
-| ECO-4 ✅ | Closed 2026-12-21. Repeat matched open and closed reef runs; investigate seed 2026 repeatability first. | Each condition run twice at 10 minutes for seeds 42/777/2026: zero non-timing differences on repeat for every seed, so the earlier 2026 discrepancy was cross-code-state, not RNG. Rows in [results_eco4.csv](experiments/reef/results_eco4.csv). Open introductions fell 178/145/157 → 73/90/146 with animal counts unchanged (22–24) and all initial families still lost; closed ecology nearly unchanged (0/6/0 animals, seed 777 keeps its root). Closed mean update rose 314→444 µs, above the ~10% repeat noise, cause unmeasured. |
-| ECO-5/6 | Family audit, maternal funding, founder transfer and intake changes through a498a37. | [Matched results](experiments/reef/results_eco6.csv) show two closed tanks empty by minute ten. |
-| ECO-7 | Living counts fixed. Closed seed 42 differs at minute one (7 vs 8 animals). [Trace comparison](docs/ecology.md#eco-7-tick-trace) found different state at tick 2 on 2026. Compare position, energy and food fields before and after individual systems. | Stabilize scheduling and RNG order, then measure edible buds in reach, attempts, bites and energy credited by diet before tuning. Repeat closed and open. Then fund new buds and resume adaptation trials. |
+| ECO-1/2 | Founding checks and historical diet diagnosis | Placement precedes debit. ECO-6 superseded the temporary birth draw. Founders receive the source microbe's stored energy. |
+| ECO-3 | Nutrient recruitment | Successful seeding and respawn consume half the tile store and import 30 energy. Keep that subsidy visible. |
+| ECO-4/5 | [Earlier trials](experiments/reef/results_eco4.csv) and family audit | Repeatability on the older revision does not establish current determinism. Treat attempted feeding without a meal separately from physiological hunger. |
+| ECO-6 | Maternal funding and intake changes | [Historical results](experiments/reef/results_eco6.csv) predate the living census fix. Avoid using them as a balance target. |
+| ECO-7 active | [Replay audit](docs/audit.md#eco-7-replay-procedure) and [corrected census](experiments/reef/results_eco7.csv) | Identify the first differing writer, add a regression and repeat matched open and closed runs. Keep open animal recruitment as the default. |
+| ECO-8 | Food access and credit | Test no action, failed reach, diet rejection, successful ingestion and storage overflow. Report microbes separately from tile nutrients. Compare audit on/off. |
+| ECO-9 | [Plant budgets](docs/plants.md) and recycling | Fund new bud tissue, account for light, chemical inputs and corpse energy. Test both restore paths and verify bud attachment in the gallery. |
+| ECO-10 | Family persistence | Repeat the three reference seeds for 10 and 30 minutes. Record original roots, first meals, starvation, surviving generations and cap hits. Compare open and closed separately. |
+| ECO-11 | Adaptation experiments | Reverse gradients and transplant clones over at least 16 paired seeds. Compare inherited trait mismatch and offspring within families against controls. Report extinction and immigration. |
+| ECO-12 | Performance and visual checks | Profile fixed updates and rendering separately at 50/200/600 plants and 500/2000/5000 animals. Report achieved counts and caps. Review selection, motion, pod sway, terrain seams and zoom with the [rubric](visual_baselines/RUBRIC.md). |
+| ECO-13 | [Vision](docs/vision.md) and [pigmentation](docs/pigmentation.md) | Compare brightness, two-band and scrambled reflectance with a no-predation control. Keep display colour independent of neural inputs. |
 
 **Verify the founding fix** from the checkout in PowerShell with golden regeneration disabled.
 
