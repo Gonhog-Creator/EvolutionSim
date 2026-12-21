@@ -1339,7 +1339,8 @@ pub fn reproduction_system(
             let angle = rng.0.random_range(0.0..std::f32::consts::TAU);
             let dist = rng.0.random_range(min_dist..(min_dist + 20.0));
             let candidate = action.pos + Vec2::new(dist * angle.cos(), dist * angle.sin());
-            if !grid.is_blocked_at(candidate, world_width, world_height) {
+            let half = (4. * child_phenotype.size).clamp(2., 12.);
+            if !grid.is_blocked_aabb(candidate, half, half, world_width, world_height) {
                 spawn_pos = candidate;
                 break;
             }
@@ -1730,6 +1731,18 @@ pub fn microbe_system(
         };
         genome.bytes[crate::genome::OFF_FOOD_MASK] = food_mask;
         let phenotype = genome.decode();
+        // A microbe can occupy a crevice too narrow for its adult collider.
+        let half = (4. * phenotype.size).clamp(2., 12.);
+        let mut pos = pos;
+        if grid.is_blocked_aabb(pos, half, half, world_width, world_height) {
+            let open = (0..8)
+                .map(|k| {
+                    pos + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * half * 1.5
+                })
+                .find(|&p| !grid.is_blocked_aabb(p, half, half, world_width, world_height));
+            let Some(clear) = open else { continue };
+            pos = clear;
+        }
         let species = analytics.register_birth(stats.elapsed, &genome, &phenotype, None);
         commands.spawn((
             {
@@ -2446,7 +2459,7 @@ fn sync_transforms(
         transform.translation.y = pos.0.y;
         // Face movement direction; segments/tail trail behind.
         let speed = vel.0.length();
-        if speed > 1.0 {
+        if speed > 0.01 {
             let angle = vel.0.y.atan2(vel.0.x);
             transform.rotation = Quat::from_rotation_z(angle);
         }
@@ -4073,6 +4086,48 @@ mod tests {
             snap_control, snap_loaded,
             "Save/load roundtrip should produce an identical continuation snapshot"
         );
+    }
+
+    #[test]
+    fn founder_swimming_probe() {
+        let mut app = App::new();
+        app.init_resource::<Settings>()
+            .init_resource::<SystemTimings>()
+            .init_resource::<SimStats>()
+            .insert_resource(WorldGrid::new(120, 120))
+            .insert_resource(LightGrid::new(120, 120))
+            .insert_resource(SignalGrid::new(120, 120))
+            .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
+            .insert_resource(Time::<()>::default())
+            .add_systems(
+                Update,
+                (
+                    sensor_system,
+                    neural_ai_system,
+                    motor_system,
+                    movement_system,
+                )
+                    .chain(),
+            );
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut group = vec![];
+        for i in 0..64 {
+            let pos = Vec2::new((i % 8) as f32 * 30. - 105., (i / 8) as f32 * 30. - 105.);
+            let bundle = CreatureBundle::new(pos, Genome::from_rng(&mut rng), &mut rng, None);
+            group.push((app.world_mut().spawn(bundle).id(), pos));
+        }
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(1. / 60.));
+        for _ in 0..120 {
+            app.update();
+        }
+        let moved = group
+            .iter()
+            .filter(|(e, p)| app.world().get::<Position>(*e).unwrap().0.distance(*p) > 1.)
+            .count();
+        println!("seed 42, 120 ticks, moved over 1 unit: {moved}/64");
+        assert!(moved > 24);
     }
 
     #[test]

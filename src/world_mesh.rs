@@ -369,7 +369,7 @@ fn build_region_mesh(
     // One compact style id per region. No separate edge or water entities.
     let (x, y) = region.tiles[0];
     let kind = grid.tile(x, y).kind;
-    let style = match kind {
+    let code = |kind| match kind {
         TileKind::Coral => 1,
         TileKind::Sand | TileKind::Dirt => 2,
         TileKind::Magma | TileKind::HeatSource => 3,
@@ -379,6 +379,7 @@ fn build_region_mesh(
         _ => 0,
     };
 
+    let style = code(kind);
     for (tx, ty) in &region.tiles {
         let tx = *tx as f32;
         let ty = *ty as f32;
@@ -466,7 +467,8 @@ fn build_region_mesh(
             if x >= 0 && y >= 0 && x < grid.width as i32 && y < grid.height as i32 {
                 let other = grid.tile(x as usize, y as usize).kind;
                 if other != kind && !(kind.is_water() && other.is_water()) {
-                    mask |= bit;
+                    let neighbor = if other.is_water() { 7 } else { code(other) };
+                    mask |= bit | (neighbor << (7 + 3 * (bit as u32).trailing_zeros()));
                 }
             }
         }

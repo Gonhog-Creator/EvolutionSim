@@ -41,7 +41,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let light = in.color.r;
     let pos = in.color.gb;
     let flags = u32(round(in.color.a));
-    let style = flags >> 4u;
+    let style = (flags >> 4u) & 7u;
     let pixel = max(fwidth(pos).x, 0.001);
     let borders = (vec4<u32>(flags) & vec4<u32>(1u,2u,4u,8u)) != vec4<u32>(0u);
     let d = select(vec4(2.0), vec4(pos.x, 1.0-pos.x, pos.y, 1.0-pos.y), borders);
@@ -55,7 +55,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let rays = 0.5+0.5*sin(lane*2.7+0.24*t + 1.3*sin(lane*1.1-0.13*t));
         let silk = 0.5+0.5*sin(lane*7.9-0.31*t + sin(q.y*2.0+0.3*t));
         let gleam = (rays*rays + 0.25*silk) * light*light;
-        let shadow = 0.51 + 0.49*smoothstep(0.0,0.58,edge);
+        let shadow = 0.94 + 0.06*smoothstep(0.0,0.19,edge);
         let water = tint.rgb*(0.72+gleam*0.47) + min(tex,vec3(0.04,0.10,0.19))*0.18 + vec3(0.006,0.014,0.016)*gleam;
         return vec4(water*light*shadow, tint.a);
     }
@@ -92,10 +92,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         base = mix(stone,relief*(1.0 + grain*0.26), detail);
     }
-    let cut = edge + grain*0.052*detail;
-    let rim = 1.0-smoothstep(0.018,0.12+pixel,cut);
-    let lit = min(d.x,d.z) <= min(d.y,d.w);
-    let bevel = select(base*0.36,base*1.34+vec3(0.046,0.065,0.061),lit);
-    let line = 0.53+0.47*smoothstep(0.0,0.034+pixel*0.38,cut);
-    return vec4(mix(base,bevel,rim)*line*light,1.0);
+    // Each edge carries a three-bit neighbour material. Round exposed
+    // corners with a signed distance and feather into the adjoining palette.
+    let radius = 0.23;
+    let corner = max(vec2(radius)-vec2(min(d.x,d.y),min(d.z,d.w)),vec2(0.));
+    let cut = min(edge,radius-length(corner))+grain*0.028*detail;
+    let side=select(select(2u,3u,d.w<d.z),select(0u,1u,d.y<d.x),min(d.x,d.y)<min(d.z,d.w));
+    let neighbor=(flags >> (7u+3u*side)) & 7u;
+    let palette=array<vec3<f32>,8>(vec3(.10,.095,.09),vec3(.58,.19,.13),vec3(.54,.39,.21),vec3(.62,.14,.022),vec3(.055,.18,.20),vec3(.52,.68,.74),vec3(.17,.33,.06),vec3(.022,.14,.21));
+    let blend=1.-smoothstep(-.045,.14+pixel,cut);
+    let rim=1.-smoothstep(.0,.045+pixel,abs(cut-.045));
+    let soft=mix(base,palette[neighbor],blend*select(.56,.15,neighbor==7u));
+    let face=soft*(1.+rim*select(-.10,.12,min(d.x,d.z)<min(d.y,d.w)));
+    return vec4(mix(face,palette[neighbor],1.-smoothstep(-.024,.012,cut))*light,1.);
 }

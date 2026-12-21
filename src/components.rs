@@ -976,6 +976,17 @@ pub struct CreatureBundle {
     pub memory_target: MemoryTarget,
 }
 
+/// Display model only. Existing inherited channels control pigment coverage.
+pub fn pigment([dark, warm, mirror]: [f32; 3]) -> Color {
+    let sand = Vec3::new(0.92, 0.83, 0.67);
+    let amber = Vec3::new(0.91, 0.40, 0.18);
+    let silver = Vec3::new(0.49, 0.79, 0.84);
+    let tissue = sand
+        .lerp(amber, warm * warm)
+        .lerp(silver, mirror * (1. - 0.5 * warm));
+    let c = tissue.lerp(Vec3::new(0.15, 0.18, 0.21), dark * 0.83);
+    Color::srgb(c.x, c.y, c.z)
+}
 impl CreatureBundle {
     pub fn new(
         position: Vec2,
@@ -987,7 +998,7 @@ impl CreatureBundle {
         let brain = Brain::from_seed(phenotype.neural_seed);
         let size = 8.0 * phenotype.size;
         let clamped_size = size.clamp(4.0, 24.0);
-        let color = Color::srgb(phenotype.color[0], phenotype.color[1], phenotype.color[2]);
+        let color = pigment(phenotype.color);
         // Energy scales with creature size so deaths are staggered.
         let max_energy = 60.0 + 40.0 * phenotype.size;
         let start_energy = max_energy * rng.random_range(0.7f32..1.0f32);

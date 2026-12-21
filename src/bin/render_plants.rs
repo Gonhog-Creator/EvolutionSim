@@ -12,6 +12,7 @@ fn main() {
     let mut app = preview_app("Plant Preview", 1920, 1080, Color::srgb(0.02, 0.05, 0.10));
     app.insert_resource(settings)
         .insert_resource(capture_after(50, "test_output/plants.png"))
+        .add_systems(Update, evolution_sim::plants::dress_stems)
         .add_systems(Startup, (spawn_plants, frame_plants).chain())
         .run();
 }
@@ -39,7 +40,7 @@ fn spawn_plants(
     let start_x = -spacing_x * 1.5;
 
     for (species_index, &species) in species_list.iter().enumerate() {
-        let seed = 42 + species_index as u64;
+        let seed = [47_u64, 43, 44, 45][species_index];
 
         for (genome_index, stage) in [
             PreviewGrowthStage::Seedling,
@@ -94,7 +95,8 @@ fn frame_plants(
                 );
             }
         }
-        let scale = (195. / extent.x).min(145. / extent.y).min(3.);
+        let scale = (185. / extent.x).min(205. / extent.y).min(4.);
+        let offset = if center.x > 500. { 70. } else { -70. };
         for (mut tr, base, stem, bud) in &mut parts {
             if base
                 .map(|b| b.0)
@@ -102,7 +104,7 @@ fn frame_plants(
                 .or_else(|| bud.and_then(|b| b.plant))
                 == Some(root)
             {
-                let xy = center + (tr.translation.truncate() - center) * scale;
+                let xy = center + Vec2::Y * offset + (tr.translation.truncate() - center) * scale;
                 tr.translation.x = xy.x;
                 tr.translation.y = xy.y;
                 tr.scale.x *= scale;

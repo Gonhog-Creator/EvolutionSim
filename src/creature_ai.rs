@@ -314,7 +314,7 @@ pub fn sensor_system(
             sensor.data[3] = 1.0 - (energy.current / energy.max).clamp(0.0, 1.0);
             sensor.data[4] =
                 ((tile.temperature - phenotype.0.thermal_pref) / 40.0).clamp(-1.0, 1.0);
-            sensor.data[5] = (vel.0.length() / phenotype.0.speed).clamp(0.0, 1.0);
+            sensor.data[5] = (vel.0.length() / swim_limit(&phenotype.0)).clamp(0.0, 1.0);
             sensor.data[6] = steering.turn;
             sensor.data[7] = {
                 let osc_period = phenotype.0.oscillator_period.max(0.1);
@@ -459,6 +459,18 @@ pub mod motor {
     pub const EMIT: usize = 4;
 }
 
+// One standard founder spans eight world units. Express the inherited
+// speed in half-body lengths per second, in both sensing and actuation.
+fn swim_limit(ph: &crate::genome::Phenotype) -> f32 {
+    4. * ph.speed * ph.size.powf(-0.42)
+}
+
+// Opposite stroke phases cancel. A coordinated return stroke can still
+// propel the animal instead of being discarded by the nonnegative speed cap.
+fn stroke(left: f32, right: f32) -> f32 {
+    (left + right).abs() * 0.5
+}
+
 /// Steering output produced by the motor system (kept for debug/visualization).
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct SteeringOutput {
@@ -510,7 +522,7 @@ pub fn motor_system(
     {
         // Size-based speed cap: larger creatures are slower (drag-limited)
         // max_speed ∝ size^(-0.42) from balancing drag power with metabolic power
-        let size_speed_cap = phenotype.0.speed * phenotype.0.size.powf(-0.42);
+        let size_speed_cap = swim_limit(&phenotype.0);
         let max_speed = size_speed_cap;
         let max_turn = phenotype.0.turn_rate * (1.0 + body_plan.0.fin_size * 0.5);
         let tail_boost = 1.0 + body_plan.0.tail_len * 0.5;
@@ -519,7 +531,7 @@ pub fn motor_system(
         let right = outputs.values[motor::RIGHT].clamp(-1.0, 1.0);
 
         // Differential drive: average = forward thrust, difference = rotation.
-        let mut target_speed = (left + right) * 0.5 * max_speed * tail_boost;
+        let mut target_speed = stroke(left, right) * max_speed * tail_boost;
         let mut target_turn = (right - left) * 0.5 * max_turn;
 
         // Blend in a small memory-based steering bias. The neural network keeps
@@ -751,15 +763,16 @@ mod tests {
         // Equal left/right motor outputs produce forward motion and zero turn.
         let left = 0.8_f32;
         let right = 0.8_f32;
-        let target_speed = (left + right) * 0.5;
+        let target_speed = stroke(left, right);
         let target_turn = (right - left) * 0.5;
         assert!((target_speed - 0.8).abs() < 1e-6);
         assert!(target_turn.abs() < 1e-6);
 
+        assert_eq!(stroke(-0.8, -0.8), stroke(0.8, 0.8));
         // Opposite motor outputs produce rotation and zero forward thrust.
         let left = -0.5_f32;
         let right = 0.5_f32;
-        let target_speed = (left + right) * 0.5;
+        let target_speed = stroke(left, right);
         let target_turn = (right - left) * 0.5;
         assert!(target_speed.abs() < 1e-6);
         assert!((target_turn - 0.5).abs() < 1e-6);

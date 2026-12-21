@@ -215,11 +215,14 @@ fn draw_creature(
             .map(|n| n.latin_name.as_str())
             .unwrap_or("Unknown species");
         let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-        let swatch = egui::Color32::from_rgb(
-            (ph.color[0] * 255.0) as u8,
-            (ph.color[1] * 255.0) as u8,
-            (ph.color[2] * 255.0) as u8,
-        );
+        let swatch = {
+            let c = crate::components::pigment(ph.color).to_srgba();
+            egui::Color32::from_rgb(
+                (c.red * 255.) as u8,
+                (c.green * 255.) as u8,
+                (c.blue * 255.) as u8,
+            )
+        };
         ui.painter().rect_filled(rect, 2.0, swatch);
         if ui
             .link(species_name)
@@ -249,11 +252,14 @@ fn draw_creature(
     draw_creature_preview(
         ui,
         rect,
-        egui::Color32::from_rgb(
-            (ph.color[0] * 255.0) as u8,
-            (ph.color[1] * 255.0) as u8,
-            (ph.color[2] * 255.0) as u8,
-        ),
+        {
+            let c = crate::components::pigment(ph.color).to_srgba();
+            egui::Color32::from_rgb(
+                (c.red * 255.) as u8,
+                (c.green * 255.) as u8,
+                (c.blue * 255.) as u8,
+            )
+        },
         bp,
         ph.eye_count,
     );

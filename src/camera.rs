@@ -6,8 +6,6 @@ use bevy::prelude::*;
 use bevy_egui::EguiContexts;
 
 const PAN_SPEED: f32 = 500.0; // world units per second at scale 1.0
-const ZOOM_STEP: f32 = 0.03; // lowered for trackpad smoothness
-const KEY_ZOOM_STEP: f32 = 0.1;
 const MAX_SCALE: f32 = 4.0;
 const MIN_SCALE: f32 = 0.15;
 /// Screen-space pixel distance the mouse must travel while held down before
@@ -228,6 +226,10 @@ fn clamp_camera_position(
     }
 }
 
+fn wheel_scale(scale: f32, lines: f32) -> f32 {
+    (scale * 1.24_f32.powf(-lines)).clamp(MIN_SCALE, MAX_SCALE)
+}
+
 fn zoom_camera(
     scroll: Res<AccumulatedMouseScroll>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -265,18 +267,11 @@ fn zoom_camera(
     for (mut transform, mut projection) in query.iter_mut() {
         if let Projection::Orthographic(ortho) = &mut *projection {
             let old_scale = ortho.scale;
-            let scroll_factor = if scroll_delta != 0.0 {
-                1.0 - scroll_delta * ZOOM_STEP
-            } else {
-                1.0
+            let lines = match scroll.unit {
+                bevy::input::mouse::MouseScrollUnit::Line => scroll_delta,
+                bevy::input::mouse::MouseScrollUnit::Pixel => scroll_delta / 48.,
             };
-            let key_factor = if key_zoom != 0.0 {
-                1.0 - key_zoom * KEY_ZOOM_STEP
-            } else {
-                1.0
-            };
-            let new_scale = (old_scale * scroll_factor * key_factor).clamp(MIN_SCALE, MAX_SCALE);
-
+            let new_scale = wheel_scale(old_scale, lines + key_zoom);
             // Shift the camera so the world point under the cursor stays fixed
             // as the scale changes, instead of zooming into the screen center.
             // world_x = camera_center + screen_offset * scale, so the shift to
@@ -301,6 +296,11 @@ fn zoom_camera(
 mod tests {
     use super::*;
 
+    #[test]
+    fn reciprocal_zoom() {
+        assert!((wheel_scale(wheel_scale(1., 4.), -4.) - 1.).abs() < 0.00001);
+        assert_eq!(wheel_scale(MAX_SCALE, 16.), MIN_SCALE);
+    }
     #[test]
     fn zoom_shift_preserves_world_point_under_cursor() {
         let cursor = Vec2::new(700.0, 200.0);

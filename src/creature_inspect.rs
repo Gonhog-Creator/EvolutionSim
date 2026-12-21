@@ -68,6 +68,50 @@ impl Plugin for CreatureInspectPlugin {
     }
 }
 
+// Compare distances to the oriented body axis, extending behind the
+// collider for the rendered mantle and tail. Padding is in screen pixels.
+fn pick_distance(
+    delta: Vec2,
+    bbox: &BoundingBox,
+    transform: &Transform,
+    plan: Option<&CreatureBodyPlan>,
+    pad: f32,
+) -> Option<f32> {
+    let local = (transform.rotation.inverse() * delta.extend(0.)).truncate();
+    let w = bbox.half_w * transform.scale.x;
+    let h = bbox.half_h * transform.scale.y;
+    let back = plan.map_or(0., |bp| {
+        let depth = bp.0.segments.last().map_or(0., |(x, _)| x.abs());
+        let tail = if bp.0.tail_len > 0.05 {
+            0.07 + bp.0.tail_len * 0.76
+        } else {
+            0.
+        };
+        2. * w * (0.55 + 0.82 * depth + tail)
+    });
+    let nearest = local.x.clamp(-back, 0.);
+    let dist = Vec2::new(local.x - nearest, local.y).length_squared();
+    let radius = w.max(h) + pad;
+    (dist <= radius * radius).then_some(dist + 0.01 * nearest * nearest)
+}
+
+#[test]
+fn selection_tracks_rotation_and_juvenile_scale() {
+    let bbox = BoundingBox {
+        half_w: 5.,
+        half_h: 5.,
+    };
+    let tr = Transform::from_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))
+        .with_scale(Vec3::splat(0.5));
+    let mut genome = crate::genome::Genome { bytes: [0; 128] };
+    genome.bytes[crate::genome::OFF_BP_SEGMENT_COUNT] = 3;
+    let plan = CreatureBodyPlan(genome.build_body_plan());
+    let hit = |p| pick_distance(p, &bbox, &tr, Some(&plan), 0.5).is_some();
+    assert!(hit(Vec2::new(0., -5.)));
+    assert!(!hit(Vec2::new(0., 5.)));
+    assert!(!hit(Vec2::new(4., 0.)));
+}
+
 /// Handle mouse clicks on creatures. Left-click selects, right-click deselects.
 #[allow(clippy::type_complexity)]
 fn creature_click_system(
@@ -76,7 +120,17 @@ fn creature_click_system(
     mut egui_ctx: EguiContexts,
     windows: Query<&Window>,
     camera_query: Query<(&Camera, &GlobalTransform)>,
-    creature_query: Query<(Entity, &Position, &BoundingBox), Or<(With<Creature>, With<Microbe>)>>,
+    projection: Query<&Projection, With<Camera2d>>,
+    creature_query: Query<
+        (
+            Entity,
+            &Position,
+            &BoundingBox,
+            &Transform,
+            Option<&CreatureBodyPlan>,
+        ),
+        Or<(With<Creature>, With<Microbe>)>,
+    >,
     mut selected: ResMut<SelectedCreature>,
 ) {
     // Don't pick when egui is using the pointer.
@@ -104,13 +158,14 @@ fn creature_click_system(
             return;
         };
 
+        let pad = match projection.single() {
+            Ok(Projection::Orthographic(o)) => o.scale * 5.,
+            _ => 4.,
+        };
         // Find the closest creature within its bounding box.
         let mut best: Option<(Entity, f32)> = None;
-        for (entity, pos, bbox) in creature_query.iter() {
-            let dx = (world_pos.x - pos.0.x).abs();
-            let dy = (world_pos.y - pos.0.y).abs();
-            if dx <= bbox.half_w + 4.0 && dy <= bbox.half_h + 4.0 {
-                let dist = dx * dx + dy * dy;
+        for (entity, pos, bbox, tr, plan) in creature_query.iter() {
+            if let Some(dist) = pick_distance(world_pos - pos.0, bbox, tr, plan, pad) {
                 if best.is_none_or(|(_, d)| dist < d) {
                     best = Some((entity, dist));
                 }
@@ -163,67 +218,32 @@ fn camera_follow_system(
     }
 }
 
-/// Spawn/move/despawn a selection ring around the selected creature (P3-8).
-/// The ring is a simple outlined circle that follows the selected entity.
-fn selection_ring_system(
-    mut commands: Commands,
+/// Screen-width strokes leave the selected creature visible at all zooms.
+pub fn selection_ring_system(
+    mut gizmos: Gizmos,
     selected: Res<SelectedCreature>,
-    pos_query: Query<&Position, Or<(With<Creature>, With<Microbe>)>>,
-    bbox_query: Query<&BoundingBox, Or<(With<Creature>, With<Microbe>)>>,
-    mut ring_query: Query<(Entity, &mut Transform, &mut Sprite), With<SelectionRing>>,
-    time: Res<Time>,
-    asset_server: Res<AssetServer>,
+    targets: Query<(&Position, &BoundingBox)>,
+    cameras: Query<&Projection, With<Camera2d>>,
 ) {
-    let target_entity = selected.0;
-
-    // If nothing is selected, despawn any existing ring.
-    if target_entity.is_none() {
-        for (entity, _, _) in ring_query.iter_mut() {
-            commands.entity(entity).despawn();
-        }
-        return;
-    }
-
-    let target_entity = target_entity.unwrap();
-
-    // Get target position and bounding box.
-    let Ok(target_pos) = pos_query.get(target_entity) else {
-        // Entity no longer exists; despawn ring.
-        for (entity, _, _) in ring_query.iter_mut() {
-            commands.entity(entity).despawn();
-        }
+    let Some((pos, bbox)) = selected.0.and_then(|e| targets.get(e).ok()) else {
         return;
     };
-
-    let ring_size = if let Ok(bbox) = bbox_query.get(target_entity) {
-        (bbox.half_w.max(bbox.half_h) * 2.0 + 6.0).max(8.0)
-    } else {
-        12.0
+    let Ok(Projection::Orthographic(cam)) = cameras.single() else {
+        return;
     };
-
-    // Pulse animation factor.
-    let pulse = 1.0 + 0.08 * (time.elapsed_secs() * 4.0).sin();
-    let ring_size = ring_size * pulse;
-
-    // Update or spawn the ring.
-    if let Some((_, mut transform, mut sprite)) = ring_query.iter_mut().next() {
-        transform.translation = target_pos.0.extend(1.5);
-        transform.scale = Vec2::splat(ring_size / 12.0).extend(1.0);
-        sprite.color = Color::srgba(1.0, 0.85, 0.2, 0.9);
-    } else {
-        // Spawn a new ring using the edge_transition texture as a simple ring.
-        let texture: Handle<Image> = asset_server.load("tiles/edge_transition.png");
-        commands.spawn((
-            SelectionRing,
-            Sprite {
-                image: texture,
-                color: Color::srgba(1.0, 0.85, 0.2, 0.9),
-                custom_size: Some(Vec2::splat(ring_size)),
-                ..default()
-            },
-            Transform::from_translation(target_pos.0.extend(1.5)),
-            DespawnOnExit(AppState::InGame),
-        ));
+    let r = bbox.half_w.max(bbox.half_h) * 1.16 + cam.scale * 5.;
+    for side in [-1., 1.] {
+        for up in [-1., 1.] {
+            let mut prev = Vec2::ZERO;
+            for i in 0..=12 {
+                let a = 0.24 + i as f32 * 0.091;
+                let pt = pos.0 + Vec2::new(side * a.cos(), up * a.sin()) * r;
+                if i > 0 {
+                    gizmos.line_2d(prev, pt, Color::srgb(1., 0.86, 0.34));
+                }
+                prev = pt;
+            }
+        }
     }
 }
 
@@ -387,6 +407,7 @@ fn food_hover_system(
 /// Show a small hover card for creatures under the cursor (P4-9).
 fn creature_hover_system(
     mut egui_ctx: EguiContexts,
+    projection: Query<&Projection, With<Camera2d>>,
     windows: Query<&Window>,
     camera_query: Query<(&Camera, &GlobalTransform)>,
     creature_query: Query<
@@ -397,6 +418,8 @@ fn creature_hover_system(
             &Energy,
             &Health,
             &SpeciesId,
+            &Transform,
+            Option<&CreatureBodyPlan>,
         ),
         Or<(With<Creature>, With<Microbe>)>,
     >,
@@ -422,17 +445,18 @@ fn creature_hover_system(
         return;
     };
 
+    let pad = match projection.single() {
+        Ok(Projection::Orthographic(o)) => o.scale * 5.,
+        _ => 4.,
+    };
     // Find closest creature under cursor.
     let mut hovered: Option<(Entity, f32)> = None;
-    for (entity, pos, bbox, _, _, _) in creature_query.iter() {
+    for (entity, pos, bbox, _, _, _, tr, plan) in creature_query.iter() {
         // Skip the selected creature — the inspector already shows it.
         if selected.0 == Some(entity) {
             continue;
         }
-        let dx = (world_pos.x - pos.0.x).abs();
-        let dy = (world_pos.y - pos.0.y).abs();
-        if dx <= bbox.half_w + 4.0 && dy <= bbox.half_h + 4.0 {
-            let dist = dx * dx + dy * dy;
+        if let Some(dist) = pick_distance(world_pos - pos.0, bbox, tr, plan, pad) {
             if hovered.is_none_or(|(_, d)| dist < d) {
                 hovered = Some((entity, dist));
             }
@@ -442,7 +466,7 @@ fn creature_hover_system(
     let Some((entity, _)) = hovered else {
         return;
     };
-    let Ok((_, pos, _, energy, health, species_id)) = creature_query.get(entity) else {
+    let Ok((_, pos, _, energy, health, species_id, _, _)) = creature_query.get(entity) else {
         return;
     };
 

@@ -261,6 +261,7 @@ impl Plugin for PlantsPlugin {
                 .in_set(crate::sim::OceanPhase::Plants)
                 .run_if(sim_active),
         )
+        .add_systems(Update, dress_stems)
         .add_systems(FixedPreUpdate, sway_stems.run_if(sim_active));
     }
 }
@@ -366,32 +367,50 @@ pub(crate) fn build_fan_l_system(
     orientation: &PlantOrientation,
     rng: &mut RngWrapper,
 ) -> StemSkeleton {
-    let iterations = phenotype
-        .max_depth
-        .min(phenotype.max_branch_depth)
-        .clamp(1, 5);
-    let angle_deg = 18.0 + phenotype.branch_spread * 12.0 + phenotype.branching_angle * 18.0;
-    let angle_rad = angle_deg.to_radians();
-    let seg_len = phenotype.segment_length * 0.65;
-
-    let axiom = "A";
-    let rule = match species {
-        PlantSpecies::Kelp => "F[+A][-A]",
-        PlantSpecies::Glowfern => "F[+A][-A]F[++A][--A]",
-        PlantSpecies::Tubeworm => "F[+A]F[-A]",
-        PlantSpecies::Stalactite => "F[+A][-A]",
-    };
-    let rules: &[(char, &str)] = &[('A', rule)];
-    let expanded = expand_l_system(axiom, rules, iterations);
-    interpret_l_system(
-        &expanded,
-        std::f32::consts::FRAC_PI_2 + orientation.base_angle,
-        seg_len,
-        angle_rad,
+    // Build a bounded axis first. Side organs are produced with their
+    // internode, so increasing depth does not expand a four-way grammar.
+    let depth = phenotype.max_depth.min(phenotype.max_stems).clamp(1, 24);
+    let mut plan = String::from("F");
+    let mut remaining = phenotype.max_stems.saturating_sub(depth);
+    for i in 1..depth {
+        let branch = match species {
+            PlantSpecies::Glowfern if i > 1 => "[+F][-F]",
+            PlantSpecies::Tubeworm if i + 1 == depth => "[++F][+F][-F][--F]",
+            PlantSpecies::Kelp if i > 1 && i % 3 == 0 => {
+                if i % 2 == 0 {
+                    "[+F]"
+                } else {
+                    "[-F]"
+                }
+            }
+            _ => "",
+        };
+        let cost = branch.matches('F').count();
+        if cost <= remaining && i <= phenotype.max_branch_depth {
+            plan.push_str(branch);
+            remaining -= cost;
+        }
+        plan.push('F');
+    }
+    let angle =
+        (0.42 + phenotype.branch_spread * 0.25 + phenotype.branching_angle * 0.26).clamp(0.38, 1.);
+    let mut tree = interpret_l_system(
+        &plan,
+        std::f32::consts::FRAC_PI_2 + orientation.base_angle.sin() * 0.34,
+        phenotype.segment_length * 0.74,
+        angle,
         phenotype.base_thickness,
         rng,
-        orientation.branch_angle_noise,
-    )
+        orientation.branch_angle_noise * 0.55,
+    );
+    for node in tree.nodes.iter_mut().skip(1) {
+        let along = node.depth as f32 / depth as f32;
+        node.thickness = (phenotype.base_thickness * (1. - 0.76 * along)).max(1.1);
+        if node.is_tip && node.depth < depth {
+            node.length *= 0.64;
+        }
+    }
+    tree
 }
 
 /// Biome-driven plant spawning.
@@ -1113,28 +1132,6 @@ pub(crate) fn build_stem_mesh(
         tri(tip_center, tip_hl, p1, tip_color, p2, tip_color);
     }
 
-    // Folded blades share the parent's transform and draw call. Only thin
-    // internodes carry blades. A short wide segment keeps its old bare surface.
-    if length > thickness * 3. && thickness > 0.18 {
-        let reach = (length * 0.34).min(thickness * 4.);
-        for sign in [-1., 1.] {
-            let foot = Vec2::new(-length * 0.28, 0.);
-            let tip = Vec2::new(length * 0.32, sign * reach);
-            let vein = Vec2::new(-length * 0.04, sign * reach * 0.68);
-            let outer = vein + Vec2::new(-length * 0.12, sign * reach * 0.15);
-            let inner = vein + Vec2::new(length * 0.16, -sign * reach * 0.28);
-            let bright = lerp_color(tip_color, Color::WHITE, 0.19);
-            for (rib, c) in [(outer, tip_color), (inner, ring_color_base)] {
-                let (l, r) = if (rib - foot).perp_dot(vein - foot) > 0. {
-                    (foot, tip)
-                } else {
-                    (tip, foot)
-                };
-                tri(l, base_color, rib, c, vein, bright);
-                tri(vein, bright, rib, c, r, tip_color);
-            }
-        }
-    }
     let mut mesh = Mesh::new(
         bevy::render::render_resource::PrimitiveTopology::TriangleList,
         default(),
@@ -1143,6 +1140,143 @@ pub(crate) fn build_stem_mesh(
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh
+}
+
+/// Bake curved blades and feeding crowns into a segment once. No leaf
+/// entities, extra materials or per-frame geometry uploads.
+pub fn dress_stems(
+    stems: Query<(&StemSegment, &Mesh2d), Added<StemSegment>>,
+    roots: Query<(&PlantSpecies, &PlantPhenotype, &StemSkeleton)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    for (stem, handle) in &stems {
+        let Ok((species, traits, tree)) = roots.get(stem.plant) else {
+            continue;
+        };
+        let Some(node) = tree.nodes.get(stem.node_index) else {
+            continue;
+        };
+        let Some(mesh) = meshes.get_mut(&handle.0) else {
+            continue;
+        };
+        let l = stem.length;
+        let spread = 0.74 + traits.0.branch_spread.clamp(0., 1.) * 0.54;
+        let w = stem.thickness.max(match species {
+            PlantSpecies::Tubeworm => l * 0.14,
+            PlantSpecies::Stalactite => l * 0.24,
+            _ => 0.,
+        });
+        let mut positions = Vec::new();
+        let mut colors = Vec::new();
+        let base = species_stem_color(*species, &traits.0)
+            .to_linear()
+            .to_f32_array();
+        let bud = species_bud_color(*species, &traits.0)
+            .to_linear()
+            .to_f32_array();
+        let mut blade = |start: Vec2, axis: Vec2, bend: f32, width: f32, steps: usize| {
+            let normal = axis.normalize_or_zero().perp();
+            let mut last = [Vec2::ZERO; 3];
+            for k in 0..=steps {
+                let t = k as f32 / steps as f32;
+                let center = start + axis * t + normal * (bend * 4. * t * (1. - t));
+                let half = normal
+                    * width
+                    * (0.08 + (std::f32::consts::PI * t).sin().max(0.).sqrt() * (1.2 - 0.48 * t));
+                let row = [center - half, center, center + half];
+                if k > 0 {
+                    for j in 0..2 {
+                        for (pt, id) in [
+                            (last[j], j),
+                            (row[j], j),
+                            (row[j + 1], j + 1),
+                            (last[j], j),
+                            (row[j + 1], j + 1),
+                            (last[j + 1], j + 1),
+                        ] {
+                            positions.push([pt.x, pt.y, 0.501]);
+                            let gain = [0.54, 1.55, 0.84][id];
+                            let channel =
+                                |i: usize| (base[i] * (1. - t * 0.64) + bud[i] * t * 0.64) * gain;
+                            colors.push([channel(0), channel(1), channel(2), 1.]);
+                        }
+                    }
+                }
+                last = row;
+            }
+        };
+        let sign = if stem.node_index % 2 == 0 { 1. } else { -1. };
+        match species {
+            PlantSpecies::Kelp => {
+                for side in [-1., 1.] {
+                    blade(
+                        Vec2::new(-l * 0.39, 0.),
+                        Vec2::new(l * (1.12 + side * sign * 0.23), side * l * 0.66 * spread),
+                        side * l * 0.21,
+                        l * 0.18,
+                        6,
+                    );
+                }
+            }
+            PlantSpecies::Glowfern => {
+                for i in 0..3 {
+                    for side in [-1., 1.] {
+                        blade(
+                            Vec2::new(l * (-0.45 + i as f32 * 0.29), 0.),
+                            Vec2::new(l * 0.47, side * l * spread * (0.68 - 0.1 * i as f32)),
+                            side * l * 0.09,
+                            l * 0.105,
+                            3,
+                        );
+                    }
+                }
+            }
+            PlantSpecies::Tubeworm => {
+                for side in [-1., 1.] {
+                    blade(
+                        Vec2::new(-l * 0.52, 0.),
+                        Vec2::new(l * 1.04, side * w * 0.4),
+                        side * w * 0.38,
+                        w * 0.75,
+                        4,
+                    );
+                }
+                if node.is_tip {
+                    for i in -5..=5 {
+                        let a = i as f32 * 0.235;
+                        blade(
+                            Vec2::X * l * 0.39,
+                            Vec2::from_angle(a) * l * (1.82 - 0.32 * a.abs()),
+                            a * l * 0.18,
+                            l * 0.108,
+                            4,
+                        );
+                    }
+                }
+            }
+            PlantSpecies::Stalactite => {
+                for side in [-1., 1.] {
+                    blade(
+                        Vec2::new(-l * 0.46, 0.),
+                        Vec2::new(l * 0.94, w * side * 0.76),
+                        side * w * 0.32,
+                        w * 0.32,
+                        2,
+                    );
+                }
+            }
+        }
+        let n = positions.len();
+        let mut organ = Mesh::new(
+            bevy::render::render_resource::PrimitiveTopology::TriangleList,
+            default(),
+        );
+        organ.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+        organ.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 0., 1.]; n]);
+        organ.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+        mesh.merge(&organ)
+            .expect("matching stem and blade attributes");
+    }
 }
 
 /// Build a root-like base block mesh (ONI-inspired holdfast).
@@ -1183,101 +1317,18 @@ pub(crate) fn build_base_mesh(size: Vec2, color: Color) -> Mesh {
         push(c, cc);
     };
 
-    // Build an irregular trapezoid with wavy sides.
-    // Top is narrower (70% width), bottom is full width.
-    let top_hw = hw * 0.70;
-    let top_y = hh;
-    let bot_y = -hh;
-    let outline_w = hw * 0.08;
-
-    // Side wave parameters.
-    let wave_amp = hw * 0.06;
-    let wave_freq = 3.0;
-
-    let side_segs = 6;
-    for i in 0..side_segs {
-        let t0 = i as f32 / side_segs as f32;
-        let t1 = (i + 1) as f32 / side_segs as f32;
-        let y0 = top_y + (bot_y - top_y) * t0;
-        let y1 = top_y + (bot_y - top_y) * t1;
-
-        // Width at these y positions (linear interpolation from top_hw to hw).
-        let w0 = top_hw + (hw - top_hw) * t0;
-        let w1 = top_hw + (hw - top_hw) * t1;
-
-        // Wave perturbation.
-        let wave0 = (y0 * wave_freq).sin() * wave_amp;
-        let wave1 = (y1 * wave_freq).sin() * wave_amp;
-
-        // Right side.
-        let r_outer0 = Vec2::new(w0 + wave0, y0);
-        let r_outer1 = Vec2::new(w1 + wave1, y1);
-        let r_inner0 = Vec2::new(w0 - outline_w + wave0 * 0.5, y0);
-        let r_inner1 = Vec2::new(w1 - outline_w + wave1 * 0.5, y1);
-
-        // Left side.
-        let l_outer0 = Vec2::new(-w0 - wave0, y0);
-        let l_outer1 = Vec2::new(-w1 - wave1, y1);
-        let l_inner0 = Vec2::new(-w0 + outline_w - wave0 * 0.5, y0);
-        let l_inner1 = Vec2::new(-w1 + outline_w - wave1 * 0.5, y1);
-
-        // Right outline.
-        tri(r_outer0, outline, r_outer1, outline, r_inner1, color);
-        tri(r_outer0, outline, r_inner1, color, r_inner0, color);
-
-        // Left outline.
-        tri(l_outer0, outline, l_inner0, color, l_inner1, color);
-        tri(l_outer0, outline, l_inner1, color, l_outer1, outline);
-
-        // Main fill (right half).
-        tri(r_inner0, color, r_inner1, color, Vec2::new(0.0, y1), hl);
-        tri(
-            r_inner0,
-            color,
-            Vec2::new(0.0, y1),
-            hl,
-            Vec2::new(0.0, y0),
-            hl,
-        );
-
-        // Main fill (left half).
-        tri(
-            l_inner0,
-            color,
-            Vec2::new(0.0, y0),
-            hl,
-            Vec2::new(0.0, y1),
-            hl,
-        );
-        tri(l_inner0, color, Vec2::new(0.0, y1), hl, l_inner1, color);
+    // A lobed holdfast with tapered radial rhizoids.
+    let root = |a: f32| Vec2::new(hw * a.cos(), hh * a.sin()) * (0.44 + 0.095 * (a * 7.).sin());
+    for i in 0..42 {
+        let a = i as f32 * std::f32::consts::TAU / 42.;
+        let b = (i + 1) as f32 * std::f32::consts::TAU / 42.;
+        tri(Vec2::ZERO, hl, root(a), outline, root(b), color);
+        if i % 3 == 0 {
+            let tip = Vec2::new(hw * (a + 0.23).cos(), hh * (a + 0.23).sin())
+                * (0.78 + 0.2 * (a * 3.).cos());
+            tri(root(a) * 0.65, color, tip, outline, root(b) * 0.85, hl);
+        }
     }
-
-    // Top cap: rounded.
-    let arc_res = 8;
-    let top_center = Vec2::new(0.0, top_y);
-    for i in 0..arc_res {
-        let a1 = -std::f32::consts::PI * (i as f32 / arc_res as f32);
-        let a2 = -std::f32::consts::PI * ((i + 1) as f32 / arc_res as f32);
-        let p1 = top_center + Vec2::from_angle(a1) * top_hw;
-        let p2 = top_center + Vec2::from_angle(a2) * top_hw;
-        let p1_out = top_center + Vec2::from_angle(a1) * (top_hw + outline_w);
-        let p2_out = top_center + Vec2::from_angle(a2) * (top_hw + outline_w);
-        tri(p1_out, outline, p2_out, outline, p2, color);
-        tri(p1_out, outline, p2, color, p1, color);
-        tri(top_center, hl, p1, color, p2, color);
-    }
-
-    // Bottom: small root tendrils.
-    let tendril_count = 5;
-    for i in 0..tendril_count {
-        let t = (i as f32 - (tendril_count - 1) as f32 * 0.5) / (tendril_count as f32 * 0.6);
-        let root_x = t * hw * 0.8;
-        let root_base = Vec2::new(root_x, bot_y);
-        let root_tip = Vec2::new(root_x + t * hw * 0.15, bot_y - hh * 0.25);
-        let root_mid = Vec2::new(root_x + t * hw * 0.05, bot_y - hh * 0.12);
-        tri(root_base, outline, root_mid, color, root_tip, outline);
-    }
-
     let mut mesh = Mesh::new(
         bevy::render::render_resource::PrimitiveTopology::TriangleList,
         default(),
@@ -1785,7 +1836,7 @@ pub fn spawn_plant_preview(
                 0.55 + orientation.z_offset,
             );
 
-            let mut skeleton = build_full_l_system(species, p, &orientation, rng);
+            let mut skeleton = build_fan_l_system(species, p, &orientation, rng);
             let total_nodes = skeleton.nodes.len().saturating_sub(1);
             skeleton.grown_nodes = ((total_nodes as f32 * growth_fraction).ceil() as usize).max(1);
             let bud_color = species_bud_color(species, p);
@@ -2517,7 +2568,7 @@ fn grow_l_systems(
             continue;
         }
 
-        let (tips, _angles) = compute_node_world_transforms(root_pos.0, &skeleton);
+        let (mut tips, mut angles) = compute_node_world_transforms(root_pos.0, &skeleton);
         let order = bfs_reveal_order(&skeleton);
         let stem_color = species_stem_color(*species, p);
         let tip_color = species_bud_color(*species, p);
@@ -2551,13 +2602,39 @@ fn grow_l_systems(
 
             let node = &skeleton.nodes[i];
             let parent = node.parent.unwrap_or(0);
-            let local_angle = node.local_angle;
+            let start = tips[parent];
             let length = node.length;
             let thickness = node.thickness;
             let depth = node.depth;
             let is_tip = node.is_tip;
-            let start = tips[parent];
-            let end = tips[i];
+            // Probe both sides only when a new segment is due. Prefer the
+            // inherited heading, then bend around occupied tiles.
+            let heading = angles[parent] + node.local_angle;
+            let clear = |angle: f32| {
+                let step = Vec2::from_angle(angle) * length;
+                (1..=4).all(|k| {
+                    let (x, y) = grid.world_to_tile(
+                        start + step * (k as f32 / 4.),
+                        world_width,
+                        world_height,
+                    );
+                    grid.tile(x, y).kind.is_water()
+                })
+            };
+            let Some(angle) = [0., 0.32, -0.32, 0.68, -0.68, 1.12, -1.12]
+                .into_iter()
+                .map(|delta| heading + delta)
+                .find(|a| clear(*a))
+            else {
+                mark_node_blocked(&mut skeleton, i);
+                skeleton.grown_nodes = k + 1;
+                continue;
+            };
+            angles[i] = angle;
+            let local_angle = angle - angles[parent];
+            skeleton.nodes[i].local_angle = local_angle;
+            let end = start + Vec2::from_angle(angle) * length;
+            tips[i] = end;
 
             let proposed_length = grown_length + length;
             if proposed_length > MAX_PLANT_TOTAL_LENGTH {
@@ -2567,24 +2644,6 @@ fn grow_l_systems(
                 continue;
             }
             grown_length = proposed_length;
-
-            // Stop this branch if any sampled point hits solid ground or air.
-            let samples = 3usize;
-            let mut hit = false;
-            for s in 0..=samples {
-                let t = s as f32 / samples as f32;
-                let pos = start.lerp(end, t);
-                let (tx, ty) = grid.world_to_tile(pos, world_width, world_height);
-                let kind = grid.tile(tx, ty).kind;
-                if kind.is_solid() || kind == TileKind::Air {
-                    hit = true;
-                    break;
-                }
-            }
-            let blocked_by_wall = hit;
-            if blocked_by_wall {
-                mark_node_blocked(&mut skeleton, i);
-            }
 
             let dir = (end - start).normalize_or_zero();
             let mid = start + dir * (length * 0.5);
@@ -2637,7 +2696,7 @@ fn grow_l_systems(
             node_entities.0[i] = entity;
 
             // Leaf / bud cluster at the tip of terminal segments (skip if blocked by wall).
-            if is_tip && depth > 1 && !blocked_by_wall {
+            if is_tip && depth > 1 {
                 let leaf_tex = plant_textures
                     .as_ref()
                     .map(|pt| species_leaf_texture(*species, pt) as &Handle<Image>);
@@ -3124,6 +3183,7 @@ fn continuous_budding(
 /// attached food buds so they follow their parent segment.
 fn sway_stems(
     stats: Res<SimStats>,
+    mut scratch: Local<(Vec<f32>, Vec<Vec2>)>,
     mut attached: Local<bevy::ecs::entity::EntityHashMap<Vec<Entity>>>,
     time: Res<Time>,
     mut timings: ResMut<SystemTimings>,
@@ -3172,15 +3232,20 @@ fn sway_stems(
 
         // Compute a bend angle for every node. Each segment accumulates its
         // parent's angle, so branches sway independently as a chain.
-        let mut world_angles = vec![0.0f32; skeleton.nodes.len()];
-        let mut world_pos = vec![root_pos.0; skeleton.nodes.len()];
+        // The walk writes every child after its parent. Reuse capacity across
+        // plants and ticks, and reset only the root before each traversal.
+        let (world_angles, world_pos) = &mut *scratch;
+        world_angles.resize(skeleton.nodes.len(), 0.);
+        world_pos.resize(skeleton.nodes.len(), Vec2::ZERO);
+        world_angles[0] = 0.;
+        world_pos[0] = root_pos.0;
         let flexibility = p.flexibility.clamp(0.0, 1.0);
         let frequency = 1.0 + flexibility * 0.5;
         for (i, node) in skeleton.nodes.iter().enumerate().skip(1) {
             let parent = node.parent.unwrap_or(0);
             // Depth makes tips sway more while the base stays nearly rigid.
             let depth_factor = (node.depth as f32 * 0.6).min(2.5);
-            let amp = 0.02 * flexibility * depth_factor;
+            let amp = 0.042 * flexibility * depth_factor;
             let phase = t * frequency + i as f32 * 0.37 + orientation.base_angle;
             let primary = phase.sin() * amp;
             let secondary = (phase * 1.7 + 1.3).sin() * amp * 0.35;
@@ -3194,7 +3259,7 @@ fn sway_stems(
             if let Ok((_, mut transform, growth_opt)) = params.p0().get_mut(segment_entity) {
                 if let Some(mut growth) = growth_opt {
                     if growth.progress < 1.0 {
-                        growth.progress = (growth.progress + dt * 3.0).min(1.0);
+                        growth.progress = (growth.progress + dt * 1.5).min(1.0);
                     }
                     let p = growth.progress;
                     world_pos[i] = world_pos[parent] + dir * (node.length * p);
