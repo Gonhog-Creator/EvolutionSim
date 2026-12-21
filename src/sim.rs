@@ -130,7 +130,8 @@ const MICROBE_EVOLUTION_RATE: f32 = 0.05;
 const EVOLUTION_POP_THRESHOLD: usize = 20;
 /// Fraction of nutrient tiles that get new microbes each second when total population is low.
 const MICROBE_RESPAWN_RATE: f32 = 0.5;
-/// Nutrient level above which a tile can spawn microbes. The tile is drained when a microbe spawns.
+/// Nutrient level above which a tile can spawn microbes. Spawning consumes
+/// half the tile's nutrient store; the rest stays as surplus.
 const MICROBE_SPAWN_NUTRIENT_THRESHOLD: f32 = 0.3;
 /// Lower nutrient threshold for photosynthetic microbes: they need minerals
 /// but can grow with much less than chemotrophs (like real phytoplankton).
@@ -1833,15 +1834,18 @@ pub fn microbe_system(
                 }
                 // Determine microbe type based on tile conditions.
                 let light: f32 = env.light_grid.light(tx, ty).spectrum.bands.iter().sum();
+                // Founding charge: the tile pays half its nutrient store, the
+                // same rule spawn_initial_microbes uses; any surplus stays.
+                // The 30 energy grant below is an explicit outside subsidy.
                 let microbe_type = if tile.kind.is_water()
                     && tile.nutrients >= MICROBE_SPAWN_PHOTO_NUTRIENT_THRESHOLD
                     && light >= MICROBE_SPAWN_LIGHT_THRESHOLD
                 {
-                    grid.tile_mut(tx, ty).nutrients = 0.0;
+                    grid.tile_mut(tx, ty).nutrients *= 0.5;
                     Some(MicrobeType::Photosynthetic)
                 } else if tile.kind.is_water() && tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD
                 {
-                    grid.tile_mut(tx, ty).nutrients = 0.0;
+                    grid.tile_mut(tx, ty).nutrients *= 0.5;
                     Some(MicrobeType::Nutrient)
                 } else {
                     None
@@ -4917,6 +4921,342 @@ mod tests {
             debit
         );
         assert!((energy - MICROBE_MAX_ENERGY).abs() < 1e-3);
+    }
+
+    // ── Seeding and respawn audit tests (ECO-3) ──
+
+    /// App with `spawn_initial_microbes` and a crafted grid: rich illuminated
+    /// SunlitShallows rows, poor SunlitShallows water, rich HydrothermalVent
+    /// rows and poor vent water.
+    fn seeding_app(loaded_from_save: bool) -> App {
+        let settings = Settings::default();
+        let mut grid = WorldGrid::new(
+            settings.simulation.world_tiles_width,
+            settings.simulation.world_tiles_height,
+        );
+        for ty in 10..14 {
+            for tx in 0..grid.width {
+                let tile = grid.tile_mut(tx, ty);
+                tile.biome = Biome::SunlitShallows;
+                tile.nutrients = 1.0;
+            }
+        }
+        for ty in 14..16 {
+            for tx in 0..grid.width {
+                let tile = grid.tile_mut(tx, ty);
+                tile.biome = Biome::SunlitShallows;
+                tile.nutrients = 0.04;
+            }
+        }
+        for ty in 100..104 {
+            for tx in 0..grid.width {
+                let tile = grid.tile_mut(tx, ty);
+                tile.biome = Biome::HydrothermalVent;
+                tile.nutrients = 1.0;
+            }
+        }
+        for ty in 104..106 {
+            for tx in 0..grid.width {
+                let tile = grid.tile_mut(tx, ty);
+                tile.biome = Biome::HydrothermalVent;
+                tile.nutrients = 0.2;
+            }
+        }
+        let mut app = App::new();
+        app.insert_resource(settings)
+            .insert_resource(grid)
+            .insert_resource(SimStats::default())
+            .insert_resource(crate::save::LoadedFromSave(loaded_from_save))
+            .insert_resource(CreatureTextures::default())
+            .insert_resource(CreaturePartTextures::default())
+            .init_resource::<AnalyticsData>()
+            .add_systems(Update, spawn_initial_microbes);
+        app
+    }
+
+    #[test]
+    fn initial_seeding_halves_rich_tiles_and_skips_poor_water() {
+        let mut app = seeding_app(false);
+        app.update();
+        let settings = app.world().resource::<Settings>();
+        let (w, h) = (
+            settings.simulation.world_width,
+            settings.simulation.world_height,
+        );
+        let mut query = app.world_mut().query::<(&MicrobeType, &Position)>();
+        let mut photo = 0;
+        let mut chemo = 0;
+        for (microbe_type, pos) in query.iter(app.world()) {
+            let grid = app.world().resource::<WorldGrid>();
+            let (_, ty) = grid.world_to_tile(pos.0, w, h);
+            match microbe_type {
+                MicrobeType::Photosynthetic => {
+                    photo += 1;
+                    assert!(
+                        (10..14).contains(&ty),
+                        "phototroph spawned outside illuminated shallows"
+                    );
+                }
+                MicrobeType::Nutrient => {
+                    chemo += 1;
+                    assert!(
+                        (100..104).contains(&ty),
+                        "chemotroph spawned outside the vent biome"
+                    );
+                }
+            }
+        }
+        assert_eq!(photo, INITIAL_PHOTOTROPH_COUNT);
+        assert_eq!(chemo, INITIAL_CHEMOTROPH_COUNT);
+        assert_eq!(
+            app.world().resource::<SimStats>().biogenesis,
+            (INITIAL_PHOTOTROPH_COUNT + INITIAL_CHEMOTROPH_COUNT) as u64
+        );
+        let grid = app.world().resource::<WorldGrid>();
+        let mut photo_half = 0;
+        let mut photo_full = 0;
+        for ty in 10..14 {
+            for tx in 0..grid.width {
+                let nutrients = grid.tile(tx, ty).nutrients;
+                if (nutrients - 0.5).abs() < 1e-6 {
+                    photo_half += 1;
+                } else if (nutrients - 1.0).abs() < 1e-6 {
+                    photo_full += 1;
+                } else {
+                    panic!(
+                        "unexpected nutrient level {} at ({}, {})",
+                        nutrients, tx, ty
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            photo_half, INITIAL_PHOTOTROPH_COUNT,
+            "seeded tiles pay half"
+        );
+        assert_eq!(
+            photo_full,
+            4 * grid.width - INITIAL_PHOTOTROPH_COUNT,
+            "unseeded candidate tiles keep their surplus"
+        );
+        let mut vent_half = 0;
+        let mut vent_full = 0;
+        for ty in 100..104 {
+            for tx in 0..grid.width {
+                let nutrients = grid.tile(tx, ty).nutrients;
+                if (nutrients - 0.5).abs() < 1e-6 {
+                    vent_half += 1;
+                } else if (nutrients - 1.0).abs() < 1e-6 {
+                    vent_full += 1;
+                } else {
+                    panic!(
+                        "unexpected nutrient level {} at ({}, {})",
+                        nutrients, tx, ty
+                    );
+                }
+            }
+        }
+        assert_eq!(vent_half, INITIAL_CHEMOTROPH_COUNT);
+        assert_eq!(vent_full, 4 * grid.width - INITIAL_CHEMOTROPH_COUNT);
+        for ty in 14..16 {
+            for tx in 0..grid.width {
+                assert_eq!(grid.tile(tx, ty).nutrients, 0.04, "poor water untouched");
+            }
+        }
+        for ty in 104..106 {
+            for tx in 0..grid.width {
+                assert_eq!(
+                    grid.tile(tx, ty).nutrients,
+                    0.2,
+                    "poor vent water untouched"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn initial_seeding_skipped_when_world_loaded_from_save() {
+        let mut app = seeding_app(true);
+        app.update();
+        assert_eq!(
+            app.world_mut()
+                .query::<&Microbe>()
+                .iter(app.world())
+                .count(),
+            0
+        );
+        assert_eq!(app.world().resource::<SimStats>().biogenesis, 0);
+        let grid = app.world().resource::<WorldGrid>();
+        for ty in [10usize, 100usize] {
+            for tx in 0..grid.width {
+                assert_eq!(grid.tile(tx, ty).nutrients, 1.0, "tiles untouched");
+            }
+        }
+    }
+
+    #[test]
+    fn respawn_skips_poor_water_and_costs_nothing() {
+        let mut app = test_app();
+        step(&mut app, 240);
+        assert_eq!(
+            app.world_mut()
+                .query::<&Microbe>()
+                .iter(app.world())
+                .count(),
+            0,
+            "poor water must not respawn microbes"
+        );
+        assert_eq!(app.world().resource::<SimStats>().biogenesis, 0);
+    }
+
+    #[test]
+    fn respawn_rich_illuminated_water_spawns_phototroph_leaving_surplus() {
+        let mut app = test_app();
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let surface = crate::world::AIR_ROWS;
+            for tx in 0..grid.width {
+                grid.tile_mut(tx, surface).nutrients = 1.0;
+            }
+        }
+        let mut spawned = false;
+        for _ in 0..600 {
+            step(&mut app, 1);
+            if app
+                .world_mut()
+                .query::<&Microbe>()
+                .iter(app.world())
+                .count()
+                > 0
+            {
+                spawned = true;
+                break;
+            }
+        }
+        assert!(
+            spawned,
+            "a rich illuminated tile should eventually respawn a microbe"
+        );
+        let mut q = app
+            .world_mut()
+            .query::<(&MicrobeType, &Position, &Energy)>();
+        let (microbe_type, pos, energy) = q.iter(app.world()).next().unwrap();
+        assert_eq!(*microbe_type, MicrobeType::Photosynthetic);
+        assert_eq!(
+            energy.current, 30.0,
+            "respawned microbe holds the documented outside grant"
+        );
+        let grid = app.world().resource::<WorldGrid>();
+        let (tx, ty) = grid.world_to_tile(pos.0, 2400.0, 2400.0);
+        assert_eq!(ty, crate::world::AIR_ROWS);
+        assert!(
+            (grid.tile(tx, ty).nutrients - 0.5).abs() < 1e-6,
+            "successful spawn must leave the tile surplus, got {}",
+            grid.tile(tx, ty).nutrients
+        );
+        assert_eq!(app.world().resource::<SimStats>().biogenesis, 1);
+    }
+
+    #[test]
+    fn respawn_rich_dark_water_spawns_chemotroph_leaving_surplus() {
+        let mut app = test_app();
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            for ty in 60..62 {
+                for tx in 0..grid.width {
+                    grid.tile_mut(tx, ty).nutrients = 1.0;
+                }
+            }
+        }
+        let mut spawned = false;
+        for _ in 0..600 {
+            step(&mut app, 1);
+            if app
+                .world_mut()
+                .query::<&Microbe>()
+                .iter(app.world())
+                .count()
+                > 0
+            {
+                spawned = true;
+                break;
+            }
+        }
+        assert!(
+            spawned,
+            "a rich dark tile should eventually respawn a microbe"
+        );
+        let mut q = app
+            .world_mut()
+            .query::<(&MicrobeType, &Position, &Energy)>();
+        let (microbe_type, pos, energy) = q.iter(app.world()).next().unwrap();
+        assert_eq!(*microbe_type, MicrobeType::Nutrient);
+        assert_eq!(energy.current, 30.0);
+        let grid = app.world().resource::<WorldGrid>();
+        let (tx, ty) = grid.world_to_tile(pos.0, 2400.0, 2400.0);
+        assert!((60..62).contains(&ty));
+        assert!(
+            (grid.tile(tx, ty).nutrients - 0.5).abs() < 1e-6,
+            "successful spawn must leave the tile surplus, got {}",
+            grid.tile(tx, ty).nutrients
+        );
+        assert_eq!(app.world().resource::<SimStats>().biogenesis, 1);
+    }
+
+    #[test]
+    fn respawn_skips_blocked_tiles_at_zero_cost() {
+        let mut app = test_app();
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            grid.tile_mut(60, 60).kind = crate::world::TileKind::Stone;
+            grid.tile_mut(60, 60).nutrients = 1.0;
+        }
+        step(&mut app, 240);
+        assert_eq!(
+            app.world_mut()
+                .query::<&Microbe>()
+                .iter(app.world())
+                .count(),
+            0,
+            "blocked tiles must not respawn microbes"
+        );
+        assert_eq!(app.world().resource::<SimStats>().biogenesis, 0);
+        let grid = app.world().resource::<WorldGrid>();
+        assert_eq!(
+            grid.tile(60, 60).nutrients,
+            1.0,
+            "rejected spawns must not touch the tile"
+        );
+    }
+
+    #[test]
+    fn respawn_full_population_spawns_nothing() {
+        let mut app = test_app();
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            for ty in 60..62 {
+                for tx in 0..grid.width {
+                    grid.tile_mut(tx, ty).nutrients = 1.0;
+                }
+            }
+        }
+        for i in 0..MICROBE_MAX_POPULATION {
+            let x = (i % 25) as f32 * 80.0 - 960.0;
+            let y = -600.0 - (i / 25) as f32 * 20.0;
+            spawn_microbe(&mut app, Vec2::new(x, y), MicrobeType::Photosynthetic, 5.0);
+        }
+        step(&mut app, 135);
+        assert_eq!(
+            app.world_mut()
+                .query::<&Microbe>()
+                .iter(app.world())
+                .count(),
+            MICROBE_MAX_POPULATION,
+            "a full population must not respawn"
+        );
+        assert_eq!(app.world().resource::<SimStats>().biogenesis, 0);
+        let grid = app.world().resource::<WorldGrid>();
+        assert_eq!(grid.tile(60, 60).nutrients, 1.0, "rich tiles untouched");
     }
 
     // ── Abiogenesis diet bias tests ──
