@@ -163,3 +163,17 @@ Run `python scripts/verify_reef_replay.py` from the repository root for a one-mi
 | Closed | 1 / 0 / 106 | 1 / 0 / 2 | 0 / 0 / 0 | 140 / 136 / 158 |
 
 The open 777 tank hit the cap after losing all original families. Closed 777 went extinct. Both 2026 runs retained two roots without introductions. For ECO-8 compare 777 and 2026 on opportunities, voluntary attempts, successful bites and credited energy by diet. Keep open recruitment enabled by default. Test observation with identical seeds and avoid treating gross intake as stored energy.
+
+## ECO-8 idle access
+
+At d0a252f the effort gate still skipped opportunity checks for non-eaters. Registered families now use the same reach, diet, lock and food gates while idle, stopping before consumption. Untracked idle animals retain the early exit. Each animal counts at most one encounter per tick. The local review confirmed the gate. Tests cover tile access without effort, two reachable microbes, incompatible diet and unchanged energy against a control.
+
+Closed one-minute trial with REEF_TRACE enabled, 64 original families per seed. The release suite passed 219 library tests with 5 ignored plus the species integration test. Compared with the isolated ECO-7b closed run, all 10,800 trace rows and 195 existing summaries matched. New faudit rows were checked separately.
+
+| Seed | Animal ticks | Attempts | Edible encounters | Ingestions | Idle opportunities |
+|---|---|---|---|---|---|
+| 42 | 97557 | 56891 | 75950 | 41618 | 34332 |
+| 777 | 93333 | 63923 | 63418 | 39288 | 24130 |
+| 2026 | 120439 | 79414 | 98263 | 60953 | 37310 |
+
+Idle opportunities equal encounters minus ingestion ticks under the current gates. This includes animals with adequate reserves. It does not establish why a family starved. Cross-tabulate with low reserve and food source next. A missed opportunity can coexist with an incompatible food nearby.

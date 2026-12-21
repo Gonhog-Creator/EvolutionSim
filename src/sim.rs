@@ -606,10 +606,10 @@ pub struct FamilyAuditRecord {
     pub low_reserve_ticks: u64,
     /// Observed ticks where the creature tried to eat (eat effort >= 0.01).
     pub attempts: u64,
-    /// Attempt ticks where at least one nearby item passed reach, diet and
+    /// Observed ticks where at least one nearby item passed reach, diet and
     /// remaining-food checks.
     pub edible_encounters: u64,
-    /// Attempt ticks with at least one credited bite.
+    /// Attempt ticks with at least one ingestion, including clipped gains.
     pub ingestions: u64,
     /// Energy actually stored per tick (post-bite minus pre-bite, after the
     /// capacity clamp), summed over family members.
@@ -667,7 +667,7 @@ pub fn forage_system(
     all_creatures.clear();
     already_eating.clear();
 
-    for (
+    'forager: for (
         creature_entity,
         pos,
         mut energy,
@@ -690,30 +690,34 @@ pub fn forage_system(
         let starving = energy.current < energy.max * 0.3;
         let critical_hunger = energy.current < energy.max * 0.1;
         let eat_effort = actions.eat.clamp(0.0, 1.0);
-        if let Some(audit) = audit.as_mut()
-            && let Some(rec) = audit.families.get_mut(&line.root)
-        {
+        let attempting = eat_effort >= 0.01;
+        let mut record = audit.as_mut().and_then(|a| a.families.get_mut(&line.root));
+        if let Some(rec) = record.as_mut() {
             rec.observed_ticks += 1;
-            if starving {
-                rec.low_reserve_ticks += 1;
-            }
-            if eat_effort >= 0.01 {
-                rec.attempts += 1;
-            }
-        }
-        if eat_effort < 0.01 {
+            rec.low_reserve_ticks += u64::from(starving);
+            rec.attempts += u64::from(attempting);
+        } else if !attempting {
             continue;
         }
+
+        // Reuse the actual reach and diet gates on idle audit ticks. Stop at
+        // the first eligible item before draining food or updating the lock.
+        let mut counted = false;
+        let mut observe_opportunity = || {
+            if !counted && let Some(rec) = record.as_mut() {
+                rec.edible_encounters += 1;
+                counted = true;
+            }
+        };
 
         let mut gained_plant = 0.0f32;
         let mut gained_meat = 0.0f32;
         let mut gained_nutrient = 0.0f32;
         let mut gained_microbe = 0.0f32;
         let mut gained_tile = 0.0f32;
-        let mut edible_encounter = false;
 
         // Update eating timer if already eating.
-        if let Some(mut eating) = eating_opt {
+        if attempting && let Some(mut eating) = eating_opt {
             eating.elapsed += dt;
             already_eating.insert(creature_entity);
         }
@@ -765,7 +769,10 @@ pub fn forage_system(
 
                     // Gradual eating: drain rate scales with creature-to-food size ratio
                     // and the neural eat action. No mouth means no eating.
-                    edible_encounter = true;
+                    observe_opportunity();
+                    if !attempting {
+                        continue 'forager;
+                    }
                     let creature_visual = 8.0 * phenotype.0.size;
                     let size_ratio = (creature_visual / bud.base_size).clamp(0.1, 2.0);
                     let drain = (EAT_RATE * size_ratio * eat_effort * dt).min(bud.remaining);
@@ -841,7 +848,10 @@ pub fn forage_system(
                     let skip_microbe =
                         strongly_locked && lock.dominant_type.is_some_and(|d| d != food_type);
                     if !skip_microbe && microbe_energy.current > 0.0 {
-                        edible_encounter = true;
+                        observe_opportunity();
+                        if !attempting {
+                            continue 'forager;
+                        }
                         let consumed =
                             (NUTRIENT_DRAIN * dt * phenotype.0.metabolism * 5.0 * eat_effort)
                                 .min(microbe_energy.current);
@@ -904,7 +914,10 @@ pub fn forage_system(
                     strongly_locked && lock.dominant_type.is_some_and(|d| d != nutrient_type);
 
                 if !skip_nutrients {
-                    edible_encounter = true;
+                    observe_opportunity();
+                    if !attempting {
+                        continue 'forager;
+                    }
                     let consumed =
                         (NUTRIENT_DRAIN * dt * phenotype.0.metabolism).min(tile.nutrients);
                     tile.nutrients -= consumed;
@@ -957,9 +970,7 @@ pub fn forage_system(
         if ate_this_frame {
             eating_entities.insert(creature_entity);
         }
-        if let Some(audit) = audit.as_mut()
-            && let Some(rec) = audit.families.get_mut(&line.root)
-        {
+        if attempting && let Some(rec) = record {
             if ate_this_frame {
                 rec.feeding_ticks += 1;
                 rec.food_plant += gained_plant;
@@ -970,9 +981,6 @@ pub fn forage_system(
                 rec.ingestions += 1;
             } else {
                 rec.hungry_ticks += 1;
-            }
-            if edible_encounter {
-                rec.edible_encounters += 1;
             }
             let gross = gained_plant + gained_meat + gained_nutrient;
             let credited = (energy.current - energy_before).max(0.0);
@@ -4018,14 +4026,14 @@ mod tests {
 
     #[test]
     fn forage_audit_classifies_each_observed_tick_once() {
-        // No eat effort beside food: observed, but no attempt or encounter.
+        // Available tile food is observable even without a feeding attempt.
         let (mut app, _) = forage_setup(true, 0.0, 50.0, FOOD_NUTRIENT, 0.5);
         step(&mut app, 1);
         let rec = forage_record(&app);
         assert_eq!(rec.observed_ticks, 1);
         assert_eq!(rec.low_reserve_ticks, 0);
         assert_eq!(rec.attempts, 0);
-        assert_eq!(rec.edible_encounters, 0);
+        assert_eq!(rec.edible_encounters, 1);
         assert_eq!(rec.ingestions, 0);
         assert_eq!(rec.hungry_ticks, 0);
         assert_eq!(rec.feeding_ticks, 0);
@@ -4152,6 +4160,36 @@ mod tests {
             rec.energy_credited
         );
         assert!((rec.energy_overflow - rec.food_plant).abs() < 1e-3);
+    }
+
+    #[test]
+    fn idle_opportunities_preserve_microbes_and_count_once() {
+        for mask in [FOOD_NUTRIENT, FOOD_PLANT] {
+            let (mut app, animal) = forage_setup(true, 0.0, 50.0, mask, 0.0);
+            let (mut control, twin) = forage_setup(false, 0.0, 50.0, mask, 0.0);
+            for pos in [Vec2::ZERO, Vec2::X] {
+                spawn_microbe(&mut app, pos, MicrobeType::Nutrient, 5.0);
+                spawn_microbe(&mut control, pos, MicrobeType::Nutrient, 5.0);
+            }
+            step(&mut app, 1);
+            step(&mut control, 1);
+            let rec = forage_record(&app);
+            assert_eq!(rec.edible_encounters, u64::from(mask == FOOD_NUTRIENT));
+            assert_eq!((rec.attempts, rec.ingestions, rec.hungry_ticks), (0, 0, 0));
+            assert_eq!(
+                app.world().get::<Energy>(animal).unwrap().current,
+                control.world().get::<Energy>(twin).unwrap().current
+            );
+            let totals = |app: &mut App| {
+                let world = app.world_mut();
+                world
+                    .query_filtered::<&Energy, With<Microbe>>()
+                    .iter(world)
+                    .map(|energy| energy.current)
+                    .sum::<f32>()
+            };
+            assert_eq!(totals(&mut app), totals(&mut control));
+        }
     }
 
     #[test]
