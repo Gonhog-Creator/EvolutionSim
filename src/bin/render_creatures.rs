@@ -54,6 +54,7 @@ fn minimal_phenotype(color: [f32; 3], eye_count: usize, food_mask: u8) -> Phenot
         attack_power: 1.0,
         turn_rate: 2.0,
         maturation_period: 30.0,
+        maternal_investment: 0.4,
     }
 }
 

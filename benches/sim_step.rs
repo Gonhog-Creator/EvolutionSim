@@ -163,8 +163,14 @@ fn build_app(seed: u64, n_creatures: usize, with_pipeline: bool) -> App {
         let genome = Genome::from_rng(&mut rng);
         let x = (i % cols) as f32 * (world_w / cols as f32) - world_w / 2.0;
         let y = (i / cols) as f32 * (world_w / cols as f32) - world_w / 2.0;
-        app.world_mut()
-            .spawn(CreatureBundle::new(Vec2::new(x, y), genome, &mut rng, None));
+        let max = 60.0 + 40.0 * genome.decode().size;
+        app.world_mut().spawn(CreatureBundle::new(
+            Vec2::new(x, y),
+            genome,
+            &mut rng,
+            None,
+            max * 0.85,
+        ));
     }
     app
 }

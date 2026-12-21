@@ -991,8 +991,9 @@ impl CreatureBundle {
     pub fn new(
         position: Vec2,
         genome: Genome,
-        rng: &mut impl RngExt,
+        _rng: &mut impl RngExt,
         opt_species_id: Option<crate::genome::SpeciesId>,
+        initial_energy: f32,
     ) -> Self {
         let phenotype = genome.decode();
         let brain = Brain::from_seed(phenotype.neural_seed);
@@ -1001,7 +1002,10 @@ impl CreatureBundle {
         let color = pigment(phenotype.color);
         // Energy scales with creature size so deaths are staggered.
         let max_energy = 60.0 + 40.0 * phenotype.size;
-        let start_energy = max_energy * rng.random_range(0.7f32..1.0f32);
+        // Birth energy is no longer drawn from nothing: every caller funds the
+        // newborn explicitly (maternal endowment, founding microbe charge or a
+        // documented import subsidy), so energy is conserved across births.
+        let start_energy = initial_energy.min(max_energy);
         let species_id =
             opt_species_id.unwrap_or_else(|| crate::genome::SpeciesId::from_genome(&genome));
         let (dominant_type, specialization) = match derive_diet(phenotype.food_mask) {

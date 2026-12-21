@@ -662,6 +662,7 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
                     genome.clone(),
                     &mut load_rng,
                     rec.species,
+                    rec.energy,
                 ),
                 DespawnOnExit(AppState::InGame),
             ))
@@ -1797,7 +1798,13 @@ fn load_system(
 
         let id = commands
             .spawn((
-                CreatureBundle::new(Vec2::new(rec.x, rec.y), genome, &mut load_rng, rec.species),
+                CreatureBundle::new(
+                    Vec2::new(rec.x, rec.y),
+                    genome,
+                    &mut load_rng,
+                    rec.species,
+                    rec.energy,
+                ),
                 DespawnOnExit(AppState::InGame),
             ))
             .id();

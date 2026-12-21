@@ -71,6 +71,11 @@ pub struct Phenotype {
     /// Seconds from birth to full maturity. Juveniles deal less damage and
     /// take more damage until they finish maturing. (5..60)
     pub maturation_period: f32,
+    /// Fraction of the mother's max energy endowed to each offspring at
+    /// birth. The endowment is paid entirely from the mother's energy store
+    /// plus a reproductive overhead, so it is the evolvable lever balancing
+    /// offspring quality against brood frequency. (0.2..0.6)
+    pub maternal_investment: f32,
 }
 
 /// Decoded body plan — pseudo-segmented visual layout derived from genome bytes.
@@ -330,6 +335,7 @@ const OFF_MATURATION: usize = 43; // seconds from birth to maturity (5..60)
 const OFF_MOUTH_SIZE: usize = 44; // mouth size controls eat effectiveness
 const OFF_JAW_SIZE: usize = 45; // jaw size controls attack effectiveness
 const OFF_GLAND_SIZE: usize = 46; // gland size controls pheromone emission effectiveness
+const OFF_MATERNAL: usize = 47; // maternal investment: fraction of the mother's max energy endowed to each offspring
 
 fn map_byte(b: u8, lo: f32, hi: f32) -> f32 {
     lo + (b as f32 / 255.0) * (hi - lo)
@@ -425,6 +431,16 @@ impl Genome {
             attack_power: map_byte(self.bytes[OFF_ATTACK_POWER], 0.5, 3.0),
             turn_rate: 3.0 / size.max(0.1),
             maturation_period: map_byte(self.bytes[OFF_MATURATION], 5.0, 60.0),
+            // Floor at 0.2: mothers may not endow less than 20% of their max
+            // energy per offspring, bounding the r-strategy edge — cheaper
+            // young would turn "pump out children" into the dominant strategy
+            // regardless of offspring survival. Ceiling 0.6: the sim has no
+            // post-birth provisioning, so offspring must be independent at
+            // birth; real breeders whose young fend for themselves invest a
+            // few percent (fish) to ~30% (mammals, per litter) of adult body
+            // energy. Within that band selection tunes the trade-off between
+            // brood size and offspring survival.
+            maternal_investment: map_byte(self.bytes[OFF_MATERNAL], 0.2, 0.6),
         }
     }
 
@@ -476,6 +492,7 @@ impl Genome {
             OFF_MOUTH_SIZE,
             OFF_JAW_SIZE,
             OFF_GLAND_SIZE,
+            OFF_MATERNAL,
         ] {
             if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
                 let delta = gaussian(rng, params.field_sigma);
