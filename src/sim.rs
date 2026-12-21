@@ -3292,12 +3292,40 @@ mod tests {
             app.update();
             let dt = app.world().resource::<Time<Fixed>>().timestep();
             app.insert_resource(TimeUpdateStrategy::ManualDuration(dt));
+            let trace = std::env::var_os("REEF_TRACE").is_some();
             for minute in 1..=minutes {
                 let mut times = Vec::with_capacity(3600);
                 for _ in 0..3600 {
                     let now = Instant::now();
                     app.update();
                     times.push(now.elapsed().as_micros());
+                    if trace {
+                        use std::hash::{DefaultHasher, Hash, Hasher};
+                        let world = app.world_mut();
+                        let mut rows = world
+                            .query::<(Entity, &Position, Option<&Energy>, Option<&FoodBud>)>()
+                            .iter(world)
+                            .map(|(e, p, en, b)| {
+                                (
+                                    e.to_bits(),
+                                    p.0.x.to_bits(),
+                                    p.0.y.to_bits(),
+                                    en.map(|v| v.current.to_bits()),
+                                    b.map(|v| v.remaining.to_bits()),
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        rows.sort_unstable();
+                        let mut hash = DefaultHasher::new();
+                        rows.hash(&mut hash);
+                        println!(
+                            "trace,{seed},{minute},{},{},{},{}",
+                            times.len(),
+                            world.resource::<SimRng>().0.get_word_pos(),
+                            rows.len(),
+                            hash.finish()
+                        );
+                    }
                 }
                 times.sort_unstable();
                 let world = app.world_mut();

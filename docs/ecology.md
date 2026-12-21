@@ -123,3 +123,28 @@ Correction to ECO-6: three samples overcounted by one and two by two. Death remo
 [New measurements](../experiments/reef/results_eco7.csv) pass the new balance assertion at all 60 minute samples. At ten minutes open populations were 300 / 300 / 20 and closed were 1 / 0 / 300. The ceiling is 300. Large changes from ECO-6 cannot be explained by corpse counts. Do not infer a balance improvement.
 
 Repeat the closed command with REEF_MINUTES=1. First minute counts in logs/eco7_counts_1.log were 7 / 9 / 18 versus 8 / 10 / 16 in logs/eco7_repeat.log, same code and seeds. Next compare two fresh runs at identical duration, tracing the first differing tick with sorted entity observations. Inspect fixed system ordering, random streams and plant updates before changing intake or drawing conclusions about persistence. Keep open founder recruitment.
+
+## ECO-7 tick trace
+
+Two independent closed one-minute runs on c758621 plus diagnostic code passed all population checks. The release suite passed 213 tests with 5 ignored. Compare only runs built with the same compiler and code. Trace mode hashes sorted entity IDs, positions, optional energy and remaining food for entities with Position. It also records their count and the SimRng word offset. Equal offsets do not prove identical draws. Avoid trace mode during performance measurements.
+
+```powershell
+$env:REEF_TRACE="1"
+$env:REEF_CLOSED="1"
+$env:REEF_MINUTES="1"
+foreach ($i in 1,2) {
+    cargo test --release --locked --lib reef_trial -- --ignored --nocapture *> "logs/trace7_$i.log"
+}
+Remove-Item Env:REEF_TRACE
+python scripts/compare_reef_trace.py logs/trace7_1.log logs/trace7_2.log
+```
+
+The comparator returned 1 for different traces and 0 for 10,800 matching self-comparison rows. First differences in this pair follow. A dash means no difference observed through tick 3,600.
+
+| Seed | State digest | Positioned entity count | RNG word offset |
+|---|---|---|---|
+| 42 | 51 | 387 | 556 |
+| 777 | 71 | - | - |
+| 2026 | 2 | 38 | 38 |
+
+Start with seed 2026. Inspect sorted rows around the first difference to distinguish ID order from physical changes. Compare individual systems only after identifying the affected component. These ticks describe this pair and may change on rerun. No balance changes.
