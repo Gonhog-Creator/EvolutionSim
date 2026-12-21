@@ -70,7 +70,7 @@ For the pending entity tool, check that both logs contain `trow,` before running
 | ECO-7b | Reproduce one divergence and identify the first writer. | Repeat one-minute open and closed runs twice each for all three seeds. Compare non-timing fields and traces. Confirm with ten-minute runs before promoting a baseline. |
 | ECO-8a | Test no effort with accessible food, effort with unreachable food, wrong diet, and successful bite. | Each observed animal tick is classified once. Attempts and opportunities remain independent. Audit on/off leaves simulation results unchanged. |
 | ECO-8b | Test full, nearly full and empty reserves for each food source. | With 0.25 headroom and 1 gross gain, record 0.25 credited and 0.75 overflow. No negative credit or invented resource. |
-| ECO-9 | Inventory every bud constructor in [plants.rs](../src/plants.rs), including preview and load paths. | Establish a funded initial-bud rule, prove no double charging after restore, test darkness and empty reserves. |
+| ECO-9 | Inventory closed: all 10 `FoodBud` constructor sites documented with funding status in [plants.md](plants.md#eco-9--bud-constructor-inventory-2026-12-21-ec66e4c). Key findings: tip leaf clusters are edible 1.0-energy imports (contradicts the no-calories note), initial and continuous buds are unfunded, preview starts full, both restore paths are clean. Darkness/empty-reserve and no-double-charge covered by `bud_growth_needs_light_and_chemicals_and_never_grows_full_buds`. Rule changes (edible leaves, funded initial buds) are deferred until the ECO-7 replay baseline lands. | Establish a funded initial-bud rule, prove no double charging after restore, test darkness and empty reserves. |
 
 ## Handoff format
 

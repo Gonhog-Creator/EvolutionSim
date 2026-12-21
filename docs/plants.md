@@ -67,6 +67,34 @@ Measure 50, 200 and 600 plants at several visible node counts. Include a dense g
 - Share materials, cache blade geometry and batch static stems by chunk. Rebuild only changed branches. Use near meshes, mid-distance ribbons and distant canopy coverage. Never cull biological activity based on the camera.
 - Run the gallery after each art change. Keep a frozen map, a living chamber and a save/restore scene. Compare silhouettes, movement and attachment overlays. Keep threshold changes separate from the implementation.
 
+## ECO-9 • Bud constructor inventory (2026-12-21, `ec66e4c`)
+
+Every `FoodBud` construction site and its funding status. Growth after spawn is funded by `bud_growth_system` through `assimilate`, which debits tile nutrients, CO2, H2S and CH4 and returns nothing in a dark or depleted tile.
+
+| Site | Path | Initial `remaining` | Funded? |
+|---|---|---|---|
+| `spawn_kelp_style` | world spawn | `bud_energy_min` | No — free import at plant creation |
+| `spawn_stalactite_style` | world spawn | none — stalactites start budless | — |
+| `grow_stalactites` | live growth | `bud_energy_min` per revealed tip | No — free import per node |
+| `grow_l_systems` → `spawn_leaf_cluster` | live growth | `1.0` per terminal tip | No — free import per node |
+| `continuous_budding` | live growth | `bud_energy_min` per new bud | No — free import per bud |
+| `spawn_plant_preview` | preview (`#[allow(dead_code)]`) | `bud_energy_max` | No — and inconsistent with live spawn |
+| `spawn_test_plants` | deterministic chambers | `bud_energy_min` | No |
+| `spawn_kelp_style_with_genome` | spore reproduction | `bud_energy_min` | No |
+| `sim.rs` corpse meat | death | `meat_energy` | Funded from the corpse's energy |
+| `save.rs` (both restore paths) | load | recorded `remaining` | Restored, not created — no double charge |
+
+Test fixtures in `sim.rs` and `plants.rs` tests also construct buds; they are not simulation paths.
+
+Findings:
+
+1. **Leaf clusters are edible food.** `spawn_leaf_cluster` creates a real `FoodBud` with 1.0 energy at every terminal tip of growing kelp-style plants, and the eating system consumes it as `FoodType::Plant`. This contradicts the Milestone 1 note that decorative leaves carry "no extra harvestable calories". Every revealed tip is an unfunded 1.0-energy import.
+2. **Initial and continuous buds are unfunded imports.** Root buds, stalactite tip buds and `continuous_budding` buds all start at `bud_energy_min` without debiting any store. Only later growth is funded.
+3. **Preview inconsistency.** `spawn_plant_preview` funds the root bud to `bud_energy_max` while every live path starts at `bud_energy_min`.
+4. **Restore is clean.** Both save paths rebuild buds from recorded `remaining`; `bud_growth_system` skips buds already at `max_energy`, so a restored full bud is never topped up. Covered by `bud_growth_needs_light_and_chemicals_and_never_grows_full_buds` in `plants.rs`, which also proves no growth in darkness or empty tile reserves and that funded growth debits the tile.
+
+Rule decisions (deferred while the ECO-7 replay is in flight, since they change trial results): whether tip leaves should be edible, and whether initial and continuous buds should be debited from the parent plant or the tile. Do not change them before the replay baseline lands.
+
 ## Recommended next change
 
 Start with the mesh-bud save test and the two-ancestor chamber. They expose the highest-risk mismatch between the rendered organism and edible simulation state. Then build the kelp silhouette as a complete vertical slice before expanding the other families. Defer a new engine until the profiling shows which existing systems fail.

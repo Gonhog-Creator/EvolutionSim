@@ -4043,6 +4043,114 @@ mod tests {
     }
 
     #[test]
+    fn bud_growth_needs_light_and_chemicals_and_never_grows_full_buds() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default());
+        let settings = Settings::default();
+        let (tw, th) = (
+            settings.simulation.world_tiles_width,
+            settings.simulation.world_tiles_height,
+        );
+        app.insert_resource(settings);
+        app.insert_resource(WorldGrid::new(tw, th));
+        app.insert_resource(LightGrid::new(tw, th));
+        app.insert_resource(crate::state::SystemTimings::default());
+        app.add_systems(Update, bud_growth_system);
+
+        // Center of a tile in the default 2400x2400 world, mapped through
+        // world_to_tile (y is flipped) so the system reads the tile we set up.
+        let pos = Position(Vec2::new(10.0, 10.0));
+        let (tx, ty) = {
+            let grid = app.world().resource::<WorldGrid>();
+            grid.world_to_tile(
+                pos.0,
+                app.world().resource::<Settings>().simulation.world_width,
+                app.world().resource::<Settings>().simulation.world_height,
+            )
+        };
+        let plant = app
+            .world_mut()
+            .spawn((Plant, crate::components::PlantPhenotype(sample_phenotype())))
+            .id();
+        let spawn_bud_at = |app: &mut App, remaining: f32, max: f32, rate: f32, node: usize| {
+            app.world_mut()
+                .spawn((
+                    FoodBud {
+                        remaining,
+                        max_energy: max,
+                        base_size: 4.0,
+                        is_meat: false,
+                        growth_rate: rate,
+                        plant: Some(plant),
+                        attached_node: Some(node),
+                        offset_along: 0.0,
+                    },
+                    pos,
+                ))
+                .id()
+        };
+        let hungry = spawn_bud_at(&mut app, 5.0, 20.0, 0.2, 0);
+        let leaf = spawn_bud_at(&mut app, 1.0, 1.0, 0.0, 1);
+        let full = spawn_bud_at(&mut app, 20.0, 20.0, 0.2, 2);
+        let read = |app: &App, id: Entity| app.world().get::<FoodBud>(id).unwrap().remaining;
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(1.0));
+        app.update();
+
+        // Darkness and empty tile reserves: no growth and no debit.
+        {
+            let grid = app.world().resource::<WorldGrid>();
+            let tile = grid.tile(tx, ty);
+            assert!((tile.co2 - 0.5).abs() < 1e-6);
+            assert_eq!(tile.nutrients, 0.0);
+        }
+        assert_eq!(read(&app, hungry), 5.0);
+        assert_eq!(read(&app, leaf), 1.0);
+        assert_eq!(read(&app, full), 20.0);
+
+        // Sunlit, nutrient-rich tile: only the unfilled bud grows, paid in CO2
+        // and nutrients. Decorative and full buds never gain energy.
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let tile = grid.tile_mut(tx, ty);
+            tile.temperature = 25.0;
+            tile.co2 = 1.0;
+            tile.nutrients = 1.0;
+        }
+        {
+            let mut light = app.world_mut().resource_mut::<LightGrid>();
+            let index = ty * light.width + tx;
+            let bands = &mut light.levels[index].spectrum.bands;
+            let fill = 8.0 / bands.len() as f32;
+            bands.iter_mut().for_each(|band| *band = fill);
+        }
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(1.0));
+        app.update();
+
+        let grown = read(&app, hungry);
+        assert!(grown > 5.0, "bud should grow in a lit, rich tile");
+        assert!(grown < 20.0);
+        assert_eq!(read(&app, leaf), 1.0, "decorative leaf buds never grow");
+        assert_eq!(
+            read(&app, full),
+            20.0,
+            "full buds are never topped up again"
+        );
+        {
+            let grid = app.world().resource::<WorldGrid>();
+            let tile = grid.tile(tx, ty);
+            assert!(
+                tile.nutrients < 1.0 && tile.co2 < 1.0,
+                "growth is paid from the tile"
+            );
+        }
+    }
+
+    #[test]
     fn bud_sites_follow_revealed_branches() {
         let mut world = World::new();
         let root = world.spawn_empty().id();
