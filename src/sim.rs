@@ -3448,6 +3448,25 @@ mod tests {
                     rec.ended.map(|t| format!("{t:.1}")).unwrap_or_default(),
                 );
             }
+            // ECO-8 food access and credit: additive rows, parsed by nothing
+            // yet, so existing reef/family consumers stay stable.
+            println!(
+                "faudit,seed,root,observed,low_reserve,attempts,edible_encounters,ingestions,energy_credited,energy_overflow,food_microbe,food_tile"
+            );
+            for (root, rec) in &audit.families {
+                println!(
+                    "faudit,{seed},{root},{},{},{},{},{},{:.2},{:.2},{:.2},{:.2}",
+                    rec.observed_ticks,
+                    rec.low_reserve_ticks,
+                    rec.attempts,
+                    rec.edible_encounters,
+                    rec.ingestions,
+                    rec.energy_credited,
+                    rec.energy_overflow,
+                    rec.food_microbe,
+                    rec.food_tile,
+                );
+            }
         }
     }
     #[test]
