@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::genome::{Genome, Phenotype, SpeciesId, derive_diet};
 use crate::state::SimStats;
@@ -399,9 +399,15 @@ impl LatinNameGenerator {
 }
 
 /// The full genealogy tree of all observed species.
+/// `nodes` is a `BTreeMap` so iteration order is deterministic across
+/// processes: `register_birth` scans living species in map order and the
+/// first match within the split threshold wins, so a `HashMap`'s per-process
+/// `RandomState` used to assign different species IDs to identical newborns
+/// in different runs (ECO-7). `SpeciesId` is a `u64`, so ascending-ID order
+/// is a stable total order.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GenealogyTree {
-    pub nodes: HashMap<SpeciesId, SpeciesNode>,
+    pub nodes: BTreeMap<SpeciesId, SpeciesNode>,
     pub root_species: Vec<SpeciesId>,
 }
 

@@ -3,7 +3,17 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 /// Unique identifier for a species, derived from genome hash.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, bevy::prelude::Component, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    bevy::prelude::Component,
+    Serialize,
+    Deserialize,
 )]
 pub struct SpeciesId(pub u64);
 
