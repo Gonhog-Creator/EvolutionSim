@@ -600,6 +600,26 @@ pub struct FamilyAuditRecord {
     pub hungry_ticks: u64,
     /// Creature-ticks with at least one intake.
     pub feeding_ticks: u64,
+    /// Creature-ticks observed by forage, independent of the eat gate.
+    pub observed_ticks: u64,
+    /// Observed ticks with reserves below the starving threshold.
+    pub low_reserve_ticks: u64,
+    /// Observed ticks where the creature tried to eat (eat effort >= 0.01).
+    pub attempts: u64,
+    /// Attempt ticks where at least one nearby item passed reach, diet and
+    /// remaining-food checks.
+    pub edible_encounters: u64,
+    /// Attempt ticks with at least one credited bite.
+    pub ingestions: u64,
+    /// Energy actually stored per tick (post-bite minus pre-bite, after the
+    /// capacity clamp), summed over family members.
+    pub energy_credited: f32,
+    /// Gross gains the capacity clamp refused, summed over family members.
+    pub energy_overflow: f32,
+    /// Gross microbe intake, kept separate from tile nutrients.
+    pub food_microbe: f32,
+    /// Gross tile nutrient intake, kept separate from microbe intake.
+    pub food_tile: f32,
     pub starved: u64,
     pub aged: u64,
     pub combat: u64,
@@ -666,7 +686,21 @@ pub fn forage_system(
 
         all_creatures.push(creature_entity);
 
+        let energy_before = energy.current;
+        let starving = energy.current < energy.max * 0.3;
+        let critical_hunger = energy.current < energy.max * 0.1;
         let eat_effort = actions.eat.clamp(0.0, 1.0);
+        if let Some(audit) = audit.as_mut()
+            && let Some(rec) = audit.families.get_mut(&line.root)
+        {
+            rec.observed_ticks += 1;
+            if starving {
+                rec.low_reserve_ticks += 1;
+            }
+            if eat_effort >= 0.01 {
+                rec.attempts += 1;
+            }
+        }
         if eat_effort < 0.01 {
             continue;
         }
@@ -674,6 +708,9 @@ pub fn forage_system(
         let mut gained_plant = 0.0f32;
         let mut gained_meat = 0.0f32;
         let mut gained_nutrient = 0.0f32;
+        let mut gained_microbe = 0.0f32;
+        let mut gained_tile = 0.0f32;
+        let mut edible_encounter = false;
 
         // Update eating timer if already eating.
         if let Some(mut eating) = eating_opt {
@@ -681,8 +718,6 @@ pub fn forage_system(
             already_eating.insert(creature_entity);
         }
 
-        let starving = energy.current < energy.max * 0.3;
-        let critical_hunger = energy.current < energy.max * 0.1;
         let flex = phenotype.0.dietary_flexibility;
         let max_lock = (1.0 - flex * 0.5).clamp(0.35, 0.95);
         let strongly_locked = lock.specialization > 0.85 && !starving;
@@ -730,6 +765,7 @@ pub fn forage_system(
 
                     // Gradual eating: drain rate scales with creature-to-food size ratio
                     // and the neural eat action. No mouth means no eating.
+                    edible_encounter = true;
                     let creature_visual = 8.0 * phenotype.0.size;
                     let size_ratio = (creature_visual / bud.base_size).clamp(0.1, 2.0);
                     let drain = (EAT_RATE * size_ratio * eat_effort * dt).min(bud.remaining);
@@ -805,6 +841,7 @@ pub fn forage_system(
                     let skip_microbe =
                         strongly_locked && lock.dominant_type.is_some_and(|d| d != food_type);
                     if !skip_microbe && microbe_energy.current > 0.0 {
+                        edible_encounter = true;
                         let consumed =
                             (NUTRIENT_DRAIN * dt * phenotype.0.metabolism * 5.0 * eat_effort)
                                 .min(microbe_energy.current);
@@ -827,6 +864,7 @@ pub fn forage_system(
                         energy.current = (energy.current + gained).min(energy.max * 2.0);
                         stats.nutrients_eaten += gained;
                         gained_nutrient += gained;
+                        gained_microbe += gained;
 
                         // Reinforce dietary lock toward Nutrient. Starvation accelerates
                         // adaptation so hungry creatures can become nutrient grazers.
@@ -866,6 +904,7 @@ pub fn forage_system(
                     strongly_locked && lock.dominant_type.is_some_and(|d| d != nutrient_type);
 
                 if !skip_nutrients {
+                    edible_encounter = true;
                     let consumed =
                         (NUTRIENT_DRAIN * dt * phenotype.0.metabolism).min(tile.nutrients);
                     tile.nutrients -= consumed;
@@ -887,6 +926,7 @@ pub fn forage_system(
                     energy.current = (energy.current + gained).min(energy.max * 2.0);
                     stats.nutrients_eaten += gained;
                     gained_nutrient += gained;
+                    gained_tile += gained;
 
                     // Nutrients also reinforce the lock. Starvation accelerates the shift.
                     let flex = phenotype.0.dietary_flexibility;
@@ -925,9 +965,19 @@ pub fn forage_system(
                 rec.food_plant += gained_plant;
                 rec.food_meat += gained_meat;
                 rec.food_nutrient += gained_nutrient;
+                rec.food_microbe += gained_microbe;
+                rec.food_tile += gained_tile;
+                rec.ingestions += 1;
             } else {
                 rec.hungry_ticks += 1;
             }
+            if edible_encounter {
+                rec.edible_encounters += 1;
+            }
+            let gross = gained_plant + gained_meat + gained_nutrient;
+            let credited = (energy.current - energy_before).max(0.0);
+            rec.energy_credited += credited;
+            rec.energy_overflow += (gross - credited).max(0.0);
         }
     }
 
@@ -3872,6 +3922,228 @@ mod tests {
         );
         assert_eq!(rec.food_plant, 0.0);
         assert_eq!(rec.food_meat, 0.0);
+    }
+
+    /// Spawn a lineage-1 creature with a controlled eat action, energy and
+    /// food mask for forage audit tests.
+    fn spawn_forage_creature(
+        app: &mut App,
+        eat: f32,
+        energy_current: f32,
+        food_mask: u8,
+    ) -> Entity {
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut genome = Genome::from_rng(&mut rng);
+        genome.bytes[crate::genome::OFF_FOOD_MASK] = food_mask;
+        let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None, 80.0);
+        bundle.energy = Energy {
+            current: energy_current,
+            max: 100.0,
+        };
+        bundle.lineage = crate::lineage::Lineage {
+            id: 1,
+            root: 1,
+            ..default()
+        };
+        bundle.neural_actions = NeuralActions { eat, ..default() };
+        let entity = app.world_mut().spawn(bundle).id();
+        app.world_mut()
+            .get_mut::<CreaturePhenotype>(entity)
+            .unwrap()
+            .0
+            .buoyancy = 0.0;
+        entity
+    }
+
+    /// Build a test app with an optional family audit and a tile nutrient level.
+    fn forage_setup(
+        with_audit: bool,
+        eat: f32,
+        energy_current: f32,
+        food_mask: u8,
+        tile_nutrients: f32,
+    ) -> (App, Entity) {
+        let mut app = test_app();
+        // A lone creature at high energy would clone immediately (the
+        // reproduction gate is affordability, not maturity), which would
+        // contaminate the measured maintenance drain and spawn extra family
+        // members. Pin the cap so reproduction never runs in these tests.
+        app.world_mut()
+            .resource_mut::<Settings>()
+            .simulation
+            .population_cap = 1;
+        if with_audit {
+            let mut audit = FamilyAudit::default();
+            audit.families.insert(
+                1,
+                FamilyAuditRecord {
+                    living: 1,
+                    peak: 1,
+                    ..default()
+                },
+            );
+            app.insert_resource(audit);
+        }
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 2400.0, 2400.0);
+            grid.tile_mut(tx, ty).nutrients = tile_nutrients;
+        }
+        let entity = spawn_forage_creature(&mut app, eat, energy_current, food_mask);
+        (app, entity)
+    }
+
+    fn forage_record(app: &App) -> &FamilyAuditRecord {
+        &app.world().resource::<FamilyAudit>().families[&1]
+    }
+
+    #[test]
+    fn forage_audit_classifies_each_observed_tick_once() {
+        // No eat effort beside food: observed, but no attempt or encounter.
+        let (mut app, _) = forage_setup(true, 0.0, 50.0, FOOD_NUTRIENT, 0.5);
+        step(&mut app, 1);
+        let rec = forage_record(&app);
+        assert_eq!(rec.observed_ticks, 1);
+        assert_eq!(rec.low_reserve_ticks, 0);
+        assert_eq!(rec.attempts, 0);
+        assert_eq!(rec.edible_encounters, 0);
+        assert_eq!(rec.ingestions, 0);
+        assert_eq!(rec.hungry_ticks, 0);
+        assert_eq!(rec.feeding_ticks, 0);
+        assert_eq!(rec.energy_credited, 0.0);
+
+        // Effort with no food in reach: attempt and hunger, no encounter.
+        let (mut app, _) = forage_setup(true, 1.0, 20.0, FOOD_NUTRIENT, 0.0);
+        step(&mut app, 1);
+        let rec = forage_record(&app);
+        assert_eq!(rec.observed_ticks, 1);
+        assert_eq!(
+            rec.low_reserve_ticks, 1,
+            "20 of 100 is below the starving threshold"
+        );
+        assert_eq!(rec.attempts, 1);
+        assert_eq!(rec.edible_encounters, 0);
+        assert_eq!(rec.ingestions, 0);
+        assert_eq!(rec.hungry_ticks, 1);
+
+        // Food in reach but outside the diet mask: attempt without encounter.
+        let (mut app, _) = forage_setup(true, 1.0, 50.0, 0, 0.5);
+        step(&mut app, 1);
+        let rec = forage_record(&app);
+        assert_eq!(rec.attempts, 1);
+        assert_eq!(rec.edible_encounters, 0);
+        assert_eq!(rec.ingestions, 0);
+        assert_eq!(rec.hungry_ticks, 1);
+        assert_eq!(rec.energy_credited, 0.0);
+
+        // Reach, diet and remaining food all pass: one classified bite.
+        let (mut app, _) = forage_setup(true, 1.0, 50.0, FOOD_NUTRIENT, 0.5);
+        step(&mut app, 1);
+        let rec = forage_record(&app);
+        assert_eq!(rec.observed_ticks, 1);
+        assert_eq!(rec.attempts, 1);
+        assert_eq!(rec.edible_encounters, 1);
+        assert_eq!(rec.ingestions, 1);
+        assert_eq!(rec.feeding_ticks, 1);
+        assert_eq!(rec.hungry_ticks, 0);
+        assert!(rec.food_tile > 0.0);
+        assert_eq!(rec.food_microbe, 0.0);
+        assert!((rec.food_nutrient - rec.food_tile).abs() < 1e-5);
+        assert!(rec.energy_credited > 0.0);
+        assert!(
+            rec.energy_overflow < 1e-5,
+            "far from the clamp nothing is refused"
+        );
+        assert!((rec.energy_credited - rec.food_tile).abs() < 1e-4);
+    }
+
+    #[test]
+    fn forage_audit_splits_microbe_from_tile_intake() {
+        let (mut app, _) = forage_setup(true, 1.0, 50.0, FOOD_NUTRIENT, 0.0);
+        spawn_microbe(&mut app, Vec2::new(0.0, 0.0), MicrobeType::Nutrient, 10.0);
+        step(&mut app, 1);
+        let rec = forage_record(&app);
+        assert!(rec.food_microbe > 0.0, "microbe intake must be recorded");
+        assert_eq!(rec.food_tile, 0.0);
+        assert!((rec.food_nutrient - rec.food_microbe).abs() < 1e-5);
+        assert_eq!(rec.ingestions, 1);
+        assert!(rec.energy_credited > 0.0);
+    }
+
+    #[test]
+    fn forage_audit_reports_clipped_credit_and_overflow() {
+        // Measure this build's per-tick maintenance drain with a foodless twin.
+        let (mut app, entity) = forage_setup(false, 1.0, 100.0, FOOD_PLANT, 0.0);
+        step(&mut app, 1);
+        let drain = 100.0 - app.world().get::<Energy>(entity).unwrap().current;
+
+        // 0.25 of headroom at forage time: credit stops at the clamp and the
+        // rest of the gross gain is overflow.
+        let (mut app, _) = forage_setup(true, 1.0, 199.75 + drain, FOOD_PLANT, 0.0);
+        let plant = app.world_mut().spawn((Plant,)).id();
+        app.world_mut().spawn((
+            FoodBud {
+                remaining: 50.0,
+                max_energy: 50.0,
+                base_size: 1.0,
+                is_meat: false,
+                growth_rate: 0.0,
+                plant: Some(plant),
+                attached_node: Some(0),
+                offset_along: 0.0,
+            },
+            Position(Vec2::new(0.0, 0.0)),
+        ));
+        step(&mut app, 1);
+        let rec = forage_record(&app);
+        assert!(
+            rec.food_plant > 0.25,
+            "gross gain must exceed the headroom, got {}",
+            rec.food_plant
+        );
+        assert!(
+            (rec.energy_credited - 0.25).abs() < 1e-3,
+            "credited energy must stop at the clamp, got {}",
+            rec.energy_credited
+        );
+        assert!((rec.energy_overflow - (rec.food_plant - 0.25)).abs() < 1e-3);
+        assert!((rec.energy_credited + rec.energy_overflow - rec.food_plant).abs() < 1e-3);
+
+        // A full store credits nothing; the whole gain is overflow.
+        let (mut app, _) = forage_setup(true, 1.0, 200.0 + drain, FOOD_PLANT, 0.0);
+        let plant = app.world_mut().spawn((Plant,)).id();
+        app.world_mut().spawn((
+            FoodBud {
+                remaining: 50.0,
+                max_energy: 50.0,
+                base_size: 1.0,
+                is_meat: false,
+                growth_rate: 0.0,
+                plant: Some(plant),
+                attached_node: Some(0),
+                offset_along: 0.0,
+            },
+            Position(Vec2::new(0.0, 0.0)),
+        ));
+        step(&mut app, 1);
+        let rec = forage_record(&app);
+        assert!(
+            rec.energy_credited < 1e-4,
+            "a full store credits nothing, got {}",
+            rec.energy_credited
+        );
+        assert!((rec.energy_overflow - rec.food_plant).abs() < 1e-3);
+    }
+
+    #[test]
+    fn forage_audit_resource_does_not_change_results() {
+        let (mut with_audit, e_with) = forage_setup(true, 1.0, 50.0, FOOD_NUTRIENT, 0.5);
+        let (mut without, e_without) = forage_setup(false, 1.0, 50.0, FOOD_NUTRIENT, 0.5);
+        step(&mut with_audit, 120);
+        step(&mut without, 120);
+        let a = with_audit.world().get::<Energy>(e_with).unwrap().current;
+        let b = without.world().get::<Energy>(e_without).unwrap().current;
+        assert_eq!(a, b, "audit hooks must not touch simulation state");
     }
 
     #[test]
