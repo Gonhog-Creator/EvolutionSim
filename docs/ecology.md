@@ -58,3 +58,11 @@ Capture each trial with PowerShell redirection `*> logs/open.log` etc. Aggregate
 ## Low-cost workflow
 
 Use scripts for runs, aggregation and checks. For small changes use `python tools/local_agent.py code src/plants.rs --lines FIRST-LAST "one specific change" --check` after replacing the range. Review diffs manually. Use `python scripts/gallery.py plants creatures tiles world` for rendering. Spend hosted context on the first failing tick, high-risk migrations or model design. Append the exact commit, seed, ticks, failed checks and next experiment here after each milestone.
+
+## Microbial founding investigation
+
+The user's design calls for continuing microbial recruitment in nutrient-rich tiles, including food for grazers and new animal families. Keep both open-founder and closed-founder trials. A closed trial is a diagnostic, not the proposed default.
+
+Current microbe respawn samples tiles and consumes their nutrients. Existing microbes absorb nutrients, split, drift, and can be eaten. Animal founding creates a fresh random genome and assigns a new lineage. This is a deliberate abstraction of ecological recruitment, rather than observed direct conversion of an individual microbe into a complex animal.
+
+Prioritize a resource audit before tuning rates. In microbe_system the microbe is depleted before the prospective animal's full-body clearance is checked. A failed clearance can therefore consume a microbe without producing a founder. CreatureBundle::new also gives each founder starting energy independently of the microbe's remaining energy. Measure both effects and the external nutrient regeneration subsidy. Preserve microbes when a candidate cannot be placed, and use explicit energy transfer with documented units when the model is revised. Compare founding, grazing, population and original-family survival across paired seeds, including a closed-founder control. Keep genome inheritance and founder immigration separately visible.
