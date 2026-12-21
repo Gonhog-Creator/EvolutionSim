@@ -2954,6 +2954,178 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "longitudinal chamber, see docs/ecology.md"]
+    fn reef_trial() {
+        use bevy::time::{TimePlugin, TimeUpdateStrategy};
+        use std::time::{Duration, Instant};
+        let minutes = std::env::var("REEF_MINUTES")
+            .unwrap_or("10".into())
+            .parse::<usize>()
+            .unwrap();
+        println!(
+            "reef,seed,minute,animals,original_roots,offspring,deepest,deaths,plants,buds,food,nutrients,mean_thermal,mean_us,p95_us"
+        );
+        for seed in [42_u64, 777, 2026] {
+            let mut app = App::new();
+            app.add_plugins((TimePlugin, SimulationPlugin, crate::plants::PlantsPlugin))
+                .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(0)))
+                .insert_resource(Time::<Fixed>::from_hz(60.))
+                .insert_resource(State::new(AppState::InGame))
+                .init_resource::<crate::state::Paused>()
+                .insert_resource(SimSpeed(1.))
+                .init_resource::<Settings>()
+                .init_resource::<SystemTimings>()
+                .init_resource::<AnalyticsData>()
+                .init_resource::<SimStats>()
+                .init_resource::<SimLog>()
+                .init_resource::<crate::state::PerformanceMetrics>()
+                .insert_resource(WorldGrid::new(120, 120))
+                .insert_resource(LightGrid::new(120, 120))
+                .insert_resource(SignalGrid::new(120, 120))
+                .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))
+                .insert_resource(FoodTextures {
+                    plant: default(),
+                    meat: default(),
+                    meat_decay: default(),
+                    spore: default(),
+                })
+                .insert_resource(CreatureTextures {
+                    body: default(),
+                    segment: default(),
+                    tail: default(),
+                    fin: default(),
+                    microbe: default(),
+                    microbe_phototroph: default(),
+                    microbe_chemotroph: default(),
+                })
+                .init_resource::<CreaturePartTextures>()
+                .init_resource::<PlantTextures>()
+                .init_resource::<Assets<Mesh>>()
+                .init_resource::<Assets<ColorMaterial>>()
+                .add_systems(
+                    FixedUpdate,
+                    (test_nutrient_regen, update_light_grid)
+                        .chain()
+                        .in_set(OceanPhase::Water),
+                )
+                .add_systems(
+                    Startup,
+                    move |mut commands: Commands,
+                          food: Res<FoodTextures>,
+                          mut meshes: ResMut<Assets<Mesh>>,
+                          mut mats: ResMut<Assets<ColorMaterial>>| {
+                        let mut rng =
+                            crate::plants::RngWrapper::StdRng(StdRng::seed_from_u64(seed));
+                        for i in 0..24 {
+                            let species = [
+                                PlantSpecies::Kelp,
+                                PlantSpecies::Glowfern,
+                                PlantSpecies::Tubeworm,
+                            ][i % 3];
+                            crate::plants::spawn_plant_preview(
+                                &mut commands,
+                                species,
+                                crate::plants::PreviewGrowthStage::Half,
+                                Vec2::new(
+                                    (i % 8) as f32 * 70. - 245.,
+                                    (i / 8) as f32 * 150. - 170.,
+                                ),
+                                20.,
+                                20.,
+                                &mut rng,
+                                &food,
+                                None,
+                                &mut meshes,
+                                &mut mats,
+                            );
+                        }
+                    },
+                );
+            app.world_mut()
+                .resource_mut::<Settings>()
+                .simulation
+                .population_cap = 300;
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            for y in 0..120 {
+                for x in 0..120 {
+                    let t = grid.tile_mut(x, y);
+                    if t.kind.is_water() {
+                        t.temperature = if x < 60 { 12. } else { 26. };
+                        t.nutrients = 0.65;
+                        t.nutrient_regen = 0.018;
+                        t.co2 = 3.;
+                        if y >= 60 {
+                            t.h2s = 3.;
+                        }
+                    }
+                }
+            }
+            let mut rng = StdRng::seed_from_u64(seed);
+            for i in 0..64 {
+                let pos = Vec2::new((i % 8) as f32 * 70. - 245., (i / 8) as f32 * 50. - 175.);
+                let mut animal =
+                    CreatureBundle::new(pos, Genome::from_rng(&mut rng), &mut rng, None);
+                animal.lineage = app
+                    .world_mut()
+                    .resource_mut::<AnalyticsData>()
+                    .families
+                    .imported();
+                app.world_mut().spawn(animal);
+                if i % 2 == 0 {
+                    spawn_microbe(&mut app, pos, MicrobeType::Nutrient, 30.);
+                }
+            }
+            app.update();
+            let dt = app.world().resource::<Time<Fixed>>().timestep();
+            app.insert_resource(TimeUpdateStrategy::ManualDuration(dt));
+            for minute in 1..=minutes {
+                let mut times = Vec::with_capacity(3600);
+                for _ in 0..3600 {
+                    let now = Instant::now();
+                    app.update();
+                    times.push(now.elapsed().as_micros());
+                }
+                times.sort_unstable();
+                let world = app.world_mut();
+                let mut roots = std::collections::BTreeSet::new();
+                let mut n = 0;
+                let mut temp = 0.;
+                for (line, ph, energy) in world
+                    .query::<(&crate::lineage::Lineage, &CreaturePhenotype, &Energy)>()
+                    .iter(world)
+                {
+                    assert!(energy.current.is_finite());
+                    n += 1;
+                    temp += ph.0.thermal_pref;
+                    if line.root <= 64 {
+                        roots.insert(line.root);
+                    }
+                }
+                let plants = world.query::<&Plant>().iter(world).count();
+                let buds = world
+                    .query::<&FoodBud>()
+                    .iter(world)
+                    .filter(|b| !b.is_meat)
+                    .count();
+                let f = &world.resource::<AnalyticsData>().families;
+                let stats = world.resource::<SimStats>();
+                assert!((stats.elapsed - minute as f32 * 60.).abs() < 0.01);
+                println!(
+                    "reef,{seed},{minute},{n},{},{},{},{},{plants},{buds},{:.2},{:.2},{:.2},{},{}",
+                    roots.len(),
+                    f.descendants,
+                    f.deepest,
+                    stats.deaths,
+                    stats.food_eaten,
+                    stats.nutrients_eaten,
+                    temp / n.max(1) as f32,
+                    times.iter().sum::<u128>() / 3600,
+                    times[3419]
+                );
+            }
+        }
+    }
+    #[test]
     fn fixed_speed_matches_equal_ticks() {
         use bevy::time::{TimePlugin, TimeUpdateStrategy};
         use std::time::Duration;
