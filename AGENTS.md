@@ -19,3 +19,7 @@ bash scripts/check_ocean.sh
 ```
 
 For a change to experimental ecology, use the additional `--overnight` flag on the last command and compare the final rows to [the baseline](experiments/ocean/results.csv). Explain deviations. Give desktop UI changes a manual smoke test and report any untested paths.
+
+## Local development on Windows
+
+Use `Play EvolutionSim.cmd` from the checkout for the desktop game. Keep saves in the project folder. For small coding or review jobs on a machine with the local models installed, prefer [the local agent](docs/local-agents.md) when delegation is authorized. Use scripts for repeatable checks and reserve hosted reasoning for complex tasks. Review generated diffs before applying. Never assume inference is available or send jobs to an external fallback.
