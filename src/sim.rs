@@ -151,8 +151,12 @@ pub struct MicrobeLocal {
 
 /// Read-only environmental resources grouped to keep microbe_system under the
 /// 16-element SystemParam tuple limit.
+#[derive(Resource)]
+struct ClosedFounders;
+
 #[derive(SystemParam)]
 pub struct MicrobeEnv<'w> {
+    closed: Option<Res<'w, ClosedFounders>>,
     light_grid: Res<'w, LightGrid>,
     spatial: Res<'w, SpatialHash>,
 }
@@ -678,6 +682,14 @@ pub fn forage_system(
                     };
 
                     let gained = drain * efficiency;
+                    // Mineralize part of unassimilated plant matter where grazed.
+                    if !bud.is_meat && efficiency < 1. {
+                        let (x, y) = grid.world_to_tile(bud_pos.0, world_width, world_height);
+                        let tile = grid.tile_mut(x, y);
+                        if tile.kind.is_water() {
+                            tile.nutrients = (tile.nutrients + (drain - gained) * 0.006).min(1.);
+                        }
+                    }
                     energy.current = (energy.current + gained).min(energy.max * 2.0);
                     if bud.is_meat {
                         stats.meat_eaten += gained;
@@ -1633,7 +1645,8 @@ pub fn microbe_system(
         let total_creatures = biome_counts.values().sum::<usize>();
         // If the world is nearly empty, microbes evolve much faster so life always bootstraps.
         let global_boost = if total_creatures < 10 { 5.0 } else { 1.0 };
-        if energy.current >= MICROBE_MAX_ENERGY * 0.5
+        if env.closed.is_none()
+            && energy.current >= MICROBE_MAX_ENERGY * 0.5
             && biome_pop < EVOLUTION_POP_THRESHOLD
             && rng.0.random_range(0.0..1.0) < MICROBE_EVOLUTION_RATE * global_boost * dt
         {
@@ -2963,7 +2976,7 @@ mod tests {
             .parse::<usize>()
             .unwrap();
         println!(
-            "reef,seed,minute,animals,original_roots,offspring,deepest,deaths,plants,buds,food,nutrients,mean_thermal,mean_us,p95_us"
+            "reef,seed,minute,animals,original_roots,offspring,deepest,deaths,plants,buds,food,nutrients,mean_thermal,mean_us,p95_us,new_founders,starved,aged,combat"
         );
         for seed in [42_u64, 777, 2026] {
             let mut app = App::new();
@@ -3075,6 +3088,9 @@ mod tests {
                     spawn_microbe(&mut app, pos, MicrobeType::Nutrient, 30.);
                 }
             }
+            if std::env::var("REEF_CLOSED").as_deref() == Ok("1") {
+                app.insert_resource(ClosedFounders);
+            }
             app.update();
             let dt = app.world().resource::<Time<Fixed>>().timestep();
             app.insert_resource(TimeUpdateStrategy::ManualDuration(dt));
@@ -3111,7 +3127,7 @@ mod tests {
                 let stats = world.resource::<SimStats>();
                 assert!((stats.elapsed - minute as f32 * 60.).abs() < 0.01);
                 println!(
-                    "reef,{seed},{minute},{n},{},{},{},{},{plants},{buds},{:.2},{:.2},{:.2},{},{}",
+                    "reef,{seed},{minute},{n},{},{},{},{},{plants},{buds},{:.2},{:.2},{:.2},{},{},{},{},{},{}",
                     roots.len(),
                     f.descendants,
                     f.deepest,
@@ -3120,7 +3136,11 @@ mod tests {
                     stats.nutrients_eaten,
                     temp / n.max(1) as f32,
                     times.iter().sum::<u128>() / 3600,
-                    times[3419]
+                    times[3419],
+                    f.photo + f.chemo,
+                    stats.starvation_deaths,
+                    stats.age_deaths,
+                    stats.combat_deaths
                 );
             }
         }

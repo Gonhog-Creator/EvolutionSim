@@ -2516,6 +2516,7 @@ fn grow_l_systems(
     mut commands: Commands,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
+    light: Res<LightGrid>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut timings: ResMut<SystemTimings>,
@@ -2621,11 +2622,30 @@ fn grow_l_systems(
                     grid.tile(x, y).kind.is_water()
                 })
             };
-            let Some(angle) = [0., 0.32, -0.32, 0.68, -0.68, 1.12, -1.12]
-                .into_iter()
-                .map(|delta| heading + delta)
-                .find(|a| clear(*a))
-            else {
+            // Evaluate only on emergence. Directional plasticity uses inherited
+            // preferences, with a small penalty for departing from the axis.
+            let mut best = None;
+            for delta in [0., 0.32, -0.32, 0.68, -0.68, 1.12, -1.12] {
+                let angle = heading + delta;
+                if !clear(angle) {
+                    continue;
+                }
+                let tip = start + Vec2::from_angle(angle) * length;
+                let (x, y) = grid.world_to_tile(tip, world_width, world_height);
+                let tile = grid.tile(x, y);
+                let irradiance = light.light(x, y).spectrum.bands.iter().sum::<f32>();
+                let chemical = (tile.h2s * (1. - p.chemosynthesis_preference)
+                    + tile.ch4 * p.chemosynthesis_preference)
+                    .clamp(0., 5.)
+                    / 5.;
+                let score = plant_growth_budget(p, tile, irradiance)
+                    + 0.3 * p.chemosynthesis_efficiency * chemical
+                    - 0.06 * delta.abs();
+                if best.is_none_or(|(old, _)| score > old) {
+                    best = Some((score, angle));
+                }
+            }
+            let Some((_, angle)) = best else {
                 mark_node_blocked(&mut skeleton, i);
                 skeleton.grown_nodes = k + 1;
                 continue;
@@ -2725,39 +2745,47 @@ fn grow_l_systems(
 
 fn despawn_depleted_buds(
     mut commands: Commands,
-    settings: Res<Settings>,
-    mut grid: ResMut<WorldGrid>,
     mut timings: ResMut<SystemTimings>,
-    query: Query<(Entity, &FoodBud, &Position)>,
+    query: Query<(Entity, &FoodBud)>,
 ) {
-    let _start = std::time::Instant::now();
-    let world_width = settings.simulation.world_width;
-    let world_height = settings.simulation.world_height;
-    for (entity, bud, pos) in query.iter() {
-        if bud.remaining <= 0.0 && bud.growth_rate == 0.0 {
-            // Deposit remaining organic matter as nutrients into the tile.
-            // Plant buds decompose faster than meat (more fragile).
-            let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
-            if tx < grid.width && ty < grid.height {
-                let tile = grid.tile_mut(tx, ty);
-                if tile.kind.is_water() {
-                    // Use a fraction of the original max_energy as the nutrient budget.
-                    let deposit = bud.max_energy * 0.3 / 50.0;
-                    tile.nutrients = (tile.nutrients + deposit).min(1.0);
-                }
-            }
+    let start = std::time::Instant::now();
+    for (entity, bud) in &query {
+        if bud.remaining <= 0. && bud.growth_rate == 0. {
             commands.entity(entity).try_despawn();
         }
     }
-    timings.record("plant_despawn_buds", _start.elapsed());
+    timings.record("plant_despawn_buds", start.elapsed());
 }
 
-/// Grow food buds every frame based on their growth_rate.
-/// Buds are stored energy, so regrowth consumes local tile resources and
-/// requires energy from multiple sources (photosynthesis, chemosynthesis, bioluminescence).
-/// This couples the food supply to the environment budget.
-/// Photosynthesis consumes CO2 and produces O2.
-/// Chemosynthesis consumes H2S or CH4 and produces O2.
+// Model units. Light and chemical uptake compete for the same local pool.
+// A glow incurs a cost. It cannot power growth in a dark, depleted tile.
+fn assimilate(tile: &mut crate::world::Tile, demand: f32, room: f32, rates: [f32; 3]) -> f32 {
+    let [photo, sulfur, methane] = rates;
+    let supply = photo + sulfur + methane;
+    if supply <= 0. || demand <= 0. || room <= 0. {
+        return 0.;
+    }
+    let request = demand * supply.min(1.) / supply;
+    let photo = photo * request;
+    let sulfur = (sulfur * request).min(tile.h2s.max(0.) / 0.03);
+    let methane = (methane * request).min(tile.ch4.max(0.) / 0.03);
+    let total = photo + sulfur + methane;
+    if total <= 0. {
+        return 0.;
+    }
+    let actual = total
+        .min(room)
+        .min(tile.nutrients.max(0.) / 0.02)
+        .min(tile.co2.max(0.) / 0.05);
+    let fraction = actual / total;
+    tile.nutrients = (tile.nutrients - actual * 0.02).max(0.);
+    tile.co2 = (tile.co2 - actual * 0.05).max(0.);
+    tile.h2s = (tile.h2s - sulfur * fraction * 0.03).max(0.);
+    tile.ch4 = (tile.ch4 - methane * fraction * 0.03).max(0.);
+    tile.oxygen = (tile.oxygen + photo * fraction * 0.08).min(20.);
+    actual
+}
+
 fn bud_growth_system(
     time: Res<Time>,
     settings: Res<Settings>,
@@ -2800,39 +2828,18 @@ fn bud_growth_system(
         let light_factor = (light_sum / 8.0).min(1.0) * photo_eff;
         let h2s_factor = (tile.h2s / 5.0).min(1.0) * chemo_eff * (1.0 - chemo_pref);
         let ch4_factor = (tile.ch4 / 5.0).min(1.0) * chemo_eff * chemo_pref;
-        let bio_factor = bio_lum; // Bioluminescence provides baseline energy
-
-        // Need at least one energy source and nutrients; marginal conditions slow regrowth.
-        let nutrient_factor = tile.nutrients.min(1.0);
-        let energy_factor = (light_factor + h2s_factor + ch4_factor + bio_factor).clamp(0.0, 1.0);
-        let growth_factor = (nutrient_factor * 0.4 + energy_factor * 0.6).clamp(0.0, 1.0);
-        if growth_factor < 0.05 {
-            continue;
-        }
-        let desired_growth = bud.growth_rate * growth_factor * dt;
-        let nutrient_cost = desired_growth * 0.02;
-        let actual_growth =
-            desired_growth.min(desired_growth * (tile.nutrients / nutrient_cost.max(0.001)));
-        tile.nutrients = (tile.nutrients - nutrient_cost.min(tile.nutrients)).max(0.0);
-        bud.remaining = (bud.remaining + actual_growth).min(bud.max_energy);
-
-        // Photosynthesis: consume CO2 and produce O2 proportional to light-based growth
-        let photo_growth = actual_growth * (light_factor / energy_factor.max(0.001));
-        let co2_consumption = photo_growth * 0.05; // CO2 consumed per unit growth
-        let o2_production = photo_growth * 0.08; // O2 produced per unit growth
-        tile.co2 = (tile.co2 - co2_consumption).max(0.0);
-        tile.oxygen = (tile.oxygen + o2_production).min(20.0);
-
-        // Chemosynthesis: consume H2S or CH4 and produce O2 proportional to chemical-based growth
-        let chemo_growth = actual_growth * ((h2s_factor + ch4_factor) / energy_factor.max(0.001));
-        let chemical_consumption = chemo_growth * 0.03; // Chemical consumed per unit growth
-        let chemo_o2_production = chemo_growth * 0.06; // O2 produced per unit growth
-        if h2s_factor > ch4_factor {
-            tile.h2s = (tile.h2s - chemical_consumption).max(0.0);
-        } else {
-            tile.ch4 = (tile.ch4 - chemical_consumption).max(0.0);
-        }
-        tile.oxygen = (tile.oxygen + chemo_o2_production).min(20.0);
+        let fit = bud
+            .plant
+            .and_then(|e| plant_phenotypes.get(e).ok())
+            .map_or(1., |p| plant_growth_budget(&p.0, tile, light_sum));
+        let demand = bud.growth_rate * dt * fit * (1. - 0.15 * bio_lum);
+        let growth = assimilate(
+            tile,
+            demand,
+            bud.max_energy - bud.remaining,
+            [light_factor, h2s_factor, ch4_factor],
+        );
+        bud.remaining += growth;
     }
     timings.record("plant_bud_growth", _start.elapsed());
 }
@@ -4015,6 +4022,24 @@ mod tests {
             skeleton.nodes.iter().map(|node| node.depth).max(),
             Some(phenotype.max_depth)
         );
+    }
+
+    #[test]
+    fn bud_growth_respects_local_supply() {
+        let mut t = make_tile(0.02, 20.);
+        t.co2 = 1.;
+        t.h2s = 0.03;
+        t.ch4 = 0.;
+        let oxygen = t.oxygen;
+        assert_eq!(assimilate(&mut t, 10., 10., [0.; 3]), 0.);
+        assert_eq!(assimilate(&mut t, 10., 10., [0., 1., 0.]), 1.);
+        assert_eq!(t.oxygen, oxygen);
+        assert_eq!(assimilate(&mut t, 10., 10., [1., 0., 0.]), 0.);
+        t.nutrients = 1.;
+        assert_eq!(assimilate(&mut t, 10., 0.25, [1., 0., 0.]), 0.25);
+        assert!((t.nutrients - 0.995).abs() < 1e-6);
+        t.co2 = 0.;
+        assert_eq!(assimilate(&mut t, 10., 10., [1., 0., 0.]), 0.);
     }
 
     #[test]
