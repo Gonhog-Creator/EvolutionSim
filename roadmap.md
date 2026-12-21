@@ -2,7 +2,7 @@
 
 ## Resume desktop development
 
-**Active task ECO-7 - Trace the first position difference on seed 2026, tick 2.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
+**Active task ECO-8 - Measure food access, attempts and credited energy.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
 
 **Small-context start.** Read [project rules](AGENTS.md), this section and [the current experiment](docs/ecology.md#microbial-founding-investigation). Check the relevant part of [the living ocean plan](docs/ocean.md) before changing rules. Skip the historical inventory and full logs until needed.
 
@@ -13,7 +13,7 @@ git diff HEAD -- src/sim.rs
 rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produces|golden_snapshot_regression|reef_trial)' src/sim.rs
 ```
 
-**Local models start with [the desktop audit](docs/audit.md).** Reviewed at `37c7045`. Recheck Git for concurrent diagnostics before editing. The latest entity pair shows a one-step floating-point difference in X before the observed random-stream offsets diverge. Trace the input that first differs before changing food rates. Preserve running games, saves and unrelated work.
+**Local models start with [the desktop audit](docs/audit.md).** Replay checks passed with stable species ordering in eb9fcb6. Start from the ECO-8 acceptance cases in the audit. Keep balance rates unchanged while testing observation. Preserve concurrent changes, running games and saves.
 
 ### Continuous development queue
 
@@ -23,7 +23,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | ECO-3 | Nutrient recruitment | Successful seeding and respawn consume half the tile store and import 30 energy. Keep that subsidy visible. |
 | ECO-4/5 | [Earlier trials](experiments/reef/results_eco4.csv) and family audit | Repeatability on the older revision does not establish current determinism. Treat attempted feeding without a meal separately from physiological hunger. |
 | ECO-6 | Maternal funding and intake changes | [Historical results](experiments/reef/results_eco6.csv) predate the living census fix. Avoid using them as a balance target. |
-| ECO-7 active | [Replay audit](docs/audit.md#eco-7-replay-procedure) and [corrected census](experiments/reef/results_eco7.csv) | Identify the first differing writer, add a regression and repeat matched open and closed runs. Keep open animal recruitment as the default. ECO-7a closed: [comparator acceptance tests](scripts/test_compare_reef_trace.py) pass and invalid traces fail distinctly. |
+| ECO-7 | [Replay evidence](docs/ecology.md#eco-7b-replay-verification) and [matched minute rows](experiments/reef/replay_eco7b.csv) | Stable species fallback tested. Open and closed pairs match across 216,000 tick comparisons. Rerun `python scripts/verify_reef_replay.py` after telemetry changes. |
 | ECO-8 | Food access and credit | Test no action, failed reach, diet rejection, successful ingestion and storage overflow. Report microbes separately from tile nutrients. Compare audit on/off. |
 | ECO-9 | [Plant budgets](docs/plants.md) and recycling | Fund new bud tissue, account for light, chemical inputs and corpse energy. Test both restore paths and verify bud attachment in the gallery. |
 | ECO-10 | Family persistence | Repeat the three reference seeds for 10 and 30 minutes. Record original roots, first meals, starvation, surviving generations and cap hits. Compare open and closed separately. |

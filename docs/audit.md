@@ -2,6 +2,10 @@
 
 Reviewed 2026-12-21 at `37c7045` on `codex/living-ocean-foundations`. This is a dated review. [Roadmap](../roadmap.md#continuous-development-queue) owns current priority. [Project rules](../AGENTS.md) and [experiment notes](ecology.md#eco-7-tick-trace) supply constraints and evidence. Preserve saves and other agents' edits. Work on one ticket at a time and commit locally.
 
+## Current status after eb9fcb6
+
+The [replay verification](ecology.md#eco-7b-replay-verification) supersedes the initial diagnosis below. Species ordering and the regression test are committed. The replay requirement passed for the tested build. Start ECO-8 with the acceptance cases below. Retain the older trace procedure for debugging future failures.
+
 ## Start here
 
 ```powershell
@@ -19,7 +23,7 @@ The working tree also changed [genealogy](../src/analytics.rs) to BTreeMap and a
 
 ## Findings by decision
 
-1. **Do not tune starvation yet.** In [ECO-6](../experiments/reef/results_eco6.csv) closed populations at ten minutes were 0 / 0 / 12. In [ECO-7](../experiments/reef/results_eco7.csv) they were 1 / 0 / 300 for the same seed order 42 / 777 / 2026. The ceiling is 300. Counting corpses accounted for one or two animals in five samples. It cannot explain this spread. Treat the ECO-4 repeatability result as historical. The current cause is unknown.
+1. **Do not tune starvation yet.** In [ECO-6](../experiments/reef/results_eco6.csv) closed populations at ten minutes were 0 / 0 / 12. In [ECO-7](../experiments/reef/results_eco7.csv) they were 1 / 0 / 300 for the same seed order 42 / 777 / 2026. The ceiling is 300. Counting corpses accounted for one or two animals in five samples. It cannot explain this spread. Treat the ECO-4 repeatability result as historical. The historical traces alone did not isolate the cause.
 2. **Fix the meaning of hunger.** In `forage_system`, `eat_effort < 0.01` skips the audit entirely. `hungry_ticks` currently means an attempted tick without a recorded meal. It misses animals that never try and does not measure energy deficit. Keep separate counters for observed ticks, low reserves, attempts, edible encounters and successful ingestion. Measure opportunities independently of the action gate. Reuse the existing nearby query and apply actual reach, diet and remaining-food checks. Keep additional work behind the optional audit resource.
 3. **Separate intake from stored energy.** Bud, meat, microbe and tile paths clamp stored energy at twice capacity but add nominal gains to counters. Measure actual credit as post-bite minus pre-bite energy. Keep gross intake for comparison, report overflow, and split microbes from tile nutrients. Do not silently change chart or save semantics. First measure whether clipping occurs in real runs.
 4. **Trace external inputs.** ECO-6 funds offspring from the mother and transfers source energy to new founders. ECO-3 still imports 30 energy per successful microbe spawn while consuming half the tile nutrients. Reef imports, nutrient regeneration, initial bud reserves and the corpse meat floor also need separate entries. Closed founders suppress introductions of animals only. Never sum nutrient units and energy without a declared conversion. See [cycles](cycles.md), [origins](origins.md) and [plants](plants.md).
@@ -67,7 +71,7 @@ For the pending entity tool, check that both logs contain `trow,` before running
 | Ticket | Smallest useful task | Pass condition |
 |---|---|---|
 | ECO-7a | Closed. Comparator failures are distinct: exit 2 with a message naming the offending file plus seed and tick for missing, duplicate, malformed and empty traces; a divergence still exits 1 naming seed, field and tick. Coverage in [test_compare_reef_trace.py](../scripts/test_compare_reef_trace.py) (9 tests, `python scripts/test_compare_reef_trace.py`). Real `trace7_ent` pair still reproduces 2026@2, 42@51, 777@71. | Invalid traces fail distinctly. A changed field names seed and tick. A complete self-comparison passes. |
-| ECO-7b | Reproduce one divergence and identify the first writer. | Repeat one-minute open and closed runs twice each for all three seeds. Compare non-timing fields and traces. Confirm with ten-minute runs before promoting a baseline. |
+| ECO-7b | Replay gate passed after stable species fallback. The precise path to the historical position change remains unproven. | Repeat one-minute open and closed runs twice each for all three seeds. Compare non-timing fields and traces. Confirm with ten-minute runs before promoting a baseline. |
 | ECO-8a | Test no effort with accessible food, effort with unreachable food, wrong diet, and successful bite. | Each observed animal tick is classified once. Attempts and opportunities remain independent. Audit on/off leaves simulation results unchanged. |
 | ECO-8b | Test full, nearly full and empty reserves for each food source. | With 0.25 headroom and 1 gross gain, record 0.25 credited and 0.75 overflow. No negative credit or invented resource. |
 | ECO-9 | Inventory closed: all 10 `FoodBud` constructor sites documented with funding status in [plants.md](plants.md#eco-9--bud-constructor-inventory-2026-12-21-ec66e4c). Key findings: tip leaf clusters are edible 1.0-energy imports (contradicts the no-calories note), initial and continuous buds are unfunded, preview starts full, both restore paths are clean. Darkness/empty-reserve and no-double-charge covered by `bud_growth_needs_light_and_chemicals_and_never_grows_full_buds`. Rule changes (edible leaves, funded initial buds) are deferred until the ECO-7 replay baseline lands. | Establish a funded initial-bud rule, prove no double charging after restore, test darkness and empty reserves. |

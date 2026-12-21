@@ -148,3 +148,18 @@ The comparator returned 1 for different traces and 0 for 10,800 matching self-co
 | 2026 | 2 | 38 | 38 |
 
 Start with seed 2026. Inspect sorted rows around the first difference to distinguish ID order from physical changes. Compare individual systems only after identifying the affected component. These ticks describe this pair and may change on rerun. No balance changes.
+
+## ECO-7b replay verification
+
+The local species patch integrated in eb9fcb6 makes register_birth inspect fallback representatives in ascending species ID order. A qualifying parent still wins. The [regression test](../tests/reef_species.rs) covers two equally eligible species in opposite insertion orders, parent priority and exclusion after extinction. Different IDs can affect mate and predator memories. We did not trace every intermediate write leading to the historical position discrepancy.
+
+Run `python scripts/verify_reef_replay.py` from the repository root for a one-minute check or append `--minutes 10` for a longer run. The [runner](../scripts/verify_reef_replay.py) compiles once and copies the library test binary for independent processes. It keeps unique logs under logs/replay-*. Exit codes are 0 for agreement, 1 for divergence and 2 for invalid evidence or build failure. Test the tooling with `python -B -m unittest discover -s scripts -p 'test_*reef*.py'`.
+
+[Ten-minute rows](../experiments/reef/replay_eco7b.csv) omit timings because traces and concurrent work affect performance. Two runs per mode, seeds 42 / 777 / 2026, matched on all 108,000 sampled ticks and 222 non-timing summaries per mode. The isolated release executable included the species patch and pending first-90-tick entity printing. Short runs also matched. This covers the observed fields on this build, not every internal component or platform.
+
+| Mode | Animals | Original roots | New founders | Starvation deaths |
+|---|---|---|---|---|
+| Open | 20 / 300 / 106 | 0 / 0 / 2 | 84 / 34 / 0 | 229 / 268 / 158 |
+| Closed | 1 / 0 / 106 | 1 / 0 / 2 | 0 / 0 / 0 | 140 / 136 / 158 |
+
+The open 777 tank hit the cap after losing all original families. Closed 777 went extinct. Both 2026 runs retained two roots without introductions. For ECO-8 compare 777 and 2026 on opportunities, voluntary attempts, successful bites and credited energy by diet. Keep open recruitment enabled by default. Test observation with identical seeds and avoid treating gross intake as stored energy.
