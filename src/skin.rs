@@ -75,7 +75,7 @@ fn fin(mesh: &mut Mesh, root: Pos2, back: Vec2, out: Vec2, color: C, steps: usiz
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw(
+pub fn draw(
     p: &Painter,
     points: [Pos2; 4],
     scale: f32,
@@ -100,8 +100,8 @@ pub(crate) fn draw(
         ],
         radii: [
             a * 0.066,
-            a * 0.116 + b * 0.038,
-            b * 0.242 + c * 0.06,
+            a * 0.125 + b * (0.02 + 0.11 * fins[1]),
+            b * (0.20 + 0.105 * fins[2]) + c * 0.06,
             c * 0.284,
         ],
     };
@@ -133,14 +133,36 @@ pub(crate) fn draw(
                 1 => (0.30 + 0.48 * size, 0.20 + 0.67 * size),
                 _ => (0.18 + 0.43 * size, 0.22 + 0.60 * size),
             };
+            let root = spine.at(t, sign * 0.48);
+            let sweep = sweep * (0.68 + 0.54 * pattern);
+            let spread = spread * (1.17 - 0.34 * pattern);
             fin(
                 &mut mesh,
-                spine.at(t, sign * 0.48),
+                root,
                 back * sweep,
                 outward * sign * spread,
                 color,
                 steps,
             );
+            // Lobes share one insertion. Their tips sweep along the link tangent.
+            if scale >= 16. && size > 0.4 {
+                for k in 1..=2 {
+                    let u = k as f32 * 0.25;
+                    let reach = if i == 0 {
+                        1. - u * pattern
+                    } else {
+                        1. - 0.46 * u
+                    };
+                    fin(
+                        &mut mesh,
+                        root,
+                        back * sweep * reach,
+                        outward * sign * spread * (1. - u),
+                        color.lerp_to_gamma(INK, 0.17 * k as f32),
+                        steps / 2,
+                    );
+                }
+            }
         }
     }
 
@@ -160,7 +182,18 @@ pub(crate) fn draw(
         let (center, normal) = spine.section(t);
         let fringe = normal.normalized() * 0.78;
         mesh.colored_vertex(center - normal - fringe, C::TRANSPARENT);
+        let band = if scale >= 13. && t < 2.2 {
+            let phase = t * (10. + pattern * 16.);
+            phase.cos().max(0.).powi(3)
+        } else {
+            0.
+        };
         for (offset, tint) in stripes {
+            let tint = if band > 0. {
+                tint.lerp_to_gamma(INK, band * (0.12 + 0.43 * pattern) * f32::abs(offset))
+            } else {
+                tint
+            };
             mesh.colored_vertex(center + normal * offset, tint);
         }
         mesh.colored_vertex(center + normal + fringe, C::TRANSPARENT);
@@ -170,7 +203,7 @@ pub(crate) fn draw(
     }
     p.add(mesh);
 
-    if scale >= 13. {
+    if scale >= 13. && pattern < 0.68 {
         let count = 3 + (pattern * 6.) as usize;
         for i in 0..count {
             let t = 0.63 + 1.38 * (i as f32 + 0.5) / count as f32;
@@ -236,5 +269,10 @@ pub(crate) fn draw(
             }
         }
     }
-    p.circle_filled(mouth, (scale * 0.081).max(0.85), C::WHITE);
+    if scale >= 13. {
+        p.line_segment(
+            [spine.at(2.94, -0.59), spine.at(2.94, 0.59)],
+            Stroke::new(scale * 0.035, INK),
+        );
+    }
 }

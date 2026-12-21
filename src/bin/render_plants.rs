@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use evolution_sim::components::{FoodBud, Plant, PlantBase, Position, StemSegment};
 use evolution_sim::components::{FoodTextures, PlantSpecies, PlantTextures};
 use evolution_sim::config::Settings;
 use evolution_sim::plants::{PreviewGrowthStage, RngWrapper, spawn_plant_preview};
@@ -10,8 +11,8 @@ fn main() {
     let settings = Settings::default();
     let mut app = preview_app("Plant Preview", 1920, 1080, Color::srgb(0.02, 0.05, 0.10));
     app.insert_resource(settings)
-        .insert_resource(capture_after(5, "test_output/plants.png"))
-        .add_systems(Startup, spawn_plants)
+        .insert_resource(capture_after(50, "test_output/plants.png"))
+        .add_systems(Startup, (spawn_plants, frame_plants).chain())
         .run();
 }
 
@@ -33,13 +34,13 @@ fn spawn_plants(
         PlantSpecies::Stalactite,
     ];
 
-    let spacing_x = tile_w * 10.0;
-    let spacing_y = tile_h * 8.0;
+    let spacing_x = 450.0;
+    let spacing_y = 335.0;
     let start_x = -spacing_x * 1.5;
 
     for (species_index, &species) in species_list.iter().enumerate() {
         let seed = 42 + species_index as u64;
-        let mut rng = RngWrapper::StdRng(StdRng::seed_from_u64(seed));
+
         for (genome_index, stage) in [
             PreviewGrowthStage::Seedling,
             PreviewGrowthStage::Half,
@@ -48,9 +49,10 @@ fn spawn_plants(
         .into_iter()
         .enumerate()
         {
+            let mut rng = RngWrapper::StdRng(StdRng::seed_from_u64(seed));
             let pos = Vec2::new(
                 start_x + species_index as f32 * spacing_x,
-                tile_h * 8.0 - genome_index as f32 * spacing_y,
+                335.0 - genome_index as f32 * spacing_y,
             );
             spawn_plant_preview(
                 &mut commands,
@@ -65,6 +67,47 @@ fn spawn_plants(
                 &mut meshes,
                 &mut materials,
             );
+        }
+    }
+}
+
+// Use one scale per genotype so that seedling and adult remain comparable.
+fn frame_plants(
+    roots: Query<(Entity, &Position), With<Plant>>,
+    mut parts: Query<(
+        &mut Transform,
+        Option<&PlantBase>,
+        Option<&StemSegment>,
+        Option<&FoodBud>,
+    )>,
+) {
+    for (root, pos) in &roots {
+        let center = pos.0;
+        let mut extent = Vec2::splat(14.);
+        for (tr, _, stem, _) in &parts {
+            if let Some(stem) = stem
+                && let Ok((_, owner)) = roots.get(stem.plant)
+                && owner.0.x == center.x
+            {
+                extent = extent.max(
+                    (tr.translation.truncate() - owner.0).abs() + Vec2::splat(stem.length * 0.6),
+                );
+            }
+        }
+        let scale = (195. / extent.x).min(145. / extent.y).min(3.);
+        for (mut tr, base, stem, bud) in &mut parts {
+            if base
+                .map(|b| b.0)
+                .or_else(|| stem.map(|s| s.plant))
+                .or_else(|| bud.and_then(|b| b.plant))
+                == Some(root)
+            {
+                let xy = center + (tr.translation.truncate() - center) * scale;
+                tr.translation.x = xy.x;
+                tr.translation.y = xy.y;
+                tr.scale.x *= scale;
+                tr.scale.y *= scale;
+            }
         }
     }
 }

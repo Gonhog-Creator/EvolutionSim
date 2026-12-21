@@ -2484,7 +2484,7 @@ fn creature_part_oscillation_system(
     time: Res<Time>,
     parent_query: Query<&Velocity, With<Creature>>,
     mut tail_query: Query<
-        (&TailSprite, &mut Transform, &ChildOf),
+        (&TailSprite, &Sprite, &mut Transform, &ChildOf),
         (
             Without<SelectionRing>,
             Without<DriftParticle>,
@@ -2503,7 +2503,7 @@ fn creature_part_oscillation_system(
     >,
 ) {
     let t = time.elapsed_secs();
-    for (tail, mut transform, parent) in tail_query.iter_mut() {
+    for (tail, sprite, mut transform, parent) in tail_query.iter_mut() {
         let Ok(velocity) = parent_query.get(parent.get()) else {
             continue;
         };
@@ -2511,9 +2511,13 @@ fn creature_part_oscillation_system(
         let freq = 4.0 + speed * 0.15;
         let amp = (0.05 + speed * 0.004).min(0.25);
         let wave = (t * freq).sin() * amp;
-        transform.translation.x = tail.base_x + wave * 0.3;
-        transform.translation.y = wave;
-        transform.rotation = Quat::from_rotation_z(wave * 0.5);
+        // Rotate around the peduncle, not the center of the tail texture.
+        let arm = sprite.custom_size.unwrap_or_default().x * 0.5;
+        let angle = -wave * 1.1;
+        let (sin, cos) = angle.sin_cos();
+        transform.translation.x = tail.base_x + arm * (1. - cos);
+        transform.translation.y = -arm * sin;
+        transform.rotation = Quat::from_rotation_z(angle);
     }
     for (fin, mut transform, parent) in fin_query.iter_mut() {
         let Ok(velocity) = parent_query.get(parent.get()) else {
@@ -2523,7 +2527,8 @@ fn creature_part_oscillation_system(
         let freq = 3.0 + speed * 0.1;
         let amp = (0.02 + speed * 0.002).min(0.12);
         let wave = (t * freq).sin() * amp;
-        transform.translation.y = fin.base_y + wave;
+        transform.translation.y = fin.base_y + fin.base_y.signum() * wave;
+        transform.rotation = Quat::from_rotation_z(fin.base_y.signum() * wave * 1.8);
     }
 }
 
@@ -2663,40 +2668,40 @@ fn eating_animation_system(
 /// move with it. All child sprites are cosmetic — physics collider stays a single box.
 pub fn spawn_body_plan_segments(
     mut commands: Commands,
-    creature_textures: Option<Res<CreatureTextures>>,
+    assets: Option<Res<AssetServer>>,
     part_textures: Option<Res<CreaturePartTextures>>,
     query: Query<
         (Entity, &CreatureBodyPlan, &CreaturePhenotype, &Sprite),
         (With<Creature>, Without<BodyPlanSpawned>),
     >,
 ) {
-    let body_tex = creature_textures.as_ref().map(|t| t.body.clone());
-    let seg_tex = creature_textures.as_ref().map(|t| t.segment.clone());
-    let tail_tex = creature_textures.as_ref().map(|t| t.tail.clone());
-    let fin_tex = creature_textures.as_ref().map(|t| t.fin.clone());
-
+    // All skin variants share one atlas. Split at the shoulder to preserve
+    // the root sprite's gameplay size and stretch only the posterior trunk.
+    let atlas = assets.map(|server| server.load::<Image>("creatures/mantles.png"));
     for (entity, body_plan, phenotype, sprite) in query.iter() {
+        let Some(ref image) = atlas else {
+            commands.entity(entity).insert(BodyPlanSpawned);
+            continue;
+        };
         let base_size = sprite.custom_size.unwrap_or(Vec2::splat(8.0));
         let base_color = sprite.color;
         let bp = &body_plan.0;
         let ph = &phenotype.0;
-        let n_segs = bp.segments.len();
-
-        // Pick the body silhouette from the part kit when available; fall back
-        // to the legacy single body texture otherwise.
-        let body_image = part_textures
-            .as_ref()
-            .and_then(|p| p.bodies.get(bp.body_style as usize))
-            .cloned()
-            .or_else(|| body_tex.clone());
-        if let Some(tex) = &body_image {
-            commands.entity(entity).insert(Sprite {
-                image: tex.clone(),
+        let part = |col: u8, row: u8, left: f32, right: f32, size: Vec2| {
+            let x = f32::from(col % 4) * 384.;
+            let y = f32::from(row) * 160.;
+            Sprite {
+                image: image.clone(),
                 color: base_color,
-                custom_size: Some(base_size),
+                custom_size: Some(size),
+                rect: Some(Rect::new(x + left, y + 0.5, x + right, y + 159.5)),
                 ..default()
-            });
-        }
+            }
+        };
+        let markings = bp.segment_style % 3;
+        commands
+            .entity(entity)
+            .insert(part(bp.body_style, markings, 230., 383.5, base_size));
 
         // Mouth style from diet: 0=grazer (herbivore), 1=omnivore, 2=carnivore.
         let mouth_style = match crate::genome::derive_diet(ph.food_mask) {
@@ -2705,146 +2710,54 @@ pub fn spawn_body_plan_segments(
             crate::genome::Diet::Carnivore => 2,
         };
 
-        // P3-5: Derive a secondary tint for pattern overlay from the genome.
-        // The secondary tint is a shifted version of the base color.
-        let base_srgba = base_color.to_srgba();
-        let secondary_color = Color::srgba(
-            (base_srgba.red * 0.7 + 0.3).min(1.0),
-            (base_srgba.green * 0.7 + 0.2).min(1.0),
-            (base_srgba.blue * 0.7 + 0.1).min(1.0),
-            0.35,
-        );
-
         commands.entity(entity).with_children(|parent| {
-            // P3-5: 1px outline layer — a slightly larger dark version of the
-            // body sprite placed behind everything to create a silhouette edge.
-            if let Some(outline_tex) = &body_image {
-                parent.spawn((
-                    Sprite {
-                        image: outline_tex.clone(),
-                        color: Color::srgba(0.05, 0.05, 0.08, 0.9),
-                        custom_size: Some(base_size * 1.08),
-                        ..default()
-                    },
-                    Transform::from_xyz(0.0, 0.0, -0.15),
-                ));
-            }
-
-            // P3-5: Pattern overlay — a semi-transparent secondary-tinted body
-            // sprite on top of the main body for visual variety.
-            if let Some(pattern_tex) = &body_image {
-                parent.spawn((
-                    Sprite {
-                        image: pattern_tex.clone(),
-                        color: secondary_color,
-                        custom_size: Some(base_size * 0.85),
-                        ..default()
-                    },
-                    Transform::from_xyz(0.0, 0.0, 0.02),
-                ));
-            }
-
-            // Body segments behind the main body
-            let seg_image = part_textures
-                .as_ref()
-                .and_then(|p| p.segments.get(bp.segment_style as usize))
-                .cloned()
-                .or_else(|| seg_tex.clone());
-            for (i, &(offset_x, scale)) in bp.segments.iter().enumerate() {
-                let seg_size = base_size * scale;
-                let c = base_color.to_srgba();
-                let seg_color = if bp.gradient_dir > 0.5 {
-                    // Tail bright: segments get progressively brighter
-                    let t = (i + 1) as f32 / n_segs.max(1) as f32;
-                    Color::srgba(
-                        (c.red * (0.6 + 0.4 * t)).min(1.0),
-                        (c.green * (0.6 + 0.4 * t)).min(1.0),
-                        (c.blue * (0.6 + 0.4 * t)).min(1.0),
-                        1.0,
-                    )
-                } else {
-                    // Head bright: segments get progressively darker
-                    let t = (i + 1) as f32 / n_segs.max(1) as f32;
-                    Color::srgba(
-                        c.red * (1.0 - 0.4 * t),
-                        c.green * (1.0 - 0.4 * t),
-                        c.blue * (1.0 - 0.4 * t),
-                        1.0,
-                    )
-                };
-
-                parent.spawn((
-                    Sprite {
-                        image: seg_image.clone().unwrap_or_default(),
-                        color: seg_color,
-                        custom_size: Some(seg_size),
-                        ..default()
-                    },
-                    Transform::from_xyz(offset_x * base_size.x, 0.0, -0.05),
-                ));
-            }
-
-            // Tail: thin rectangle extending behind the last segment
+            let w = base_size.x;
+            let h = base_size.y;
+            let depth = bp.segments.last().map_or(0., |(x, _)| x.abs());
+            let trunk = w * (0.55 + depth * 0.82);
+            let mut mantle = part(
+                bp.body_style,
+                markings,
+                0.5,
+                231.,
+                Vec2::new(trunk + w * 0.005, h),
+            );
+            let tint = base_color.to_srgba();
+            let gain = 0.95 + 0.05 * bp.gradient_dir;
+            mantle.color = Color::srgba(
+                tint.red * gain,
+                tint.green * gain,
+                tint.blue * gain,
+                tint.alpha,
+            );
+            parent.spawn((mantle, Transform::from_xyz(-(w + trunk) * 0.5, 0., -0.02)));
             if bp.tail_len > 0.05 {
-                let tail_len = bp.tail_len * base_size.x;
-                let tail_thickness = base_size.y * 0.3;
-                let tail_x = if n_segs > 0 {
-                    bp.segments.last().unwrap().0 * base_size.x - tail_len * 0.5
-                } else {
-                    -base_size.x * 0.5 - tail_len * 0.5
-                };
-                let tail_image = part_textures
-                    .as_ref()
-                    .and_then(|p| p.tails.get(bp.tail_style as usize))
-                    .cloned()
-                    .or_else(|| tail_tex.clone());
+                let length = w * (0.16 + bp.tail_len * 0.76);
+                let tail_x = -w * 0.5 - trunk - length * 0.5 + w * 0.09;
                 parent.spawn((
-                    Sprite {
-                        image: tail_image.unwrap_or_default(),
-                        color: base_color,
-                        custom_size: Some(Vec2::new(tail_len, tail_thickness)),
-                        ..default()
-                    },
-                    Transform::from_xyz(tail_x, 0.0, -0.2),
+                    part(
+                        bp.tail_style,
+                        3,
+                        0.5,
+                        383.5,
+                        Vec2::new(length, h * (0.45 + 0.68 * bp.tail_len)),
+                    ),
+                    Transform::from_xyz(tail_x, 0., -0.1),
                     TailSprite { base_x: tail_x },
                 ));
             }
-
-            // Lateral fins: dorsal (top) and ventral (bottom) fins attached
-            // to the body edge, extending outward. The fin texture is square
-            // and the fin shape fills it, so we preserve aspect ratio and
-            // overlap the base into the body for a natural attachment.
             if bp.fin_size > 0.05 {
-                let fin_dim = base_size.y * (0.35 + 0.45 * bp.fin_size);
-                let fin_image = part_textures
-                    .as_ref()
-                    .and_then(|p| p.fins.get(bp.fin_style as usize))
-                    .cloned()
-                    .or_else(|| fin_tex.clone());
-                // Dorsal fin: base overlaps into body, tip extends upward.
-                let dorsal_y = base_size.y * 0.5 - fin_dim * 0.25;
-                parent.spawn((
-                    Sprite {
-                        image: fin_image.clone().unwrap_or_default(),
-                        color: base_color,
-                        custom_size: Some(Vec2::splat(fin_dim)),
-                        ..default()
-                    },
-                    Transform::from_xyz(0.0, dorsal_y, -0.15),
-                    FinSprite { base_y: dorsal_y },
-                ));
-                // Ventral fin: mirrored, extends downward.
-                let ventral_y = -base_size.y * 0.5 + fin_dim * 0.25;
-                parent.spawn((
-                    Sprite {
-                        image: fin_image.unwrap_or_default(),
-                        color: base_color,
-                        custom_size: Some(Vec2::splat(fin_dim)),
-                        ..default()
-                    },
-                    Transform::from_xyz(0.0, ventral_y, -0.15),
-                    FinSprite { base_y: ventral_y },
-                ));
+                for side in [-1., 1.] {
+                    let dim = h * (0.26 + 0.63 * bp.fin_size);
+                    let y = side * (h * 0.21 + dim * 0.44);
+                    let mut fin = part(bp.fin_style, 4, 0.5, 383.5, Vec2::new(dim * 1.48, dim));
+                    fin.flip_y = side < 0.;
+                    parent.spawn((
+                        fin,
+                        Transform::from_xyz(-w * 0.32, y, -0.08),
+                        FinSprite { base_y: y },
+                    ));
+                }
             }
 
             // Eyes: sclera + iris sprites placed near the head, oriented by
@@ -2853,8 +2766,8 @@ pub fn spawn_body_plan_segments(
             if ph.eye_count > 0
                 && let Some(p) = part_textures.as_ref()
             {
-                let head_x = base_size.x * 0.35;
-                let eye_radius = base_size.y * 0.18;
+                let head_x = base_size.x * 0.16;
+                let eye_radius = base_size.y * 0.112;
                 let eye_size = Vec2::splat(eye_radius * 2.0);
                 let angles = if ph.eye_count == 1 {
                     [0.0f32, 0.0]
@@ -2863,7 +2776,7 @@ pub fn spawn_body_plan_segments(
                 };
                 for ang in angles.iter().take(ph.eye_count.min(2)) {
                     let ex = head_x + ang.cos() * base_size.x * 0.05;
-                    let ey = ang.sin() * base_size.y * 0.25;
+                    let ey = ang.sin() * base_size.y * 0.21;
                     parent.spawn((
                         Sprite {
                             image: p.eye_sclera.clone(),
@@ -2914,7 +2827,7 @@ pub fn spawn_body_plan_segments(
                 && let Some(p) = part_textures.as_ref()
             {
                 let gland_size = base_size.y * (0.15 + 0.25 * bp.gland_size);
-                let gland_x = base_size.x * 0.1;
+                let gland_x = -base_size.x * 0.28;
                 let gland_color = Color::srgba(
                     (0.6 + 0.4 * ph.color[0]).min(1.0),
                     (0.7 + 0.3 * ph.color[1]).min(1.0),

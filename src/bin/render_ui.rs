@@ -13,7 +13,7 @@ use evolution_sim::ui::theme;
 fn main() {
     let mut app = preview_app("UI Gallery", 800, 600, Color::srgb(0.09, 0.14, 0.18));
     app.add_plugins(EguiPlugin::default())
-        .insert_resource(capture_after(3, "test_output/ui_gallery.png"))
+        .insert_resource(capture_after(60, "test_output/ui_gallery.png"))
         .add_systems(EguiPrimaryContextPass, ui_gallery_system);
     app.run();
 }

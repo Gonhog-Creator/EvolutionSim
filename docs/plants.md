@@ -1,0 +1,72 @@
+﻿# Growing an underwater forest
+
+**Goal** • Follow a spore into a recognizable adult, see a grazer strip a fruiting branch, and discover which descendants survive when light or current changes. A close-up should explain the organism's history. At map scale its outline should still identify its growth strategy.
+
+## What the desktop simulation has today
+
+| Evidence in the checkout | Existing behavior and consequence |
+|---|---|
+| `src/genome.rs`, `src/components.rs` | The 40-byte genome encodes shape, metabolism and reproduction. Plant species, inherited traits, plant entity and individual organs have different jobs. Persist stable node indices rather than Bevy entity IDs. |
+| `src/plants.rs` • build_full_l_system, grow_l_systems, grow_stalactites | Kelp, glowfern and tubeworm expand different grammars. Stalactites use another builder. The full skeleton can be much larger than its visible subset. A four-way expansion can exhaust a frame budget before the first stem appears. |
+| `src/plant_growth.rs`, spawn_sca_test_plants | The space-colonization experiment provides an alternative branch planner. Compare it in a controlled chamber before moving any of its 3D search machinery into the 2D ocean. |
+| `src/plants.rs` • sway_stems, continuous_budding, bud_growth_system | Sway updates positions in FixedPreUpdate. These coordinates affect feeding and growth. Treat changes as simulation changes. Check actual tip positions against the rest positions used to choose new sites. |
+| `src/sim.rs`, `src/save.rs` | Mesh buds exist, while food cluster initialization and both save capture queries expect sprites. Test actual mesh buds in a round trip. Do not infer coverage from the existing sprite fixture. |
+| `tools/sprites/procedural`, `src/preview.rs`, `src/bin/render_plants.rs` | The part kit, live stem mesh and growth preview are separate paths. Preview stages bypass time, grazing and competition. A good still does not prove a live plant works. |
+| `src/world.rs`, `src/biomes.rs`, `src/ui.rs` | Tiles carry environmental information. Use existing light and nutrient overlays to explain where each branch grows. |
+| `src/plants.rs` • spore systems | Mutated spores drift and germinate. Record rejections at the 600-plant cap, 1.2-tile spacing and 360-length limit. The release season spans 15% of a 300-second cycle. These limits can dominate apparent selection. |
+
+## Milestone 1 • One position for every organ
+
+The first pass parents decorative petals to the bud, uses the visible growing span for downstream joints and buds, selects spawned, unblocked branches for new buds and adds partial-growth and branch-selection regressions. Thin stems now carry folded blades in the same mesh. These are visual leaves with no extra harvestable calories.
+
+1. Add a live chamber with a root, two bent ancestors, a bud halfway along the last segment, tip petals and a detached food item. Record seed 42 at ticks 0, 1, 10, 20, 120, 600 and one frame after harvest. Capture at normal speed, paused and accelerated.
+2. Define the attachment by plant identity, node, fractional arc distance and lateral offset. Compute the pose once in parent order. Use it for food position, picking, render transform and debug markers. Reject blocked and unrevealed sites. Keep detached food independent. Children should disappear with their owner.
+3. Make both save paths capture food independently of render type. Restore mesh and sprite buds, clusters, remaining energy, stem progress and leaf decorations. Preserve historical fixtures. Test save during partial emergence and after harvest.
+4. Check the fixed-step time resource used by growth. Verify that grouping identical ticks into different display frames leaves the same bud coordinates and energy. Keep optional interpolation out of simulation state.
+
+**Exit** • At 4× zoom the largest visible gap is below one pixel. World-space attachment error is below 0.001 units. No orphan petals after 100 harvests. Each load path restores counts, energy and the same next tick.
+
+## Milestone 2 • Four readable growth strategies
+
+| Form | Silhouette and motion | Biological question |
+|---|---|---|
+| Kelp | Holdfast gripping rock, long buoyant ribbon, alternating blades and amber floats. The tip lags the stipe as current reverses. | Does a flexible canopy survive surge and reach light cheaply? |
+| Glowfern | Flat fan, paired pinnules, sparse luminous tips. Light moves along veins as a fruit fills. | Can a shaded understory pay for light production? |
+| Tubeworm | Mineral tube with growth rings and a retractile feeding crown. Keep the tube rigid. | Does a costly withdrawal response reduce grazing losses near vents? |
+| Stalactite | Ceiling anchor, layered mineral ridges and pendant reservoirs. Restrict sway to soft tissue. | Can slow mineral-fed colonies persist in darkness? |
+
+Create a silhouette sheet in grayscale at 12, 32 and 128 pixels. Compare seedlings, juveniles, adults, injured and senescent examples across four genotypes each. Replace the square base with a tile-facing holdfast. Make edible organs recognizable by contour and ripeness even with glow disabled. Preserve readable negative space between branches. Reject silhouettes that become solid disks or reveal the tile grid through disconnected joints.
+
+**Exit** • A reviewer can distinguish at least three of four families at map scale with hue hidden and identify the ripe organ in each close-up. Verify on light sand, dark rock and bright vents.
+
+## Milestone 3 • Grow from decisions at the tips
+
+Keep the grammar as an inherited branch preference. Give each active tip a small set of legal actions per growth interval. Try extending, branching, thickening, fruiting, waiting or shedding. Evaluate a handful of nearby tiles for light gain, dissolved nutrients, chemical energy, drag, wall clearance and self-shading. Use a 2D occupancy grid shared by nearby tips. Resolve ties in stable plant and node order. Limit work per tick with a persisted round-robin cursor.
+
+Prototype three planners side by side with the same initial genomes and resource budgets.
+
+- **Control** uses the current grammar and breadth-first reveal.
+- **Guided grammar** lets the same grammar choose local angles and defer branches when crowded.
+- **Space colonization** assigns nearby resource samples to the closest eligible tip. Expire samples when consumed. Compare results with the existing chamber implementation.
+
+Test a narrow overhead opening, one-sided illumination, a vent in darkness, a rock overhang and a dense grove. Mirror the environment with the same genomes. Measure turns toward resources, occupied area, branch mortality, offspring reaching maturity and CPU time. Reject any planner that wins by receiving extra energy or free initial branches.
+
+## Milestone 4 • Make plant shape matter to evolution
+
+Keep a ledger of absorbed light and chemicals, tissue investment, respiration, fruit, spores, grazing, detritus and stored reserves. Debit maintenance by living tissue and exposed surface. Charge for bioluminescence. Prevent a colony from harvesting its own emitted photons for net gain. Check whether nutrient releases depend on successful budding. Report residuals before tuning rewards.
+
+Add local damage and repair. Grazers should remove a specific organ and leave a visible scar. Starvation should shed low-return branches first. Compare grazed and ungrazed clones in identical chambers. Then transplant offspring into the opposite environment to distinguish plastic responses from inherited change. Record each founding family separately from later introductions.
+
+**Exit** • No negative stores or unexplained creation of food. Population comparisons report extinct families, rejected germinations, replacement founders and cap hits. Run paired trials across at least 16 seeds and report variation, including failed populations.
+
+## Milestone 5 • Bound the cost of a forest
+
+Measure 50, 200 and 600 plants at several visible node counts. Include a dense glowfern stress scene. Report median and p95 for plant sway, growth, bud searches, render preparation, GPU frame time and memory. Compare the same camera and seed with local inference unloaded. At 60 updates per second the whole simulation has 16.67 ms per tick. Start by targeting 2 ms p95 for plant simulation on the development PC and revise after measurement.
+
+- Store parent indices, rest geometry and poses in reusable contiguous buffers. Replace repeated allocations and whole-world bud scans only after profiling.
+- Share materials, cache blade geometry and batch static stems by chunk. Rebuild only changed branches. Use near meshes, mid-distance ribbons and distant canopy coverage. Never cull biological activity based on the camera.
+- Run the gallery after each art change. Keep a frozen map, a living chamber and a save/restore scene. Compare silhouettes, movement and attachment overlays. Keep threshold changes separate from the implementation.
+
+## Recommended next change
+
+Start with the mesh-bud save test and the two-ancestor chamber. They expose the highest-risk mismatch between the rendered organism and edible simulation state. Then build the kelp silhouette as a complete vertical slice before expanding the other families. Defer a new engine until the profiling shows which existing systems fail.

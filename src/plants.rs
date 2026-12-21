@@ -1113,6 +1113,28 @@ pub(crate) fn build_stem_mesh(
         tri(tip_center, tip_hl, p1, tip_color, p2, tip_color);
     }
 
+    // Folded blades share the parent's transform and draw call. Only thin
+    // internodes carry blades. A short wide segment keeps its old bare surface.
+    if length > thickness * 3. && thickness > 0.18 {
+        let reach = (length * 0.34).min(thickness * 4.);
+        for sign in [-1., 1.] {
+            let foot = Vec2::new(-length * 0.28, 0.);
+            let tip = Vec2::new(length * 0.32, sign * reach);
+            let vein = Vec2::new(-length * 0.04, sign * reach * 0.68);
+            let outer = vein + Vec2::new(-length * 0.12, sign * reach * 0.15);
+            let inner = vein + Vec2::new(length * 0.16, -sign * reach * 0.28);
+            let bright = lerp_color(tip_color, Color::WHITE, 0.19);
+            for (rib, c) in [(outer, tip_color), (inner, ring_color_base)] {
+                let (l, r) = if (rib - foot).perp_dot(vein - foot) > 0. {
+                    (foot, tip)
+                } else {
+                    (tip, foot)
+                };
+                tri(l, base_color, rib, c, vein, bright);
+                tri(vein, bright, rib, c, r, tip_color);
+            }
+        }
+    }
     let mut mesh = Mesh::new(
         bevy::render::render_resource::PrimitiveTopology::TriangleList,
         default(),
@@ -1635,43 +1657,45 @@ fn spawn_leaf_cluster(
         .cloned()
         .unwrap_or_else(|| food_textures.plant.clone());
     // One central bud + 2-4 small leaf petals around it.
-    commands.spawn((
-        FoodBud {
-            remaining: 1.0,
-            max_energy: 1.0,
-            base_size: size,
-            is_meat: false,
-            growth_rate: 0.0,
-            plant,
-            attached_node,
-            offset_along,
-        },
-        Position(pos),
-        Sprite {
-            image: leaf_tex.clone(),
-            color,
-            custom_size: Some(Vec2::splat(size)),
-            ..default()
-        },
-        Transform::from_translation(pos.extend(0.6 + z_offset)),
-        DespawnOnExit(AppState::InGame),
-    ));
+    let bud = commands
+        .spawn((
+            FoodBud {
+                remaining: 1.0,
+                max_energy: 1.0,
+                base_size: size,
+                is_meat: false,
+                growth_rate: 0.0,
+                plant,
+                attached_node,
+                offset_along,
+            },
+            Position(pos),
+            Sprite {
+                image: leaf_tex.clone(),
+                color,
+                custom_size: Some(Vec2::splat(size)),
+                ..default()
+            },
+            Transform::from_translation(pos.extend(0.6 + z_offset)),
+            DespawnOnExit(AppState::InGame),
+        ))
+        .id();
 
     let petal_count = 4;
     for i in 0..petal_count {
         let angle = (i as f32 / petal_count as f32) * std::f32::consts::TAU + 0.3;
         let offset = Vec2::new(angle.cos(), angle.sin()) * size * 0.5;
-        let petal_pos = pos + offset;
+
         let petal_size = size * 0.7;
         commands.spawn((
-            Position(petal_pos),
+            ChildOf(bud),
             Sprite {
                 image: leaf_tex.clone(),
                 color,
                 custom_size: Some(Vec2::new(petal_size * 0.6, petal_size)),
                 ..default()
             },
-            Transform::from_translation(petal_pos.extend(0.58 + z_offset))
+            Transform::from_translation(offset.extend(-0.02))
                 .with_rotation(Quat::from_rotation_z(angle)),
             DespawnOnExit(AppState::InGame),
         ));
@@ -2897,6 +2921,23 @@ fn calculate_chemical_stress(h2s: f32, ch4: f32, chemo_efficiency: f32) -> f32 {
     .clamp(0.0, 1.0)
 }
 
+// Growth follows breadth-first order, so a numeric prefix can include
+// invisible descendants and miss branches that already carry leaves.
+fn bud_sites(entities: &StemNodeEntities, blocked: &[bool]) -> Vec<usize> {
+    let mut sites: Vec<_> = entities
+        .0
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(i, e)| **e != Entity::PLACEHOLDER && !blocked.get(*i).copied().unwrap_or(false))
+        .map(|(i, _)| i)
+        .collect();
+    if sites.is_empty() {
+        sites.push(0);
+    }
+    sites
+}
+
 /// Continuously spawn new food buds attached to skeleton nodes of mature plants.
 fn continuous_budding(
     time: Res<Time>,
@@ -2920,6 +2961,7 @@ fn continuous_budding(
             &Position,
             &PlantOrientation,
             &StemSkeleton,
+            &StemNodeEntities,
         ),
         With<Plant>,
     >,
@@ -2935,7 +2977,7 @@ fn continuous_budding(
     // Collect all bud positions once for distance checks.
     let buds: Vec<(Entity, Vec2)> = bud_query.iter().map(|(e, _, pos)| (e, pos.0)).collect();
 
-    for (plant_entity, mut timer, species, phenotype, plant_pos, orientation, skeleton) in
+    for (plant_entity, mut timer, species, phenotype, plant_pos, orientation, skeleton, stems) in
         plant_query.iter_mut()
     {
         let (tx, ty) = grid.world_to_tile(plant_pos.0, world_width, world_height);
@@ -2955,15 +2997,10 @@ fn continuous_budding(
 
         let p = &phenotype.0;
 
-        // Pick grown skeleton nodes (plus the root) as candidate attachment points.
-        let mut candidates: Vec<usize> = if skeleton.grown_nodes > 0 {
-            (1..=skeleton.grown_nodes).collect()
-        } else {
-            vec![0]
-        };
-        if candidates.is_empty() {
-            candidates = vec![0];
+        if skeleton.nodes.is_empty() || stems.0.len() != skeleton.nodes.len() {
+            continue;
         }
+        let mut candidates = bud_sites(stems, &skeleton.blocked_nodes);
         for i in (1..candidates.len()).rev() {
             let k = rng_wrapper.random_range_inclusive(0..=i);
             candidates.swap(i, k);
@@ -3150,31 +3187,18 @@ fn sway_stems(
             let bend = primary + secondary;
             let world_angle = world_angles[parent] + node.local_angle + bend;
             world_angles[i] = world_angle;
-            world_pos[i] = world_pos[parent] + Vec2::from_angle(world_angle) * node.length;
-        }
-
-        // Update every spawned segment entity.
-        for (i, &world_angle) in world_angles
-            .iter()
-            .enumerate()
-            .take(node_entities.0.len())
-            .skip(1)
-        {
             let segment_entity = node_entities.0[i];
-            if segment_entity == Entity::PLACEHOLDER {
-                continue;
-            }
-            let node = &skeleton.nodes[i];
-            let parent = node.parent.unwrap_or(0);
             let dir = Vec2::from_angle(world_angle);
-            let mid = world_pos[parent] + dir * (node.length * 0.5);
+            world_pos[i] = world_pos[parent] + dir * node.length;
+            let mid = world_pos[parent].lerp(world_pos[i], 0.5);
             if let Ok((_, mut transform, growth_opt)) = params.p0().get_mut(segment_entity) {
                 if let Some(mut growth) = growth_opt {
                     if growth.progress < 1.0 {
                         growth.progress = (growth.progress + dt * 3.0).min(1.0);
                     }
                     let p = growth.progress;
-                    let grown_mid = world_pos[parent] + dir * (node.length * p * 0.5);
+                    world_pos[i] = world_pos[parent] + dir * (node.length * p);
+                    let grown_mid = world_pos[parent].lerp(world_pos[i], 0.5);
                     transform.translation.x = grown_mid.x;
                     transform.translation.y = grown_mid.y;
                     transform.rotation = Quat::from_rotation_z(world_angle);
@@ -3204,9 +3228,9 @@ fn sway_stems(
             }
             let node = &skeleton.nodes[node_idx];
             let parent = node.parent.unwrap_or(0);
-            let dir = Vec2::from_angle(world_angles[node_idx]);
+            // Sample the same growing, bent span as the mesh, including its ancestors.
             let attachment =
-                world_pos[parent] + dir * (node.length * bud.offset_along.clamp(0.0, 1.0));
+                world_pos[parent].lerp(world_pos[node_idx], bud.offset_along.clamp(0., 1.));
             pos.0 = attachment;
             transform.translation.x = attachment.x;
             transform.translation.y = attachment.y;
@@ -3929,6 +3953,16 @@ mod tests {
     }
 
     #[test]
+    fn bud_sites_follow_revealed_branches() {
+        let mut world = World::new();
+        let root = world.spawn_empty().id();
+        let tip = world.spawn_empty().id();
+        let stems = StemNodeEntities(vec![root, Entity::PLACEHOLDER, tip]);
+        assert_eq!(bud_sites(&stems, &[false; 3]), vec![2]);
+        assert_eq!(bud_sites(&stems, &[false, false, true]), vec![0]);
+    }
+
+    #[test]
     fn sway_stems_runs_without_query_conflict() {
         let mut app = App::new();
         app.insert_resource(Time::<()>::default());
@@ -4013,6 +4047,20 @@ mod tests {
             ))
             .id();
 
+        app.world_mut().run_schedule(FixedPreUpdate);
+        app.world_mut()
+            .entity_mut(segment)
+            .insert(StemGrowth { progress: 0.4 });
+        app.world_mut().run_schedule(FixedPreUpdate);
+        let mid = app
+            .world()
+            .get::<Transform>(segment)
+            .unwrap()
+            .translation
+            .truncate();
+        assert!((mid.length() - 4.).abs() < 1e-5);
+        assert_eq!(app.world().get::<Position>(bud).unwrap().0, mid);
+        app.world_mut().entity_mut(segment).remove::<StemGrowth>();
         app.world_mut().run_schedule(FixedPreUpdate);
         let first = app.world().get::<Position>(bud).unwrap().0;
         assert!((first.length() - 10.).abs() < 1e-5);

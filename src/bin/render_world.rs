@@ -54,22 +54,31 @@ fn setup_cameras(
     mut primary: Query<(&mut Camera, &mut Transform, &mut Projection), With<Camera2d>>,
 ) {
     let targets = [
-        (Biome::SunlitShallows, 1.4),
-        (Biome::CoralReef, 0.7),
+        (Biome::SunlitShallows, 0.44),
+        (Biome::CoralReef, 0.26),
         (Biome::HydrothermalVent, 0.38),
         (Biome::AbyssalPlain, 0.55),
     ];
     let mut views = targets.map(|(biome, scale)| {
-        (
-            biome_center(&grid, &settings, biome).unwrap_or(Vec2::ZERO),
-            scale,
-        )
+        let limit = Vec2::new(
+            settings.simulation.world_width,
+            settings.simulation.world_height,
+        ) * 0.5
+            - Vec2::new(300., 250.) * scale;
+        let center = biome_center(&grid, &settings, biome).unwrap_or(Vec2::ZERO);
+        // Exclude empty sky above the shallow shelf.
+        let upper = if biome == Biome::SunlitShallows {
+            limit - Vec2::Y * settings.simulation.world_height * 0.08
+        } else {
+            limit
+        };
+        (center.clamp(-limit, upper), scale)
     });
 
     if let Ok((mut camera, mut transform, mut projection)) = primary.single_mut() {
         camera.viewport = Some(Viewport {
             physical_position: UVec2::new(0, 0),
-            physical_size: UVec2::new(300, 1000),
+            physical_size: UVec2::new(600, 500),
             ..default()
         });
         transform.translation = views[0].0.extend(transform.translation.z);
@@ -84,8 +93,8 @@ fn setup_cameras(
             Camera {
                 order: index as isize,
                 viewport: Some(Viewport {
-                    physical_position: UVec2::new(index as u32 * 300, 0),
-                    physical_size: UVec2::new(300, 1000),
+                    physical_position: UVec2::new(index as u32 % 2 * 600, index as u32 / 2 * 500),
+                    physical_size: UVec2::new(600, 500),
                     ..default()
                 }),
                 ..default()

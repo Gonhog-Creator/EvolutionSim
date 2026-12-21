@@ -2,6 +2,12 @@
 
 Leave a desktop ocean running. Pick a founder, follow its descendants and find out what changed while you were away.
 
+## Inspect the artwork
+
+Run `python scripts/gallery.py` from the checkout with Pillow installed. The script opens and closes Bevy previews, checks their logs and rejects missing or blank frames. Inspect `target/gallery/overview.png` and zoom into the originals under `target/gallery/test_output`. Run `python scripts/gallery.py creatures swimmers` to limit a pass to two scenes. The world seed is fixed but layouts and animation phase can vary. These are visual review aids. They do not certify simulation results or change approved baselines.
+
+Rebuild the desktop creature atlas with `python tools/organisms.py` using NumPy and Pillow. The game loads the committed texture directly. The [plant roadmap](docs/plants.md) tracks live attachment checks, growth experiments and performance targets.
+
 ## Download a desktop playtest
 
 Sign in to GitHub and open the [Desktop playtest runs](https://github.com/Gonhog-Creator/EvolutionSim/actions?query=workflow%3A%22Desktop+playtest%22). Choose a recent successful run for this branch. Under **Artifacts**, download the ZIP for your computer. The workflow keeps artifacts for 30 days.
@@ -27,7 +33,7 @@ Once life is established, pin a creature and open **Journal → Bookmark now**. 
 
 ## Swimmer Lab
 
-Open **Swimmer Lab** from Home. The white end of each swimmer takes in food. Select one and enable **Zoom & follow** to watch the joints bend and the reserve change. Families share colors, but colors repeat. Check the family number to confirm ancestry. When a swimmer dies, look for a living relative in its inspector.
+Open **Swimmer Lab** from Home. The mouth at the front of each swimmer takes in food. Select one and enable **Zoom & follow** to watch the joints bend and the reserve change. Families share colors, but colors repeat. Check the family number to confirm ancestry. When a swimmer dies, look for a living relative in its inspector.
 
 Choose **Size / restart…** to start with 36, 64, 576, 5,000 or 10,000 swimmers. For an experiment, start 64 swimmers with seed 91. Compare new founders off and every five minutes. Watch how many survivors still belong to the original families. An empty tank can recover only if new founders are enabled and enough microbes remain.
 

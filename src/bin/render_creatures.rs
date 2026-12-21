@@ -77,7 +77,7 @@ fn spawn_creatures(mut commands: Commands) {
                 })
                 .collect();
             let juvenile_scale = if column % 2 == 0 { 0.45 } else { 1.0 };
-            let adult_size = 42.0 + (index * 73 % 256) as f32 / 255.0 * 70.0;
+            let adult_size = 38.0 + (index * 73 % 256) as f32 / 255.0 * 37.0;
             let plan = BodyPlan {
                 segments,
                 tail_len: (index * 47 % 256) as f32 / 255.0 * 1.5,
@@ -92,9 +92,9 @@ fn spawn_creatures(mut commands: Commands) {
                 tail_style,
                 fin_style,
             };
-            let eye_count = index % 3;
+            let eye_count = (index / 2) % 3;
             let phenotype = minimal_phenotype(*color, eye_count, *food_mask);
-            let x = -710.0 + column as f32 * 195.0;
+            let x = -710.0 + column as f32 * 215.0;
             let y = 300.0 - row as f32 * 280.0;
             commands.spawn((
                 Creature,

@@ -6,7 +6,7 @@ use bevy::render::render_resource::AsBindGroup;
 use bevy::sprite_render::{AlphaMode2d, Material2d};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 use crate::biomes::Biome;
 use crate::config::Settings;
@@ -187,7 +187,7 @@ pub(crate) fn rebuild_terrain_meshes(
     asset_server: Res<AssetServer>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
-    existing: Query<Entity, Or<(With<TerrainMesh>, With<EdgeOverlay>, With<CausticsOverlay>)>>,
+    existing: Query<Entity, With<TerrainMesh>>,
     mut dirty: ResMut<crate::state::TerrainMeshDirty>,
 ) {
     if !dirty.0 {
@@ -257,10 +257,19 @@ fn spawn_terrain_meshes_impl(
             } else if kind == TileKind::HeatSink {
                 Color::srgba(0.35, 0.75, 1.0, 1.0) // icy blue tint
             } else if kind.is_water() {
-                // See-through water: very subtle tint so creatures/tiles behind
-                // are visible. Biome color identity comes from the terrain, not
-                // from opaque water blobs.
-                Color::srgba(0.85, 0.92, 1.0, 0.35)
+                let (r, g, b) = match region.biome {
+                    Biome::SunlitShallows => (0.07, 0.49, 0.56),
+                    Biome::OpenOcean => (0.06, 0.30, 0.44),
+                    Biome::CoralReef => (0.04, 0.42, 0.47),
+                    Biome::KelpForest => (0.08, 0.34, 0.30),
+                    Biome::HydrothermalVent => (0.19, 0.16, 0.22),
+                    Biome::AbyssalPlain => (0.06, 0.12, 0.24),
+                    Biome::FrozenSea => (0.21, 0.42, 0.57),
+                    Biome::SlimeBiome => (0.20, 0.32, 0.17),
+                    Biome::SaltFlats => (0.19, 0.26, 0.43),
+                    Biome::FossilCave => (0.15, 0.18, 0.25),
+                };
+                Color::srgba(r, g, b, 0.85)
             } else {
                 Color::WHITE
             };
@@ -278,33 +287,6 @@ fn spawn_terrain_meshes_impl(
             ));
         }
     }
-
-    // ── Caustics overlay on water ──
-    // Spawn a semi-transparent caustics texture over water regions for depth.
-    spawn_caustics_overlay(
-        &mut commands,
-        &asset_server,
-        &grid,
-        tile_w,
-        tile_h,
-        half_w,
-        half_h,
-    );
-
-    // ── Edge & corner overlays ──
-    // After all meshes are spawned, place thin textured sprites along
-    // material boundaries and small corner pieces at junctions.
-    // This gives the ONI-style "rough but square" look.
-    spawn_edge_overlays(
-        &mut commands,
-        &asset_server,
-        &grid,
-        tile_w,
-        tile_h,
-        half_w,
-        half_h,
-        &mut rng,
-    );
 }
 
 /// A connected region of tiles of the same kind.
@@ -384,9 +366,18 @@ fn build_region_mesh(
     // visible tiling period is at least 8 tiles wide (style guide spec).
     let uv_per_tile = 0.125;
 
-    // Precompute which tiles are in this region for fast lookup.
-    let _in_region: HashMap<(usize, usize), bool> =
-        region.tiles.iter().map(|&t| (t, true)).collect();
+    // One compact style id per region. No separate edge or water entities.
+    let (x, y) = region.tiles[0];
+    let kind = grid.tile(x, y).kind;
+    let style = match kind {
+        TileKind::Coral => 1,
+        TileKind::Sand | TileKind::Dirt => 2,
+        TileKind::Magma | TileKind::HeatSource => 3,
+        TileKind::Glowstone => 4,
+        TileKind::Ice | TileKind::Salt | TileKind::HeatSink => 5,
+        TileKind::Slime => 6,
+        _ => 0,
+    };
 
     for (tx, ty) in &region.tiles {
         let tx = *tx as f32;
@@ -409,13 +400,13 @@ fn build_region_mesh(
         let base_v = ty * uv_per_tile + uv_offset_y;
 
         let u_bl = base_u;
-        let v_bl = base_v;
+        let v_bl = base_v + uv_per_tile;
         let u_br = base_u + uv_per_tile;
-        let v_br = base_v;
+        let v_br = base_v + uv_per_tile;
         let u_tr = base_u + uv_per_tile;
-        let v_tr = base_v + uv_per_tile;
+        let v_tr = base_v;
         let u_tl = base_u;
-        let v_tl = base_v + uv_per_tile;
+        let v_tl = base_v;
 
         // P3-2: Compute per-vertex AO. Count solid neighbors (including
         // this region's tiles) around each vertex corner. Vertices on the
@@ -460,49 +451,57 @@ fn build_region_mesh(
             ao * depth_factor
         };
 
-        // Vertex AO for each corner. The vertex at (wx, wy) is shared by
-        // tiles (tx-1, ty-1) through (tx, ty) for the bottom-left corner.
-        let ao_bl = vertex_ao(itx - 1, ity - 1);
-        let ao_br = vertex_ao(itx, ity - 1);
-        let ao_tr = vertex_ao(itx, ity);
-        let ao_tl = vertex_ao(itx - 1, ity);
-
-        // P3-3: Depth-based ambient lighting. Tiles deeper in the world
-        // get progressively darker to simulate light attenuation from the
-        // surface. The effect is subtle (max 25% darkening at the bottom).
-        let depth_light = 1.0 - 0.25 * (ty / grid.height as f32);
-
-        let c = |ao: f32| -> [f32; 4] {
-            let v = (ao * depth_light).clamp(0.5, 1.0);
-            [v, v, v, 1.0]
+        // Grid y increases downward. Share AO across adjoining corners.
+        let ao_bl = vertex_ao(itx - 1, ity);
+        let ao_br = vertex_ao(itx, ity);
+        let ao_tr = vertex_ao(itx, ity - 1);
+        let ao_tl = vertex_ao(itx - 1, ity - 1);
+        let mut mask = 0;
+        for (bit, x, y) in [
+            (1, itx - 1, ity),
+            (2, itx + 1, ity),
+            (4, itx, ity - 1),
+            (8, itx, ity + 1),
+        ] {
+            if x >= 0 && y >= 0 && x < grid.width as i32 && y < grid.height as i32 {
+                let other = grid.tile(x as usize, y as usize).kind;
+                if other != kind && !(kind.is_water() && other.is_water()) {
+                    mask |= bit;
+                }
+            }
+        }
+        // Match terrain.wgsl: ambient light, local tile UV, style/edge flags.
+        let c = |ao: f32, u: f32, v: f32| -> [f32; 4] {
+            let depth = (ty + v) / grid.height as f32;
+            [ao * (1.0 - 0.38 * depth), u, v, (16 * style + mask) as f32]
         };
 
         // Triangle 1: BL, BR, TR
         positions.push([bl[0], bl[1], 0.0]);
         normals.push([0.0, 0.0, 1.0]);
         uvs.push([u_bl, v_bl]);
-        colors.push(c(ao_bl));
+        colors.push(c(ao_bl, 0., 1.));
         positions.push([br[0], br[1], 0.0]);
         normals.push([0.0, 0.0, 1.0]);
         uvs.push([u_br, v_br]);
-        colors.push(c(ao_br));
+        colors.push(c(ao_br, 1., 1.));
         positions.push([tr[0], tr[1], 0.0]);
         normals.push([0.0, 0.0, 1.0]);
         uvs.push([u_tr, v_tr]);
-        colors.push(c(ao_tr));
+        colors.push(c(ao_tr, 1., 0.));
         // Triangle 2: BL, TR, TL
         positions.push([bl[0], bl[1], 0.0]);
         normals.push([0.0, 0.0, 1.0]);
         uvs.push([u_bl, v_bl]);
-        colors.push(c(ao_bl));
+        colors.push(c(ao_bl, 0., 1.));
         positions.push([tr[0], tr[1], 0.0]);
         normals.push([0.0, 0.0, 1.0]);
         uvs.push([u_tr, v_tr]);
-        colors.push(c(ao_tr));
+        colors.push(c(ao_tr, 1., 0.));
         positions.push([tl[0], tl[1], 0.0]);
         normals.push([0.0, 0.0, 1.0]);
         uvs.push([u_tl, v_tl]);
-        colors.push(c(ao_tl));
+        colors.push(c(ao_tl, 0., 0.));
     }
 
     let mut mesh = Mesh::new(
@@ -514,73 +513,6 @@ fn build_region_mesh(
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh
-}
-
-/// Marker for caustics overlay on water tiles.
-#[derive(Component)]
-pub(crate) struct CausticsOverlay;
-
-/// Spawn a semi-transparent caustics texture over each water region.
-/// This gives the see-through water a sense of depth and movement.
-/// P3-4: Caustics only appear within N tiles of the surface.
-fn spawn_caustics_overlay(
-    commands: &mut Commands,
-    asset_server: &Res<AssetServer>,
-    grid: &WorldGrid,
-    tile_w: f32,
-    tile_h: f32,
-    half_w: f32,
-    half_h: f32,
-) {
-    let caustics_tex: Handle<Image> = asset_server.load("effects/caustics.png");
-    // P3-4: Only show caustics within this many tiles of the surface.
-    const CAUSTICS_DEPTH_TILES: usize = 12;
-
-    for kind in [
-        TileKind::Water,
-        TileKind::PollutedWater,
-        TileKind::BrineWater,
-    ] {
-        let regions = extract_regions(grid, kind);
-        for region in regions {
-            // P3-4: Skip regions deeper than CAUSTICS_DEPTH_TILES from the top.
-            let min_y = region.tiles.iter().map(|&(_, y)| y).min().unwrap_or(0);
-            if min_y > CAUSTICS_DEPTH_TILES {
-                continue;
-            }
-            // Compute bounding box of the region in world space.
-            let (min_x, max_x, max_y) = region
-                .tiles
-                .iter()
-                .fold((usize::MAX, 0usize, 0usize), |(mx, ax, ay), &(x, y)| {
-                    (mx.min(x), ax.max(x), ay.max(y))
-                });
-            // Clamp the caustics overlay to the surface depth band.
-            let clamped_max_y = max_y.min(CAUSTICS_DEPTH_TILES);
-            let cx = ((min_x + max_x + 1) as f32 * 0.5) * tile_w - half_w;
-            let cy = half_h - ((min_y + clamped_max_y + 1) as f32 * 0.5) * tile_h;
-            let w = (max_x - min_x + 1) as f32 * tile_w;
-            let h = (clamped_max_y - min_y + 1) as f32 * tile_h;
-
-            let tint = match kind {
-                TileKind::PollutedWater => Color::srgba(0.6, 0.7, 0.4, 0.10),
-                TileKind::BrineWater => Color::srgba(0.7, 0.9, 1.0, 0.10),
-                _ => Color::srgba(0.8, 0.9, 1.0, 0.12),
-            };
-
-            commands.spawn((
-                CausticsOverlay,
-                Sprite {
-                    image: caustics_tex.clone(),
-                    color: tint,
-                    custom_size: Some(Vec2::new(w, h)),
-                    ..default()
-                },
-                Transform::from_xyz(cx, cy, 0.008),
-                DespawnOnExit(AppState::InGame),
-            ));
-        }
-    }
 }
 
 /// Marker for a drifting particle (bubble, plankton, sediment).
@@ -702,146 +634,6 @@ pub(crate) fn drift_particle_system(
             transform.translation.y = half_h;
         }
     }
-}
-
-/// Marker for edge/corner overlay sprites.
-#[derive(Component)]
-pub(crate) struct EdgeOverlay;
-
-/// Spawn thin edge overlays and small corner overlays at material
-/// boundaries.  Each overlay uses `edge_transition.png` tinted to the
-/// darker of the two adjacent materials.
-#[allow(clippy::too_many_arguments)]
-fn spawn_edge_overlays(
-    commands: &mut Commands,
-    asset_server: &Res<AssetServer>,
-    grid: &WorldGrid,
-    tile_w: f32,
-    tile_h: f32,
-    half_w: f32,
-    half_h: f32,
-    rng: &mut StdRng,
-) {
-    let w = grid.width;
-    let h = grid.height;
-
-    let edge_textures: HashMap<TileKind, Handle<Image>> = TEXTURED_TILE_KINDS
-        .into_iter()
-        .map(|kind| (kind, asset_server.load(tile_edge_texture_path(kind))))
-        .collect();
-    let corner_textures: HashMap<TileKind, Handle<Image>> = TEXTURED_TILE_KINDS
-        .into_iter()
-        .map(|kind| (kind, asset_server.load(tile_corner_texture_path(kind))))
-        .collect();
-
-    // Edge thickness as fraction of tile size.
-    let edge_w = tile_w * 0.18;
-    let edge_h = tile_h * 0.18;
-
-    for y in 0..h {
-        for x in 0..w {
-            let kind = grid.tile(x, y).kind;
-            if kind == TileKind::Air {
-                continue;
-            }
-
-            let wx = (x as f32 + 0.5) * tile_w - half_w;
-            let wy = half_h - (y as f32 + 0.5) * tile_h;
-
-            // ── Right edge ──
-            if x + 1 < w {
-                let rkind = grid.tile(x + 1, y).kind;
-                if rkind != kind && rkind != TileKind::Air {
-                    let ex = wx + tile_w * 0.5;
-                    let jitter_y = (rng.random::<f32>() - 0.5) * tile_h * 0.15;
-                    let tint = darker(kind.color(), rkind.color());
-                    commands.spawn((
-                        EdgeOverlay,
-                        Sprite {
-                            image: edge_textures.get(&kind).cloned().unwrap_or_default(),
-                            color: tint.with_alpha(0.55),
-                            custom_size: Some(Vec2::new(edge_w, tile_h * 1.06)),
-                            ..default()
-                        },
-                        Transform::from_xyz(ex, wy + jitter_y, 0.015),
-                        DespawnOnExit(AppState::InGame),
-                    ));
-                }
-            }
-
-            // ── Bottom edge ──
-            if y + 1 < h {
-                let bkind = grid.tile(x, y + 1).kind;
-                if bkind != kind && bkind != TileKind::Air {
-                    let ey = wy - tile_h * 0.5;
-                    let jitter_x = (rng.random::<f32>() - 0.5) * tile_w * 0.15;
-                    let tint = darker(kind.color(), bkind.color());
-                    commands.spawn((
-                        EdgeOverlay,
-                        Sprite {
-                            image: edge_textures.get(&kind).cloned().unwrap_or_default(),
-                            color: tint.with_alpha(0.55),
-                            custom_size: Some(Vec2::new(edge_h, tile_w * 1.06)),
-                            ..default()
-                        },
-                        Transform::from_xyz(wx + jitter_x, ey, 0.015)
-                            .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
-                        DespawnOnExit(AppState::InGame),
-                    ));
-                }
-            }
-
-            // ── Bottom-right corner ──
-            // Only place a corner piece when the 2x2 block is mixed.
-            if x + 1 < w && y + 1 < h {
-                let rkind = grid.tile(x + 1, y).kind;
-                let bkind = grid.tile(x, y + 1).kind;
-                let brkind = grid.tile(x + 1, y + 1).kind;
-                let all_same = rkind == kind && bkind == kind && brkind == kind;
-                let all_air = kind == TileKind::Air
-                    && rkind == TileKind::Air
-                    && bkind == TileKind::Air
-                    && brkind == TileKind::Air;
-                if !all_same && !all_air {
-                    let cx = wx + tile_w * 0.5;
-                    let cy = wy - tile_h * 0.5;
-                    let corner_colors =
-                        [kind.color(), rkind.color(), bkind.color(), brkind.color()]
-                            .iter()
-                            .filter(|c| **c != TileKind::Air.color())
-                            .copied()
-                            .collect::<Vec<_>>();
-                    let tint = if corner_colors.len() >= 2 {
-                        darker(corner_colors[0], corner_colors[1])
-                    } else if !corner_colors.is_empty() {
-                        corner_colors[0]
-                    } else {
-                        kind.color()
-                    };
-                    commands.spawn((
-                        EdgeOverlay,
-                        Sprite {
-                            image: corner_textures.get(&kind).cloned().unwrap_or_default(),
-                            color: tint.with_alpha(0.50),
-                            custom_size: Some(Vec2::new(edge_w * 1.4, edge_h * 1.4)),
-                            ..default()
-                        },
-                        Transform::from_xyz(cx, cy, 0.016),
-                        DespawnOnExit(AppState::InGame),
-                    ));
-                }
-            }
-        }
-    }
-}
-
-/// Return the perceptually darker of two colours.
-fn darker(a: Color, b: Color) -> Color {
-    let luma_a =
-        a.to_linear().red * 0.299 + a.to_linear().green * 0.587 + a.to_linear().blue * 0.114;
-    let luma_b =
-        b.to_linear().red * 0.299 + b.to_linear().green * 0.587 + b.to_linear().blue * 0.114;
-    if luma_a < luma_b { a } else { b }
 }
 
 #[cfg(test)]
