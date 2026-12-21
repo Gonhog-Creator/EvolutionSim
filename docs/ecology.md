@@ -31,19 +31,20 @@ Read rows starting with `reef,`. Metrics are sampled every 3,600 fixed ticks. Fo
 
 The harness runs desktop animal and plant plugins, light updates and simplified nutrient regeneration. It omits rendering, natural map generation and full water transport. One timed app update advances one 60 Hz tick. Mean and nearest-rank p95 are in microseconds per minute window. This measures CPU update cost at the observed populations, not graphics FPS or capacity at 5,000 animals. Thermal preference is an average across living animals including introductions. Interpret zero when empty as missing. Offspring, deaths, deepest generation and food totals are cumulative. Older control rows omit cause and introduction counters.
 
-## Latest evidence • 19f8fd1
+## Latest evidence • eda45e1
 
-Nine 10-minute trials, 324,000 ticks. [Minute records](../experiments/reef/results.csv). Numbers within a cell follow seeds 42 / 777 / 2026. Legacy control uses b997ff8. Current open and closed runs use 19f8fd1.
+Four 10-minute trials (each condition run twice), 432,000 ticks. [Minute records](../experiments/reef/results_eco4.csv); the older 19f8fd1 rows stay in [results.csv](../experiments/reef/results.csv). Numbers within a cell follow seeds 42 / 777 / 2026. Baseline rows use 19f8fd1; current rows use eda45e1 (founding model plus surplus rule from ECO-1/2/3).
 
-| Condition | Animals at minute 10 | Initial families left | Deepest generation | Offspring | Mean update | Highest minute p95 |
+| Condition | Animals at minute 10 | Initial families left | Deepest generation | Offspring | Introductions | Mean update |
 |---|---|---|---|---|---|---|
-| Legacy open | 22 / 24 / 27 | 0 / 0 / 0 | 11 / 16 / 13 | 388 / 316 / 377 | 388 µs | 692 µs |
-| Current open | 23 / 22 / 23 | 0 / 0 / 0 | 7 / 14 / 16 | 433 / 358 / 418 | 396 µs | 692 µs |
-| Current closed | 0 / 4 / 0 | 0 / 1 / 0 | 7 / 6 / 16 | 112 / 113 / 123 | 314 µs | 878 µs |
+| Baseline open | 23 / 22 / 23 | 0 / 0 / 0 | 7 / 14 / 16 | 433 / 358 / 418 | 178 / 145 / 157 | 396 µs |
+| Current open | 22 / 24 / 22 | 0 / 0 / 0 | 11 / 15 / 16 | 284 / 316 / 370 | 73 / 90 / 146 | 388 µs |
+| Baseline closed | 0 / 4 / 0 | 0 / 1 / 0 | 7 / 6 / 16 | 112 / 113 / 123 | 0 | 314 µs |
+| Current closed | 0 / 6 / 0 | 0 / 1 / 0 | 7 / 6 / 16 | 114 / 116 / 123 | 0 | 444 µs |
 
-**Decision** • Prioritize starvation and lineage persistence before adding more complexity. Open runs introduced 178 / 145 / 157 new animal founders. Closed runs lost 515 animals to starvation out of 536 deaths. Two tanks were empty by minute eight. Seed 777 retained one original family. The deepest generation is historical and does not mean that lineage survived. Plant counts stayed at 24 throughout. We observed animal reproduction and turnover, without evidence of sustained adaptation or plant population evolution.
+**Repeatability resolved.** Both conditions were run twice; zero non-timing differences on repeat for every seed, including 2026. The earlier 306-vs-418 offspring discrepancy for seed 2026 was a cross-code-state difference, not RNG nondeterminism. Timing columns vary about 10% between repeats and stay excluded from comparisons.
 
-The open update cost rose about 2% in these samples. This is too small and the sample too limited to establish a regression. A separate initial open pass differed in seed 2026 (306 offspring vs 418 on repeat). Resolve repeatability before attributing differences to any single intervention. No golden baselines changed. Release build and formatting passed. 195 tests passed, five ignored in the standard run. The chamber was run separately.
+**Decision** • The founding changes cut open introductions by roughly half for seeds 42 and 777 (178→73, 145→90) while final animal counts stayed at 22–24 and all initial families were still lost. The uptake clamp slows microbe population growth and the placement check rejects some attempts, so fewer rolls fire; fewer introductions also means fewer births and deaths (654→399 deaths on seed 42). The closed condition is nearly unchanged in ecology (0 / 6 / 0 animals, seed 777 keeps its one root with 6 animals instead of 4), which supports the surplus rule not destabilizing the closed loop. Closed mean update cost rose from 314 to 444 µs — above the ~10% repeat noise; the likely cause is larger microbe populations under the surplus rule, but microbe counts are not recorded in these rows, so treat the cause as unmeasured. Plant counts stayed at 24 throughout. Original-family loss in open runs remains the open problem; proceed to the family-loss investigation in the task list below.
 
 Capture each trial with PowerShell redirection `*> logs/open.log` etc. Aggregate with `python scripts/reef_report.py logs/control.log logs/open.log logs/closed.log experiments/reef/results.csv`. Keep new trials in a separate file until reviewed.
 
