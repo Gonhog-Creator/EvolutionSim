@@ -115,3 +115,11 @@ At a498a37 the ten-minute closed reef command above passed for 42 / 777 / 2026. 
 Closed populations finished at 0 / 0 / 12 with 0 / 0 / 2 original families, versus open 20 / 21 / 42 with 1 / 1 / 2. Closed starvation accounted for 422 of 433 deaths. First empty samples were minutes 10 and 9 respectively. Final closed p95 update times were 326 / 348 / 381 microseconds at these low populations. The conditions consume randomness differently.
 
 Death causes sum correctly throughout. Five samples show one more animal than 64 + offspring + introductions - deaths (open 777 minutes 4, 5, 10 and closed 42 minute 1, 777 minute 8). Trace entity creation, removal and counter timing on closed 42 before interpreting small differences. Then compare hungry ticks with accessible buds and credited bites by diet against 2026. Keep open recruitment as default.
+
+## ECO-7 living census and repeatability
+
+Correction to ECO-6: three samples overcounted by one and two by two. Death removes Creature immediately but retains lineage, phenotype, energy and genome through decay. Filter both the reef census and the 8000-tick founding test by Creature. The latter previously counted 20 genomes against 19 living family members. No runtime rules or fixtures changed.
+
+[New measurements](../experiments/reef/results_eco7.csv) pass the new balance assertion at all 60 minute samples. At ten minutes open populations were 300 / 300 / 20 and closed were 1 / 0 / 300. The ceiling is 300. Large changes from ECO-6 cannot be explained by corpse counts. Do not infer a balance improvement.
+
+Repeat the closed command with REEF_MINUTES=1. First minute counts in logs/eco7_counts_1.log were 7 / 9 / 18 versus 8 / 10 / 16 in logs/eco7_repeat.log, same code and seeds. Next compare two fresh runs at identical duration, tracing the first differing tick with sorted entity observations. Inspect fixed system ordering, random streams and plant updates before changing intake or drawing conclusions about persistence. Keep open founder recruitment.

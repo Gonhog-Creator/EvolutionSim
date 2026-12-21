@@ -3305,7 +3305,7 @@ mod tests {
                 let mut n = 0;
                 let mut temp = 0.;
                 for (line, ph, energy) in world
-                    .query::<(&crate::lineage::Lineage, &CreaturePhenotype, &Energy)>()
+                    .query_filtered::<(&crate::lineage::Lineage, &CreaturePhenotype, &Energy), With<Creature>>()
                     .iter(world)
                 {
                     assert!(energy.current.is_finite());
@@ -3323,6 +3323,12 @@ mod tests {
                     .count();
                 let f = &world.resource::<AnalyticsData>().families;
                 let stats = world.resource::<SimStats>();
+                // Decaying corpses retain lineage, phenotype and energy after death.
+                assert_eq!(
+                    n as u64 + stats.deaths,
+                    64 + f.descendants + f.photo + f.chemo,
+                    "reef population mismatch at seed {seed}, minute {minute}"
+                );
                 assert!((stats.elapsed - minute as f32 * 60.).abs() < 0.01);
                 println!(
                     "reef,{seed},{minute},{n},{},{},{},{},{plants},{buds},{:.2},{:.2},{:.2},{},{},{},{},{},{}",
@@ -5595,7 +5601,7 @@ mod tests {
         step(&mut app, 8000);
         let creatures = app
             .world_mut()
-            .query::<&CreatureGenome>()
+            .query_filtered::<&CreatureGenome, With<Creature>>()
             .iter(app.world())
             .collect::<Vec<_>>();
         assert!(
