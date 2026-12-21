@@ -1,10 +1,62 @@
-> Desktop ecology progress, measured outcomes and next tasks are in [the ecology handoff](docs/ecology.md).
-
 # EvolutionSim Roadmap
 
-Audited 2026-09-09 against commit `bd6d466` plus the current uncommitted stabilization changes.
-For updated priorities and the current experimental boundary, start with [the living ocean plan](docs/ocean.md).
-It is written so that autonomous coding agents can pick up any task in Part C without further context.
+## Resume desktop development
+
+**2026-12-21·Active task ECO-1·Two failing tests.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
+
+**Small-context start.** Read [project rules](AGENTS.md), this section and [the current experiment](docs/ecology.md#microbial-founding-investigation). Check the relevant part of [the living ocean plan](docs/ocean.md) before changing rules. Skip the historical inventory and full logs until needed.
+
+```powershell
+git status --short --branch
+git log -4 --oneline
+git diff HEAD -- src/sim.rs
+rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produces|golden_snapshot_regression|reef_trial)' src/sim.rs
+```
+
+The handoff was taken against `302cf97` plus **uncommitted** edits in [src/sim.rs](src/sim.rs). A fresh clone will lack those edits. Check for `query.get_mut(microbe_entity)` and the uptake capacity clamp before assuming the patch is present. If absent, inspect later commits first. Preserve unrelated edits, saves and any running game.
+
+### Continuous development queue
+
+| ID | Work in order | Evidence needed to close |
+|---|---|---|
+| ECO-1 | Test the pending microbe-to-founder transfer. Start with one blocked placement test using the existing test app. | Force an actual attempt where the center is open but the full collider and fallback positions fail. After deferred commands, the source survives with its pre-transfer balance and no new family. Then cover success, cloning and saturated uptake as specified in [the experiment notes](docs/ecology.md#microbial-founding-investigation). |
+| ECO-2 | Diagnose the two failures below before changing rates. Trace first divergence from the committed code with the same seeds. | Separate founder diet at birth from differential survival. Explain changed energy, births and deaths. Retain coverage of both recruitment and survival. Review all golden differences and pass the suite. |
+| ECO-3 | Audit initial seeding and ongoing tile respawn separately. Track tile debit, new biomass, outside inputs and losses. | Test poor, rich, dark and illuminated water, blocked tiles and a full population. Rejected spawns cost zero. Successful spawns leave any surplus and have a documented funding source. |
+| ECO-4 | Repeat matched open and closed reef runs. Investigate seed 2026 repeatability first. | Compare non-timing rows on repeat, then run 10 minutes for 42, 777 and 2026 in each condition. Record introductions, original roots, offspring, starvation, food and mean/p95 update time alongside [baseline rows](experiments/reef/results.csv). |
+| ECO-5 | Follow [the longer plan](docs/ecology.md#next-tasks-in-order) once recruitment is understood. | Explain family loss, fund plant buds, test adaptation under reversed gradients, profile scale and test vision with controls. Track each separately. |
+
+**Reproduce ECO-1/2** from the checkout in PowerShell with golden regeneration disabled. These commands are diagnostic until ECO-2 closes.
+
+```powershell
+$env:Path="$HOME\.cargo\bin;$env:Path"
+Remove-Item Env:REGENERATE_GOLDEN -ErrorAction SilentlyContinue
+cargo test --locked --release --lib microbe -- --nocapture
+cargo test --locked --release --lib abiogenesis_produces_diet_biased_creatures -- --nocapture
+cargo test --locked --release --lib golden_snapshot_regression -- --nocapture
+cargo test --locked --release --lib --tests
+```
+
+**Last recorded run** had 193 passed, 2 failed and 5 ignored in the library. Seed 42 at tick 4,000 had 3 herbivores among 10 survivors. At tick 6,000 the separate `nutrient_rich_seed_42_6000` scenario changed from 6 animals / 8 births / 3 deaths to 1 / 2 / 2. Neither result establishes the cause. Preserve both reproducers.
+
+### How to continue between runs
+
+1. Pick the first unresolved row. Check for concurrent edits before writing. Give [local Ollama](docs/local-agents.md) a single bounded review or test draft. For example, on this revision run `python tools/local_agent.py review src/sim.rs --lines 1724-1805 "Identify any path that debits a source before successful placement. Cite the branch."` Refresh ranges with `rg` after edits. Use `--check` for code proposals only on a clean checkout.
+2. Inspect the patch and run the focused test. Verify that a regression test can detect the original bug. Use [the full checks](AGENTS.md) before declaring a milestone complete. Keep inference off during timing. Reserve larger-model review for unresolved determinism, changes to energy units, inheritance or save migrations.
+3. Update the active ID here and append evidence to [ecology](docs/ecology.md). Record `base commit | dirty files | seed + ticks | command | expected vs observed | next action`. Keep failures visible. Commit only the reviewed task files. If blocked, leave the smallest reproducible case and proceed with independent tests or documentation.
+
+### Research and implementation map
+
+| Question | Read first | Use in the project |
+|---|---|---|
+| What does a new founder represent? | [Origins](docs/origins.md)·[Cell groups and multicellularity](https://pubmed.ncbi.nlm.nih.gov/23746639/) | Count immigration separately from inherited mutations. A random animal founder represents unresolved history. |
+| Where do resources come from? | [Cycles](docs/cycles.md)·[Cellular stoichiometry](https://pmc.ncbi.nlm.nih.gov/articles/PMC5880891/)·[NOAA vent food webs](https://oceanexplorer.noaa.gov/wp-content/uploads/2025/04/vent-food-web.pdf) | Separate nutrient mass, stored energy and outside subsidies. Game conversion rates require tests. |
+| How should organisms develop? | [Plant roadmap](docs/plants.md)·[Anatomy and feeding](docs/anatomy.md)·[Scale](docs/scale.md) | Trace growth costs in [plants.rs](src/plants.rs) and local resources in [world.rs](src/world.rs). |
+| How should animals appear and sense prey? | [Pigmentation](docs/pigmentation.md)·[Vision](docs/vision.md)·[Cambrian eyes](https://www.nature.com/articles/nature10689) | Keep display colour independent of perception. Run `python scripts/gallery.py plants creatures tiles world` and inspect actual images with the [rubric](visual_baselines/RUBRIC.md). |
+| Which results apply? | [Desktop reef protocol](docs/ecology.md#reproduce-the-experiment)·[Separate ocean experiment](docs/experiment.md)·[Family journal](docs/journal.md) | Label results by model. The desktop reef excludes rendering and full water transport. |
+
+## Historical desktop plan
+
+The following inventory was audited on 2026-09-09 against `bd6d466`. Treat its counts and unchecked tasks as a historical reference. Verify against the current checkout before selecting work.
 
 Decisions locked in by the owner (do not re-open without asking):
 
@@ -126,14 +178,14 @@ Verification: fmt and clippy pass, 139 tests pass with 2 ignored long-running te
 
 ## Part B — How agents must work on this repo
 
-1. **One task per PR/commit**, referenced by its ID from Part C. Small diffs; do not refactor adjacent code.
+1. **One task per PR/commit**, referenced by its ID from the active queue or Part C. Small diffs; do not refactor adjacent code.
 2. **Verify before you finish.** Every task lists a `verify:` command. Run it. If it needs a GUI window (screenshot bins) and you cannot open one, say so explicitly in the summary.
-3. **Determinism gate.** If a change alters simulation outcomes, run `REGENERATE_GOLDEN=1 cargo test golden_snapshot_regression -- --nocapture`, inspect the diff of `golden_snapshots/*.ron`, and commit the new snapshots together with a one-line justification in the commit message. Rendering/UI changes must never require re-blessing; if they do, something leaked into sim state.
+3. **Determinism gate.** Run the golden regression without regeneration first. Explain the first divergence and review intentional changes against [the snapshot instructions](golden_snapshots/README.md). Never rewrite migration fixtures. Rendering and UI changes must preserve simulation outcomes.
 4. **Bevy constraints.** Max 16 `SystemParam`s per system; group related params into a `#[derive(SystemParam)]` struct when you exceed it. Keep `#![allow(clippy::too_many_arguments)]` scoped, do not add new blanket allows.
 5. **CI must stay green:** `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --all-features --lib --tests`.
 6. **Assets are code.** Every generated asset must be reproducible from `sprite_prompts.yaml` (or its successor) plus a seed. Commit both the spec and the PNG. Never hand-edit PNGs.
 7. **Visual work follows the loop in P1.** Generate -> render contact sheet -> look at the PNG -> score against the rubric -> adjust -> repeat (max 5 iterations per asset per session) -> when accepted, commit the baseline image.
-8. **Do not create new markdown files** for notes. Update this roadmap (tick boxes, add bugs to A.5) and `progress.txt` (fix log) only.
+8. **Do not create new markdown files** for notes. Update this roadmap (tick boxes, add bugs to A.5) and `progress.txt` (fix log). Record desktop experiments in [the ecology handoff](docs/ecology.md).
 9. **Sim and render separation.** Systems that touch `Position`, `Energy`, `WorldGrid`, `SimRng` etc. live in `FixedUpdate` behind `sim_active`. Rendering, animation phase, UI, camera live in `Update`. `Time::elapsed_secs()` may be used for visual animation only.
 10. **Comments and docs:** do not add or remove comments unrelated to your change.
 

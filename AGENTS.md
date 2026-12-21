@@ -1,6 +1,6 @@
 # Working on EvolutionSim
 
-For desktop ecology, start with [the current handoff](docs/ecology.md) and experiments/reef/results.csv.
+For desktop ecology, start with [the active task](roadmap.md#resume-desktop-development), [the handoff](docs/ecology.md#microbial-founding-investigation) and [the baseline](experiments/reef/results.csv).
 
 Read [the current plan](docs/ocean.md) and the relevant subsystem before changing a simulation rule. Keep the desktop game and standalone ocean experiment clearly distinguished in reports.
 
