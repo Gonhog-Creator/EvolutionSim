@@ -1,5 +1,7 @@
 # Working on EvolutionSim
 
+For desktop ecology, start with [the current handoff](docs/ecology.md) and experiments/reef/results.csv.
+
 Read [the current plan](docs/ocean.md) and the relevant subsystem before changing a simulation rule. Keep the desktop game and standalone ocean experiment clearly distinguished in reports.
 
 - Reproduce the problem with a seed and tick count. Preserve failing seeds.

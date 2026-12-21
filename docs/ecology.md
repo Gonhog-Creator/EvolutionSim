@@ -1,0 +1,60 @@
+# EvolutionSim • ecology handoff
+
+Read this first, then AGENTS.md. The Windows checkout is C:\Users\josem\PycharmProjects\EvolutionSim on codex/living-ocean-foundations. Check git status and git log before work. Keep the user's active session and saves intact. The desktop simulation, Swimmer Lab and experiments/ocean are different models. This page concerns the desktop.
+
+## Progress
+
+| Checkpoint | Working features | Limit |
+|---|---|---|
+| e9f4def | Family journal, two brain types, articulated Swimmer Lab and reef optics trials | Countershading in the swimming tank remains unproven. |
+| a53a73a and 32f90e1 | Windows launcher, local Ollama workers and compile checks | Read docs/local-agents.md. Local answers require verification. |
+| 9161f7a | Generated creature atlas, terrain material, hanging buds and eight-scene visual gallery | Compare actual renders. Never approve new baselines automatically. |
+| b045628 | Bounded plant growth, folded leaf meshes, rotated picking, reciprocal zoom, pigment display and swimming changes | Open water probe reached 43/64 moving over one unit in 120 ticks, previously 5/64. Display colours are separate from neural vision. |
+| b997ff8 | Headless chamber for matched seeds, per-minute ecology and timing | This is the pre-change control commit. |
+| Current | New growth directions score inherited local light, nutrient and temperature fit plus chemical availability. Bud refill shares local nutrients and CO2. Only light-driven growth adds oxygen. Glow costs production. Grazing returns part of unassimilated plant food. | Model units, no calibrated ocean chemistry. Newly spawned buds still contain initial energy. Nutrient drip, external regeneration and founder supply remain subsidies. |
+
+## Reproduce the experiment
+
+In PowerShell at the repository root, run each condition separately. For the legacy control use b997ff8 in a separate checkout. Only the current code supports closed founders.
+
+```powershell
+$env:Path="$HOME\.cargo\bin;$env:Path"
+$env:REEF_MINUTES="10"
+$env:REEF_CLOSED="0"
+cargo test --locked --release --lib reef_trial -- --ignored --nocapture
+$env:REEF_CLOSED="1"
+cargo test --locked --release --lib reef_trial -- --ignored --nocapture
+cargo test --locked --release --lib --tests
+```
+
+Read rows starting with `reef,`. Metrics are sampled every 3,600 fixed ticks. For each seed (42, 777, 2026), 64 random founder genomes, 32 nutrient microbes and 24 half-grown plants start in a 120 × 120 chamber. Two temperature zones (12 and 26), deeper sulfide, starting CO2 of 3 and external nutrient regeneration of 0.018 per second. Population setting 300. Original roots track the paying parent's family, not every genetic contributor. The closed condition suppresses new animal founders only. Microbes still live and reproduce.
+
+The harness runs desktop animal and plant plugins, light updates and simplified nutrient regeneration. It omits rendering, natural map generation and full water transport. One timed app update advances one 60 Hz tick. Mean and nearest-rank p95 are in microseconds per minute window. This measures CPU update cost at the observed populations, not graphics FPS or capacity at 5,000 animals. Thermal preference is an average across living animals including introductions. Interpret zero when empty as missing. Offspring, deaths, deepest generation and food totals are cumulative. Older control rows omit cause and introduction counters.
+
+## Latest evidence • 19f8fd1
+
+Nine 10-minute trials, 324,000 ticks. [Minute records](../experiments/reef/results.csv). Numbers within a cell follow seeds 42 / 777 / 2026. Legacy control uses b997ff8. Current open and closed runs use 19f8fd1.
+
+| Condition | Animals at minute 10 | Initial families left | Deepest generation | Offspring | Mean update | Highest minute p95 |
+|---|---|---|---|---|---|---|
+| Legacy open | 22 / 24 / 27 | 0 / 0 / 0 | 11 / 16 / 13 | 388 / 316 / 377 | 388 µs | 692 µs |
+| Current open | 23 / 22 / 23 | 0 / 0 / 0 | 7 / 14 / 16 | 433 / 358 / 418 | 396 µs | 692 µs |
+| Current closed | 0 / 4 / 0 | 0 / 1 / 0 | 7 / 6 / 16 | 112 / 113 / 123 | 314 µs | 878 µs |
+
+**Decision** • Prioritize starvation and lineage persistence before adding more complexity. Open runs introduced 178 / 145 / 157 new animal founders. Closed runs lost 515 animals to starvation out of 536 deaths. Two tanks were empty by minute eight. Seed 777 retained one original family. The deepest generation is historical and does not mean that lineage survived. Plant counts stayed at 24 throughout. We observed animal reproduction and turnover, without evidence of sustained adaptation or plant population evolution.
+
+The open update cost rose about 2% in these samples. This is too small and the sample too limited to establish a regression. A separate initial open pass differed in seed 2026 (306 offspring vs 418 on repeat). Resolve repeatability before attributing differences to any single intervention. No golden baselines changed. Release build and formatting passed. 195 tests passed, five ignored in the standard run. The chamber was run separately.
+
+Capture each trial with PowerShell redirection `*> logs/open.log` etc. Aggregate with `python scripts/reef_report.py logs/control.log logs/open.log logs/closed.log experiments/reef/results.csv`. Keep new trials in a separate file until reviewed.
+
+## Next tasks in order
+
+1. **Explain lineage loss.** In src/sim.rs log birth energy, lifetime food by source, offspring, grazing encounters and cause of death for each initial family. Confirm death classification before adjusting rates. Rerun closed founders with a matched maintenance-cost control. Report failed seeds. Target persistence across multiple reproductive cycles without replenishment.
+2. **Close resource accounting.** In src/plants.rs charge initial bud tissue to reserves, separate microbial nutrient input from recycling and measure carbon returned by respiration. Test darkness, zero nutrients, pure sulfide, clipped uptake and grazing. Check both save paths for mesh buds before adding persistent reserves. See docs/plants.md.
+3. **Test adaptation.** Swap warm and cool sides, reverse the chemical gradient, compare directed growth against straight growth, transplant clones and repeat across at least 16 seeds. Measure local trait mismatch, offspring and persistence. A changing population mean alone cannot distinguish immigration, plasticity or selection.
+4. **Scale.** Repeat with 50/200/600 plants and 500/2,000/5,000 creatures. Profile plant sway, spatial lookup, birth spikes and GPU time separately. Freeze the map and camera for visual comparisons. Keep Ollama unloaded while measuring.
+5. **Connect vision to ecology.** See docs/pigmentation.md and docs/vision.md. Compare brightness, two-band vision and scrambled reflectance. Keep physiological costs separate. Retain a no-predation control.
+
+## Low-cost workflow
+
+Use scripts for runs, aggregation and checks. For small changes use `python tools/local_agent.py code src/plants.rs --lines FIRST-LAST "one specific change" --check` after replacing the range. Review diffs manually. Use `python scripts/gallery.py plants creatures tiles world` for rendering. Spend hosted context on the first failing tick, high-risk migrations or model design. Append the exact commit, seed, ticks, failed checks and next experiment here after each milestone.

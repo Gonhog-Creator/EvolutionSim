@@ -1,3 +1,5 @@
+> Desktop ecology progress, measured outcomes and next tasks are in [the ecology handoff](docs/ecology.md).
+
 # EvolutionSim Roadmap
 
 Audited 2026-09-09 against commit `bd6d466` plus the current uncommitted stabilization changes.
