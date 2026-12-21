@@ -72,6 +72,26 @@ For the pending entity tool, check that both logs contain `trow,` before running
 | ECO-8b | Test full, nearly full and empty reserves for each food source. | With 0.25 headroom and 1 gross gain, record 0.25 credited and 0.75 overflow. No negative credit or invented resource. |
 | ECO-9 | Inventory closed: all 10 `FoodBud` constructor sites documented with funding status in [plants.md](plants.md#eco-9--bud-constructor-inventory-2026-12-21-ec66e4c). Key findings: tip leaf clusters are edible 1.0-energy imports (contradicts the no-calories note), initial and continuous buds are unfunded, preview starts full, both restore paths are clean. Darkness/empty-reserve and no-double-charge covered by `bud_growth_needs_light_and_chemicals_and_never_grows_full_buds`. Rule changes (edible leaves, funded initial buds) are deferred until the ECO-7 replay baseline lands. | Establish a funded initial-bud rule, prove no double charging after restore, test darkness and empty reserves. |
 
+## Draft ECO-8 test cases (prepared while replay work is occupied)
+
+Implementation must stay behind the optional audit resource and reuse the existing nearby query with actual reach, diet and remaining-food checks. Audit on/off must leave simulation results unchanged. Do not change chart or save semantics.
+
+ECO-8a — classify each observed animal tick exactly once; attempts and opportunities stay independent:
+
+1. **No effort, accessible food.** `eat_effort < 0.01` beside an edible bud: opportunity counted, attempt not counted, no bite, no credit.
+2. **Effort, unreachable food.** Food beyond actual reach: opportunity and attempt counted, ingestion not counted.
+3. **Wrong diet.** Food in reach but diet mismatch: opportunity counted, edible-encounter not counted, attempt counted, no bite.
+4. **Successful bite.** Reach plus diet plus remaining food: attempt, edible encounter and ingestion all counted once.
+5. **Audit on/off equivalence.** Identical population and energy traces with the audit resource present and absent.
+
+ECO-8b — for each source (bud, meat, microbe, tile nutrient), with 0.25 headroom and 1 gross gain:
+
+1. **Empty reserves.** 1.0 credited, 0 overflow.
+2. **Nearly full.** 0.25 credited, 0.75 overflow reported.
+3. **Full.** 0 credited, 1.0 overflow; credit never negative.
+4. **Source split.** Microbe intake reported separately from tile nutrients; gross intake kept alongside credited energy.
+5. **No invented resource.** Credited energy equals post-bite minus pre-bite stored energy in every case.
+
 ## Handoff format
 
 Record base commit, changed files, seed, mode, ticks, first difference, command, result, unresolved risk and next ticket. Use [local agent instructions](local-agents.md) for bounded excerpts. Escalate persistent-state migrations, conflicting energy units and unresolved scheduling dependencies with the smallest failing example. Avoid regenerating goldens to hide uncertainty. No changes to rendering or biology are needed for the first diagnostic tickets.
