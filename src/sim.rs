@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::analytics::{AnalyticsData, BrainComplexityCounts};
 use crate::biomes::Biome;
@@ -555,6 +555,42 @@ pub fn movement_system(
     timings.record("movement", _start.elapsed());
 }
 
+/// Diagnostic per-family telemetry for the lineage-loss investigation
+/// (ECO-5). Only populated when the resource is inserted, e.g. by the reef
+/// trial harness; the desktop game never inserts it, so the audit hooks in
+/// forage, reproduction and death no-op through the `Option<ResMut>` pattern.
+/// Hooks only touch roots pre-registered in the map, which scopes the audit
+/// to the initial imported families.
+#[derive(Resource, Debug, Default, Clone)]
+pub struct FamilyAudit {
+    pub families: BTreeMap<u64, FamilyAuditRecord>,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct FamilyAuditRecord {
+    /// Living members; starts at 1 for each registered founder.
+    pub living: u64,
+    pub peak: u64,
+    pub births: u64,
+    /// Sum of birth-draw energy over children born into the family.
+    pub birth_energy: f32,
+    /// Starting energy of the founding member itself.
+    pub founder_energy: f32,
+    /// Lifetime energy gained per source, summed over family members.
+    pub food_plant: f32,
+    pub food_meat: f32,
+    pub food_nutrient: f32,
+    /// Creature-ticks with eat effort but no intake (grazing encounters).
+    pub hungry_ticks: u64,
+    /// Creature-ticks with at least one intake.
+    pub feeding_ticks: u64,
+    pub starved: u64,
+    pub aged: u64,
+    pub combat: u64,
+    /// Sim time when the family lost its last member.
+    pub ended: Option<f32>,
+}
+
 pub fn forage_system(
     mut commands: Commands,
     time: Res<Time>,
@@ -562,6 +598,7 @@ pub fn forage_system(
     settings: Res<Settings>,
     spatial: Res<SpatialHash>,
     mut stats: ResMut<SimStats>,
+    mut audit: Option<ResMut<FamilyAudit>>,
     mut timings: ResMut<SystemTimings>,
     mut creature_forage: Query<
         (
@@ -572,6 +609,7 @@ pub fn forage_system(
             &CreatureBodyPlan,
             &mut DietaryLock,
             &NeuralActions,
+            &crate::lineage::Lineage,
             Option<&mut Eating>,
         ),
         With<Creature>,
@@ -593,8 +631,17 @@ pub fn forage_system(
     all_creatures.clear();
     already_eating.clear();
 
-    for (creature_entity, pos, mut energy, phenotype, body_plan, mut lock, actions, eating_opt) in
-        creature_forage.iter_mut()
+    for (
+        creature_entity,
+        pos,
+        mut energy,
+        phenotype,
+        body_plan,
+        mut lock,
+        actions,
+        line,
+        eating_opt,
+    ) in creature_forage.iter_mut()
     {
         let creature_visual = 8.0 * phenotype.0.size;
         let jaw_radius = body_plan.0.jaw_size * creature_visual;
@@ -607,6 +654,10 @@ pub fn forage_system(
         if eat_effort < 0.01 {
             continue;
         }
+
+        let mut gained_plant = 0.0f32;
+        let mut gained_meat = 0.0f32;
+        let mut gained_nutrient = 0.0f32;
 
         // Update eating timer if already eating.
         if let Some(mut eating) = eating_opt {
@@ -694,8 +745,10 @@ pub fn forage_system(
                     energy.current = (energy.current + gained).min(energy.max * 2.0);
                     if bud.is_meat {
                         stats.meat_eaten += gained;
+                        gained_meat += gained;
                     } else {
                         stats.food_eaten += gained;
+                        gained_plant += gained;
                     }
 
                     // Reinforce or shift dietary lock. Starvation or eating meat
@@ -757,6 +810,7 @@ pub fn forage_system(
                         let gained = consumed * FORAGE_RATE * efficiency;
                         energy.current = (energy.current + gained).min(energy.max * 2.0);
                         stats.nutrients_eaten += gained;
+                        gained_nutrient += gained;
 
                         // Reinforce dietary lock toward Nutrient. Starvation accelerates
                         // adaptation so hungry creatures can become nutrient grazers.
@@ -816,6 +870,7 @@ pub fn forage_system(
                     let gained = consumed * TILE_FORAGE_RATE * efficiency;
                     energy.current = (energy.current + gained).min(energy.max * 2.0);
                     stats.nutrients_eaten += gained;
+                    gained_nutrient += gained;
 
                     // Nutrients also reinforce the lock. Starvation accelerates the shift.
                     let flex = phenotype.0.dietary_flexibility;
@@ -845,6 +900,18 @@ pub fn forage_system(
 
         if ate_this_frame {
             eating_entities.insert(creature_entity);
+        }
+        if let Some(audit) = audit.as_mut()
+            && let Some(rec) = audit.families.get_mut(&line.root)
+        {
+            if ate_this_frame {
+                rec.feeding_ticks += 1;
+                rec.food_plant += gained_plant;
+                rec.food_meat += gained_meat;
+                rec.food_nutrient += gained_nutrient;
+            } else {
+                rec.hungry_ticks += 1;
+            }
         }
     }
 
@@ -1111,6 +1178,7 @@ pub fn reproduction_system(
     spatial: Res<SpatialHash>,
     mut stats: ResMut<SimStats>,
     mut analytics: ResMut<AnalyticsData>,
+    mut audit: Option<ResMut<FamilyAudit>>,
     mut timings: ResMut<SystemTimings>,
     mut tracker: ResMut<InnovationTracker>,
     level_unlock: Res<BrainLevelUnlock>,
@@ -1370,15 +1438,26 @@ pub fn reproduction_system(
         analytics
             .journal
             .child(lineage, grid.tile(x, y).biome, origin);
+        let child_bundle =
+            CreatureBundle::new(spawn_pos, child_genome, &mut rng.0, Some(child_species));
+        let birth_energy = child_bundle.energy.current;
         commands
             .spawn((
                 CreatureBundle {
                     lineage,
-                    ..CreatureBundle::new(spawn_pos, child_genome, &mut rng.0, Some(child_species))
+                    ..child_bundle
                 },
                 DespawnOnExit(AppState::InGame),
             ))
             .insert(child_brain);
+        if let Some(audit) = audit.as_mut()
+            && let Some(rec) = audit.families.get_mut(&lineage.root)
+        {
+            rec.births += 1;
+            rec.living += 1;
+            rec.peak = rec.peak.max(rec.living);
+            rec.birth_energy += birth_energy;
+        }
         stats.births += 1;
         spawn_budget -= 1;
     }
@@ -1908,6 +1987,7 @@ pub fn death_system(
     mut stats: ResMut<SimStats>,
     mut log: ResMut<SimLog>,
     mut analytics: ResMut<AnalyticsData>,
+    mut audit: Option<ResMut<FamilyAudit>>,
     mut timings: ResMut<SystemTimings>,
     query: Query<
         (
@@ -1936,6 +2016,19 @@ pub fn death_system(
                 stats.age_deaths += 1;
                 "age"
             };
+            if let Some(audit) = audit.as_mut()
+                && let Some(rec) = audit.families.get_mut(&line.root)
+            {
+                rec.living = rec.living.saturating_sub(1);
+                match reason {
+                    "starvation" => rec.starved += 1,
+                    "age" => rec.aged += 1,
+                    _ => rec.combat += 1,
+                }
+                if rec.living == 0 && rec.ended.is_none() {
+                    rec.ended = Some(stats.elapsed);
+                }
+            }
             log.push(
                 stats.elapsed,
                 &format!(
@@ -3022,6 +3115,7 @@ mod tests {
                 .init_resource::<SimStats>()
                 .init_resource::<SimLog>()
                 .init_resource::<crate::state::PerformanceMetrics>()
+                .insert_resource(FamilyAudit::default())
                 .insert_resource(WorldGrid::new(120, 120))
                 .insert_resource(LightGrid::new(120, 120))
                 .insert_resource(SignalGrid::new(120, 120))
@@ -3113,7 +3207,14 @@ mod tests {
                     .resource_mut::<AnalyticsData>()
                     .families
                     .imported();
+                let root = animal.lineage.root;
+                let founder_energy = animal.energy.current;
                 app.world_mut().spawn(animal);
+                let mut audit = app.world_mut().resource_mut::<FamilyAudit>();
+                let rec = audit.families.entry(root).or_default();
+                rec.living = 1;
+                rec.peak = 1;
+                rec.founder_energy = founder_energy;
                 if i % 2 == 0 {
                     spawn_microbe(&mut app, pos, MicrobeType::Nutrient, 30.);
                 }
@@ -3171,6 +3272,29 @@ mod tests {
                     stats.starvation_deaths,
                     stats.age_deaths,
                     stats.combat_deaths
+                );
+            }
+            let audit = app.world().resource::<FamilyAudit>();
+            println!(
+                "family,seed,root,living,peak,births,mean_birth_energy,founder_energy,food_plant,food_meat,food_nutrient,hungry_ticks,feeding_ticks,starved,aged,combat,ended"
+            );
+            for (root, rec) in &audit.families {
+                println!(
+                    "family,{seed},{root},{},{},{},{:.2},{:.2},{:.2},{:.2},{:.2},{},{},{},{},{},{}",
+                    rec.living,
+                    rec.peak,
+                    rec.births,
+                    rec.birth_energy / rec.births.max(1) as f32,
+                    rec.founder_energy,
+                    rec.food_plant,
+                    rec.food_meat,
+                    rec.food_nutrient,
+                    rec.hungry_ticks,
+                    rec.feeding_ticks,
+                    rec.starved,
+                    rec.aged,
+                    rec.combat,
+                    rec.ended.map(|t| format!("{t:.1}")).unwrap_or_default(),
                 );
             }
         }
@@ -3544,6 +3668,122 @@ mod tests {
             "Deterministic snapshot for `{name}` regressed. Run with REGENERATE_GOLDEN=1 to update if the change is intentional."
         );
         false
+    }
+
+    // ── Family audit tests (ECO-5) ──
+
+    fn spawn_creature_with_root(app: &mut App, pos: Vec2, root: u64, energy: f32) -> Entity {
+        let mut rng = StdRng::seed_from_u64(42);
+        let genome = Genome::from_rng(&mut rng);
+        let mut bundle = CreatureBundle::new(pos, genome, &mut rng, None);
+        bundle.energy = Energy {
+            current: energy,
+            max: 100.0,
+        };
+        bundle.lineage = crate::lineage::Lineage {
+            id: root,
+            root,
+            ..default()
+        };
+        app.world_mut().spawn(bundle).id()
+    }
+
+    #[test]
+    fn family_audit_records_cause_of_death_and_family_end() {
+        let mut app = test_app();
+        let mut audit = FamilyAudit::default();
+        for root in [1u64, 2u64] {
+            audit.families.insert(
+                root,
+                FamilyAuditRecord {
+                    living: 1,
+                    peak: 1,
+                    ..default()
+                },
+            );
+        }
+        app.insert_resource(audit);
+        let combat_victim = spawn_creature_with_root(&mut app, Vec2::new(0.0, 0.0), 1, 80.0);
+        app.world_mut()
+            .get_mut::<Health>(combat_victim)
+            .unwrap()
+            .current = 0.0;
+        spawn_creature_with_root(&mut app, Vec2::new(500.0, 500.0), 2, 0.0);
+        step(&mut app, 1);
+        let audit = app.world().resource::<FamilyAudit>();
+        let combat = &audit.families[&1];
+        assert_eq!(combat.combat, 1);
+        assert_eq!(combat.living, 0);
+        assert!(combat.ended.is_some(), "family 1 must be marked ended");
+        let starved = &audit.families[&2];
+        assert_eq!(starved.starved, 1);
+        assert_eq!(starved.living, 0);
+        assert!(starved.ended.is_some());
+    }
+
+    #[test]
+    fn family_audit_records_feeding_and_source_totals() {
+        let mut app = test_app();
+        let mut audit = FamilyAudit::default();
+        audit.families.insert(
+            1,
+            FamilyAuditRecord {
+                living: 1,
+                peak: 1,
+                ..default()
+            },
+        );
+        app.insert_resource(audit);
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut genome = Genome::from_rng(&mut rng);
+        genome.bytes[crate::genome::OFF_FOOD_MASK] = FOOD_NUTRIENT;
+        let mut bundle = CreatureBundle::new(Vec2::new(0.0, 0.0), genome, &mut rng, None);
+        bundle.energy = Energy {
+            current: 50.0,
+            max: 100.0,
+        };
+        bundle.lineage = crate::lineage::Lineage {
+            id: 1,
+            root: 1,
+            ..default()
+        };
+        bundle.neural_actions = NeuralActions {
+            eat: 1.0,
+            ..default()
+        };
+        app.world_mut().spawn(bundle);
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (tx, ty) = grid.world_to_tile(Vec2::new(0.0, 0.0), 2400.0, 2400.0);
+            grid.tile_mut(tx, ty).nutrients = 0.5;
+        }
+        step(&mut app, 1);
+        let audit = app.world().resource::<FamilyAudit>();
+        let rec = &audit.families[&1];
+        assert_eq!(
+            rec.feeding_ticks, 1,
+            "grazing the tile must count as feeding"
+        );
+        assert_eq!(rec.hungry_ticks, 0);
+        assert!(
+            rec.food_nutrient > 0.0,
+            "tile nutrient gains must be recorded"
+        );
+        assert_eq!(rec.food_plant, 0.0);
+        assert_eq!(rec.food_meat, 0.0);
+    }
+
+    #[test]
+    fn family_audit_ignores_unregistered_roots() {
+        let mut app = test_app();
+        app.insert_resource(FamilyAudit::default());
+        spawn_creature_with_root(&mut app, Vec2::new(0.0, 0.0), 7, 0.0);
+        step(&mut app, 1);
+        let audit = app.world().resource::<FamilyAudit>();
+        assert!(
+            audit.families.is_empty(),
+            "roots not pre-registered must stay untracked"
+        );
     }
 
     /// Spawn a single simple creature at a given position with given energy.
