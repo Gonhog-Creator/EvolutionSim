@@ -245,7 +245,7 @@ pub fn rebuild_spatial_hash(
     mut removed_positions: RemovedComponents<Position>,
     query: Query<(Entity, &Position)>,
     creature_query: Query<(Entity, &Position, &crate::genome::SpeciesId, &Energy), With<Creature>>,
-    food_query: Query<(Entity, &Position, &FoodBud)>,
+    food_query: Query<(Entity, &Position, &FoodBud), Without<crate::components::Inedible>>,
 ) {
     let _start = std::time::Instant::now();
 

@@ -264,7 +264,7 @@ pub fn sensor_system(
                             eye_food_dist[best_eye] = dist;
                         }
                     }
-                } else if can_eat_meat && entry.is_meat {
+                } else if can_eat_meat && entry.is_meat && entry.food_fraction > 0.0 {
                     if dist < nearest_meat_dist {
                         nearest_meat_dist = dist;
                         nearest_meat_dir = delta / dist;
@@ -276,7 +276,7 @@ pub fn sensor_system(
                     if dist < eye_food_dist[best_eye] {
                         eye_food_dist[best_eye] = dist;
                     }
-                } else if can_eat_plants {
+                } else if can_eat_plants && !entry.is_meat && entry.food_fraction > 0.0 {
                     if dist < nearest_food_dist {
                         nearest_food_dist = dist;
                         nearest_food_dir = delta / dist;
@@ -809,5 +809,227 @@ mod tests {
         let a = [0.2_f32, 0.4, 0.6];
         let b = [0.8_f32, 0.1, 0.3];
         assert!((rgb_dist(a, b) - rgb_dist(b, a)).abs() < 1e-6);
+    }
+
+    // === ECO-10A: food perception against edible resources ===
+
+    const CELL: f32 = 100.0;
+    /// Chemoreception direction channels (body-relative food bearing).
+    const FOOD_FWD: usize = 12;
+    const FOOD_LEFT: usize = 13;
+    /// Eye 0 food proximity channel.
+    const EYE_FOOD: usize = 17 + 4;
+
+    fn perception_app() -> App {
+        let mut app = App::new();
+        app.insert_resource(Settings::default())
+            .insert_resource(WorldGrid::new(120, 120))
+            .insert_resource(LightGrid::new(120, 120))
+            .insert_resource(SignalGrid::new(120, 120))
+            .insert_resource(crate::state::SimStats::default())
+            .insert_resource(SystemTimings::default())
+            .insert_resource(SpatialHash::new(CELL))
+            .insert_resource(crate::spatial::SensorSpatialHash::new(CELL))
+            .insert_resource(Time::<()>::default())
+            .add_systems(
+                Update,
+                (
+                    crate::spatial::rebuild_spatial_hash,
+                    sensor_system,
+                    crate::sim::memory_formation_system,
+                )
+                    .chain(),
+            );
+        app
+    }
+
+    fn spawn_animal(app: &mut App, food_mask: u8, energy: f32) -> Entity {
+        use rand::SeedableRng;
+        let mut rng = rand::rngs::StdRng::seed_from_u64(11);
+        let genome = Genome::from_rng(&mut rng);
+        let entity = app
+            .world_mut()
+            .spawn(CreatureBundle::new(
+                Vec2::ZERO,
+                genome,
+                &mut rng,
+                None,
+                energy,
+            ))
+            .id();
+        {
+            let mut phenotype = app
+                .world_mut()
+                .get_mut::<CreaturePhenotype>(entity)
+                .unwrap();
+            phenotype.0.food_mask = food_mask;
+            phenotype.0.eye_count = 1;
+            phenotype.0.eye_angles = [0.0, 0.0];
+            phenotype.0.eye_fov = std::f32::consts::PI;
+            phenotype.0.vision_range = 200.0;
+        }
+        entity
+    }
+
+    fn spawn_bud(app: &mut App, y: f32, remaining: f32, is_meat: bool, inedible: bool) -> Entity {
+        let entity = app
+            .world_mut()
+            .spawn((
+                Position(Vec2::new(0.0, y)),
+                FoodBud {
+                    remaining,
+                    max_energy: 10.0,
+                    base_size: 1.0,
+                    is_meat,
+                    growth_rate: 0.0,
+                    plant: None,
+                    attached_node: None,
+                    offset_along: 0.0,
+                },
+            ))
+            .id();
+        if inedible {
+            app.world_mut().entity_mut(entity).insert(Inedible);
+        }
+        entity
+    }
+
+    fn food_bearing(app: &mut App, animal: Entity) -> (f32, f32, f32) {
+        let sensor = app.world().get::<SensorArray>(animal).unwrap();
+        (
+            sensor.data[FOOD_FWD],
+            sensor.data[FOOD_LEFT],
+            sensor.data[EYE_FOOD],
+        )
+    }
+
+    /// Intensity the chemoreception channel reports for a food item straight
+    /// ahead at `dist`: 1 / (1 + dist / 100).
+    fn expected_bearing(dist: f32) -> f32 {
+        1.0 / (1.0 + dist / 100.0)
+    }
+
+    #[test]
+    fn plant_eater_targets_the_funded_bud_past_leaf_empty_and_meat() {
+        let mut app = perception_app();
+        let animal = spawn_animal(&mut app, crate::genome::FOOD_PLANT, 50.0);
+        spawn_bud(&mut app, 30.0, 10.0, false, true); // decorative leaf, nearest
+        spawn_bud(&mut app, 40.0, 0.0, false, false); // exhausted bud
+        spawn_bud(&mut app, 50.0, 10.0, true, false); // meat
+        let funded = spawn_bud(&mut app, 80.0, 10.0, false, false);
+        app.update();
+
+        let (fwd, left, eye) = food_bearing(&mut app, animal);
+        let expected = expected_bearing(80.0);
+        assert!(
+            (fwd - expected).abs() < 1e-3 && left.abs() < 1e-3 && (eye - expected).abs() < 1e-3,
+            "perception must point at the funded bud at 80 (entity {funded:?}), got fwd={fwd} left={left} eye={eye}"
+        );
+    }
+
+    #[test]
+    fn plant_eater_ignores_meat_in_the_food_direction() {
+        let mut app = perception_app();
+        let animal = spawn_animal(&mut app, crate::genome::FOOD_PLANT, 50.0);
+        spawn_bud(&mut app, 30.0, 10.0, true, false); // meat, nearest
+        spawn_bud(&mut app, 80.0, 10.0, false, false); // plant, farther
+        app.update();
+
+        let (fwd, left, _) = food_bearing(&mut app, animal);
+        let expected = expected_bearing(80.0);
+        assert!(
+            (fwd - expected).abs() < 1e-3 && left.abs() < 1e-3,
+            "a plant-only animal must not steer toward meat, got fwd={fwd}"
+        );
+    }
+
+    #[test]
+    fn meat_eater_targets_meat_not_plants() {
+        let mut app = perception_app();
+        let animal = spawn_animal(&mut app, crate::genome::FOOD_MEAT, 50.0);
+        spawn_bud(&mut app, 30.0, 10.0, false, false); // plant, nearest
+        spawn_bud(&mut app, 80.0, 10.0, true, false); // meat, farther
+        app.update();
+
+        let (fwd, _, _) = food_bearing(&mut app, animal);
+        // Meat scent is boosted 3x and clamps at 1.0.
+        assert!(
+            (fwd - 1.0).abs() < 1e-3,
+            "a meat-only animal must track the meat, got fwd={fwd}"
+        );
+    }
+
+    #[test]
+    fn omnivore_chemoreception_prefers_the_meat_scent() {
+        let mut app = perception_app();
+        let mask = crate::genome::FOOD_PLANT | crate::genome::FOOD_MEAT;
+        let animal = spawn_animal(&mut app, mask, 50.0);
+        spawn_bud(&mut app, 30.0, 10.0, true, false);
+        spawn_bud(&mut app, 80.0, 10.0, false, false);
+        app.update();
+
+        let (fwd, _, _) = food_bearing(&mut app, animal);
+        assert!(
+            (fwd - 1.0).abs() < 1e-3,
+            "meat scent dominates the mixed channel by design, got fwd={fwd}"
+        );
+    }
+
+    #[test]
+    fn decorative_leaf_never_becomes_a_food_memory() {
+        let mut app = perception_app();
+        let animal = spawn_animal(&mut app, crate::genome::FOOD_PLANT, 50.0);
+        let leaf = spawn_bud(&mut app, 30.0, 10.0, false, true);
+        let funded = spawn_bud(&mut app, 80.0, 10.0, false, false);
+        app.update();
+
+        let memory = app.world().get::<CreatureMemory>(animal).unwrap();
+        let remembered: Vec<_> = memory.food.iter().map(|e| e.entity).collect();
+        assert_eq!(
+            remembered,
+            vec![funded],
+            "only the edible bud may be remembered; leaf entity {leaf:?}"
+        );
+    }
+
+    #[test]
+    fn perception_tracks_depletion_and_refill() {
+        let mut app = perception_app();
+        let animal = spawn_animal(&mut app, crate::genome::FOOD_PLANT, 50.0);
+        let bud = spawn_bud(&mut app, 80.0, 10.0, false, false);
+        app.update();
+        let (fwd, _, _) = food_bearing(&mut app, animal);
+        assert!((fwd - expected_bearing(80.0)).abs() < 1e-3);
+
+        app.world_mut().get_mut::<FoodBud>(bud).unwrap().remaining = 0.0;
+        app.update();
+        let (fwd, _, eye) = food_bearing(&mut app, animal);
+        assert!(
+            fwd == 0.0 && eye == 0.0,
+            "an exhausted bud is not a food target, got fwd={fwd} eye={eye}"
+        );
+
+        app.world_mut().get_mut::<FoodBud>(bud).unwrap().remaining = 10.0;
+        app.update();
+        let (fwd, _, eye) = food_bearing(&mut app, animal);
+        assert!(
+            (fwd - expected_bearing(80.0)).abs() < 1e-3
+                && (eye - expected_bearing(80.0)).abs() < 1e-3
+        );
+    }
+
+    #[test]
+    fn emergency_hunger_does_not_change_perception() {
+        let mut app = perception_app();
+        let animal = spawn_animal(&mut app, crate::genome::FOOD_PLANT, 5.0);
+        spawn_bud(&mut app, 80.0, 10.0, false, false);
+        app.update();
+
+        let (fwd, left, eye) = food_bearing(&mut app, animal);
+        let expected = expected_bearing(80.0);
+        assert!(
+            (fwd - expected).abs() < 1e-3 && left.abs() < 1e-3 && (eye - expected).abs() < 1e-3,
+            "sensors report the same food target regardless of emergency feeding state"
+        );
     }
 }
