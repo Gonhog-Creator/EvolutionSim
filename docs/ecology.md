@@ -354,3 +354,49 @@ Neural strikes now skip candidates beyond 25 units before dealing damage or char
 | New founders | 0 | 0 | 138 | 67 |
 
 Closed seeds 7 and 99 lost ground. Open seed 7 was unchanged. Every fixed open run ended with 20 animals, masking variation in surviving roots. Check whether population feedback explains fewer arrivals. Next compare ten minutes per seed and mode, including starvation per animal-minute and time to first successful meal. Verify whether combat occurs over longer windows before tuning aggression.
+
+## ECO-10C ten-minute persistence
+
+On the desktop reef trial at 44873b0, only 8 of 384 original roots persisted for ten minutes with microbial founding enabled. Of 171 living animals, 23 belonged to these initial families. The other 148 came from later founders or their descendants. Seed 777 had 23 animals but no original roots. Keep both the arrival stream and the original-root counts visible.
+
+| Across six seeds | Closed | Open |
+|---|---:|---:|
+| New microbial founders | 0 | 386 |
+| Initial roots at minutes 1 / 7 / 8 / 10 | 60 / 26 / 6 / 6 | 60 / 22 / 8 / 8 |
+| Living initial-family members at minute 10 | 141 | 23 |
+| Initial-family starvation deaths per animal-minute in minute 1 | 3.828 | 3.834 |
+| Same rate over minutes 2 through 10 | 0.187 | 0.299 |
+| Initial-family births after minute 1 | 210 | 72 |
+| Combat deaths across all animals | 0 | 0 |
+
+Rates pool deaths over observed animal-ticks divided by 3,600. Multiple generations can die within one minute. Composition changes sharply over time. All twelve runs had a median first ingestion among feeding initial families of 0.017 to 0.033 seconds. In each mode 325 roots fed, including 274 by second one. This is the first ingestion by any family member. A bite can be tiny.
+
+**The largest late loss coincides with the 450-second age limit.** All 20 closed and 13 of 14 open roots lost during minute eight ended at 450.1 seconds and recorded an age death. The remaining open case was seed 42 root 34 at 429 seconds. Every lost family fed during the first minute and again later. After minute one, the 20 closed families recorded 513,953 energy rejections and two births over 513,955 animal-ticks. The 14 open families recorded 361,740 energy rejections and one birth over 361,741 ticks. Neither group recorded a crowding rejection in this interval. Rejections are repeated gate checks, not independent mating attempts.
+
+**Seed 2026 dominates the totals.** Closed root 62 reached 135 living animals at generation 15, with 17,895.11 units from tiles. In open mode it had one living animal at generation 2 and 379.50 units from tiles. These are cumulative family intakes, sensitive to family size. Closed seeds 42, 777 and 31337 went extinct. Opening introductions changes RNG consumption and competition. The divergence cannot isolate a causal effect of founders.
+
+The chamber uses a 300-animal reproduction cap, nutrient regeneration of 0.018 per second, and an introduction gate below 20 creatures per biome with a fivefold boost below ten globally. This gate can mask losses. Mean update times per run ranged from 468 to 693 microseconds, with a worst minute p95 of 2,929 microseconds. These are instrumented headless runs on a shared machine. No renderer performance claims.
+
+**Next experiment.** In a disposable archive, sample the mother's current energy, maximum, required payment, intake by source and realized expenses every 60 ticks at the reproduction gate. Track individual IDs within roots. Compare seed 42 roots 15 and 34 with seed 2026 root 62 across both modes. Measure time spent near the threshold versus persistent deficits, then check all six seeds. Test whether a family can replace aging adults before tuning lifespan, birth costs or food rates. Verify close-range combat separately.
+
+### Repeating the ten-minute comparison
+
+Use an isolated archive of 44873b0. Run from its root in PowerShell with a fresh logs directory. Copy [persistence.py](../experiments/reef/persistence/persistence.py) into that directory first. The original one-minute runs used REEF_TRACE=1. The ten-minute runs omitted tracing. The script checks matching first-minute outcomes except timings, plus family accounting, exposure and extinction counts. Run Python with assertions enabled.
+
+```powershell
+$env:REEF_SEEDS='42,777,2026,7,99,31337'
+$env:REEF_BUDGET='1'
+foreach ($minutes in 1,10) {
+    $env:REEF_MINUTES="$minutes"
+    if ($minutes -eq 1) { $env:REEF_TRACE='1'; $prefix='fixed' }
+    else { $env:REEF_TRACE=$null; $prefix='ten' }
+    foreach ($mode in 1,0) {
+        $env:REEF_CLOSED="$mode"
+        cargo test --release --offline --locked --lib reef_trial -- --ignored --nocapture *> "logs/${prefix}_$mode.log"
+        if ($LASTEXITCODE) { throw "Reef trial failed" }
+    }
+}
+python logs/persistence.py logs
+```
+
+[Seed totals](../experiments/reef/persistence/persistence.csv) use all animals for animals, arrivals and all_ fields. Other biological columns refer to initial families. [Living roots](../experiments/reef/persistence/living_roots.csv) give cumulative diet and maximum living generation. [Minute-eight losses](../experiments/reef/persistence/minute8_losses.csv) use later_ for differences from minute one to extinction. Family and budget totals use the precision of the printed logs.
