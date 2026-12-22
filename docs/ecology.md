@@ -326,3 +326,15 @@ foreach ($mode in 1,0) {
 Set-Location ..
 python analyze.py
 ```
+
+## ECO-10C living energy reconciliation
+
+The missing 35.17 units in seed 42 root 1 came from seven neural hits costing 35 and regeneration costing 0.17353. All seven hits were in range. At tick 60 the largest absolute residual across 768 initial-family records was below 0.00035 units. All 43,200 per-tick trace rows matched the previous runs. This is a living-reserve check only.
+
+For each family, start with founder energy plus credited food and newborn energy. Subtract maternal charges, drag, maintenance, signals, neural hits, charged strikes, regeneration and signed reserves removed at death. Compare with measured living reserves. Signed removal includes negative balances at starvation. Keep corpse potential separate because positive remaining energy becomes at least 15 or four times that energy, whichever is greater. Meat release has separate timing and population limits. This experiment does not measure subsequent consumption.
+
+Each mode had the same first-second totals over six seeds. Neural attacks cost 8,870, signaling 5,599, charged strikes 272 and regeneration 59.51. Net reserves removed were 254.53 and corpse potential was 1,288.46. Using the previous 10-unit matches, surviving families spent less per animal-tick on neural hits in 97 of 191 closed comparisons (68 ties) and 88 of 164 open comparisons (63 ties). These associations cannot establish which behavior caused extinction.
+
+Neural reach is the priority. Of 1,774 first-second neural hits in each mode, 1,763 exceeded the declared 25-unit radius. Counts by seed were 347/354 (42), 300/300 (777), 237/240 (2026), 231/231 (7), 267/267 (99) and 381/382 (31337). SpatialHash::query_nearby_to_vec returns entire buckets. The neural attack loop accepted the first living candidate without checking squared distance. A neural action threshold is independent of cooldown. Leave diet and cooldown changes for separate experiments.
+
+To reproduce, follow the first-second reserves recipe through analyze.py. Keep both early logs and reserves.csv. Run ledger.py then distance.py from scratch using the same extracted trial. Repeat both release runs with ledger_ in place of early_ in the log names. Return to scratch and run reconcile.py with assertions enabled. The [ledger](../experiments/reef/early/ledger.csv) joins reserves.csv on mode, seed and root. The observer changes system access for measurement, so these timings are unsuitable for benchmarking.
