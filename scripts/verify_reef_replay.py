@@ -28,7 +28,7 @@ def validate(path, minutes, closed):
         for line in stream:
             if line.startswith("test result: ok. 1 passed"):
                 complete = True
-            if not line.startswith(("reef,", "family,", "faudit,")):
+            if not line.startswith(("reef,", "family,", "faudit,", "idle,")):
                 continue
             fields = line.strip().split(",")
             if fields[1] == "seed":
@@ -46,6 +46,9 @@ def validate(path, minutes, closed):
                 if living + deaths != 64 + born + imports:
                     raise ValueError(f"{path}: unbalanced population at {key}")
                 del fields[13:15]  # mean and p95 timing vary across processes
+            elif kind == "idle":
+                if len(fields) != 19 or any(int(v) < 0 for v in fields[3:]):
+                    raise ValueError(f"{path}: invalid idle source counts")
             elif kind == "faudit":
                 if len(fields) != 17:
                     raise ValueError(f"{path}: unexpected faudit schema")
@@ -53,7 +56,7 @@ def validate(path, minutes, closed):
                 raise ValueError(f"{path}: truncated family record")
             observations[key] = fields[3:]
     expected = {(kind, seed, i) for seed in SEEDS
-                for kind, count in (("reef", minutes), ("family", 64), ("faudit", 64))
+                for kind, count in (("reef", minutes), ("family", 64), ("faudit", 64), ("idle", 64))
                 for i in range(1, count + 1)}
     if not complete or observations.keys() != expected:
         raise ValueError(f"{path}: incomplete trial or unexpected family IDs")

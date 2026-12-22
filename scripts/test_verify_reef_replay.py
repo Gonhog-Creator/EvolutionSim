@@ -17,6 +17,9 @@ class ReplayTests(unittest.TestCase):
             rows.extend(f"trace,{seed},1,{i},100,200,300" for i in range(1, 3601))
             rows.append(f"reef,{seed},1,64,64,0,0,0,24,40,0,0,21,400,500,0,0,0,0")
             rows.extend(f"family,{seed},{i},1,1" for i in range(1, 65))
+            for root in range(1, 65):
+                rows.append(f"faudit,{seed},{root}," + ",".join(["0"] * 14))
+                rows.append(f"idle,{seed},{root}," + ",".join(["0"] * 16))
         rows.append("test result: ok. 1 passed; 0 failed")
         self.data = "\n".join(rows)
         self.a.write_text(self.data, encoding="utf8")
@@ -27,6 +30,13 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(check(self.a, self.b, 1, True))
         self.b.write_text(other.replace("family,42,1,1,1", "family,42,1,0,1"), encoding="utf8")
         self.assertFalse(check(self.a, self.b, 1, True))
+
+    def test_idle_source_changes_matter(self):
+        self.b.write_text(self.data.replace("idle,42,1,0,", "idle,42,1,1,"), encoding="utf8")
+        self.assertFalse(check(self.a, self.b, 1, True))
+        self.b.write_text(self.data.replace("idle,42,1,0,", "idle,42,1,"), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "invalid idle"):
+            validate(self.b, 1, True)
 
     def test_identically_truncated_logs_are_invalid(self):
         with self.assertRaisesRegex(ValueError, "incomplete trace"):

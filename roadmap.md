@@ -2,7 +2,7 @@
 
 ## Resume desktop development
 
-**Active task ECO-8 - Compare idle opportunities by reserve level and source.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
+**Active task ECO-10 - Relate feeding behavior to family persistence.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
 
 **Small-context start.** Read [project rules](AGENTS.md), this section and [the current experiment](docs/ecology.md#microbial-founding-investigation). Check the relevant part of [the living ocean plan](docs/ocean.md) before changing rules. Skip the historical inventory and full logs until needed.
 
@@ -24,7 +24,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | ECO-4/5 | [Earlier trials](experiments/reef/results_eco4.csv) and family audit | Repeatability on the older revision does not establish current determinism. Treat attempted feeding without a meal separately from physiological hunger. |
 | ECO-6 | Maternal funding and intake changes | [Historical results](experiments/reef/results_eco6.csv) predate the living census fix. Avoid using them as a balance target. |
 | ECO-7 | [Replay evidence](docs/ecology.md#eco-7b-replay-verification) and [matched minute rows](experiments/reef/replay_eco7b.csv) | Stable species fallback tested. Open and closed pairs match across 216,000 tick comparisons. Rerun `python scripts/verify_reef_replay.py` after telemetry changes. |
-| ECO-8 | Food access and credit | [Idle access corrected](docs/ecology.md#eco-8-idle-access). Next split missed opportunities by reserve level and source. Check faudit rows in the replay verifier before tuning rates. |
+| ECO-8 | Food access and credit | [Idle access corrected](docs/ecology.md#eco-8-idle-access). [Idle source and reserve results](docs/ecology.md#idle-food-by-reserve). Next compare low-reserve eating outputs and time to first bite by family before tuning. |
 | ECO-9 | [Plant budgets](docs/plants.md) and recycling | Fund new bud tissue, account for light, chemical inputs and corpse energy. Test both restore paths and verify bud attachment in the gallery. |
 | ECO-10 | Family persistence | Repeat the three reference seeds for 10 and 30 minutes. Record original roots, first meals, starvation, surviving generations and cap hits. Compare open and closed separately. |
 | ECO-11 | Adaptation experiments | Reverse gradients and transplant clones over at least 16 paired seeds. Compare inherited trait mismatch and offspring within families against controls. Report extinction and immigration. |

@@ -179,3 +179,11 @@ Closed one-minute trial with REEF_TRACE enabled, 64 original families per seed. 
 | 2026 | 120439 | 79414 | 98263 | 60953 | 37310 |
 
 Idle opportunities equal encounters minus ingestion ticks under the current gates. This includes animals with adequate reserves. It does not establish why a family starved. Cross-tabulate with low reserve and food source next. A missed opportunity can coexist with an incompatible food nearby.
+
+## Idle food by reserve
+
+The ECO-8 missed-attempt counters describe animals trying to feed. The new idle rows cover the complementary ticks with eat effort below 0.01. [One-minute data](../experiments/reef/idle_access.csv) pools the original 64 families per seed. Columns are exclusive combinations of eligible food after reach, diet, lock and size gates. Bud includes meat. Low means below 30% of capacity. A single animal can contribute many ticks.
+
+Closed trials recorded 83,459 low-reserve idle animal-ticks with accessible food out of 92,707 low-reserve idle ticks. Of the 83,459, 67,620 had only tile nutrients available. This points to a question about controller behavior. Compare eat output, sensor inputs and first bite by surviving versus lost family on 777 and 2026. Measure actual obtainable energy before attributing starvation to a missed opportunity. Preserve open recruitment.
+
+The one-minute verifier matched 10,800 ticks and 579 summaries per mode across processes. Both modes also matched all sampled tick fields against a separate build of 2e4c7b7. Release tests passed (224 library tests, five ignored, plus species integration). All 13 Python reef tests passed. New idle rows carry eight normal followed by eight low-reserve counts in CSV column order. Earlier logs lack these rows and require the earlier verifier.
