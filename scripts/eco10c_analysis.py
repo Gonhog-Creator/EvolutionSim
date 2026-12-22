@@ -147,6 +147,42 @@ def budget_summary(budget):
         )
 
 
+def intake_matched(motion, budget):
+    groups = defaultdict(list)
+    for key, rec in motion.items():
+        bud = budget.get(key)
+        if bud is None:
+            continue
+        # Credited intake is continuous; bucket into 20-energy bins.
+        credited = int(float(bud["credited"]) // 20) * 20
+        groups[(key[:2], credited)].append((key, drag_rate(rec), int(rec["living"]) > 0))
+    print("== Matched (credited-intake bin) groups ==")
+    compared = living_lower = living_higher = 0
+    for (mseed, credited), fams in sorted(
+        groups.items(), key=lambda item: (item[0][0][0], item[0][0][1], item[0][1])
+    ):
+        mode, seed = mseed
+        living = [d for _, d, alive in fams if alive]
+        lost = [d for _, d, alive in fams if not alive]
+        if living and lost:
+            compared += 1
+            lm = sum(living) / len(living)
+            dm = sum(lost) / len(lost)
+            if lm < dm:
+                living_lower += 1
+            elif lm > dm:
+                living_higher += 1
+            print(
+                f"  {mode} {seed} credited=[{credited},{credited + 20}): "
+                f"living mean drag {lm:.3f} (n={len(living)}), "
+                f"lost mean drag {dm:.3f} (n={len(lost)})"
+            )
+    print(
+        f"  {compared} comparable groups: living mean drag lower in {living_lower}, "
+        f"higher in {living_higher}"
+    )
+
+
 def export(rows, kind, fields):
     out = Path("experiments/reef") / f"eco10c_{kind}.csv"
     with out.open("w", newline="") as fh:
@@ -176,6 +212,7 @@ def main(paths):
     export([{"mode": k[0], **v} for k, v in sorted(family.items())], "family", family_fields)
     paired_comparison(motion)
     matched_groups(motion, family)
+    intake_matched(motion, budget)
     budget_summary(budget)
     return 0
 
