@@ -611,6 +611,16 @@ pub struct FamilyAuditRecord {
     pub edible_encounters: u64,
     /// Attempt ticks with at least one ingestion, including clipped gains.
     pub ingestions: u64,
+    /// Attempt ticks without ingestion.
+    pub missed_attempts: u64,
+    /// Missed attempts while reserves were below the starving threshold.
+    pub missed_low_reserve: u64,
+    /// Missed attempts with a bud in reach rejected by diet, lock or size gates.
+    pub missed_bud: u64,
+    /// Missed attempts with a microbe in reach rejected by diet or lock gates.
+    pub missed_microbe: u64,
+    /// Missed attempts with tile nutrients rejected by diet or lock gates.
+    pub missed_tile: u64,
     /// Energy actually stored per tick (post-bite minus pre-bite, after the
     /// capacity clamp), summed over family members.
     pub energy_credited: f32,
@@ -727,6 +737,9 @@ pub fn forage_system(
         let strongly_locked = lock.specialization > 0.85 && !starving;
 
         let mut ate_this_frame = false;
+        let mut rejected_bud = false;
+        let mut rejected_microbe = false;
+        let mut rejected_tile = false;
 
         for &bud_entity in nearby_buf.iter() {
             if let Ok((_, bud_pos, mut bud, cluster_opt)) = bud_query.get_mut(bud_entity) {
@@ -744,6 +757,7 @@ pub fn forage_system(
                     // Genome-encoded food preference: cannot eat what the food mask lacks.
                     let outside_mask = phenotype.0.food_mask & food_type.mask() == 0;
                     if outside_mask && !critical_hunger {
+                        rejected_bud = true;
                         continue;
                     }
 
@@ -752,6 +766,7 @@ pub fn forage_system(
                         && let Some(dominant) = lock.dominant_type
                         && food_type != dominant
                     {
+                        rejected_bud = true;
                         continue;
                     }
 
@@ -762,6 +777,7 @@ pub fn forage_system(
                         if frac <= 0.6 {
                             let creature_visual = 8.0 * phenotype.0.size;
                             if creature_visual < cluster.central_size {
+                                rejected_bud = true;
                                 continue;
                             }
                         }
@@ -843,11 +859,13 @@ pub fn forage_system(
             if let Ok((_, microbe_pos, mut microbe_energy)) = microbe_query.get_mut(bud_entity) {
                 let dist = pos.0.distance(microbe_pos.0);
                 let microbe_outside_mask = phenotype.0.food_mask & FoodType::Nutrient.mask() == 0;
-                if dist < eat_radius && (!microbe_outside_mask || critical_hunger) {
+                if dist < eat_radius {
                     let food_type = FoodType::Nutrient;
                     let skip_microbe =
                         strongly_locked && lock.dominant_type.is_some_and(|d| d != food_type);
-                    if !skip_microbe && microbe_energy.current > 0.0 {
+                    if microbe_outside_mask && !critical_hunger || skip_microbe {
+                        rejected_microbe = true;
+                    } else if microbe_energy.current > 0.0 {
                         observe_opportunity();
                         if !attempting {
                             continue 'forager;
@@ -963,7 +981,11 @@ pub fn forage_system(
                         lock.specialization =
                             (0.1 + 0.03 * (1.0 - flex) * lock_shift_mul).min(max_lock);
                     }
+                } else {
+                    rejected_tile = true;
                 }
+            } else {
+                rejected_tile = true;
             }
         }
 
@@ -981,6 +1003,13 @@ pub fn forage_system(
                 rec.ingestions += 1;
             } else {
                 rec.hungry_ticks += 1;
+                rec.missed_attempts += 1;
+                if starving {
+                    rec.missed_low_reserve += 1;
+                }
+                rec.missed_bud += u64::from(rejected_bud);
+                rec.missed_microbe += u64::from(rejected_microbe);
+                rec.missed_tile += u64::from(rejected_tile);
             }
             let gross = gained_plant + gained_meat + gained_nutrient;
             let credited = (energy.current - energy_before).max(0.0);
@@ -3459,16 +3488,21 @@ mod tests {
             // ECO-8 food access and credit: additive rows, parsed by nothing
             // yet, so existing reef/family consumers stay stable.
             println!(
-                "faudit,seed,root,observed,low_reserve,attempts,edible_encounters,ingestions,energy_credited,energy_overflow,food_microbe,food_tile"
+                "faudit,seed,root,observed,low_reserve,attempts,edible_encounters,ingestions,missed_attempts,missed_low_reserve,missed_bud,missed_microbe,missed_tile,energy_credited,energy_overflow,food_microbe,food_tile"
             );
             for (root, rec) in &audit.families {
                 println!(
-                    "faudit,{seed},{root},{},{},{},{},{},{:.2},{:.2},{:.2},{:.2}",
+                    "faudit,{seed},{root},{},{},{},{},{},{},{},{},{},{},{:.2},{:.2},{:.2},{:.2}",
                     rec.observed_ticks,
                     rec.low_reserve_ticks,
                     rec.attempts,
                     rec.edible_encounters,
                     rec.ingestions,
+                    rec.missed_attempts,
+                    rec.missed_low_reserve,
+                    rec.missed_bud,
+                    rec.missed_microbe,
+                    rec.missed_tile,
                     rec.energy_credited,
                     rec.energy_overflow,
                     rec.food_microbe,
@@ -4037,6 +4071,7 @@ mod tests {
         assert_eq!(rec.ingestions, 0);
         assert_eq!(rec.hungry_ticks, 0);
         assert_eq!(rec.feeding_ticks, 0);
+        assert_eq!(rec.missed_attempts, 0);
         assert_eq!(rec.energy_credited, 0.0);
 
         // Effort with no food in reach: attempt and hunger, no encounter.
@@ -4052,6 +4087,11 @@ mod tests {
         assert_eq!(rec.edible_encounters, 0);
         assert_eq!(rec.ingestions, 0);
         assert_eq!(rec.hungry_ticks, 1);
+        assert_eq!(rec.missed_attempts, 1);
+        assert_eq!(rec.missed_low_reserve, 1);
+        assert_eq!(rec.missed_bud, 0);
+        assert_eq!(rec.missed_microbe, 0);
+        assert_eq!(rec.missed_tile, 0);
 
         // Food in reach but outside the diet mask: attempt without encounter.
         let (mut app, _) = forage_setup(true, 1.0, 50.0, 0, 0.5);
@@ -4062,6 +4102,11 @@ mod tests {
         assert_eq!(rec.ingestions, 0);
         assert_eq!(rec.hungry_ticks, 1);
         assert_eq!(rec.energy_credited, 0.0);
+        assert_eq!(rec.missed_attempts, 1);
+        assert_eq!(rec.missed_low_reserve, 0);
+        assert_eq!(rec.missed_tile, 1, "tile nutrients were rejected by diet");
+        assert_eq!(rec.missed_bud, 0);
+        assert_eq!(rec.missed_microbe, 0);
 
         // Reach, diet and remaining food all pass: one classified bite.
         let (mut app, _) = forage_setup(true, 1.0, 50.0, FOOD_NUTRIENT, 0.5);
@@ -4073,6 +4118,7 @@ mod tests {
         assert_eq!(rec.ingestions, 1);
         assert_eq!(rec.feeding_ticks, 1);
         assert_eq!(rec.hungry_ticks, 0);
+        assert_eq!(rec.missed_attempts, 0);
         assert!(rec.food_tile > 0.0);
         assert_eq!(rec.food_microbe, 0.0);
         assert!((rec.food_nutrient - rec.food_tile).abs() < 1e-5);
@@ -4190,6 +4236,50 @@ mod tests {
             };
             assert_eq!(totals(&mut app), totals(&mut control));
         }
+    }
+
+    #[test]
+    fn forage_audit_splits_missed_attempts_by_source() {
+        // A strongly nutrient-locked creature refuses a plant bud in reach.
+        let (mut app, entity) = forage_setup(true, 1.0, 50.0, FOOD_PLANT, 0.0);
+        {
+            let mut lock = app.world_mut().get_mut::<DietaryLock>(entity).unwrap();
+            lock.dominant_type = Some(FoodType::Nutrient);
+            lock.specialization = 0.9;
+        }
+        let plant = app.world_mut().spawn((Plant,)).id();
+        app.world_mut().spawn((
+            FoodBud {
+                remaining: 50.0,
+                max_energy: 50.0,
+                base_size: 1.0,
+                is_meat: false,
+                growth_rate: 0.0,
+                plant: Some(plant),
+                attached_node: Some(0),
+                offset_along: 0.0,
+            },
+            Position(Vec2::new(0.0, 0.0)),
+        ));
+        step(&mut app, 1);
+        let rec = forage_record(&app);
+        assert_eq!(rec.attempts, 1);
+        assert_eq!(rec.ingestions, 0);
+        assert_eq!(rec.missed_attempts, 1);
+        assert_eq!(rec.missed_low_reserve, 0, "50 of 100 is not starving");
+        assert_eq!(rec.missed_bud, 1, "the lock refused the bud");
+        assert_eq!(rec.missed_microbe, 0);
+        assert_eq!(rec.missed_tile, 0);
+
+        // A creature without the nutrient mask refuses a microbe in reach.
+        let (mut app, _) = forage_setup(true, 1.0, 50.0, 0, 0.0);
+        spawn_microbe(&mut app, Vec2::new(0.0, 0.0), MicrobeType::Nutrient, 5.0);
+        step(&mut app, 1);
+        let rec = forage_record(&app);
+        assert_eq!(rec.missed_attempts, 1);
+        assert_eq!(rec.missed_microbe, 1, "the diet mask refused the microbe");
+        assert_eq!(rec.missed_bud, 0);
+        assert_eq!(rec.missed_tile, 0);
     }
 
     #[test]

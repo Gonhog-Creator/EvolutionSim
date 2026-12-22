@@ -47,7 +47,7 @@ def validate(path, minutes, closed):
                     raise ValueError(f"{path}: unbalanced population at {key}")
                 del fields[13:15]  # mean and p95 timing vary across processes
             elif kind == "faudit":
-                if len(fields) != 12:
+                if len(fields) != 17:
                     raise ValueError(f"{path}: unexpected faudit schema")
             elif len(fields) < 5:
                 raise ValueError(f"{path}: truncated family record")
