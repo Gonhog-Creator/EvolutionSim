@@ -205,3 +205,21 @@ The corrected one-minute pairs matched all 10,800 trace rows and 579 summaries p
 At minute 30 the corrected open runs had 300 / 300 / 47 animals, 29 / 51 / 82 new founders and zero surviving original families. The old open runs retained 0 / 1 / 1 families. Closed runs went extinct on 42 and 777 in both versions. Corrected closed 2026 had 144 living animals from root 62 versus 300 animals from two roots in the old run. These three seeds do not establish whether the sensor improves persistence.
 
 First bite is the first ingestion by any member of an initial family, recorded in fixed simulation seconds. In each corrected mode 33 of 192 original families never fed. Among extinct families that fed, the median first bite was 0.033333 seconds in each seed. Closed 2026 root 62 first ate at 4 seconds and produced 309 offspring. Early feeding alone did not ensure survival. Compare per-animal-second gains and maintenance, movement and reproductive expenses over matched early windows. Keep immigration enabled in the default game.
+
+## ECO-10 movement and maintenance
+
+At 97f5bd8 plus the test observer, three closed one-minute runs (observer off, on, on) matched all 10,800 traces and 579 existing summary rows per comparison. Both observed runs returned identical [192 family budgets](../experiments/reef/first_minute_costs.csv). Formatting passed. Run the ignored release reef_trial with REEF_MINUTES=1, REEF_CLOSED=1 and REEF_BUDGET=1. Export with python scripts/reef_budget.py PATH_TO_LOG. Disable the observer for timing.
+
+Rates below are total energy divided by pooled animal_ticks / 60. Loss and survival refer to the first minute only. Drag and maintenance are measured changes in family energy around movement and metabolism. Endowment transfers within a family, so only the 25% overhead counts as a reproductive expense here. The partial balance excludes signaling, attacks, regeneration and energy removed at death.
+
+| Seed and cohort | Credited | Drag | Maintenance | Birth overhead | Partial balance |
+|---|---:|---:|---:|---:|---:|
+| 42 lost | 0.830 | 1.225 | 0.232 | 0.954 | -1.581 |
+| 42 living | 0.739 | 0.368 | 0.076 | 0.140 | 0.156 |
+| 777 lost | 0.780 | 1.233 | 0.250 | 0.725 | -1.428 |
+| 777 living | 1.018 | 0.482 | 0.173 | 0.136 | 0.227 |
+| 2026 lost | 0.690 | 1.433 | 0.271 | 0.784 | -1.798 |
+| 2026 living | 0.910 | 0.464 | 0.208 | 0.169 | 0.069 |
+| 2026 root 62 alone | 0.604 | 0.136 | 0.177 | 0.158 | 0.133 |
+
+Root 62 received less than the lost cohort per animal-second but spent about a tenth as much on drag. Reproductive overhead is also lower. Exposure differs and the initial birth burst weighs heavily for short-lived families. Check the first second separately, compare size and speed cubed, and measure attempted movement against blocked tiles. Drag currently charges pre-collision velocity. Preserve current rates until those effects are separated.

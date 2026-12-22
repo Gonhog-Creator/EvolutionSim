@@ -3257,6 +3257,40 @@ mod tests {
         app
     }
 
+    // Reef-only observation. Sample the actual f32 balance changes without
+    // recomputing costs or introducing shared writes in parallel movement.
+    #[derive(Resource, Default)]
+    struct ReefCosts(BTreeMap<u64, CostSample>);
+
+    #[derive(Default)]
+    struct CostSample {
+        balance: f64,
+        drag: f64,
+        maintenance: f64,
+    }
+
+    fn sample_costs<const PHASE: u8>(
+        animals: Query<(&crate::lineage::Lineage, &Energy), With<Creature>>,
+        mut costs: ResMut<ReefCosts>,
+    ) {
+        let mut sums = [0.0f64; 65];
+        for (line, energy) in &animals {
+            if line.root <= 64 {
+                sums[line.root as usize] += f64::from(energy.current);
+            }
+        }
+        for (root, balance) in sums.into_iter().enumerate().skip(1) {
+            let sample = costs.0.entry(root as u64).or_default();
+            match PHASE {
+                0 => (),
+                1 => sample.drag += sample.balance - balance,
+                2 => sample.maintenance += sample.balance - balance,
+                _ => unreachable!(),
+            }
+            sample.balance = balance;
+        }
+    }
+
     #[test]
     #[ignore = "longitudinal chamber, see docs/ecology.md"]
     fn reef_trial() {
@@ -3346,6 +3380,24 @@ mod tests {
                         }
                     },
                 );
+            let budget = std::env::var("REEF_BUDGET").as_deref() == Ok("1");
+            if budget {
+                app.init_resource::<ReefCosts>().add_systems(
+                    FixedUpdate,
+                    (
+                        sample_costs::<0>
+                            .after(forage_system)
+                            .before(movement_system),
+                        sample_costs::<1>
+                            .after(movement_system)
+                            .before(metabolism_system),
+                        sample_costs::<2>
+                            .after(metabolism_system)
+                            .before(juvenile_growth_system),
+                    )
+                        .in_set(OceanPhase::Animals),
+                );
+            }
             app.world_mut()
                 .resource_mut::<Settings>()
                 .simulation
@@ -3482,6 +3534,26 @@ mod tests {
                 );
             }
             let audit = app.world().resource::<FamilyAudit>();
+            if budget {
+                let costs = app.world().resource::<ReefCosts>();
+                println!(
+                    "budget,seed,root,animal_ticks,credited,drag,maintenance,endowed,overhead,living"
+                );
+                for (root, rec) in &audit.families {
+                    let c = &costs.0[root];
+                    assert!(c.drag >= 0.0 && c.maintenance >= 0.0);
+                    println!(
+                        "budget,{seed},{root},{},{:.6},{:.6},{:.6},{:.6},{:.6},{}",
+                        rec.observed_ticks,
+                        rec.energy_credited,
+                        c.drag,
+                        c.maintenance,
+                        rec.birth_energy,
+                        rec.birth_energy * REPRO_OVERHEAD,
+                        rec.living
+                    );
+                }
+            }
             println!(
                 "family,seed,root,living,peak,births,mean_birth_energy,founder_energy,food_plant,food_meat,food_nutrient,hungry_ticks,feeding_ticks,starved,aged,combat,ended,first_bite_s"
             );

@@ -2,7 +2,7 @@
 
 ## Resume desktop development
 
-**Active task ECO-10 - Explain closed seed 2026 root 62 persistence.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
+**Active task ECO-10 - Test whether movement costs predict early family loss.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
 
 **Small-context start.** Read [project rules](AGENTS.md), this section and [the current experiment](docs/ecology.md#microbial-founding-investigation). Check the relevant part of [the living ocean plan](docs/ocean.md) before changing rules. Skip the historical inventory and full logs until needed.
 
@@ -26,7 +26,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | ECO-7 | [Replay evidence](docs/ecology.md#eco-7b-replay-verification) and [matched minute rows](experiments/reef/replay_eco7b.csv) | Stable species fallback tested. Open and closed pairs match across 216,000 tick comparisons. Rerun `python scripts/verify_reef_replay.py` after telemetry changes. |
 | ECO-8 | Food access and credit | [Idle access corrected](docs/ecology.md#eco-8-idle-access). [Idle source and reserve results](docs/ecology.md#idle-food-by-reserve). Next compare low-reserve eating outputs and time to first bite by family before tuning. |
 | ECO-9 | [Plant budgets](docs/plants.md) and recycling | Fund new bud tissue, account for light, chemical inputs and corpse energy. Test both restore paths and verify bud attachment in the gallery. |
-| ECO-10 | [Nutrient sensor corrected](docs/ecology.md#eco-10-nutrient-sensor). First-minute results vary by seed. | [Thirty-minute results](docs/ecology.md#eco-10-first-family-meal). Compare root 62 intake and costs per animal-second against extinct families in the first minute. Add living generation and rejected birth counts before testing interventions. |
+| ECO-10 | [Nutrient sensor corrected](docs/ecology.md#eco-10-nutrient-sensor). First-minute results vary by seed. | [Thirty-minute results](docs/ecology.md#eco-10-first-family-meal). [First-minute costs](docs/ecology.md#eco-10-movement-and-maintenance) point to drag. Compare speed, size and blocked movement over an equal early window before changing rates. Add living generation and rejected birth counts before testing interventions. |
 | ECO-11 | Adaptation experiments | Reverse gradients and transplant clones over at least 16 paired seeds. Compare inherited trait mismatch and offspring within families against controls. Report extinction and immigration. |
 | ECO-12 | Performance and visual checks | Profile fixed updates and rendering separately at 50/200/600 plants and 500/2000/5000 animals. Report achieved counts and caps. Review selection, motion, pod sway, terrain seams and zoom with the [rubric](visual_baselines/RUBRIC.md). |
 | ECO-13 | [Vision](docs/vision.md) and [pigmentation](docs/pigmentation.md) | Compare brightness, two-band and scrambled reflectance with a no-predation control. Keep display colour independent of neural inputs. |
