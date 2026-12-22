@@ -1,0 +1,13 @@
+sensor,mode,seed,animals10,roots10,imports10,starved10,animals30,roots30,imports30,starved30,samples_at_cap,surviving_never_fed,surviving_median_first_s,lost_never_fed,lost_median_first_s
+legacy,open,42,127,0,56,314,300,0,56,865,17,,,,
+legacy,open,777,20,2,106,262,299,1,110,428,5,,,,
+legacy,open,2026,241,3,6,182,300,1,6,376,20,,,,
+legacy,closed,42,0,0,0,140,0,0,0,140,0,,,,
+legacy,closed,777,3,2,0,143,0,0,0,146,0,,,,
+legacy,closed,2026,300,5,0,181,300,2,0,306,22,,,,
+fraction,open,42,300,1,29,228,300,0,29,376,22,0,,11,0.033333
+fraction,open,777,49,0,51,203,300,0,51,311,16,0,,12,0.033333
+fraction,open,2026,24,3,54,209,47,0,82,327,0,0,,10,0.033333
+fraction,closed,42,0,0,0,131,0,0,0,131,0,0,,11,0.033333
+fraction,closed,777,4,2,0,139,0,0,0,144,0,0,,12,0.033333
+fraction,closed,2026,7,3,0,139,144,1,0,268,0,0,4.0,10,0.033333

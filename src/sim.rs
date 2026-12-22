@@ -614,6 +614,8 @@ pub struct FamilyAuditRecord {
     pub idle_access: [[u64; 8]; 2],
     /// Attempt ticks with at least one ingestion, including clipped gains.
     pub ingestions: u64,
+    /// Fixed simulation seconds to the first ingestion by any family member.
+    pub first_bite_s: Option<f64>,
     /// Attempt ticks without ingestion.
     pub missed_attempts: u64,
     /// Missed attempts while reserves were below the starving threshold.
@@ -1017,6 +1019,7 @@ pub fn forage_system(
                 rec.food_microbe += gained_microbe;
                 rec.food_tile += gained_tile;
                 rec.ingestions += 1;
+                rec.first_bite_s.get_or_insert(time.elapsed_secs_f64());
             } else {
                 rec.hungry_ticks += 1;
                 rec.missed_attempts += 1;
@@ -3480,11 +3483,11 @@ mod tests {
             }
             let audit = app.world().resource::<FamilyAudit>();
             println!(
-                "family,seed,root,living,peak,births,mean_birth_energy,founder_energy,food_plant,food_meat,food_nutrient,hungry_ticks,feeding_ticks,starved,aged,combat,ended"
+                "family,seed,root,living,peak,births,mean_birth_energy,founder_energy,food_plant,food_meat,food_nutrient,hungry_ticks,feeding_ticks,starved,aged,combat,ended,first_bite_s"
             );
             for (root, rec) in &audit.families {
                 println!(
-                    "family,{seed},{root},{},{},{},{:.2},{:.2},{:.2},{:.2},{:.2},{},{},{},{},{},{}",
+                    "family,{seed},{root},{},{},{},{:.2},{:.2},{:.2},{:.2},{:.2},{},{},{},{},{},{},{}",
                     rec.living,
                     rec.peak,
                     rec.births,
@@ -3499,6 +3502,9 @@ mod tests {
                     rec.aged,
                     rec.combat,
                     rec.ended.map(|t| format!("{t:.1}")).unwrap_or_default(),
+                    rec.first_bite_s
+                        .map(|t| format!("{t:.6}"))
+                        .unwrap_or_default(),
                 );
             }
             // ECO-8 food access and credit: additive rows, parsed by nothing
@@ -4240,6 +4246,23 @@ mod tests {
             rec.energy_credited
         );
         assert!((rec.energy_overflow - rec.food_plant).abs() < 1e-3);
+    }
+
+    #[test]
+    fn first_family_bite_tracks_time_once() {
+        let (mut app, animal) = forage_setup(true, 0.0, 50.0, FOOD_NUTRIENT, 0.5);
+        step(&mut app, 2);
+        assert_eq!(forage_record(&app).first_bite_s, None);
+        app.world_mut()
+            .get_mut::<NeuralActions>(animal)
+            .unwrap()
+            .eat = 1.0;
+        step(&mut app, 1);
+        let first = forage_record(&app).first_bite_s.unwrap();
+        assert!((first - 3.0 / 60.0).abs() < 1e-6);
+        step(&mut app, 3);
+        assert!(forage_record(&app).ingestions > 1);
+        assert_eq!(forage_record(&app).first_bite_s, Some(first));
     }
 
     #[test]
