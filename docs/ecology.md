@@ -286,3 +286,43 @@ Correction to the preceding intake interpretation. Families that die early have 
 Within each seed and mode, compare initial families alive at 60 seconds against lost families with exactly the same first-second animal-ticks and the same founder energy bin. Lower first-second drag wins with half credit for ties. At bin width 10, living families had lower drag in 128/168 closed pairs and 120/145 open pairs. Unmatched families numbered 203/384 closed and 231/384 open. Widths 5 and 20 gave 64/87 and 249/328 closed, 62/75 and 233/289 open. Exposure is a proxy for family size, not a birth count. Pairs reuse families and the modes share initial conditions.
 
 Across all families per cohort, divide credited intake by total animal-seconds. Living families received more per animal-second in only four of six closed and three of six open comparisons. In closed seed 31337 the rates were 0.524 living versus 1.046 lost. Evidence does not establish intake as the primary explanation. Next freeze reproductive charges, birth counts and reserves at tick 60 before matching. Keep rates unchanged and preserve open introductions.
+
+## ECO-10C first-second reserves
+
+On 7787cf3, six seeds ran for 3,600 fixed ticks each with introductions enabled and disabled. The isolated observer summed current energy across living family members after update 60. It recorded actual maternal debits at the payment site, promised energy before any newborn cap, and energy delivered to newborns. Only the overhead and any undelivered amount leave the family through this transaction. The code uses 25% overhead despite a stale 50% comment.
+
+Compare a family still alive at 60 seconds with a lost family from the same seed and mode, matching exact births by tick 60 and founder energy in 10-unit bins. Half credit for ties. Families can appear in multiple pairs and modes share founders. Reserves include the effects of early deaths and feeding.
+
+All 768 initial-family observations matched the archived motion table on exposure, drag within 1e-7 and final living count. No family had a promised-minus-delivered gap above 0.0001.
+
+| Living family had | Closed (191 pairs) | Open (164 pairs) |
+|---|---:|---:|
+| Higher total reserves | 155 | 138 |
+| Lower drag per animal-tick | 139 | 131 |
+| More credited intake | 109.5 | 84.5 |
+| Lower maternal debit | 103.5 | 83.5 |
+
+182 of 384 closed and 215 of 384 open families lacked a match. With 5-unit bins, higher reserves scored 83/97 closed and 73/84 open. With 20-unit bins the scores were 293/383 and 267/340. Lower maternal spending alone showed little separation. Closed seed 42 root 1 retained 54.46 units versus 89.63 expected from founder energy plus credits less overhead, drag and maintenance. The 35.17 difference includes costs outside this observer.
+
+Next reconcile the residual using actual attack, signal, regeneration and death costs. Start with closed seed 42 root 1, then check all seeds. Account for energy removed from the living population separately from energy transferred to carcasses. Keep founder arrivals and balance rates unchanged.
+
+### Reproduction steps
+
+Copy the scripts and Rust snippet from [the experiment folder](../experiments/reef/early/) into a fresh scratch directory. From the repository run `git archive --format=zip --output=<absolute-scratch-path>/source.zip 7787cf3`. In scratch run these PowerShell commands with Python 3.10+ and a separate Cargo target.
+
+```powershell
+python -m zipfile -e source.zip trial
+python inject.py
+Set-Location trial
+$env:REEF_TRACE='1'
+$env:REEF_MINUTES='1'
+$env:REEF_BUDGET='1'
+$env:REEF_SEEDS='42,777,2026,7,99,31337'
+foreach ($mode in 1,0) {
+    $env:REEF_CLOSED="$mode"
+    cargo test --release --offline --locked --lib reef_trial -- --ignored --nocapture *> "../early_$mode.log"
+    if ($LASTEXITCODE) { throw "Trial failed" }
+}
+Set-Location ..
+python analyze.py
+```
