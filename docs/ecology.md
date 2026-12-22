@@ -474,3 +474,28 @@ Use [access_windows.csv](../experiments/reef/persistence/access_windows.csv) wit
 Neutral is the energy from actual tile drain at unit efficiency. Divide gross tile intake by neutral for the effective multiplier when positive. Idle_neutral values sum the possible single-tick drain on idle ticks at unit efficiency. They reuse unchanged stock and cannot be interpreted as recoverable energy. Drag and maintenance measure actual energy changes around movement and metabolism. Signal sums the 0.5 cost of emissions. Other_cost subtracts these from inferred non-birth expense, leaving attacks, healing and rounding.
 
 To repeat, complete the individual windows recipe on the disposable archive. Keep gate_windows.csv and the ten logs. From scratch run [access_probe.py](../experiments/reef/persistence/access_probe.py) once on the instrumented trial, then rerun both modes with the same budget, minutes and seeds and prefix access. Run [access_windows.py](../experiments/reef/persistence/access_windows.py) with argument . beside gate_windows.py. Leave Python assertions enabled. The comparison checks biological summaries against the unmodified trial and exposure and cumulative changes against the individual windows. Timing is excluded.
+
+## ECO-10C charged attack reach
+
+The charged attack used a whole spatial bucket for acquisition and checked reach only at impact. Of 4,164 starts across both modes, 4,073 began outside 20 units. Nine distant starts eventually hit. The fix checks distance before charging, keeps the eight-unit payment when prey escapes, and removes a redundant search. The first pass already allows same-species targets during critical hunger. The regression failed before the change at distance 20.6155. It now covers that case, a later candidate exactly 20 units away, critical hunger, a hit and a paid miss.
+
+[Six paired seeds](../experiments/reef/persistence/charged_reach.csv) ran for ten minutes each in both modes. Starts can outnumber debits because charges can be interrupted by death or the run ending. Hits count successful strike events, not kills.
+
+| Totals | Closed before | Closed fixed | Open before | Open fixed |
+|---|---:|---:|---:|---:|
+| Out-of-range starts / starts | 1758/1775 | 0/2206 | 2315/2389 | 0/3026 |
+| Energy paid on distant starts | 13384 | 0 | 17712 | 0 |
+| Hits / paid misses | 13/1676 | 1476/674 | 55/2229 | 2131/839 |
+| Original roots at minute ten out of 384 | 6 | 30 | 8 | 25 |
+| Initial-family starvation deaths | 863 | 1764 | 846 | 1758 |
+| Same deaths per animal-minute | 1.032 | 0.480 | 1.581 | 0.489 |
+| Microbial founders | 0 | 0 | 386 | 61 |
+| Minute samples at or above 300 animals out of 60 | 0 | 6 | 0 | 8 |
+
+Population and total deaths rose. Exposure-normalized starvation fell in 11 of 12 comparisons, with closed seed 2026 the exception. Open seeds 42 and 7 each ended with 300 animals and zero new founders. Open seed 2026 also reached 300, but only one living animal belonged to the original families. The 20-per-biome introduction threshold and 300-animal reproduction cap remain unchanged. The new data supersede earlier balance estimates. Avoid extrapolating the old signal burden to these populations.
+
+Next measure time blocked by the biome threshold, nutrient-qualified microbes, attempted and successful arrivals, and reproduction cap occupancy. Compare open seeds 42, 7 and 2026 to 31337. Separate later founders and their descendants from initial roots. Check whether occupied regions suppress colonization of empty patches before changing founding policy. Recheck eating and signaling on the corrected baseline.
+
+### Repeat the charged attack trials
+
+Use two disposable archives, e6b96bc and the commit introducing this section. For each, put the extracted tree under trial beside [charge_probe.py](../experiments/reef/persistence/charge_probe.py). Use the individual windows recipe with REEF_BUDGET=1 and tracing off. Run the baseline without instrumentation for ten_1.log and ten_0.log on e6b96bc. Apply charge_probe.py once to each fresh archive and run the same two modes with prefixes before_charge and after_charge respectively. Collect all six logs alongside [charged_reach.py](../experiments/reef/persistence/charged_reach.py), gate_windows.py and persistence.py. Run python charged_reach.py . with assertions enabled. Pre-fix biological summaries must match the uninstrumented runs. Post-fix starts must all be in range. These headless timings include event logging and are unsuitable for performance comparisons.

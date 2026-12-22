@@ -1739,8 +1739,11 @@ pub fn attack_system(
             if other == entity {
                 continue;
             }
-            if let Ok((other_health, _, other_species_id, _, _)) = victim_query.get(other) {
-                if other_health.current <= 0.0 {
+            if let Ok((other_health, _, other_species_id, other_pos, _)) = victim_query.get(other) {
+                // The spatial hash returns entire buckets. Only start a charge in reach.
+                if other_health.current <= 0.0
+                    || pos.0.distance_squared(other_pos.0) > ATTACK_RANGE * ATTACK_RANGE
+                {
                     continue;
                 }
                 let is_same = same_species(species_id, other_species_id);
@@ -1749,22 +1752,6 @@ pub fn attack_system(
                 }
                 target_entity = Some(other);
                 break;
-            }
-        }
-
-        // Second pass: desperate cannibalism.
-        if target_entity.is_none() && critical {
-            for &other in nearby_buf.iter() {
-                if other == entity {
-                    continue;
-                }
-                if let Ok((other_health, _, _, _, _)) = victim_query.get(other) {
-                    if other_health.current <= 0.0 {
-                        continue;
-                    }
-                    target_entity = Some(other);
-                    break;
-                }
             }
         }
 
@@ -5465,6 +5452,80 @@ mod tests {
             count, 1,
             "Population cap should prevent reproduction beyond cap"
         );
+    }
+
+    #[test]
+    fn charged_attack_requires_reach_but_still_pays_for_an_escape() {
+        for energy in [20.0, 90.0] {
+            let mut app = App::new();
+            app.init_resource::<Time>()
+                .init_resource::<SystemTimings>()
+                .insert_resource(SpatialHash::new(100.0))
+                .add_systems(Update, attack_system);
+            let attacker = spawn_creature(&mut app, Vec2::ZERO, energy);
+            let outside = Vec2::new(16.0, 13.0);
+            let far = spawn_creature(&mut app, outside, 90.0);
+            let world = app.world_mut();
+            let mut ph = world.get_mut::<CreaturePhenotype>(attacker).unwrap();
+            ph.0.food_mask = FoodType::Meat.mask();
+            ph.0.attack_speed = 0.0;
+            world
+                .get_mut::<AttackState>(attacker)
+                .unwrap()
+                .cooldown_elapsed = 1.0;
+            world.get_mut::<CreaturePhenotype>(far).unwrap().0.food_mask = 0;
+            world.entity_mut(far).insert(crate::genome::SpeciesId(123));
+            world
+                .entity_mut(attacker)
+                .insert(crate::genome::SpeciesId(456));
+            world.resource_mut::<SpatialHash>().insert(far, outside);
+            app.update();
+            assert_eq!(
+                app.world()
+                    .get::<AttackState>(attacker)
+                    .unwrap()
+                    .charge_target,
+                None
+            );
+
+            let boundary = Vec2::new(16.0, 12.0);
+            let near = spawn_creature(&mut app, boundary, 90.0);
+            let world = app.world_mut();
+            world
+                .entity_mut(near)
+                .insert(crate::genome::SpeciesId(if energy < 30.0 {
+                    456
+                } else {
+                    123
+                }));
+            world
+                .get_mut::<CreaturePhenotype>(near)
+                .unwrap()
+                .0
+                .food_mask = 0;
+            world.resource_mut::<SpatialHash>().insert(near, boundary);
+            app.update();
+            assert_eq!(
+                app.world()
+                    .get::<AttackState>(attacker)
+                    .unwrap()
+                    .charge_target,
+                Some(near)
+            );
+            let hp = app.world().get::<Health>(near).unwrap().current;
+            if energy < 30.0 {
+                app.world_mut().get_mut::<Position>(near).unwrap().0 = outside;
+            }
+            app.update();
+            assert_eq!(
+                app.world().get::<Energy>(attacker).unwrap().current,
+                energy - ATTACK_COST
+            );
+            assert_eq!(
+                app.world().get::<Health>(near).unwrap().current < hp,
+                energy >= 30.0
+            );
+        }
     }
 
     #[test]

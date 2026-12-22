@@ -2,7 +2,7 @@
 
 ## Resume desktop development
 
-**Active task ECO-10C - Measure out-of-range charged attack starts and wasted payments.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
+**Active task ECO-10C - Measure suppression of new microbial founders in occupied biomes.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
 
 **Small-context start.** Read [project rules](AGENTS.md), this section and [the current experiment](docs/ecology.md#microbial-founding-investigation). Check the relevant part of [the living ocean plan](docs/ocean.md) before changing rules. Skip the historical inventory and full logs until needed.
 
@@ -28,7 +28,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | ECO-9 | [Plant budgets](docs/plants.md) and recycling | Initial bud funding and leaf exclusion from bites shipped in 713a015. Audit perception, chemical inputs and corpse energy. Test both restore paths and verify bud attachment in the gallery. |
 | ECO-10A | [Food perception and memory](docs/audit.md#p1--eco-10a--food-perception-and-memory) | Closed at 63c69bd. Sensor cache excludes Inedible leaves; plant-only animals ignore meat; exhausted buds lose the nearest-food contest. Seven scene tests in creature_ai.rs; goldens unaffected. [Results](docs/ecology.md#eco-10a-food-perception). Re-establish the replay baseline before comparing trials to historical logs. |
 | ECO-10B | [Sensor cache and founding](docs/audit.md#p1--eco-10b--cache-lifetime-and-founder-diets) | [Cache transitions tested](docs/ecology.md#eco-10b-sensor-cache). [Founder pressure counts edible stock](docs/ecology.md#eco-10b-founder-pressure) at b916016; paired-scene test covers leaves, empty buds and meat. Open: reef bud telemetry still counts leaves (CSV semantics), and the microbe sensor-entry design question. |
-| ECO-10C | [Tile access and expenses](docs/ecology.md#eco-10c-tile-access-and-expenses) point to different constraints by root. | Test charged attack acquisition in an isolated archive. Preserve the cost of a genuine miss. Then trace feeding output for 42/34 and signal costs for 42/15. |
+| ECO-10C | [Charged attack reach fixed](docs/ecology.md#eco-10c-charged-attack-reach). Open ten-minute runs retained 25/384 roots. | Measure microbial founding opportunities by location, occupancy and reproduction caps before tuning. Recheck feeding and signaling on this baseline. |
 | ECO-11 | Adaptation experiments | Reverse gradients and transplant clones over at least 16 paired seeds. Compare inherited trait mismatch and offspring within families against controls. Report extinction and immigration. |
 | ECO-12 | Performance and visual checks | Profile fixed updates and rendering separately at 50/200/600 plants and 500/2000/5000 animals. Report achieved counts and caps. Review selection, motion, pod sway, terrain seams and zoom with the [rubric](visual_baselines/RUBRIC.md). |
 | ECO-13 | [Vision](docs/vision.md) and [pigmentation](docs/pigmentation.md) | Compare brightness, two-band and scrambled reflectance with a no-predation control. Keep display colour independent of neural inputs. |
