@@ -2,7 +2,7 @@
 
 ## Resume desktop development
 
-**Active task ECO-10B - Test founder diet pressure against decorative and depleted buds.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
+**Active task ECO-10C - Measure first-second reproductive charges and reserves in an isolated checkout.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
 
 **Small-context start.** Read [project rules](AGENTS.md), this section and [the current experiment](docs/ecology.md#microbial-founding-investigation). Check the relevant part of [the living ocean plan](docs/ocean.md) before changing rules. Skip the historical inventory and full logs until needed.
 
