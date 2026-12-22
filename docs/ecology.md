@@ -187,3 +187,13 @@ The ECO-8 missed-attempt counters describe animals trying to feed. The new idle 
 Closed trials recorded 83,459 low-reserve idle animal-ticks with accessible food out of 92,707 low-reserve idle ticks. Of the 83,459, 67,620 had only tile nutrients available. This points to a question about controller behavior. Compare eat output, sensor inputs and first bite by surviving versus lost family on 777 and 2026. Measure actual obtainable energy before attributing starvation to a missed opportunity. Preserve open recruitment.
 
 The one-minute verifier matched 10,800 ticks and 579 summaries per mode across processes. Both modes also matched all sampled tick fields against a separate build of 2e4c7b7. Release tests passed (224 library tests, five ignored, plus species integration). All 13 Python reef tests passed. New idle rows carry eight normal followed by eight low-reserve counts in CSV column order. Earlier logs lack these rows and require the earlier verifier.
+
+## ECO-10 nutrient sensor
+
+WorldGrid stores nutrients as a fraction clamped to 0 through 1. Neural input 16 previously divided this by 100, so a reef starting at 0.65 produced 0.0065. Send the bounded fraction directly. Input layout and genome format stay unchanged. Existing brains can respond differently when running old saves. No intake, reproduction or founder thresholds changed.
+
+[One-minute comparison](../experiments/reef/sensor_eco10.csv) uses the dd32092 control and corrected build (logs/replay-lkbd20j9 and logs/replay-ua7wbkim). Open and closed population columns include all animals. Forage columns sum the original families only. Gross energy is summed from rounded family rows. The same three seeds are paired by starting state. Their later random draws can diverge.
+
+Closed original roots at minute one changed from 4 / 8 / 14 to 9 / 5 / 11 on seeds 42 / 777 / 2026. Total closed starvation deaths changed from 382 to 369. This does not establish improved persistence. Recheck 10 and 30 minutes with the corrected binary and measure time to first bite before tuning. Each reef_trial invocation runs all three seeds.
+
+The corrected one-minute pairs matched all 10,800 trace rows and 579 summaries per mode. Release suite passed 225 library tests, five ignored and the species integration test. Formatting and goldens passed. No save fixtures changed.

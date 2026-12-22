@@ -40,7 +40,12 @@ impl Default for SensorArray {
 /// 27-28: Vibration (sound_direction, sound_intensity)
 /// 29-31: Social (kin_density_forward, kin_density_lr, nearest_genetic_similarity)
 /// 32-33: World (pressure, ambient_light)
-impl SensorArray {}
+impl SensorArray {
+    fn sense_tile_nutrients(&mut self, nutrients: f32) {
+        // WorldGrid already stores a fraction, not a percentage.
+        self.data[16] = nutrients.clamp(0.0, 1.0);
+    }
+}
 
 fn wrap_angle(a: f32) -> f32 {
     let mut a = a;
@@ -383,7 +388,7 @@ pub fn sensor_system(
             };
             sensor.data[14] = ((sig_fwd - sig_here) / 255.0).clamp(-1.0, 1.0);
             sensor.data[15] = ((sig_lr - sig_here) / 255.0).clamp(-1.0, 1.0);
-            sensor.data[16] = (tile.nutrients / 100.0).clamp(0.0, 1.0);
+            sensor.sense_tile_nutrients(tile.nutrients);
 
             // === Vision (17-26) ===
             for i in 0..eye_count {
@@ -720,6 +725,21 @@ pub fn neural_ai_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nutrient_sensor_preserves_the_grid_fraction() {
+        let mut sensor = SensorArray::default();
+        for (store, expected) in [
+            (-0.1, 0.0),
+            (0.0, 0.0),
+            (0.65, 0.65),
+            (1.0, 1.0),
+            (1.1, 1.0),
+        ] {
+            sensor.sense_tile_nutrients(store);
+            assert_eq!(sensor.data[16], expected);
+        }
+    }
 
     #[test]
     fn sensor_array_matches_neural_input_count() {
