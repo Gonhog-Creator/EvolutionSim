@@ -626,6 +626,12 @@ impl FoodBud {
     }
 }
 
+/// Marker for decorative buds that carry no harvestable calories. Tip leaf
+/// clusters keep their attachment, rendering and save path but are skipped by
+/// the forage system.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct Inedible;
+
 /// Marker that a creature is currently eating. Timer tracks eating animation.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct Eating {

@@ -880,6 +880,10 @@ fn make_extreme_genome(species: PlantSpecies, variant: usize) -> PlantGenome {
     bytes[PG_BUD_ENERGY_MAX] = 240;
     bytes[PG_BUD_GROWTH_RATE] = 200;
     bytes[PG_REPRODUCTIVE_MATURITY] = 30; // mature quickly
+    // Energy pathways: without these the chamber plants could never fund
+    // bud growth from the tile.
+    bytes[PG_PHOTO_EFFICIENCY] = 200;
+    bytes[PG_CHEMO_EFFICIENCY] = 120;
 
     // Color variation per variant.
     let hue = ((variant * 60) % 360) as u8;
@@ -1707,7 +1711,9 @@ fn spawn_leaf_cluster(
     let leaf_tex = leaf_texture
         .cloned()
         .unwrap_or_else(|| food_textures.plant.clone());
-    // One central bud + 2-4 small leaf petals around it.
+    // One central bud + 2-4 small leaf petals around it. The central entity
+    // keeps the FoodBud attachment and save path, but decorative leaves carry
+    // no harvestable calories.
     let bud = commands
         .spawn((
             FoodBud {
@@ -1720,6 +1726,7 @@ fn spawn_leaf_cluster(
                 attached_node,
                 offset_along,
             },
+            Inedible,
             Position(pos),
             Sprite {
                 image: leaf_tex.clone(),
@@ -2089,7 +2096,7 @@ pub(crate) fn spawn_test_plants(
             meshes,
             materials,
             FoodBud {
-                remaining: p.bud_energy_min,
+                remaining: 0.0,
                 max_energy: p.bud_energy_max,
                 base_size: bud_size,
                 is_meat: false,
@@ -2480,7 +2487,7 @@ fn grow_stalactites(
                     &mut meshes,
                     &mut materials,
                     FoodBud {
-                        remaining: p.bud_energy_min,
+                        remaining: 0.0,
                         max_energy: p.bud_energy_max,
                         base_size: glow_bud_size,
                         is_meat: false,
@@ -3142,7 +3149,7 @@ fn continuous_budding(
                 &mut meshes,
                 &mut materials,
                 FoodBud {
-                    remaining: p.bud_energy_min,
+                    remaining: 0.0,
                     max_energy: p.bud_energy_max,
                     base_size: bud_size,
                     is_meat: false,
@@ -4142,6 +4149,158 @@ mod tests {
         );
         {
             let grid = app.world().resource::<WorldGrid>();
+            let tile = grid.tile(tx, ty);
+            assert!(
+                tile.nutrients < 1.0 && tile.co2 < 1.0,
+                "growth is paid from the tile"
+            );
+        }
+    }
+
+    #[test]
+    fn initial_buds_spawn_empty_and_leaves_are_inedible() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default());
+        let settings = Settings::default();
+        let (tw, th) = (
+            settings.simulation.world_tiles_width,
+            settings.simulation.world_tiles_height,
+        );
+        app.insert_resource(settings);
+        app.insert_resource(WorldGrid::new(tw, th));
+        app.insert_resource(LightGrid::new(tw, th));
+        app.insert_resource(crate::state::SystemTimings::default());
+        let mut images = Assets::<Image>::default();
+        let handle = images.add(Image::default());
+        app.insert_resource(FoodTextures {
+            plant: handle.clone(),
+            meat: handle.clone(),
+            meat_decay: [handle.clone(), handle.clone(), handle.clone(), handle],
+            spore: images.add(Image::default()),
+        });
+        app.insert_resource(Assets::<Mesh>::default());
+        app.insert_resource(Assets::<ColorMaterial>::default());
+        app.insert_resource(crate::sim::SimRng::default());
+
+        fn seed_once(
+            mut commands: Commands,
+            settings: Res<Settings>,
+            food: Res<FoodTextures>,
+            mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<ColorMaterial>>,
+            rng: ResMut<crate::sim::SimRng>,
+            mut done: Local<bool>,
+        ) {
+            if *done {
+                return;
+            }
+            *done = true;
+            let mut wrapper = RngWrapper::SimRng(rng);
+            spawn_test_plants(
+                &mut commands,
+                &settings,
+                &food,
+                &mut meshes,
+                &mut materials,
+                &mut wrapper,
+            );
+            spawn_leaf_cluster(
+                &mut commands,
+                &food,
+                None,
+                Vec2::new(10.0, 10.0),
+                4.0,
+                Color::WHITE,
+                None,
+                0.0,
+                Some(0),
+                0.0,
+            );
+        }
+        app.add_systems(Update, (seed_once, bud_growth_system));
+        app.update();
+
+        // Every live constructor starts the bud empty; the decorative leaf
+        // keeps its marker and is not part of the food budget.
+        let mut live_buds = 0;
+        let mut leaves = 0;
+        let mut first_bud: Option<(Entity, Vec2)> = None;
+        for (entity, bud, pos, inedible) in app
+            .world_mut()
+            .query::<(Entity, &FoodBud, &Position, Option<&Inedible>)>()
+            .iter(app.world())
+        {
+            if inedible.is_some() {
+                leaves += 1;
+                assert!((bud.remaining - 1.0).abs() < 1e-6);
+            } else {
+                live_buds += 1;
+                assert_eq!(
+                    bud.remaining, 0.0,
+                    "initial buds must be funded by growth, not spawned full"
+                );
+                assert!(bud.growth_rate > 0.0, "live buds must be able to grow");
+                if first_bud.is_none() {
+                    first_bud = Some((entity, pos.0));
+                }
+            }
+        }
+        assert!(live_buds >= 3, "the chamber spawner must create live buds");
+        assert_eq!(leaves, 1, "leaf clusters keep exactly one decorative bud");
+
+        // Lit, nutrient-rich tiles fund growth from the tile stores.
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            for x in 0..tw {
+                for y in 0..th {
+                    let tile = grid.tile_mut(x, y);
+                    tile.temperature = 25.0;
+                    tile.co2 = 1.0;
+                    tile.nutrients = 1.0;
+                    tile.h2s = 5.0;
+                    tile.ch4 = 5.0;
+                }
+            }
+        }
+        {
+            let mut light = app.world_mut().resource_mut::<LightGrid>();
+            for level in light.levels.iter_mut() {
+                let bands = &mut level.spectrum.bands;
+                let fill = 8.0 / bands.len() as f32;
+                bands.iter_mut().for_each(|band| *band = fill);
+            }
+        }
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(1.0));
+        app.update();
+
+        let mut grown = 0;
+        for (bud, inedible) in app
+            .world_mut()
+            .query::<(&FoodBud, Option<&Inedible>)>()
+            .iter(app.world())
+        {
+            if inedible.is_some() {
+                continue;
+            }
+            assert!(
+                bud.remaining > 0.0,
+                "an empty bud must grow only through funded assimilation"
+            );
+            grown += 1;
+        }
+        assert_eq!(grown, live_buds);
+        if let Some((_, pos)) = first_bud {
+            let grid = app.world().resource::<WorldGrid>();
+            let (tx, ty) = {
+                let settings = app.world().resource::<Settings>();
+                grid.world_to_tile(
+                    pos,
+                    settings.simulation.world_width,
+                    settings.simulation.world_height,
+                )
+            };
             let tile = grid.tile(tx, ty);
             assert!(
                 tile.nutrients < 1.0 && tile.co2 < 1.0,

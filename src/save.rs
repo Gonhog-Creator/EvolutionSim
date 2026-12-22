@@ -196,6 +196,10 @@ pub(crate) struct FoodBudRecord {
     #[serde(default)]
     offset_along: f32,
     has_cluster: bool,
+    /// Decorative leaves keep the bud record for attachment and rendering but
+    /// are not edible. Defaults to false so older saves load as edible.
+    #[serde(default)]
+    inedible: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -440,10 +444,16 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         .collect();
     drop(stems_query);
 
-    let mut buds_query = world.query::<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>();
+    let mut buds_query = world.query::<(
+        &FoodBud,
+        &Position,
+        &Sprite,
+        Option<&FoodCluster>,
+        Option<&Inedible>,
+    )>();
     let food_buds: Vec<FoodBudRecord> = buds_query
         .iter(world)
-        .map(|(bud, pos, sprite, cluster)| {
+        .map(|(bud, pos, sprite, cluster, inedible)| {
             let color = sprite.color.to_srgba();
             let plant_index = bud
                 .plant
@@ -461,6 +471,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
                 attached_node: bud.attached_node,
                 offset_along: bud.offset_along,
                 has_cluster: cluster.is_some(),
+                inedible: inedible.is_some(),
             }
         })
         .collect();
@@ -928,6 +939,9 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
                 DespawnOnExit(AppState::InGame),
             ))
             .id();
+        if rec.inedible {
+            world.entity_mut(id).insert(Inedible);
+        }
         if rec.has_cluster {
             world
                 .entity_mut(id)
@@ -1174,7 +1188,13 @@ fn build_save_data(
         With<Plant>,
     >,
     stem_query: &Query<(&StemSegment, &Position, &StemColor)>,
-    bud_query: &Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
+    bud_query: &Query<(
+        &FoodBud,
+        &Position,
+        &Sprite,
+        Option<&FoodCluster>,
+        Option<&Inedible>,
+    )>,
     microbe_query: &Query<(&Position, &Velocity, &Energy, &MicrobeType), With<Microbe>>,
     spore_query: &Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
 ) -> SaveData {
@@ -1286,7 +1306,7 @@ fn build_save_data(
 
     let food_buds: Vec<FoodBudRecord> = bud_query
         .iter()
-        .map(|(bud, pos, sprite, cluster)| {
+        .map(|(bud, pos, sprite, cluster, inedible)| {
             let color = sprite.color.to_srgba();
             let plant_index = bud
                 .plant
@@ -1304,6 +1324,7 @@ fn build_save_data(
                 attached_node: bud.attached_node,
                 offset_along: bud.offset_along,
                 has_cluster: cluster.is_some(),
+                inedible: inedible.is_some(),
             }
         })
         .collect();
@@ -1443,7 +1464,13 @@ fn autosave_system(
             With<Plant>,
         >,
         Query<(&StemSegment, &Position, &StemColor)>,
-        Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
+        Query<(
+            &FoodBud,
+            &Position,
+            &Sprite,
+            Option<&FoodCluster>,
+            Option<&Inedible>,
+        )>,
         Query<(&Position, &Velocity, &Energy, &MicrobeType), With<Microbe>>,
         Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
     ),
@@ -1550,7 +1577,13 @@ fn handle_save_request(
             With<Plant>,
         >,
         Query<(&StemSegment, &Position, &StemColor)>,
-        Query<(&FoodBud, &Position, &Sprite, Option<&FoodCluster>)>,
+        Query<(
+            &FoodBud,
+            &Position,
+            &Sprite,
+            Option<&FoodCluster>,
+            Option<&Inedible>,
+        )>,
         Query<(&Position, &Velocity, &Energy, &MicrobeType), With<Microbe>>,
         Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
     ),
@@ -1975,6 +2008,9 @@ fn load_system(
                 DespawnOnExit(AppState::InGame),
             ))
             .id();
+        if rec.inedible {
+            commands.entity(bud_entity).insert(Inedible);
+        }
         if rec.has_cluster {
             commands
                 .entity(bud_entity)
@@ -3120,6 +3156,7 @@ mod tests {
             attached_node: None,
             offset_along: 0.0,
             has_cluster: false,
+            inedible: false,
         };
 
         let microbe = MicrobeRecord {
@@ -3179,6 +3216,55 @@ mod tests {
             ron::ser::to_string_pretty(&minimal_fixture_data(), ron::ser::PrettyConfig::default())
                 .unwrap();
         fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn inedible_bud_flag_roundtrips_through_restore() {
+        let restore_world = || {
+            let mut world = World::new();
+            world.insert_resource(FoodTextures {
+                plant: Handle::<Image>::default(),
+                meat: Handle::<Image>::default(),
+                meat_decay: core::array::from_fn(|_| Handle::<Image>::default()),
+                spore: Handle::<Image>::default(),
+            });
+            world.insert_resource(crate::components::CreatureTextures {
+                body: Handle::<Image>::default(),
+                segment: Handle::<Image>::default(),
+                tail: Handle::<Image>::default(),
+                fin: Handle::<Image>::default(),
+                microbe: Handle::<Image>::default(),
+                microbe_phototroph: Handle::<Image>::default(),
+                microbe_chemotroph: Handle::<Image>::default(),
+            });
+            world.init_resource::<crate::state::PerformanceMetrics>();
+            world
+        };
+
+        // A decorative leaf keeps its marker after both directions of the
+        // save path.
+        let mut data = minimal_fixture_data();
+        data.food_buds[0].inedible = true;
+        let mut world = restore_world();
+        load_world(&mut world, data);
+        let (marked, remaining) = world
+            .query::<(&FoodBud, Option<&Inedible>)>()
+            .single(&world)
+            .map(|(bud, inedible)| (inedible.is_some(), bud.remaining))
+            .unwrap();
+        assert!(marked, "restored decorative leaf must stay inedible");
+        assert_eq!(remaining, 25.0, "energy is restored unchanged");
+
+        // Records without the flag (older saves) restore as edible.
+        let data = minimal_fixture_data();
+        let mut world = restore_world();
+        load_world(&mut world, data);
+        let marked = world
+            .query::<(&FoodBud, Option<&Inedible>)>()
+            .single(&world)
+            .map(|(_, inedible)| inedible.is_some())
+            .unwrap();
+        assert!(!marked, "records without the flag restore as edible");
     }
 
     #[test]

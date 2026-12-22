@@ -660,7 +660,13 @@ pub fn forage_system(
         ),
         With<Creature>,
     >,
-    mut bud_query: Query<(Entity, &Position, &mut FoodBud, Option<&FoodCluster>)>,
+    mut bud_query: Query<(
+        Entity,
+        &Position,
+        &mut FoodBud,
+        Option<&FoodCluster>,
+        Option<&Inedible>,
+    )>,
     mut microbe_query: Query<(Entity, &Position, &mut Energy), (With<Microbe>, Without<Creature>)>,
     mut nearby_buf: Local<Vec<Entity>>,
     mut eating_entities: Local<HashSet<Entity>>,
@@ -742,7 +748,13 @@ pub fn forage_system(
         let mut rejected_tile = false;
 
         for &bud_entity in nearby_buf.iter() {
-            if let Ok((_, bud_pos, mut bud, cluster_opt)) = bud_query.get_mut(bud_entity) {
+            if let Ok((_, bud_pos, mut bud, cluster_opt, inedible)) = bud_query.get_mut(bud_entity)
+            {
+                if inedible.is_some() {
+                    // Decorative leaves are not food and not a missed
+                    // opportunity; skip them before any gate accounting.
+                    continue;
+                }
                 if bud.remaining <= 0.0 {
                     continue;
                 }
@@ -4279,6 +4291,38 @@ mod tests {
         assert_eq!(rec.missed_attempts, 1);
         assert_eq!(rec.missed_microbe, 1, "the diet mask refused the microbe");
         assert_eq!(rec.missed_bud, 0);
+        assert_eq!(rec.missed_tile, 0);
+    }
+
+    #[test]
+    fn inedible_buds_are_not_food_or_missed_opportunities() {
+        let (mut app, _) = forage_setup(true, 1.0, 50.0, FOOD_PLANT, 0.0);
+        let plant = app.world_mut().spawn((Plant,)).id();
+        app.world_mut().spawn((
+            FoodBud {
+                remaining: 10.0,
+                max_energy: 10.0,
+                base_size: 1.0,
+                is_meat: false,
+                growth_rate: 0.0,
+                plant: Some(plant),
+                attached_node: Some(0),
+                offset_along: 0.0,
+            },
+            Inedible,
+            Position(Vec2::new(0.0, 0.0)),
+        ));
+        step(&mut app, 1);
+        let rec = forage_record(&app);
+        assert_eq!(rec.attempts, 1);
+        assert_eq!(
+            rec.edible_encounters, 0,
+            "decorative leaves are not food and not an opportunity"
+        );
+        assert_eq!(rec.ingestions, 0);
+        assert_eq!(rec.missed_attempts, 1);
+        assert_eq!(rec.missed_bud, 0, "an inedible leaf is not a rejected food");
+        assert_eq!(rec.missed_microbe, 0);
         assert_eq!(rec.missed_tile, 0);
     }
 
