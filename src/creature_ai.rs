@@ -633,7 +633,7 @@ pub fn neural_attack_system(
         ),
         With<Creature>,
     >,
-    mut victim_query: Query<(&mut Health, &JuvenileState), With<Creature>>,
+    mut victim_query: Query<(&mut Health, &JuvenileState, &Position), With<Creature>>,
     mut attacker_energy: Query<&mut Energy, With<Creature>>,
     mut nearby_buf: Local<Vec<Entity>>,
 ) {
@@ -660,10 +660,14 @@ pub fn neural_attack_system(
             if other == entity {
                 continue;
             }
-            let Ok((mut victim_health, victim_juv)) = victim_query.get_mut(other) else {
+            let Ok((mut victim_health, victim_juv, victim_pos)) = victim_query.get_mut(other)
+            else {
                 continue;
             };
-            if victim_health.current <= 0.0 {
+            // The spatial hash returns whole buckets, including targets beyond reach.
+            if victim_health.current <= 0.0
+                || pos.0.distance_squared(victim_pos.0) > NEURAL_ATTACK_RANGE * NEURAL_ATTACK_RANGE
+            {
                 continue;
             }
 
@@ -869,6 +873,48 @@ mod tests {
             phenotype.0.vision_range = 200.0;
         }
         entity
+    }
+
+    #[test]
+    fn neural_attack_skips_distant_bucket_entries_before_charging() {
+        let mut app = App::new();
+        app.init_resource::<SystemTimings>()
+            .insert_resource(SpatialHash::new(100.0))
+            .add_systems(Update, neural_attack_system);
+        let attacker = spawn_animal(&mut app, FoodType::Meat.mask(), 100.0);
+        let far = spawn_animal(&mut app, 0, 100.0);
+        let near = spawn_animal(&mut app, 0, 100.0);
+        let world = app.world_mut();
+        world.entity_mut(attacker).insert(NeuralActions {
+            attack: 1.0,
+            ..default()
+        });
+        world
+            .get_mut::<CreaturePhenotype>(attacker)
+            .unwrap()
+            .0
+            .attack_power = 2.0;
+        let outside = Vec2::new(24.0, 8.0);
+        world.get_mut::<Position>(far).unwrap().0 = outside;
+        world.resource_mut::<SpatialHash>().insert(far, outside);
+        let energy = world.get::<Energy>(attacker).unwrap().current;
+        let health = world.get::<Health>(far).unwrap().current;
+        app.update();
+        assert_eq!(app.world().get::<Health>(far).unwrap().current, health);
+        assert_eq!(app.world().get::<Energy>(attacker).unwrap().current, energy);
+
+        let world = app.world_mut();
+        let boundary = Vec2::new(24.0, 7.0);
+        world.get_mut::<Position>(near).unwrap().0 = boundary;
+        world.resource_mut::<SpatialHash>().insert(near, boundary);
+        let before = world.get::<Health>(near).unwrap().current;
+        app.update();
+        assert!(app.world().get::<Health>(near).unwrap().current < before);
+        assert_eq!(app.world().get::<Health>(far).unwrap().current, health);
+        assert_eq!(
+            app.world().get::<Energy>(attacker).unwrap().current,
+            energy - 5.0
+        );
     }
 
     fn spawn_bud(app: &mut App, y: f32, remaining: f32, is_meat: bool, inedible: bool) -> Entity {

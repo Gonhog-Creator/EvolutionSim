@@ -338,3 +338,19 @@ Each mode had the same first-second totals over six seeds. Neural attacks cost 8
 Neural reach is the priority. Of 1,774 first-second neural hits in each mode, 1,763 exceeded the declared 25-unit radius. Counts by seed were 347/354 (42), 300/300 (777), 237/240 (2026), 231/231 (7), 267/267 (99) and 381/382 (31337). SpatialHash::query_nearby_to_vec returns entire buckets. The neural attack loop accepted the first living candidate without checking squared distance. A neural action threshold is independent of cooldown. Leave diet and cooldown changes for separate experiments.
 
 To reproduce, follow the first-second reserves recipe through analyze.py. Keep both early logs and reserves.csv. Run ledger.py then distance.py from scratch using the same extracted trial. Repeat both release runs with ledger_ in place of early_ in the log names. Return to scratch and run reconcile.py with assertions enabled. The [ledger](../experiments/reef/early/ledger.csv) joins reserves.csv on mode, seed and root. The observer changes system access for measurement, so these timings are unsuitable for benchmarking.
+
+## ECO-10C neural reach
+
+Neural strikes now skip candidates beyond 25 units before dealing damage or charging energy. A regression test put a target at (24,8) in the same bucket. Before the fix health fell from 192 to 186. After the fix health and attacker energy stayed unchanged. A second target at (24,7) was hit at exactly 25 units and cost five energy. The isolated release library suite passed 238 tests with five ignored, including a passing golden regression. Both modes of the ignored reef trial then passed separately.
+
+[Paired results](../experiments/reef/early/reach.csv) use the previous six seeds and one-minute recipe. Compare early (7787cf3 with the first-second observer) to fixed (same base with only the creature_ai.rs change, no observer). Use the reef rows and sum family rows for the 64 initial roots per seed. Family columns include descendants. No founder or feeding rules changed.
+
+| Six-seed total | Closed before | Closed after | Open before | Open after |
+|---|---:|---:|---:|---:|
+| Initial roots still represented out of 384 | 46 | 60 | 42 | 60 |
+| Living members of initial families | 59 | 76 | 48 | 75 |
+| Starvation deaths in initial families | 744 | 743 | 751 | 744 |
+| Combat deaths in initial families | 10 | 0 | 10 | 0 |
+| New founders | 0 | 0 | 138 | 67 |
+
+Closed seeds 7 and 99 lost ground. Open seed 7 was unchanged. Every fixed open run ended with 20 animals, masking variation in surviving roots. Check whether population feedback explains fewer arrivals. Next compare ten minutes per seed and mode, including starvation per animal-minute and time to first successful meal. Verify whether combat occurs over longer windows before tuning aggression.
