@@ -909,6 +909,62 @@ mod tests {
         1.0 / (1.0 + dist / 100.0)
     }
 
+    fn cached_targets(app: &App, entity: Entity) -> usize {
+        let mut entries = Vec::new();
+        app.world()
+            .resource::<crate::spatial::SensorSpatialHash>()
+            .query_nearby(Vec2::ZERO, 250.0, &mut entries);
+        entries.iter().filter(|e| e.entity == entity).count()
+    }
+
+    #[test]
+    fn sensor_cache_evicts_a_corpse_before_position_removal() {
+        let mut app = perception_app();
+        let animal = spawn_animal(&mut app, FoodType::Plant.mask(), 50.0);
+        app.update();
+        assert_eq!(cached_targets(&app, animal), 1);
+        app.world_mut()
+            .entity_mut(animal)
+            .remove::<Creature>()
+            .insert(Corpse {
+                elapsed: 0.0,
+                creature_size: 6.0,
+                meat_energy: 15.0,
+            });
+        app.world_mut().get_mut::<Position>(animal).unwrap().0.y = 120.0;
+        app.update();
+        assert_eq!(cached_targets(&app, animal), 0);
+        let mut nearby = Vec::new();
+        app.world().resource::<SpatialHash>().query_nearby_to_vec(
+            Vec2::new(0.0, 120.0),
+            5.0,
+            &mut nearby,
+        );
+        assert!(nearby.contains(&animal));
+        app.world_mut().despawn(animal);
+        let meat = spawn_bud(&mut app, 120.0, 10.0, true, false);
+        app.update();
+        assert_eq!(cached_targets(&app, animal), 0);
+        assert_eq!(cached_targets(&app, meat), 1);
+    }
+
+    #[test]
+    fn sensor_cache_tracks_food_role_changes_without_position_changes() {
+        let mut app = perception_app();
+        let bud = spawn_bud(&mut app, 50.0, 10.0, false, false);
+        app.update();
+        assert_eq!(cached_targets(&app, bud), 1);
+        app.world_mut().entity_mut(bud).insert(Inedible);
+        app.update();
+        assert_eq!(cached_targets(&app, bud), 0);
+        app.world_mut().entity_mut(bud).remove::<Inedible>();
+        app.update();
+        assert_eq!(cached_targets(&app, bud), 1);
+        app.world_mut().entity_mut(bud).remove::<FoodBud>();
+        app.update();
+        assert_eq!(cached_targets(&app, bud), 0);
+    }
+
     #[test]
     fn plant_eater_targets_the_funded_bud_past_leaf_empty_and_meat() {
         let mut app = perception_app();

@@ -243,6 +243,9 @@ pub fn rebuild_spatial_hash(
     mut sensor_spatial: ResMut<SensorSpatialHash>,
     mut timings: ResMut<SystemTimings>,
     mut removed_positions: RemovedComponents<Position>,
+    mut removed_creatures: RemovedComponents<Creature>,
+    mut removed_food: RemovedComponents<FoodBud>,
+    newly_inedible: Query<Entity, Added<crate::components::Inedible>>,
     query: Query<(Entity, &Position)>,
     creature_query: Query<(Entity, &Position, &crate::genome::SpeciesId, &Energy), With<Creature>>,
     food_query: Query<(Entity, &Position, &FoodBud), Without<crate::components::Inedible>>,
@@ -251,6 +254,16 @@ pub fn rebuild_spatial_hash(
 
     for entity in removed_positions.read() {
         spatial.remove(entity);
+        sensor_spatial.remove(entity);
+    }
+
+    // Roles can change without losing Position (notably during corpse decay).
+    // Evict before inserting so same-tick replacements get their current role.
+    for entity in removed_creatures
+        .read()
+        .chain(removed_food.read())
+        .chain(newly_inedible.iter())
+    {
         sensor_spatial.remove(entity);
     }
 
