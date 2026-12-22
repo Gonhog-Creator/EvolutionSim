@@ -1776,6 +1776,13 @@ fn diet_thresholds(meat_pressure: f32) -> (f32, f32) {
     }
 }
 
+/// Founder pressure counts only stock that can actually be eaten: funded,
+/// non-meat buds. Decorative leaves are excluded by the query filter; meat
+/// and exhausted buds by this check.
+fn counts_as_founder_plant_stock(bud: &FoodBud) -> bool {
+    !bud.is_meat && bud.remaining > 0.0
+}
+
 /// Placement for a newly founded creature: the microbe's own position when its
 /// adult collider fits, otherwise one of eight radial fallback offsets. Returns
 /// `None` when every candidate is blocked, which leaves the source microbe
@@ -1808,7 +1815,7 @@ pub fn microbe_system(
     mut timings: ResMut<SystemTimings>,
     creature_textures: Res<CreatureTextures>,
     creature_query: Query<(&Position, &Creature), (With<Creature>, Without<Microbe>)>,
-    food_bud_query: Query<&Position, With<FoodBud>>,
+    food_bud_query: Query<(&Position, &FoodBud), Without<Inedible>>,
     mut query: Query<
         (
             Entity,
@@ -1920,7 +1927,9 @@ pub fn microbe_system(
             for &other in nearby_buf.iter() {
                 if creature_query.contains(other) {
                     nearby_creatures += 1;
-                } else if food_bud_query.contains(other) {
+                } else if let Ok((_, bud)) = food_bud_query.get(other)
+                    && counts_as_founder_plant_stock(bud)
+                {
                     nearby_plants += 1;
                 }
             }
@@ -6338,6 +6347,114 @@ mod tests {
         assert_eq!(diet_thresholds(0.21).0, 0.50);
         assert_eq!(diet_thresholds(0.5).0, 0.50);
         assert_eq!(diet_thresholds(0.51).0, 0.30);
+    }
+
+    #[test]
+    fn founder_plant_stock_excludes_meat_and_empty_buds() {
+        let funded = FoodBud {
+            remaining: 10.0,
+            max_energy: 10.0,
+            base_size: 1.0,
+            is_meat: false,
+            growth_rate: 0.0,
+            plant: None,
+            attached_node: None,
+            offset_along: 0.0,
+        };
+        assert!(counts_as_founder_plant_stock(&funded));
+        assert!(!counts_as_founder_plant_stock(&FoodBud {
+            is_meat: true,
+            ..funded
+        }));
+        assert!(!counts_as_founder_plant_stock(&FoodBud {
+            remaining: 0.0,
+            ..funded
+        }));
+    }
+
+    #[test]
+    fn founder_diet_ignores_decoration_nearby() {
+        // Same seed, same prey and edible stock. The decorated scene adds
+        // Inedible leaves, exhausted buds and meat around the microbe. The
+        // founder genome must stay byte-identical because decoration does not
+        // change the pressure sample or the RNG draw order.
+        let bud = |remaining: f32, is_meat: bool, plant: Option<Entity>| FoodBud {
+            remaining,
+            max_energy: 10.0,
+            base_size: 1.0,
+            is_meat,
+            growth_rate: 0.0,
+            plant,
+            attached_node: None,
+            offset_along: 0.0,
+        };
+        let build = |decorate: bool, seed: u64| -> App {
+            let mut app = test_app_with_seed(seed);
+            let (w, h) = (2400.0f32, 2400.0f32);
+            let center = tile_center(app.world().resource::<WorldGrid>(), 60, 100, w, h);
+            spawn_microbe(&mut app, center, MicrobeType::Photosynthetic, 35.0);
+            for i in 0..3 {
+                app.world_mut().spawn((
+                    Position(center + Vec2::new(40.0 + i as f32 * 10.0, 0.0)),
+                    Creature,
+                ));
+            }
+            let plant = app.world_mut().spawn(Plant).id();
+            app.world_mut().spawn((
+                Position(center + Vec2::new(0.0, 40.0)),
+                bud(10.0, false, Some(plant)),
+            ));
+            if decorate {
+                for i in 0..10 {
+                    app.world_mut().spawn((
+                        Position(center + Vec2::new(-40.0 - i as f32 * 10.0, 0.0)),
+                        bud(10.0, false, Some(plant)),
+                        Inedible,
+                    ));
+                }
+                for i in 0..3 {
+                    app.world_mut().spawn((
+                        Position(center + Vec2::new(0.0, -40.0 - i as f32 * 10.0)),
+                        bud(0.0, false, Some(plant)),
+                    ));
+                }
+                for i in 0..2 {
+                    app.world_mut().spawn((
+                        Position(center + Vec2::new(60.0 + i as f32 * 10.0, 0.0)),
+                        bud(10.0, true, None),
+                    ));
+                }
+            }
+            app
+        };
+        for seed in [42u64, 43, 44, 45, 46] {
+            let mut plain = build(false, seed);
+            let mut decorated = build(true, seed);
+            let mut genomes = [None, None];
+            for (app, genome) in [&mut plain, &mut decorated]
+                .into_iter()
+                .zip(genomes.iter_mut())
+            {
+                for _ in 0..6000 {
+                    step(app, 1);
+                    let mut q = app.world_mut().query::<&CreatureGenome>();
+                    if let Some(g) = q.iter(app.world()).next() {
+                        *genome = Some(g.0.bytes[crate::genome::OFF_FOOD_MASK]);
+                        break;
+                    }
+                }
+            }
+            let (plain_mask, decorated_mask) = (genomes[0], genomes[1].take());
+            assert!(
+                plain_mask.is_some() && decorated_mask.is_some(),
+                "seed {seed}: both scenes must produce a founder"
+            );
+            assert_eq!(
+                plain_mask, decorated_mask,
+                "seed {seed}: decoration must not change the founded diet, plain={:?} decorated={:?}",
+                plain_mask, decorated_mask
+            );
+        }
     }
 
     // ── Meat system tests ──

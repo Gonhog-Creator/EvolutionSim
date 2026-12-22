@@ -238,6 +238,7 @@ impl SensorSpatialHash {
 /// `SpatialHash`, a single in-place write for `SensorSpatialHash`); only
 /// entities that crossed a cell boundary trigger a bucket mutation.
 /// Despawned entities are cleaned up via `RemovedComponents<Position>`.
+#[allow(clippy::too_many_arguments)]
 pub fn rebuild_spatial_hash(
     mut spatial: ResMut<SpatialHash>,
     mut sensor_spatial: ResMut<SensorSpatialHash>,
