@@ -400,3 +400,48 @@ python logs/persistence.py logs
 ```
 
 [Seed totals](../experiments/reef/persistence/persistence.csv) use all animals for animals, arrivals and all_ fields. Other biological columns refer to initial families. [Living roots](../experiments/reef/persistence/living_roots.csv) give cumulative diet and maximum living generation. [Minute-eight losses](../experiments/reef/persistence/minute8_losses.csv) use later_ for differences from minute one to extinction. Family and budget totals use the precision of the printed logs.
+
+## ECO-10C individual payment gaps
+
+Across six seeds, 17 of 20 closed and 12 of 14 open families lost in minute eight never reached 90% of a birth payment in the measured windows. All six closed and eight open roots surviving ten minutes crossed 90%. These groups share starting conditions across modes. A small discount on reproduction would still leave most of the late losses short at their observed reserves.
+
+| Minute-eight losses | Closed | Open |
+|---|---:|---:|
+| Individual windows | 28 | 19 |
+| Reproduction checks | 475,740 | 335,760 |
+| At least 90% funded | 1,883 | 458 |
+| Fully funded | 2 | 1 |
+| Credited food | 5,967.58 | 3,762.50 |
+| Inferred non-birth expense | 5,871.80 | 3,744.10 |
+
+Seed 42 root 34 began second 60 with 40.10 against a cost of 71.61 in both modes. Over the next 360 seconds it received 152.47 closed and 151.95 open, but spent 184.50 and 187.63 respectively. It reached second 420 with 8.07 and 4.42. Root 15 reached full funding once closed and four times open. Seed 2026 root 62 had 67 measured individuals closed versus four open. Counts reflect different exposure and can include repeated crowding checks.
+
+All twelve ten-minute trials reproduced the previous biological summaries. No balance changes. Next measure eligible tile ticks, skipped meals, intake efficiency, and separate signal, movement and maintenance debits on the same individuals. Begin with seed 42 root 34. Check whether low reserves enable food outside the inherited diet that becomes inaccessible again as reserves recover. Compare root 15 and seed 2026 root 62 before considering changes.
+
+The [individual windows](../experiments/reef/persistence/gate_windows.csv) span seconds 60 through 420 before the first founder age limit. Each row follows one entity within a seed, mode and initial root. Entity IDs are local to the run. Include animals with at least two consecutive one-second snapshots. Exclude partial seconds at birth or death. This favors longer-lived animals. The minute8 group contains roots ending during (420,480] seconds. The alive group still had members at second 600. These outcomes are retrospective.
+
+The observer records reserves immediately before payment. Cost is maximum energy times maternal investment times 1.25. Near counts checks at or above 90% of cost, including affordable checks. These are per-tick counts between samples. Peak fraction uses only one-second snapshots and can miss a brief crossing. Credit measures intake after storage limits. Source columns are gross. Expense is inferred from opening reserves plus credits less maternal payments and closing reserves. The first endpoint includes its meal but precedes its payment, so credit covers (start,end] and payment covers [start,end). Repeated checks are correlated.
+
+### Reproduce individual windows
+
+Use a fresh scratch directory containing [gate_probe.py](../experiments/reef/persistence/gate_probe.py), [gate_windows.py](../experiments/reef/persistence/gate_windows.py) and an archive of 44873b0 named source.zip. Run the following in PowerShell. The script checks the baseline against the instrumented run for every printed family, budget, forage audit and minute summary except timings. No simulation settings changed between passes.
+
+```powershell
+python -m zipfile -e source.zip trial
+$env:REEF_SEEDS='42,777,2026,7,99,31337'
+$env:REEF_MINUTES='10'
+$env:REEF_BUDGET='1'
+$env:REEF_TRACE=$null
+foreach ($prefix in 'ten','probe') {
+    if ($prefix -eq 'probe') {
+        python gate_probe.py
+        if ($LASTEXITCODE) { throw "Instrumentation failed" }
+    }
+    foreach ($mode in 1,0) {
+        $env:REEF_CLOSED="$mode"
+        cargo test --manifest-path trial/Cargo.toml --release --offline --locked --lib reef_trial -- --ignored --nocapture *> "${prefix}_$mode.log"
+        if ($LASTEXITCODE) { throw "Trial failed" }
+    }
+}
+python gate_windows.py .
+```
