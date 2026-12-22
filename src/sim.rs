@@ -640,6 +640,11 @@ pub struct FamilyAuditRecord {
     pub combat: u64,
     /// Sim time when the family lost its last member.
     pub ended: Option<f32>,
+    /// Birth attempts rejected because the mother could not afford the
+    /// endowment plus overhead.
+    pub rejected_energy: u64,
+    /// Birth attempts rejected because the personal-space radius was crowded.
+    pub rejected_crowded: u64,
 }
 
 pub fn forage_system(
@@ -1318,6 +1323,7 @@ pub fn reproduction_system(
                 &mut Energy,
                 &CreaturePhenotype,
                 &SpeciesId,
+                &crate::lineage::Lineage,
             ),
             With<Creature>,
         >,
@@ -1367,10 +1373,11 @@ pub fn reproduction_system(
     }
     let mut actions: Vec<ReproAction> = Vec::new();
     let available_slots = settings.simulation.population_cap.saturating_sub(pop);
+    let mut audit = audit.as_deref_mut();
 
     {
         let mut query = queries.p0();
-        for (entity, pos, mut energy, phenotype, parent_species) in query.iter_mut() {
+        for (entity, pos, mut energy, phenotype, parent_species, line) in query.iter_mut() {
             if actions.len() >= available_slots {
                 break;
             }
@@ -1388,11 +1395,17 @@ pub fn reproduction_system(
             let endowment = energy.max * phenotype.0.maternal_investment;
             let cost = endowment * (1.0 + REPRO_OVERHEAD);
             if energy.current < cost {
+                if let Some(rec) = audit.as_mut().and_then(|a| a.families.get_mut(&line.root)) {
+                    rec.rejected_energy += 1;
+                }
                 continue;
             }
 
             let space = phenotype.0.personal_space;
             if snapshot.crowded(entity, pos.0, space) {
+                if let Some(rec) = audit.as_mut().and_then(|a| a.families.get_mut(&line.root)) {
+                    rec.rejected_crowded += 1;
+                }
                 continue;
             }
 
@@ -3598,6 +3611,14 @@ mod tests {
                     stats.combat_deaths
                 );
             }
+            let mut living_generation: BTreeMap<u64, u32> = BTreeMap::new();
+            let mut line_query = app
+                .world_mut()
+                .query::<(&crate::lineage::Lineage, &Creature)>();
+            for (line, _) in line_query.iter(app.world()) {
+                let entry = living_generation.entry(line.root).or_insert(0);
+                *entry = (*entry).max(line.generation);
+            }
             let audit = app.world().resource::<FamilyAudit>();
             if budget {
                 let costs = app.world().resource::<ReefCosts>();
@@ -3636,11 +3657,11 @@ mod tests {
                 }
             }
             println!(
-                "family,seed,root,living,peak,births,mean_birth_energy,founder_energy,food_plant,food_meat,food_nutrient,hungry_ticks,feeding_ticks,starved,aged,combat,ended,first_bite_s"
+                "family,seed,root,living,peak,births,mean_birth_energy,founder_energy,food_plant,food_meat,food_nutrient,hungry_ticks,feeding_ticks,starved,aged,combat,ended,first_bite_s,living_generation,rejected_energy,rejected_crowded"
             );
             for (root, rec) in &audit.families {
                 println!(
-                    "family,{seed},{root},{},{},{},{:.2},{:.2},{:.2},{:.2},{:.2},{},{},{},{},{},{},{}",
+                    "family,{seed},{root},{},{},{},{:.2},{:.2},{:.2},{:.2},{:.2},{},{},{},{},{},{},{},{},{},{}",
                     rec.living,
                     rec.peak,
                     rec.births,
@@ -3658,6 +3679,9 @@ mod tests {
                     rec.first_bite_s
                         .map(|t| format!("{t:.6}"))
                         .unwrap_or_default(),
+                    living_generation.get(root).copied().unwrap_or(0),
+                    rec.rejected_energy,
+                    rec.rejected_crowded,
                 );
             }
             // ECO-8 food access and credit: additive rows, parsed by nothing

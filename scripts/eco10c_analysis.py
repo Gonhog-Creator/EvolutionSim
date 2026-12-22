@@ -206,7 +206,7 @@ def main(paths):
                      "early_drag", "resolved_drag", "clipped", "living", "expected_drag"]
     budget_fields = ["mode", "seed", "root", "animal_ticks", "credited", "drag",
                      "maintenance", "endowed", "overhead", "living"]
-    family_fields = list(next(iter(family.values())).keys())
+    family_fields = ["mode"] + list(next(iter(family.values())).keys())
     export([{"mode": k[0], **v} for k, v in sorted(motion.items())], "motion", motion_fields)
     export([{"mode": k[0], **v} for k, v in sorted(budget.items())], "budget", budget_fields)
     export([{"mode": k[0], **v} for k, v in sorted(family.items())], "family", family_fields)
