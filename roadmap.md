@@ -2,7 +2,7 @@
 
 ## Resume desktop development
 
-**Active task ECO-10 - Separate movement costs from early reproductive costs.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
+**Active task ECO-10A - Test food perception against edible resources.** Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
 
 **Small-context start.** Read [project rules](AGENTS.md), this section and [the current experiment](docs/ecology.md#microbial-founding-investigation). Check the relevant part of [the living ocean plan](docs/ocean.md) before changing rules. Skip the historical inventory and full logs until needed.
 
@@ -13,7 +13,7 @@ git diff HEAD -- src/sim.rs
 rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produces|golden_snapshot_regression|reef_trial)' src/sim.rs
 ```
 
-**Local models start with [the desktop audit](docs/audit.md).** Replay checks passed with stable species ordering in eb9fcb6. Start from the ECO-8 acceptance cases in the audit. Keep balance rates unchanged while testing observation. Preserve concurrent changes, running games and saves.
+**Local models start with [the desktop audit](docs/audit.md).** Replay checks passed with stable species ordering in eb9fcb6. Start with the 22 December audit and its mixed-food scene. Keep balance rates unchanged while testing observation. Preserve concurrent changes, running games and saves.
 
 ### Continuous development queue
 
@@ -25,8 +25,10 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | ECO-6 | Maternal funding and intake changes | [Historical results](experiments/reef/results_eco6.csv) predate the living census fix. Avoid using them as a balance target. |
 | ECO-7 | [Replay evidence](docs/ecology.md#eco-7b-replay-verification) and [matched minute rows](experiments/reef/replay_eco7b.csv) | Stable species fallback tested. Open and closed pairs match across 216,000 tick comparisons. Rerun `python scripts/verify_reef_replay.py` after telemetry changes. |
 | ECO-8 | Food access and credit | [Idle access corrected](docs/ecology.md#eco-8-idle-access). [Idle source and reserve results](docs/ecology.md#idle-food-by-reserve). Next compare low-reserve eating outputs and time to first bite by family before tuning. |
-| ECO-9 | [Plant budgets](docs/plants.md) and recycling | Fund new bud tissue, account for light, chemical inputs and corpse energy. Test both restore paths and verify bud attachment in the gallery. |
-| ECO-10 | [Nutrient sensor corrected](docs/ecology.md#eco-10-nutrient-sensor). First-minute results vary by seed. | [Thirty-minute results](docs/ecology.md#eco-10-first-family-meal). [First-minute costs](docs/ecology.md#eco-10-movement-and-maintenance) point to drag. [First-second motion](docs/ecology.md#eco-10-first-second-motion) shows higher drag in lost families. Measure early maternal charges and reserves, then compare families matched on starting energy and offspring count. Add living generation and rejected birth counts before testing interventions. |
+| ECO-9 | [Plant budgets](docs/plants.md) and recycling | Initial bud funding and leaf exclusion from bites shipped in 713a015. Audit perception, chemical inputs and corpse energy. Test both restore paths and verify bud attachment in the gallery. |
+| ECO-10A | [Food perception and memory](docs/audit.md#p1--eco-10a--food-perception-and-memory) | Test leaves, exhausted buds, meat and funded pods together. Compare ordinary and emergency feeding. |
+| ECO-10B | [Sensor cache and founding](docs/audit.md#p1--eco-10b--cache-lifetime-and-founder-diets) | Test death through decay, removal and refill. Measure founder pressure with identical edible resources and different decoration. |
+| ECO-10C | [Nutrient sensor corrected](docs/ecology.md#eco-10-nutrient-sensor). First-minute results vary by seed. | [Thirty-minute results](docs/ecology.md#eco-10-first-family-meal). [First-minute costs](docs/ecology.md#eco-10-movement-and-maintenance) point to drag. [First-second motion](docs/ecology.md#eco-10-first-second-motion) shows higher drag in lost families. Measure early maternal charges and reserves, then compare families matched on starting energy and offspring count. Add living generation and rejected birth counts before testing interventions. |
 | ECO-11 | Adaptation experiments | Reverse gradients and transplant clones over at least 16 paired seeds. Compare inherited trait mismatch and offspring within families against controls. Report extinction and immigration. |
 | ECO-12 | Performance and visual checks | Profile fixed updates and rendering separately at 50/200/600 plants and 500/2000/5000 animals. Report achieved counts and caps. Review selection, motion, pod sway, terrain seams and zoom with the [rubric](visual_baselines/RUBRIC.md). |
 | ECO-13 | [Vision](docs/vision.md) and [pigmentation](docs/pigmentation.md) | Compare brightness, two-band and scrambled reflectance with a no-predation control. Keep display colour independent of neural inputs. |

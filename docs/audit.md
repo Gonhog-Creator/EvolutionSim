@@ -1,4 +1,68 @@
-# EvolutionSim desktop audit for local coding agents
+# EvolutionSim desktop audit · 22 December 2026
+
+Reviewed `45ba8a3` on `codex/living-ocean-foundations`. Start with [the active roadmap](../roadmap.md#continuous-development-queue) and [project rules](../AGENTS.md). The checkout also contained an unstaged first-90-tick trace in `src/sim.rs` and two untracked scripts. Preserve them. Check `git status -sb` and `git log -5 --oneline` before starting.
+
+**Decision.** Test what an animal sees, remembers and can actually eat before changing drag, reproduction or food rates. Keep nutrient-driven recruitment enabled in normal play. Closed introductions remain an experimental control.
+
+## Findings and acceptance tests
+
+These are code-path findings. Their contribution to extinction has not been measured. Line numbers refer to the reviewed version and can shift. Search by symbol.
+
+### P1 · ECO-10A · Food perception and memory
+
+- [Plant construction](../src/plants.rs#L1718) gives decorative leaves a full FoodBud plus Inedible. [Foraging](../src/sim.rs#L748) skips them. [Spatial indexing](../src/spatial.rs#L247) inserts every FoodBud into the sensor cache. [Food memory](../src/sim.rs#L2510) only checks food fraction before classifying plant or meat. A full decorative leaf therefore passes the memory threshold.
+- [Sensor selection](../src/creature_ai.rs#L267) falls through to the plant branch when a meat item is visible to a plant-only animal. This branch also ignores remaining food. Empty buds can compete with funded buds for the nearest food target.
+- **First assignment.** Write a deterministic scene with a nearby leaf, a depleted bud, meat and a farther funded bud. Use an ordinary plant-only animal above the emergency feeding threshold. Assert that the food direction and distance identify the funded bud. Test meat-only and mixed diets separately. Verify the leaf cannot create a food memory. Repeat after depletion and refill. Test emergency feeding separately and document whether sensors reflect it.
+- Preserve visual geometry and the general collision index. Separate sensing a resource from knowing that a bite will succeed. A sensor need not know every lock or size constraint.
+
+### P1 · ECO-10B · Cache lifetime and founder diets
+
+- [Death](../src/sim.rs#L2220) removes Creature while retaining Position during decay. [Sensor cleanup](../src/spatial.rs#L253) removes entries when Position disappears. A previously indexed swimmer can persist as a live sensor target during that interval. Test a tracked animal across death, corpse motion, meat creation and despawn. Require zero live density and mate signals from the corpse by the next sensor refresh. Keep the corpse drawable.
+- Filtering the insertion query alone cannot evict a stale entry. Cover removal of Creature and FoodBud, transitions to Inedible, depletion and refill. Check both restore paths and avoid double insertion.
+- [Microbial founding](../src/sim.rs#L1917) counts all FoodBud entities as nearby plants, including decorative leaves, meat and depleted buds. Ten creatures plus ten decorative leaves change the computed pressure from 1 to 0.5 without adding edible plants. [Reef bud telemetry](../src/sim.rs) excludes meat but includes decorative leaves. Separate structural counts from edible stock. Define whether pressure represents edible biomass or living plants, then compare the same patch with and without decoration. Preserve the founder RNG draw order during measurement.
+- Microbes can be consumed but have no dedicated entry in the food sensor cache. Check whether the local dissolved-nutrient input is an adequate proxy by comparing nutrient-eaters beside live microbes on depleted tiles against an empty control. Treat an additional neural input as a separate design and migration decision.
+
+### P2 · ECO-10C · Movement and reproduction
+
+Recalculated from [384 first-second family rows](../experiments/reef/first_second_motion.csv). Values are medians of each family's drag per animal-second, computed as `60 * actual_drag / ticks`. Each family gets one vote. Survival means at least one member at 60 seconds. The [previous report](ecology.md#eco-10-first-second-motion) also gives pooled rates.
+
+| Seed | Open lost | Open living | Closed lost | Closed living |
+|---|---:|---:|---:|---:|
+| 42 | 0.514 | 0.116 | 0.502 | 0.119 |
+| 777 | 0.701 | 0.111 | 0.735 | 0.154 |
+| 2026 | 0.750 | 0.156 | 0.704 | 0.205 |
+
+All six comparisons point in the same direction. No sampled first-second velocity was clipped. The two modes share starting populations. The surviving groups contain only 4–11 families each. These data do not establish a causal effect of drag. Measure starting reserves, first-second maternal debits, child endowments, reproductive overhead and family size. Compare within matched starting-energy and birth-count groups. Report unmatched families. Recheck the result on additional seeds after the food fixes.
+
+## What changed since the previous audit
+
+- Replay comparisons, idle feeding measurements, maternal funding, initial bud funding and the nutrient sensor correction are implemented. Existing brains now receive the full normalized nutrient signal. [Historical replay evidence](ecology.md#eco-7b-replay-verification) applies to the sampled fields and builds.
+- [Thirty-minute results](../experiments/reef/first_bite_eco10.csv) show 300 / 300 / 47 animals in the corrected open runs but zero original maternal roots in each. Closed populations ended at 0 / 0 / 144 with one root remaining in 2026. The older sensor retained 0 / 1 / 1 roots in open runs. The sensor correction fixes units. Its effect on persistence remains uncertain.
+- Maternal roots follow the paying parent. Losing every root does not rule out genetic contributions through mates. Reaching 300 is hitting a configured cap. Neither metric establishes adaptation.
+- The [first-minute cost table](../experiments/reef/first_minute_costs.csv) measures partial balances. Signaling, attacks, regeneration and energy at death still require accounting. Spawn subsidies and nutrient regeneration remain active in closed trials.
+
+## Verification and handoff
+
+Run from the project root in PowerShell. Keep replay traces out of timing benchmarks. Check Git before applying any model's edits.
+
+```powershell
+cargo fmt --all -- --check
+python -B -m unittest discover -s scripts -p 'test_*reef*.py'
+cargo test --release --locked --lib --tests
+python -B scripts/verify_reef_replay.py
+```
+
+Use [the replay runner](../scripts/verify_reef_replay.py) for short checks and repeat with `--minutes 10` before adopting a new experimental baseline. The untracked `scripts/run_eco10.ps1` invokes the whole three-seed trial for each seed label. Its filenames denote repeats, not independently selected seeds. Use the seed field in each row. A 30-minute run includes the 10-minute checkpoint. Keep build outputs separate when comparing different checkouts. Do not rebaseline goldens just to make a failure disappear.
+
+**Review checks.** Formatting passed. The release suite passed 226 library tests and the species integration test, with five ignored. All 16 Python reef tests passed. This review recomputed statistics from existing experiment files. It did not run a new long trial or a graphical smoke test. The perception and cache findings require targeted runtime checks.
+
+---
+
+## Historical audit and research notes
+
+The dated material below preserves prior observations and instructions for reproducing old failures. Follow the active queue above when priorities conflict.
+
+### December 21 review
 
 Reviewed 2026-12-21 at `37c7045` on `codex/living-ocean-foundations`. This is a dated review. [Roadmap](../roadmap.md#continuous-development-queue) owns current priority. [Project rules](../AGENTS.md) and [experiment notes](ecology.md#eco-7-tick-trace) supply constraints and evidence. Preserve saves and other agents' edits. Work on one ticket at a time and commit locally.
 
