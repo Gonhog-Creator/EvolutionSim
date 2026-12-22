@@ -1,4 +1,4 @@
-﻿# EvolutionSim • ecology handoff
+# EvolutionSim • ecology handoff
 
 Read this first, then AGENTS.md. The Windows checkout is C:\Users\josem\PycharmProjects\EvolutionSim on codex/living-ocean-foundations. Check git status and git log before work. Keep the user's active session and saves intact. The desktop simulation, Swimmer Lab and experiments/ocean are different models. This page concerns the desktop.
 
@@ -167,6 +167,8 @@ The open 777 tank hit the cap after losing all original families. Closed 777 wen
 ## ECO-8 idle access
 
 At d0a252f the effort gate still skipped opportunity checks for non-eaters. Registered families now use the same reach, diet, lock and food gates while idle, stopping before consumption. Untracked idle animals retain the early exit. Each animal counts at most one encounter per tick. The local review confirmed the gate. Tests cover tile access without effort, two reachable microbes, incompatible diet and unchanged energy against a control.
+
+Missed attempts (an eat attempt without ingestion) are split by reserve level and rejected source in `faudit,` rows, and the replay verifier compares those rows between repeated runs. First one-minute runs (seeds 42/777/2026, 64 founding families each) show 15k-25k missed attempts per seed, with 67-93% of them below the starving threshold. Most misses had no rejected source in reach, so the animal tried to eat with nothing edible within reach. Where a source was in reach but refused, tile nutrients rejected by the diet mask dominate (3.4k-8.5k per seed), with lock-rejected buds and mask-rejected microbes far behind. Storage overflow stayed at zero for every family.
 
 Closed one-minute trial with REEF_TRACE enabled, 64 original families per seed. The release suite passed 219 library tests with 5 ignored plus the species integration test. Compared with the isolated ECO-7b closed run, all 10,800 trace rows and 195 existing summaries matched. New faudit rows were checked separately.
 
