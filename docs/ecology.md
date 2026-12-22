@@ -445,3 +445,32 @@ foreach ($prefix in 'ten','probe') {
 }
 python gate_windows.py .
 ```
+
+## ECO-10C tile access and expenses
+
+All twelve ten-minute replays matched the previous biological summaries and 289 individual windows. For families lost during minute eight, the inherited nutrient restriction blocked only 346 stocked ticks closed and zero open. Emergency feeding occurred for 134 ticks closed and zero open. Diet specialization blocked none. A broad relaxation of dietary rules has little support here.
+
+| Families lost in minute eight | Closed | Open |
+|---|---:|---:|
+| Eligible tile ticks | 284,998 | 219,450 |
+| Eligible but idle | 76,793 | 75,873 |
+| Gross tile energy per unit of neutral intake | 1.27 | 1.27 |
+| Movement / maintenance | 1,379 / 1,033 | 874 / 569 |
+| Signaling / all non-birth costs | 2,396 / 5,872 | 1,514 / 3,744 |
+| Other costs | 1,064 | 788 |
+
+Signaling was the largest expense category in 8 of 20 closed and 5 of 14 open roots lost in minute eight. Pooled costs reflect differing amounts of time alive. Individual cases show why one global change would be hard to interpret.
+
+- Seed 42 root 34 had eligible tile nutrients on all 21,600 observed ticks per mode. It ate on 4,983 closed and 4,902 open ticks. Maintenance cost about 123.5 per mode, with zero signal cost. Inspect the neural eating output and mouth scaling before changing nutrient regeneration.
+- Seed 42 root 15 ate on 15,358 of 17,017 eligible ticks closed and 25,290 of 28,487 open. Signal costs were 102.5 closed and 15 open over unequal exposure. Inspect signal frequency relative to intake.
+- Seed 2026 root 62 ate on 104,534 of 183,319 eligible ticks closed and 4,191 of 15,991 open. The expanding closed family had 67 measured individuals versus four open. Changes in descendants and their locations confound the comparison.
+
+**Next correctness check.** Both acquisition loops in sim.rs attack_system accept candidates from whole spatial buckets without confirming the 20-unit range. The strike checks distance after charging eight energy. This is separate from the corrected neural attack. Seed 42 root 45 had 344 units of residual expense in each mode, consistent with 43 charges but not proof. In an isolated archive count out-of-range starts, hits, misses and actual debits. Reproduce with a distant candidate before a reachable target, include the exact boundary and critical hunger, and keep the cost when a valid target escapes. Compare six seeds both ways before adjusting balance. Preserve ongoing edits in the shared sim.rs.
+
+### How to read the measurements
+
+Use [access_windows.csv](../experiments/reef/persistence/access_windows.csv) with gate_windows.csv on mode, seed, root and entity. Both cover complete one-second intervals between seconds 60 and 420. Only initial families are instrumented. A stocked tick means the current tile had more than 0.01 nutrients. Masked means the inherited diet excluded nutrients and reserves were at least 10% of maximum. Emergency means the diet excluded nutrients but reserves were below 10%, allowing uptake at 0.1 efficiency. Locked counts other diet specialization exclusions. Eligible ticks split between eating and idle ticks, where eating effort was below 0.01. An idle tick can reflect evolved behavior.
+
+Neutral is the energy from actual tile drain at unit efficiency. Divide gross tile intake by neutral for the effective multiplier when positive. Idle_neutral values sum the possible single-tick drain on idle ticks at unit efficiency. They reuse unchanged stock and cannot be interpreted as recoverable energy. Drag and maintenance measure actual energy changes around movement and metabolism. Signal sums the 0.5 cost of emissions. Other_cost subtracts these from inferred non-birth expense, leaving attacks, healing and rounding.
+
+To repeat, complete the individual windows recipe on the disposable archive. Keep gate_windows.csv and the ten logs. From scratch run [access_probe.py](../experiments/reef/persistence/access_probe.py) once on the instrumented trial, then rerun both modes with the same budget, minutes and seeds and prefix access. Run [access_windows.py](../experiments/reef/persistence/access_windows.py) with argument . beside gate_windows.py. Leave Python assertions enabled. The comparison checks biological summaries against the unmodified trial and exposure and cumulative changes against the individual windows. Timing is excluded.
