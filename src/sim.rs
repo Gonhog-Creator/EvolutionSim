@@ -3360,7 +3360,15 @@ mod tests {
         println!(
             "reef,seed,minute,animals,original_roots,offspring,deepest,deaths,plants,buds,food,nutrients,mean_thermal,mean_us,p95_us,new_founders,starved,aged,combat"
         );
-        for seed in [42_u64, 777, 2026] {
+        let seeds: Vec<u64> = std::env::var("REEF_SEEDS")
+            .ok()
+            .map(|s| {
+                s.split(',')
+                    .map(|x| x.trim().parse::<u64>().unwrap())
+                    .collect()
+            })
+            .unwrap_or_else(|| vec![42, 777, 2026]);
+        for seed in seeds {
             let mut app = App::new();
             app.add_plugins((TimePlugin, SimulationPlugin, crate::plants::PlantsPlugin))
                 .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(0)))

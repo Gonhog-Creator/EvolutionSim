@@ -34,6 +34,7 @@ Recalculated from [384 first-second family rows](../experiments/reef/first_secon
 | 2026 | 0.750 | 0.156 | 0.704 | 0.205 |
 
 All six comparisons point in the same direction. No sampled first-second velocity was clipped. The two modes share starting populations. The surviving groups contain only 4–11 families each. These data do not establish a causal effect of drag. Measure starting reserves, first-second maternal debits, child endowments, reproductive overhead and family size. Compare within matched starting-energy and birth-count groups. Report unmatched families. Recheck the result on additional seeds after the food fixes.
+- **Status.** Rechecked at b916016 plus a `REEF_SEEDS` override on six seeds (42, 777, 2026, 7, 99, 31337), open and closed. The direction survives: living families had lower first-second drag in 65.7%–87.9% of living×lost pairs in all 12 seed×mode comparisons. Matched analysis (10-energy founder-reserve bins, exact birth counts): 62 comparable groups, living mean drag lower in 50, higher in 12, 451 unmatched families. Minute budgets show credited intake (39–105 vs 12–20 per family-minute) as the dominant survival difference, with similar drag totals. Descriptive only; see [the recheck section](ecology.md#eco-10c-drag-recheck-after-the-food-fixes). Remaining before any intervention: match on credited intake too, add living generation and rejected-birth counts.
 
 ## What changed since the previous audit
 
