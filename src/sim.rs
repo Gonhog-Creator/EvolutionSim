@@ -3267,23 +3267,71 @@ mod tests {
         balance: f64,
         drag: f64,
         maintenance: f64,
+        early_ticks: u64,
+        size_sq: f64,
+        speed_cube: f64,
+        expected_drag: f64,
+        resolved_drag: f64,
+        early_drag: f64,
+        attempted: BTreeMap<Entity, Vec2>,
+        clipped: u64,
     }
 
     fn sample_costs<const PHASE: u8>(
-        animals: Query<(&crate::lineage::Lineage, &Energy), With<Creature>>,
+        animals: Query<
+            (
+                Entity,
+                &crate::lineage::Lineage,
+                &Energy,
+                &Velocity,
+                &CreaturePhenotype,
+            ),
+            With<Creature>,
+        >,
+        time: Res<Time>,
         mut costs: ResMut<ReefCosts>,
     ) {
         let mut sums = [0.0f64; 65];
-        for (line, energy) in &animals {
+        // The fixed clock rounds each 60 Hz step to whole nanoseconds.
+        let early = time.elapsed() <= time.delta() * 60;
+        for (entity, line, energy, vel, phenotype) in &animals {
             if line.root <= 64 {
                 sums[line.root as usize] += f64::from(energy.current);
+                if early && PHASE < 2 {
+                    let sample = costs.0.entry(line.root).or_default();
+                    let mut velocity = vel.0;
+                    let size_sq = f64::from(phenotype.0.size).powi(2);
+                    if PHASE == 0 {
+                        velocity.y += phenotype.0.buoyancy * BUOYANCY_FORCE * time.delta_secs();
+                        sample.attempted.insert(entity, velocity);
+                        sample.early_ticks += 1;
+                        sample.size_sq += size_sq;
+                    } else {
+                        let attempted = sample.attempted.remove(&entity).unwrap();
+                        sample.clipped += u64::from(attempted != velocity);
+                    }
+                    let cube = f64::from(velocity.length()).powi(3);
+                    let cost = size_sq * cube * f64::from(DRAG_COEFF) * time.delta_secs_f64();
+                    if PHASE == 0 {
+                        sample.speed_cube += cube;
+                        sample.expected_drag += cost;
+                    } else {
+                        sample.resolved_drag += cost;
+                    }
+                }
             }
         }
         for (root, balance) in sums.into_iter().enumerate().skip(1) {
             let sample = costs.0.entry(root as u64).or_default();
             match PHASE {
                 0 => (),
-                1 => sample.drag += sample.balance - balance,
+                1 => {
+                    sample.drag += sample.balance - balance;
+                    if early {
+                        sample.early_drag = sample.drag;
+                        assert!(sample.attempted.is_empty());
+                    }
+                }
                 2 => sample.maintenance += sample.balance - balance,
                 _ => unreachable!(),
             }
@@ -3542,6 +3590,22 @@ mod tests {
                 for (root, rec) in &audit.families {
                     let c = &costs.0[root];
                     assert!(c.drag >= 0.0 && c.maintenance >= 0.0);
+                    assert!(c.early_ticks > 0);
+                    assert!(
+                        (c.early_drag - c.expected_drag).abs() <= c.early_ticks as f64 * 0.00002
+                    );
+                    assert!(c.resolved_drag <= c.expected_drag + 1e-6);
+                    println!(
+                        "motion,{seed},{root},{},{:.8},{:.8},{:.8},{:.8},{},{},{}",
+                        c.early_ticks,
+                        c.size_sq,
+                        c.speed_cube,
+                        c.early_drag,
+                        c.resolved_drag,
+                        c.clipped,
+                        rec.living,
+                        c.expected_drag
+                    );
                     println!(
                         "budget,{seed},{root},{},{:.6},{:.6},{:.6},{:.6},{:.6},{}",
                         rec.observed_ticks,

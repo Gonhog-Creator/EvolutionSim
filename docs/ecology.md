@@ -223,3 +223,13 @@ Rates below are total energy divided by pooled animal_ticks / 60. Loss and survi
 | 2026 root 62 alone | 0.604 | 0.136 | 0.177 | 0.158 | 0.133 |
 
 Root 62 received less than the lost cohort per animal-second but spent about a tenth as much on drag. Reproductive overhead is also lower. Exposure differs and the initial birth burst weighs heavily for short-lived families. Check the first second separately, compare size and speed cubed, and measure attempted movement against blocked tiles. Drag currently charges pre-collision velocity. Preserve current rates until those effects are separated.
+
+## ECO-10 first-second motion
+
+[Family rows](../experiments/reef/first_second_motion.csv) from 4d45b01 plus this test-only observer. Run the ignored release reef_trial with REEF_BUDGET=1, REEF_TRACE=1 and REEF_MINUTES=1 once per REEF_CLOSED setting. Both modes passed and each matched all 10,800 sampled ticks in the corresponding replay-ua7wbkim control. Formatting passed.
+
+For ticks 1-60, count the original 64 families and their descendants. Sum size squared and speed cubed after buoyancy, before collision. Actual drag is the family energy difference across movement. Predicted drag sums the per-animal product times the coefficient and timestep. Resolved drag uses post-collision velocity. No velocity was clipped during this window in the chamber. This does not rule out collisions later or on natural maps.
+
+Closed drag per animal-second, lost versus still living at 60 seconds, was 0.769 vs 0.341 on 42, 0.839 vs 0.213 on 777 and 1.013 vs 0.315 on 2026. Root 62 on 2026 spent 0.108 despite a larger mean squared size than the lost group. Its mean speed cubed was 1.50 versus 28.54. Attempted speed deserves closer study.
+
+For each seed compare every living family against every lost family using actual_drag divided by ticks, weighting each pair equally and awarding half for ties. Living families had lower drag in 75.8%, 84.7% and 72.9% of closed pairs and 79.9%, 85.8% and 79.1% of open pairs. This is descriptive. Modes share starting animals. Reproduction changes age and size composition immediately. Record first-second reproduction and reserves before considering a drag intervention. Preserve open recruitment.
