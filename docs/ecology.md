@@ -233,3 +233,24 @@ For ticks 1-60, count the original 64 families and their descendants. Sum size s
 Closed drag per animal-second, lost versus still living at 60 seconds, was 0.769 vs 0.341 on 42, 0.839 vs 0.213 on 777 and 1.013 vs 0.315 on 2026. Root 62 on 2026 spent 0.108 despite a larger mean squared size than the lost group. Its mean speed cubed was 1.50 versus 28.54. Attempted speed deserves closer study.
 
 For each seed compare every living family against every lost family using actual_drag divided by ticks, weighting each pair equally and awarding half for ties. Living families had lower drag in 75.8%, 84.7% and 72.9% of closed pairs and 79.9%, 85.8% and 79.1% of open pairs. This is descriptive. Modes share starting animals. Reproduction changes age and size composition immediately. Record first-second reproduction and reserves before considering a drag intervention. Preserve open recruitment.
+
+## ECO-10 family persistence matrix
+
+Full matrix from scripts/run_eco10.ps1 on the pre-ECO-10A build (0d27ecf plus the trow observer): 10- and 30-minute open and closed trials, each run three times, all repeats identical after stripping per-process timing columns. Summarize with `python scripts/eco10_summary.py logs/eco10`. These rows extend the 30-minute [first family meal](#eco-10-first-family-meal) comparison with repeat evidence.
+
+| Seed | Mode | Animals at 30 min | Original roots | Deepest generation | New founders |
+|---|---|---:|---:|---:|---:|
+| 42 | open | 300 | 0 | 21 | 90 |
+| 777 | open | 300 | 0 | 23 | 34 |
+| 2026 | open | 300 | 1 | 17 | 0 |
+| 42 | closed | 0 | 0 | 5 | 0 |
+| 777 | closed | 0 | 0 | 4 | 0 |
+| 2026 | closed | 300 | 1 | 17 | 0 |
+
+Open 42 and 777 lose every original family by minute 10 and the cap is carried by imports; closed 42 and 777 go extinct. Seed 2026 keeps one root to the cap in both modes with no introductions. At the 30-minute cap, seed 2026's families show 26,389 energy refused as overflow on 198,083 credited — the storage clamp finally bites at high density. Original maternal lineages still disappear in every open ecosystem; recruitment, not lineage survival, holds the population up.
+
+## ECO-10A food perception
+
+At 63c69bd the sensor cache and food perception were aligned with edible resources. `rebuild_spatial_hash` no longer indexes `Inedible` buds, so decorative leaves are invisible to perception and food memory while staying in the collision index. The plant branch of `sensor_system` now requires a non-meat entry with remaining food, and the meat branch requires remaining food, so plant-only animals no longer steer toward meat and exhausted buds no longer win the nearest-food contest. No intake, metabolism or balance rates changed.
+
+Seven deterministic scene tests in creature_ai.rs cover a plant-only animal choosing the funded bud past a nearer leaf, an exhausted bud and meat; meat-as-plant rejection; meat-only and omnivore chemoreception (meat scent dominance is by design); leaf memory exclusion; depletion and refill tracking; and unchanged perception under emergency hunger. Before the fix the scenes reproduced every audit finding: the leaf won the food direction at 0.769, meat won it for a herbivore, the leaf entered food memory, and an exhausted bud still registered at full intensity. Golden snapshots are unaffected because the deterministic test app does not run the sensor system. The ECO-7b replay baseline predates this behavior change; re-establish it before comparing future trials to historical logs.

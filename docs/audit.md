@@ -8,12 +8,12 @@ Reviewed `45ba8a3` on `codex/living-ocean-foundations`. Start with [the active r
 
 These are code-path findings. Their contribution to extinction has not been measured. Line numbers refer to the reviewed version and can shift. Search by symbol.
 
-### P1 · ECO-10A · Food perception and memory
+### P1 · ECO-10A · Food perception and memory — fixed at 63c69bd
 
 - [Plant construction](../src/plants.rs#L1718) gives decorative leaves a full FoodBud plus Inedible. [Foraging](../src/sim.rs#L748) skips them. [Spatial indexing](../src/spatial.rs#L247) inserts every FoodBud into the sensor cache. [Food memory](../src/sim.rs#L2510) only checks food fraction before classifying plant or meat. A full decorative leaf therefore passes the memory threshold.
 - [Sensor selection](../src/creature_ai.rs#L267) falls through to the plant branch when a meat item is visible to a plant-only animal. This branch also ignores remaining food. Empty buds can compete with funded buds for the nearest food target.
-- **First assignment.** Write a deterministic scene with a nearby leaf, a depleted bud, meat and a farther funded bud. Use an ordinary plant-only animal above the emergency feeding threshold. Assert that the food direction and distance identify the funded bud. Test meat-only and mixed diets separately. Verify the leaf cannot create a food memory. Repeat after depletion and refill. Test emergency feeding separately and document whether sensors reflect it.
-- Preserve visual geometry and the general collision index. Separate sensing a resource from knowing that a bite will succeed. A sensor need not know every lock or size constraint.
+- **Status.** Both findings are fixed. The sensor cache insertion query now excludes `Inedible` buds (leaves stay in the collision index), and the food branches require `food_fraction > 0.0` with the plant branch also requiring `!entry.is_meat`. Seven deterministic scene tests in creature_ai.rs reproduce the original failures before the fix and pass after: funded-bud selection past leaf/empty/meat, meat rejection for herbivores, meat-only and omnivore channels, leaf memory exclusion, depletion/refill tracking and unchanged perception under emergency hunger (sensors do not reflect emergency feeding; that remains controller-side). Golden snapshots are unaffected — the deterministic test app does not run the sensor system. The ECO-7b replay baseline predates this behavior change; re-establish it before comparing future trials with historical logs.
+- Still open from the original assignment: nothing. The remaining perception questions (microbe sensing, founding pressure) live under ECO-10B.
 
 ### P1 · ECO-10B · Cache lifetime and founder diets
 
