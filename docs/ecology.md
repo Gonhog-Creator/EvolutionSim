@@ -499,3 +499,32 @@ Next measure time blocked by the biome threshold, nutrient-qualified microbes, a
 ### Repeat the charged attack trials
 
 Use two disposable archives, e6b96bc and the commit introducing this section. For each, put the extracted tree under trial beside [charge_probe.py](../experiments/reef/persistence/charge_probe.py). Use the individual windows recipe with REEF_BUDGET=1 and tracing off. Run the baseline without instrumentation for ten_1.log and ten_0.log on e6b96bc. Apply charge_probe.py once to each fresh archive and run the same two modes with prefixes before_charge and after_charge respectively. Collect all six logs alongside [charged_reach.py](../experiments/reef/persistence/charged_reach.py), gate_windows.py and persistence.py. Run python charged_reach.py . with assertions enabled. Pre-fix biological summaries must match the uninstrumented runs. Post-fix starts must all be in range. These headless timings include event logging and are unsuitable for performance comparisons.
+
+## ECO-10C microbial founding opportunities
+
+In six open ten-minute replays the biome threshold excluded 39,576,464 of 39,630,482 energy-qualified microbe-ticks (99.86%). At least one microbe was eligible on just 484 of 216,000 simulation ticks. All 61 successful rolls produced founders. The reproduction cap was active on 24,421 ticks, so it cannot explain the scarcity of founding opportunities. Biological summaries matched the previous charged-attack runs for all twelve trials. No rules changed.
+
+| Open seed | Eligible ticks | Reproduction cap ticks | Founders | Initial-family animals at end | Later-family animals at end |
+|---|---:|---:|---:|---:|---:|
+| 42 | 0 | 10539 | 0 | 300 | 0 |
+| 777 | 95 | 0 | 16 | 9 | 25 |
+| 2026 | 38 | 6403 | 3 | 1 | 299 |
+| 7 | 0 | 7479 | 0 | 300 | 0 |
+| 99 | 19 | 0 | 2 | 42 | 0 |
+| 31337 | 332 | 0 | 40 | 6 | 14 |
+
+Even below 300 animals, 19,308,151 blocked microbe-ticks occurred in empty 24 by 24 squares. At least 18,897,028 of those also had tile nutrients at or above 0.5. This lower bound sums max(0, rich + empty24 - room) separately by seed, patch and type. The counts include repeated observations. Removing the gate outright could release a large burst. Seed 2026 shows how just three arrivals can dominate.
+
+**Next experiment.** On a disposable copy, preserve normal founding and test a supplemental, rate-limited path only for charged microbes excluded by the biome threshold. Start with one candidate per simulated minute per world from nutrient-rich locations with no nearby animal. Verify actual distance before placement, use deterministic selection, recheck space and available population slots including pending arrivals, and consume the source only on successful placement. Keep the closed control identical. Compare the six seeds against d4b24b0 for original-root survival, newcomer descendants, regional occupancy, starvation per animal-minute, cap pressure and update time. Treat radius and frequency as experimental choices. Recheck feeding and signaling after choosing the founding policy.
+
+### Reading the founding counts
+
+The [seed table](../experiments/reef/persistence/supply.csv) and [patch table](../experiments/reef/persistence/supply_patches.csv) count exposure, not unique microbes. One microbe can contribute every tick. The 120 by 120 reef is partitioned into aligned squares. Coordinates x and y are zero-based 12-tile block indices. nutrient_type distinguishes nutrient consumers from photosynthetic microbes. A charged microbe has at least 30 stored energy after any clone payment. The tile is the pre-movement origin used by the existing biome test.
+
+Blocked means at least 20 animals across the entire biome. Eligible counts the remaining charged microbe-ticks even in the closed control where introductions are disabled. Room counts blocked microbe-ticks with fewer than 300 animals at the microbial phase. Empty12 and empty24 are subsets of room with no animal in the corresponding aligned square. Rich is a separate subset of room with at least 0.5 tile nutrients after uptake. Square boundaries ignore neighbors just across an edge. Empty squares do not guarantee valid collider placement.
+
+Draws are successful random rolls before placement. Solid and no_fit count placement failures. Arrived counts consumed microbes that became animals. Later_living includes arrivals and their descendants. The ticks_with columns count simulation ticks with at least one such microbe and can overlap. Cap_ticks measures actual early returns at the reproduction phase, before deaths and founding. Closed eligibility is descriptive only. These runs leave microbial replenishment and the nutrient debit unchanged.
+
+### Repeating the supply audit
+
+Follow the charged reach recipe on d4b24b0 to obtain after_charge_1.log and after_charge_0.log. On another clean copy of that commit under trial run [supply_probe.py](../experiments/reef/persistence/supply_probe.py) from the parent. Use only the 120 by 120 reef_trial with REEF_BUDGET=1, ten minutes, the same six seeds and modes, and prefix supply. Run python supply.py . with [supply.py](../experiments/reef/persistence/supply.py), gate_windows.py and persistence.py beside all four logs. Leave assertions enabled. This is a diagnostic archive only. Counters use fixed arrays sized for this chamber.
