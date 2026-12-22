@@ -93,7 +93,13 @@ Findings:
 3. **Preview inconsistency.** `spawn_plant_preview` funds the root bud to `bud_energy_max` while every live path starts at `bud_energy_min`.
 4. **Restore is clean.** Both save paths rebuild buds from recorded `remaining`; `bud_growth_system` skips buds already at `max_energy`, so a restored full bud is never topped up. Covered by `bud_growth_needs_light_and_chemicals_and_never_grows_full_buds` in `plants.rs`, which also proves no growth in darkness or empty tile reserves and that funded growth debits the tile.
 
-Rule decisions (deferred while the ECO-7 replay is in flight, since they change trial results): whether tip leaves should be edible, and whether initial and continuous buds should be debited from the parent plant or the tile. Do not change them before the replay baseline lands.
+Rule decisions (resolved 2026-12-21 at `713a015`, after the ECO-7 replay baseline landed):
+
+1. **Tip leaves are no longer edible.** `spawn_leaf_cluster` keeps the central `FoodBud` entity for attachment, rendering and the save path, but marks it `Inedible`. The forage system skips marked buds before any gate accounting, so a leaf is neither food nor a missed opportunity. The flag persists in `FoodBudRecord` with a serde default of `false`, so older saves load as edible and the v9 fixture stays valid.
+2. **Initial and continuous buds are tile-funded.** Every live constructor (`spawn_kelp_style`, `grow_stalactites` tip buds, `continuous_budding`, `spawn_kelp_style_with_genome`, `spawn_test_plants`) now spawns the bud at `remaining: 0.0`; all bud energy must come from `bud_growth_system`'s funded `assimilate`, which debits tile nutrients, CO2, H2S and CH4. There is no parent-plant energy store, so the tile is the only honest funding source. The preview path still starts full; it is dead code and not a simulation path.
+3. **Chamber genomes needed energy pathways.** `make_extreme_genome` left both efficiency bytes at zero, so chamber plants could never fund bud growth — a latent bug the funding rule exposed. The fixture genome now sets photo 200 and chemo 120.
+
+Tests: `initial_buds_spawn_empty_and_leaves_are_inedible` (plants.rs) proves empty spawn, funded growth, tile debit and the leaf marker; `inedible_buds_are_not_food_or_missed_opportunities` (sim.rs) proves forage ignores leaves without counting a missed opportunity; `inedible_bud_flag_roundtrips_through_restore` (save.rs) proves the flag survives `load_world` and that flag-less records restore as edible. A one-minute reef trial after the change shows identical attempt and ingestion counts with small credited-energy shifts; longer-run balance comparison is pending the ECO-10 matrix.
 
 ## Recommended next change
 
