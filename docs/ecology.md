@@ -633,6 +633,23 @@ At age 90 seconds, 36/78 gap and 46/101 unrestricted supplemental families remai
 
 **Next step.** In an isolated branch test simultaneous ordinary arrivals, failed placement without source consumption, capacity with pending births, and exact 3,600-tick expiry. Verify deterministic selection and persistence of the cooldown and pulse phase across capture and both restore paths. Check paused and accelerated play. Keep the desktop default unchanged pending those checks. Then repeat on longer, held-out seeds and revisit feeding and signal costs.
 
+### Veto window tests
+
+The desktop game has no veto window. Two `default_founding` tests in [sim.rs](../src/sim.rs) pin that: ordinary arrivals on consecutive ticks all proceed, and a crowded biome never receives a supplement. The veto exists only in the pilot patch, so [gap_tests.py](../experiments/reef/persistence/gap_tests.py) rebuilds the pilot from d4b24b0 in a new scratch directory and tests that code directly.
+
+```sh
+python experiments/reef/persistence/gap_tests.py path/to/new/scratch
+```
+
+The tests record current pilot behavior where the description above leaves room for interpretation:
+
+- **Boundary.** The window is inclusive. For a check at tick 5400, an ordinary arrival at 1800 (exactly 3,600 ticks earlier) vetoes and one at 1799 does not.
+- **Suppressed, not queued.** A vetoed check is dropped. The source microbe survives, but nothing happens when the window expires. The next chance is the next scheduled check.
+- **What is vetoed.** Only supplements. Ordinary founders always proceed, whatever the window says.
+- **What starts the window.** Only a successful ordinary founder. Supplements and ordinary rolls that fail placement do not.
+
+Decide whether these are the intended rules before desktop integration. Pending arrivals at the population cap and save continuity remain untested.
+
 ### Repeat the quiet-minute comparison
 
 Use a fresh d4b24b0 archive under trial. Put local_probe.py, interval_probe.py, gate_windows.py and persistence.py from the persistence experiment directory beside [gap_probe.py](../experiments/reef/persistence/gap_probe.py), [gap_run.py](../experiments/reef/persistence/gap_run.py) and [gap_analysis.py](../experiments/reef/persistence/gap_analysis.py). Include interval_base.log, interval_fast.log and interval_closed.log from the previous comparison. Run the following from scratch with Python assertions enabled, checking each command succeeds.

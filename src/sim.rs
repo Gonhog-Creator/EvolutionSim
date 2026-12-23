@@ -5943,6 +5943,131 @@ mod tests {
         );
     }
 
+    // ── Founding window scene (ECO-10C) ──
+    // experiments/reef/persistence/gap_tests.py copies this block, up to the
+    // end marker, into the patched pilot so both use the same scene.
+
+    /// Run only microbe_system on a crowded west (20 stationary animals, so
+    /// ordinary founding is blocked) and an empty east. Nutrients start at zero
+    /// to prevent microbial respawn. Each update is one fixed tick.
+    fn founding_scene() -> App {
+        let mut app = test_app();
+        app.add_schedule(Schedule::new(Update));
+        app.add_systems(Update, (rebuild_spatial_hash, microbe_system).chain());
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            for y in 0..grid.height {
+                for x in 0..grid.width {
+                    let tile = grid.tile_mut(x, y);
+                    tile.nutrients = 0.0;
+                    tile.biome = if x < 60 {
+                        Biome::KelpForest
+                    } else {
+                        Biome::OpenOcean
+                    };
+                }
+            }
+        }
+        let crowd = scene_pos(&app, (50, 60));
+        for _ in 0..EVOLUTION_POP_THRESHOLD {
+            app.world_mut().spawn((Creature, Position(crowd)));
+        }
+        app
+    }
+
+    fn scene_pos(app: &App, (x, y): (usize, usize)) -> Vec2 {
+        tile_center(app.world().resource::<WorldGrid>(), x, y, 2400.0, 2400.0)
+    }
+
+    /// Add a charged phototroph and an RNG state whose first founding roll
+    /// succeeds. It must be the first microbe visited in the next update.
+    fn add_ordinary(app: &mut App, tile: (usize, usize)) -> Entity {
+        assert_eq!(
+            app.world_mut()
+                .query::<&Microbe>()
+                .iter(app.world())
+                .count(),
+            0
+        );
+        let rng = (0..)
+            .map(ChaCha8Rng::seed_from_u64)
+            .find(|rng| {
+                let mut rng = rng.clone();
+                // Two drift draws precede the founding roll.
+                for _ in 0..2 {
+                    let _: f32 = rng.random_range(-1.0..1.0);
+                }
+                rng.random_range(0.0f32..1.0) < MICROBE_EVOLUTION_RATE / 60.0 * 0.9
+            })
+            .unwrap();
+        app.insert_resource(SimRng(rng));
+        let pos = scene_pos(app, tile);
+        spawn_microbe(app, pos, MicrobeType::Photosynthetic, 35.0)
+    }
+
+    /// Add a charged chemotroph on a rich tile in the crowded biome, the only
+    /// kind of microbe the pilot may use for a supplemental founder.
+    fn add_candidate(app: &mut App, tile: (usize, usize)) -> Entity {
+        set_nutrients(app, tile, 1.0);
+        let pos = scene_pos(app, tile);
+        spawn_microbe(app, pos, MicrobeType::Nutrient, 35.0)
+    }
+
+    fn set_nutrients(app: &mut App, (x, y): (usize, usize), amount: f32) {
+        app.world_mut()
+            .resource_mut::<WorldGrid>()
+            .tile_mut(x, y)
+            .nutrients = amount;
+    }
+
+    fn advance(app: &mut App, ticks: usize) {
+        for _ in 0..ticks {
+            app.update();
+        }
+    }
+
+    /// Cumulative (ordinary, supplemental) founders, told apart by source type.
+    fn founders(app: &App) -> (u64, u64) {
+        let families = &app.world().resource::<AnalyticsData>().families;
+        (families.photo, families.chemo)
+    }
+    // ── End founding window scene ──
+
+    #[test]
+    fn default_founding_has_no_veto_window() {
+        // An ordinary arrival never delays another ordinary arrival.
+        let mut app = founding_scene();
+        advance(&mut app, 1799);
+        for (i, y) in [40, 60, 80].into_iter().enumerate() {
+            let source = add_ordinary(&mut app, (100, y));
+            advance(&mut app, 1);
+            assert_eq!(founders(&app), (i as u64 + 1, 0));
+            assert!(app.world().get::<Microbe>(source).is_none());
+        }
+    }
+
+    #[test]
+    fn default_founding_never_supplements_a_crowded_biome() {
+        // Cover both pilot check ticks (1800 and 5400), with and without an
+        // ordinary arrival in the preceding minute.
+        for ordinary in [false, true] {
+            let mut app = founding_scene();
+            advance(&mut app, 1700);
+            if ordinary {
+                add_ordinary(&mut app, (100, 60));
+            }
+            advance(&mut app, 99);
+            let source = add_candidate(&mut app, (20, 60));
+            advance(&mut app, 1);
+            set_nutrients(&mut app, (20, 60), 0.0);
+            advance(&mut app, 3599);
+            set_nutrients(&mut app, (20, 60), 1.0);
+            advance(&mut app, 1);
+            assert_eq!(founders(&app), (u64::from(ordinary), 0));
+            assert!(app.world().get::<Microbe>(source).is_some());
+        }
+    }
+
     #[test]
     fn saturated_nutrient_microbe_does_not_drain_tile() {
         let mut app = test_app();
