@@ -1,4 +1,4 @@
-"""Test the quiet-minute veto in the actual pilot code, outside the checkout.
+"""Test the pilot's quiet-minute veto and failed placement, outside the checkout.
 
 Usage: python experiments/reef/persistence/gap_tests.py SCRATCH
 SCRATCH must not exist. The pilot is rebuilt there from d4b24b0 and its probes.
@@ -122,6 +122,100 @@ TESTS = '''
         assert_eq!(founders(&app).1, 1);
     }
 
+    /// Bring one candidate with a large founder genome to the check at 1800.
+    /// `west` is the nutrient level of the neighboring tile. Both tiles are
+    /// filled just before the check so microbial respawn cannot use them.
+    fn supplement_at(mut app: App, pos: Vec2, west: f32) -> (App, Entity) {
+        advance(&mut app, 1799);
+        set_nutrients(&mut app, (20, 60), 1.0);
+        set_nutrients(&mut app, (19, 60), west);
+        let source = spawn_microbe(&mut app, pos, MicrobeType::Nutrient, 35.0);
+        app.insert_resource(large_founder_rng(false));
+        advance(&mut app, 1);
+        (app, source)
+    }
+
+    fn supplement_in_pocket(closed: bool) -> (App, Entity) {
+        let mut app = pilot_scene(true);
+        if closed {
+            surround(&mut app, (20, 60), crate::world::TileKind::Stone);
+        }
+        let pos = pocket_pos(&app, (20, 60));
+        supplement_at(app, pos, 0.0)
+    }
+
+    #[test]
+    fn founding_failure_without_space_keeps_source_for_next_check() {
+        // Without walls the same candidate and genome succeed.
+        let (open, source) = supplement_in_pocket(false);
+        assert_eq!(founders(&open), (0, 1));
+        assert!(open.world().get::<Microbe>(source).is_none());
+
+        let (mut app, source) = supplement_in_pocket(true);
+        assert_source_intact(&app, source, (20, 60), 1.0);
+
+        // Unblocking does not trigger a retry before the next check at 5400.
+        // Hold the source still so 3,599 ticks of drift cannot move it.
+        surround(&mut app, (20, 60), crate::world::TileKind::Water);
+        let pos = pocket_pos(&app, (20, 60));
+        set_nutrients(&mut app, (20, 60), 0.0);
+        for _ in 1801..=5399 {
+            app.world_mut().get_mut::<Position>(source).unwrap().0 = pos;
+            advance(&mut app, 1);
+        }
+        assert_eq!(founders(&app), (0, 0));
+        let energy = app.world().get::<Energy>(source).unwrap().current;
+        assert!(energy >= 35.0);
+        set_nutrients(&mut app, (20, 60), 1.0);
+        advance(&mut app, 1);
+        assert_eq!(founders(&app), (0, 1));
+        assert!(app.world().get::<Microbe>(source).is_none());
+        assert!((founder_energy(&mut app) - energy).abs() < 1e-3);
+    }
+
+    #[test]
+    fn founding_failure_in_stone_keeps_source() {
+        // A source inside stone is rejected before its genome is drawn.
+        let mut app = pilot_scene(true);
+        app.world_mut().resource_mut::<WorldGrid>().tile_mut(20, 60).kind =
+            crate::world::TileKind::Stone;
+        let pos = scene_pos(&app, (20, 60));
+        let (app, source) = supplement_at(app, pos, 0.0);
+        assert_source_intact(&app, source, (20, 60), 1.0);
+    }
+
+    #[test]
+    fn founding_failure_at_poor_fallback_keeps_source() {
+        // Stone above leaves only a fallback in the tile to the west. The
+        // supplement succeeds there if that tile is rich and fails if it is poor.
+        for rich in [true, false] {
+            let mut app = pilot_scene(true);
+            for x in 18..=22 {
+                app.world_mut().resource_mut::<WorldGrid>().tile_mut(x, 59).kind =
+                    crate::world::TileKind::Stone;
+            }
+            let pos = scene_pos(&app, (20, 60)) + Vec2::new(-5.0, 9.9);
+            let (app, source) = supplement_at(app, pos, if rich { 0.6 } else { 0.0 });
+            if rich {
+                assert_eq!(founders(&app), (0, 1));
+                assert!(app.world().get::<Microbe>(source).is_none());
+            } else {
+                assert_source_intact(&app, source, (20, 60), 1.0);
+            }
+        }
+    }
+
+    /// KNOWN GAP: the pilot skips a failed supplement without logging it.
+    /// Remove should_panic once failures are reported.
+    #[test]
+    #[should_panic(expected = "failed supplement left no log entry")]
+    fn founding_failure_is_logged() {
+        let (app, source) = supplement_in_pocket(true);
+        assert_source_intact(&app, source, (20, 60), 1.0);
+        assert!(!app.world().resource::<SimLog>().entries.is_empty(),
+            "failed supplement left no log entry");
+    }
+
 '''
 
 
@@ -142,7 +236,8 @@ def main():
         raise ValueError("Scene markers or insertion point changed")
     scene = current[current.index(START):current.index(END)]
     target.write_bytes(pilot.replace(ANCHOR, scene + TESTS + ANCHOR).encode())
-    return subprocess.run(["cargo", "test", "--locked", "--release", "--lib", "founding_window"],
+    return subprocess.run(["cargo", "test", "--locked", "--release", "--lib", "--",
+                           "founding_window", "founding_failure"],
                           cwd=trial).returncode
 
 

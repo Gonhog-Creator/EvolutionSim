@@ -650,6 +650,18 @@ The tests record current pilot behavior where the description above leaves room 
 
 Decide whether these are the intended rules before desktop integration. Pending arrivals at the population cap and save continuity remain untested.
 
+### Failed placement tests
+
+**Failed placement costs nothing, but it is silent.** The source microbe keeps its energy and can found later. Neither the desktop game nor the pilot counts or logs the failure, so a blocked arrival looks the same as no arrival.
+
+The same script covers the pilot with `founding_failure` tests. Two `default_founding_failed_placement` tests in [sim.rs](../src/sim.rs) cover ordinary founders in the desktop game.
+
+- **Rejections covered.** The pilot tests cover a source inside stone, a founder too large for every candidate position, and a fallback position on a nutrient-poor tile. The last two have a control in which the same genome succeeds. The desktop tests cover the oversized founder.
+- **Retry.** After the space opens, the same source can still found. A failed supplement waits for the next scheduled check.
+- **Known gap.** One test in each suite asserts that the failure is logged and is marked `should_panic`. It will start failing once logging is added. Remove the marker then.
+
+Rejections at the population cap, or because another animal is too close to the final position, remain untested. Add a failure count or log entry before desktop integration.
+
 ### Repeat the quiet-minute comparison
 
 Use a fresh d4b24b0 archive under trial. Put local_probe.py, interval_probe.py, gate_windows.py and persistence.py from the persistence experiment directory beside [gap_probe.py](../experiments/reef/persistence/gap_probe.py), [gap_run.py](../experiments/reef/persistence/gap_run.py) and [gap_analysis.py](../experiments/reef/persistence/gap_analysis.py). Include interval_base.log, interval_fast.log and interval_closed.log from the previous comparison. Run the following from scratch with Python assertions enabled, checking each command succeeds.

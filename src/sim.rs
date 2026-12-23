@@ -6031,6 +6031,69 @@ mod tests {
         let families = &app.world().resource::<AnalyticsData>().families;
         (families.photo, families.chemo)
     }
+
+    /// Set the eight tiles around `tile`, closing or opening a one-tile pocket.
+    fn surround(app: &mut App, (x, y): (usize, usize), kind: crate::world::TileKind) {
+        let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+        for ny in y - 1..=y + 1 {
+            for nx in x - 1..=x + 1 {
+                if (nx, ny) != (x, y) {
+                    grid.tile_mut(nx, ny).kind = kind;
+                }
+            }
+        }
+    }
+
+    /// Open water just inside the east edge of `tile`. In a closed pocket every
+    /// placement here fails for a founder with a half-width of 8 or more.
+    fn pocket_pos(app: &App, tile: (usize, usize)) -> Vec2 {
+        scene_pos(app, tile) + Vec2::new(9.9, 0.0)
+    }
+
+    /// RNG state that gives the next update's first microbe a founder too large
+    /// for a closed pocket. Ordinary founding also draws a roll, which succeeds.
+    fn large_founder_rng(ordinary: bool) -> SimRng {
+        let rng = (0..)
+            .map(ChaCha8Rng::seed_from_u64)
+            .find(|rng| {
+                let mut rng = rng.clone();
+                for _ in 0..2 {
+                    let _: f32 = rng.random_range(-1.0..1.0);
+                }
+                (!ordinary || rng.random_range(0.0f32..1.0) < MICROBE_EVOLUTION_RATE / 60.0 * 0.9)
+                    && Genome::from_rng(&mut rng).decode().size >= 2.1
+            })
+            .unwrap();
+        SimRng(rng)
+    }
+
+    /// The source survives with at least its 35 starting energy, any gain came
+    /// from its own tile, and no founder or birth was recorded.
+    fn assert_source_intact(app: &App, source: Entity, tile: (usize, usize), nutrients: f32) {
+        assert!(app.world().get::<Microbe>(source).is_some(), "source lost");
+        let energy = app.world().get::<Energy>(source).unwrap().current;
+        let left = app
+            .world()
+            .resource::<WorldGrid>()
+            .tile(tile.0, tile.1)
+            .nutrients;
+        assert!(energy >= 35.0, "source debited to {energy}");
+        assert!(
+            (energy + left - 35.0 - nutrients).abs() < 1e-4,
+            "{energy} + {left}"
+        );
+        assert_eq!(founders(app), (0, 0));
+        assert_eq!(app.world().resource::<SimStats>().births, 0);
+    }
+
+    /// Energy of the only funded animal. The scene's crowd has no energy.
+    fn founder_energy(app: &mut App) -> f32 {
+        app.world_mut()
+            .query_filtered::<&Energy, With<Creature>>()
+            .single(app.world())
+            .unwrap()
+            .current
+    }
     // ── End founding window scene ──
 
     #[test]
@@ -6066,6 +6129,51 @@ mod tests {
             assert_eq!(founders(&app), (u64::from(ordinary), 0));
             assert!(app.world().get::<Microbe>(source).is_some());
         }
+    }
+
+    /// One successful ordinary roll for a large founder in a pocket.
+    fn ordinary_in_pocket(closed: bool) -> (App, Entity) {
+        let mut app = founding_scene();
+        if closed {
+            surround(&mut app, (100, 60), crate::world::TileKind::Stone);
+        }
+        let pos = pocket_pos(&app, (100, 60));
+        let source = spawn_microbe(&mut app, pos, MicrobeType::Photosynthetic, 35.0);
+        app.insert_resource(large_founder_rng(true));
+        advance(&mut app, 1);
+        (app, source)
+    }
+
+    #[test]
+    fn default_founding_failed_placement_keeps_source_for_retry() {
+        // Without walls the same roll and genome succeed, so placement is the
+        // only reason the closed pocket fails.
+        let (open, source) = ordinary_in_pocket(false);
+        assert_eq!(founders(&open), (1, 0));
+        assert!(open.world().get::<Microbe>(source).is_none());
+
+        let (mut app, source) = ordinary_in_pocket(true);
+        assert_source_intact(&app, source, (100, 60), 0.0);
+
+        surround(&mut app, (100, 60), crate::world::TileKind::Water);
+        app.insert_resource(large_founder_rng(true));
+        advance(&mut app, 1);
+        assert_eq!(founders(&app), (1, 0));
+        assert!(app.world().get::<Microbe>(source).is_none());
+        assert!((founder_energy(&mut app) - 35.0).abs() < 1e-4);
+    }
+
+    /// KNOWN GAP (ECO-10C): microbe_system skips a failed placement without
+    /// logging it. Remove should_panic once failures are reported.
+    #[test]
+    #[should_panic(expected = "failed placement left no log entry")]
+    fn default_founding_failed_placement_is_logged() {
+        let (app, source) = ordinary_in_pocket(true);
+        assert_source_intact(&app, source, (100, 60), 0.0);
+        assert!(
+            !app.world().resource::<SimLog>().entries.is_empty(),
+            "failed placement left no log entry"
+        );
     }
 
     #[test]
