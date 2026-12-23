@@ -1,4 +1,4 @@
-"""Test the pilot's quiet-minute veto and failed placement, outside the checkout.
+"""Test the pilot's veto, failed placement and waiting sources, outside the checkout.
 
 Usage: python experiments/reef/persistence/gap_tests.py SCRATCH
 SCRATCH must not exist. The pilot is rebuilt there from d4b24b0 and its probes.
@@ -216,6 +216,137 @@ TESTS = '''
             "failed supplement left no log entry");
     }
 
+    // The pilot has no arrival queue. A pending arrival is a qualified source
+    // waiting for a scheduled check, plus the check clock and veto timestamp.
+
+    fn without_checks() -> App {
+        let mut app = pilot_scene(true);
+        app.world_mut().resource_mut::<PulseTrial>().seconds = 0;
+        app
+    }
+
+    /// RNG state after each tick from 1751 to 1800, with a candidate waiting
+    /// from 1750 and optionally an ordinary arrival at 1701.
+    fn waiting_streams(mut app: App, ordinary: bool) -> (App, Vec<String>) {
+        advance(&mut app, 1700);
+        if ordinary {
+            add_ordinary(&mut app, (100, 60));
+        }
+        advance(&mut app, 50);
+        add_candidate(&mut app, (20, 60));
+        let states = (1751..=1800).map(|_| {
+            advance(&mut app, 1);
+            rng_state(&app)
+        }).collect();
+        (app, states)
+    }
+
+    #[test]
+    fn founding_pending_draws_nothing_until_placed() {
+        let (placed, with) = waiting_streams(pilot_scene(true), false);
+        let (idle, without) = waiting_streams(without_checks(), false);
+        assert_eq!((founders(&placed), founders(&idle)), ((0, 1), (0, 0)));
+        assert!(with[..49] == without[..49], "waiting changed the RNG stream");
+        assert!(with[49] != without[49], "placement must draw a genome");
+    }
+
+    #[test]
+    fn founding_pending_vetoed_check_draws_nothing() {
+        let (vetoed, with) = waiting_streams(pilot_scene(true), true);
+        let (idle, without) = waiting_streams(without_checks(), true);
+        assert_eq!((founders(&vetoed), founders(&idle)), ((1, 0), (1, 0)));
+        assert!(with == without, "vetoed check changed the RNG stream");
+    }
+
+    #[test]
+    fn founding_pending_in_stone_draws_nothing() {
+        let run = |mut app: App| {
+            app.world_mut().resource_mut::<WorldGrid>().tile_mut(20, 60).kind =
+                crate::world::TileKind::Stone;
+            let pos = scene_pos(&app, (20, 60));
+            let (app, source) = supplement_at(app, pos, 0.0);
+            assert_source_intact(&app, source, (20, 60), 1.0);
+            rng_state(&app)
+        };
+        assert!(run(pilot_scene(true)) == run(without_checks()));
+    }
+
+    /// KNOWN GAP: the genome is drawn before its size is tested against the
+    /// available space. Remove should_panic if a rejected founder stops drawing.
+    #[test]
+    #[should_panic(expected = "unplaced founder advanced the RNG")]
+    fn founding_pending_without_space_draws_nothing() {
+        let run = |mut app: App| {
+            surround(&mut app, (20, 60), crate::world::TileKind::Stone);
+            let pos = pocket_pos(&app, (20, 60));
+            let (app, source) = supplement_at(app, pos, 0.0);
+            assert_source_intact(&app, source, (20, 60), 1.0);
+            rng_state(&app)
+        };
+        assert!(run(pilot_scene(true)) == run(without_checks()),
+            "unplaced founder advanced the RNG");
+    }
+
+    /// Save `app`, restore it into a new pilot and check the source and RNG.
+    fn reload(app: &mut App) -> App {
+        let mut loaded = pilot_scene(true);
+        transfer(app, &mut loaded);
+        assert_eq!(only_source(app), only_source(&mut loaded));
+        assert_eq!(rng_state(app), rng_state(&loaded));
+        loaded
+    }
+
+    /// KNOWN GAP: the check clock is system-local and is not saved. Remove
+    /// should_panic once it is.
+    #[test]
+    #[should_panic(expected = "check clock restarted after load")]
+    fn founding_pending_check_clock_survives_load() {
+        let mut app = pilot_scene(true);
+        advance(&mut app, 1799);
+        add_candidate(&mut app, (20, 60));
+        let mut loaded = reload(&mut app);
+        advance(&mut app, 1);
+        advance(&mut loaded, 1);
+        assert_eq!(founders(&app), (0, 1));
+        assert_eq!(founders(&loaded), (0, 1), "check clock restarted after load");
+    }
+
+    /// KNOWN GAP: loading into a running pilot keeps the later clock.
+    #[test]
+    #[should_panic(expected = "check clock not rewound by load")]
+    fn founding_pending_check_clock_rewinds_on_quickload() {
+        let mut app = pilot_scene(true);
+        advance(&mut app, 1700);
+        let mut saved = pilot_scene(true);
+        transfer(&mut app, &mut saved); // state at tick 1700
+        advance(&mut app, 99);
+        transfer(&mut saved, &mut app);
+        add_candidate(&mut app, (20, 60));
+        advance(&mut app, 1); // tick 1701 of the restored world
+        assert_eq!(founders(&app), (0, 0), "check clock not rewound by load");
+    }
+
+    /// KNOWN GAP: the last ordinary arrival is system-local too. Saving at 3600
+    /// keeps the check phase aligned, so only the veto can differ.
+    #[test]
+    #[should_panic(expected = "veto forgotten after load")]
+    fn founding_pending_veto_survives_load() {
+        let mut app = pilot_scene(true);
+        advance(&mut app, 3599);
+        add_ordinary(&mut app, (100, 60));
+        advance(&mut app, 1);
+        let mut loaded = pilot_scene(true);
+        transfer(&mut app, &mut loaded);
+        for app in [&mut app, &mut loaded] {
+            assert_eq!(founders(app), (1, 0));
+            advance(app, 1799);
+            add_candidate(app, (20, 60));
+            advance(app, 1); // tick 5400
+        }
+        assert_eq!(founders(&app), (1, 0));
+        assert_eq!(founders(&loaded), (1, 0), "veto forgotten after load");
+    }
+
 '''
 
 
@@ -237,7 +368,7 @@ def main():
     scene = current[current.index(START):current.index(END)]
     target.write_bytes(pilot.replace(ANCHOR, scene + TESTS + ANCHOR).encode())
     return subprocess.run(["cargo", "test", "--locked", "--release", "--lib", "--",
-                           "founding_window", "founding_failure"],
+                           "founding_window", "founding_failure", "founding_pending"],
                           cwd=trial).returncode
 
 

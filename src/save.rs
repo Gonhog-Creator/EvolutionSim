@@ -3267,6 +3267,171 @@ mod tests {
         assert!(!marked, "records without the flag restore as edible");
     }
 
+    /// Run the capture used by manual saves and autosaves.
+    fn capture_for_disk(
+        settings: Res<Settings>,
+        rng: Res<crate::sim::SimRng>,
+        stats: Res<SimStats>,
+        analytics: Res<AnalyticsData>,
+        metrics: Res<PerformanceMetrics>,
+        unlock: Res<BrainLevelUnlock>,
+        innovations: Res<InnovationTracker>,
+        speciation: Res<NeatSpeciation>,
+        grid: Res<WorldGrid>,
+        creatures: Query<
+            (
+                &CreatureGenome,
+                &Position,
+                &Velocity,
+                &Energy,
+                &Age,
+                &JuvenileState,
+                &Health,
+                &DietaryLock,
+                &CreatureBrain,
+                &CreatureMemory,
+                &Lineage,
+                &crate::genome::SpeciesId,
+            ),
+            With<Creature>,
+        >,
+        plants: Query<
+            (
+                Entity,
+                &PlantSpecies,
+                &Position,
+                &crate::components::PlantGenome,
+                &PlantGrowth,
+                &BudTimer,
+                Option<&StemSkeleton>,
+                Option<&PlantOrientation>,
+            ),
+            With<Plant>,
+        >,
+        stems: Query<(&StemSegment, &Position, &StemColor)>,
+        buds: Query<(
+            &FoodBud,
+            &Position,
+            &Sprite,
+            Option<&FoodCluster>,
+            Option<&Inedible>,
+        )>,
+        microbes: Query<(&Position, &Velocity, &Energy, &MicrobeType), With<Microbe>>,
+        spores: Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
+    ) -> SaveData {
+        build_save_data(
+            &settings,
+            &rng,
+            &stats,
+            &analytics,
+            &metrics,
+            &unlock,
+            &innovations,
+            &speciation,
+            &grid,
+            &creatures,
+            &plants,
+            &stems,
+            &buds,
+            &microbes,
+            &spores,
+        )
+    }
+
+    /// ECO-10C: a microbe charged enough to found, but not yet placed, must
+    /// survive the disk capture and both restore paths with the RNG untouched.
+    #[test]
+    fn pending_founding_source_survives_disk_and_both_restores() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let bare_world = || {
+            let mut world = World::new();
+            world.insert_resource(Settings::default());
+            world.insert_resource(FoodTextures {
+                plant: default(),
+                meat: default(),
+                meat_decay: core::array::from_fn(|_| default()),
+                spore: default(),
+            });
+            world.insert_resource(crate::components::CreatureTextures {
+                body: default(),
+                segment: default(),
+                tail: default(),
+                fin: default(),
+                microbe: default(),
+                microbe_phototroph: default(),
+                microbe_chemotroph: default(),
+            });
+            world.insert_resource(SimSpeed(1.0));
+            world.init_resource::<PerformanceMetrics>();
+            world.init_resource::<SimStats>();
+            world.init_resource::<SimLog>();
+            world.init_resource::<PendingLoad>();
+            world.init_resource::<LoadedFromSave>();
+            world.init_resource::<Paused>();
+            world.init_resource::<ButtonInput<KeyCode>>();
+            world
+        };
+
+        let mut data = minimal_fixture_data();
+        let cfg = Settings::default().simulation;
+        let mut grid = WorldGrid::new(cfg.world_tiles_width, cfg.world_tiles_height);
+        grid.tile_mut(20, 60).nutrients = 0.625;
+        data.world = Some(WorldRecord {
+            width: grid.width,
+            height: grid.height,
+            layout: Some((cfg.seed, cfg.world_width, cfg.world_height)),
+            tiles: grid.export_tiles().2.to_vec(),
+        });
+        let source = |x, energy, microbe_type| MicrobeRecord {
+            x,
+            y: 12.5,
+            vx: 0.25,
+            vy: -0.75,
+            energy,
+            microbe_type,
+        };
+        data.microbes = vec![
+            source(-300.25, 35.5, MicrobeType::Nutrient),
+            source(300.25, 59.5, MicrobeType::Photosynthetic),
+        ];
+        let microbes = ron::to_string(&data.microbes).unwrap();
+        let rng = ron::to_string(&data.rng).unwrap();
+        let mut world = bare_world();
+        load_world(&mut world, data);
+
+        let captured = world.run_system_once(capture_for_disk).unwrap();
+        assert_eq!(ron::to_string(&captured.microbes).unwrap(), microbes);
+        assert_eq!(ron::to_string(&captured.rng).unwrap(), rng);
+        assert_eq!(
+            ron::to_string(world.resource::<crate::sim::SimRng>()).unwrap(),
+            rng,
+            "saving must not draw"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pending.ron");
+        fs::write(&path, ron::to_string(&captured).unwrap()).unwrap();
+        for (name, restore) in [
+            ("menu", load_on_enter as fn(&mut World)),
+            ("in game", load_system_exclusive),
+        ] {
+            let mut world = bare_world();
+            world.resource_mut::<PendingLoad>().path = Some(path.to_str().unwrap().into());
+            restore(&mut world);
+            assert!(world.resource::<LoadedFromSave>().0, "{name}");
+            let restored = save_world(&mut world);
+            assert_eq!(
+                ron::to_string(&restored.microbes).unwrap(),
+                microbes,
+                "{name}"
+            );
+            assert_eq!(ron::to_string(&restored.rng).unwrap(), rng, "{name}");
+            let grid = world.resource::<WorldGrid>();
+            assert_eq!(grid.tile(20, 60).nutrients, 0.625, "{name}");
+        }
+    }
+
     #[test]
     fn fixture_save_loads_into_bare_world() {
         let path = concat!(

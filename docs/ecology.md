@@ -648,7 +648,7 @@ The tests record current pilot behavior where the description above leaves room 
 - **What is vetoed.** Only supplements. Ordinary founders always proceed, whatever the window says.
 - **What starts the window.** Only a successful ordinary founder. Supplements and ordinary rolls that fail placement do not.
 
-Decide whether these are the intended rules before desktop integration. Pending arrivals at the population cap and save continuity remain untested.
+Decide whether these are the intended rules before desktop integration. Pending arrivals at the population cap remain untested. [Pending arrival tests](#pending-arrival-tests) cover save continuity.
 
 ### Failed placement tests
 
@@ -661,6 +661,27 @@ The same script covers the pilot with `founding_failure` tests. Two `default_fou
 - **Known gap.** One test in each suite asserts that the failure is logged and is marked `should_panic`. It will start failing once logging is added. Remove the marker then.
 
 Rejections at the population cap, or because another animal is too close to the final position, remain untested. Add a failure count or log entry before desktop integration.
+
+### Pending arrival tests
+
+**The waiting microbe survives a save, but the pilot's schedule does not.** Neither the desktop game nor the pilot has an arrival queue. A pending arrival is a charged source microbe waiting for a founding roll or a scheduled check. The pilot also depends on its check clock and the time of the last ordinary arrival.
+
+The pilot tests are named `founding_pending` in the same script. The desktop tests are in [sim.rs](../src/sim.rs) and [save.rs](../src/save.rs).
+
+- **Source and RNG.** Position, velocity, type, energy, tile nutrients and exact RNG state survive the disk capture and both restore paths. In the desktop game a blocked source that gets space right after a load produces the same founder as the uninterrupted run.
+- **Waiting costs no supplement draws.** Until placement, the pilot's RNG stream matches a run with checks disabled. This includes a vetoed check and a source inside stone. An ordinary source with room in its biome does use one founding roll per tick.
+
+Five behaviors fail the requirement. Each has a `should_panic` test. Remove the marker when the behavior is fixed.
+
+| Known gap | Where | Effect |
+|---|---|---|
+| Check clock is not saved | Pilot | After loading into a new session, the next check comes 1,800 ticks later whatever the saved phase |
+| Check clock is not rewound | Pilot | Loading into a running session keeps the later clock |
+| Last ordinary arrival is not saved | Pilot | A supplement that should be vetoed proceeds |
+| A founder too large for the space draws its genome before rejection | Pilot | An unplaced arrival advances the RNG. The desktop game uses the same order for ordinary founders |
+| Microbial respawn timer is not saved | Desktop game | The RNG stream diverges after a load. In the test scene, saved at tick 100, it differs from tick 121 |
+
+Before desktop integration, move the clock and veto time out of system-local state and save them. Candidate ranking uses entity IDs, which a load reassigns, so the choice among several candidates may also change. That case is untested.
 
 ### Repeat the quiet-minute comparison
 

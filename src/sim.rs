@@ -5968,11 +5968,15 @@ mod tests {
                 }
             }
         }
-        let crowd = scene_pos(&app, (50, 60));
+        add_crowd(&mut app);
+        app
+    }
+
+    fn add_crowd(app: &mut App) {
+        let crowd = scene_pos(app, (50, 60));
         for _ in 0..EVOLUTION_POP_THRESHOLD {
             app.world_mut().spawn((Creature, Position(crowd)));
         }
-        app
     }
 
     fn scene_pos(app: &App, (x, y): (usize, usize)) -> Vec2 {
@@ -6094,6 +6098,29 @@ mod tests {
             .unwrap()
             .current
     }
+
+    /// Exact generator state, including the position in the stream.
+    fn rng_state(app: &App) -> String {
+        ron::to_string(app.world().resource::<SimRng>()).unwrap()
+    }
+
+    /// Serialize `from` and restore it into `into`. The crowd is bare markers
+    /// that saves omit, so it is added again.
+    fn transfer(from: &mut App, into: &mut App) {
+        let saved = ron::to_string(&crate::save::save_world(from.world_mut())).unwrap();
+        crate::save::load_world(into.world_mut(), ron::from_str(&saved).unwrap());
+        add_crowd(into);
+    }
+
+    /// Position, velocity, type and energy of the only microbe.
+    fn only_source(app: &mut App) -> (Vec2, Vec2, MicrobeType, f32) {
+        let (pos, vel, kind, energy) = app
+            .world_mut()
+            .query_filtered::<(&Position, &Velocity, &MicrobeType, &Energy), With<Microbe>>()
+            .single(app.world())
+            .unwrap();
+        (pos.0, vel.0, *kind, energy.current)
+    }
     // ── End founding window scene ──
 
     #[test]
@@ -6174,6 +6201,74 @@ mod tests {
             !app.world().resource::<SimLog>().entries.is_empty(),
             "failed placement left no log entry"
         );
+    }
+
+    #[test]
+    fn default_founding_pending_source_resumes_identically_after_load() {
+        // A charged source waits in a closed pocket, then space opens.
+        let (mut app, _) = ordinary_in_pocket(true);
+        app.insert_resource(large_founder_rng(true));
+        let mut loaded = founding_scene();
+        transfer(&mut app, &mut loaded);
+        assert_eq!(only_source(&mut app), only_source(&mut loaded));
+        assert_eq!(rng_state(&app), rng_state(&loaded));
+
+        let mut outcomes = [app, loaded].map(|mut app| {
+            surround(&mut app, (100, 60), crate::world::TileKind::Water);
+            advance(&mut app, 1);
+            assert_eq!(founders(&app), (1, 0));
+            let (genome, pos, energy) = app
+                .world_mut()
+                .query::<(&CreatureGenome, &Position, &Energy)>()
+                .single(app.world())
+                .unwrap();
+            let founder = (genome.0.bytes, pos.0, energy.current);
+            (founder, rng_state(&app))
+        });
+        let [original, restored] = &mut outcomes;
+        assert_eq!(original, restored);
+    }
+
+    /// KNOWN GAP (ECO-10C): microbe_system keeps its respawn timer in local
+    /// state that saves omit, so respawn draws start late after a load. Remove
+    /// should_panic once the timer is saved.
+    #[test]
+    #[should_panic(expected = "respawn timer lost on load")]
+    fn default_founding_rng_stream_continues_after_load() {
+        let mut app = founding_scene();
+        let pos = scene_pos(&app, (20, 60));
+        spawn_microbe(&mut app, pos, MicrobeType::Nutrient, 35.0);
+        advance(&mut app, 100);
+        let mut loaded = founding_scene();
+        transfer(&mut app, &mut loaded);
+        assert_eq!(rng_state(&app), rng_state(&loaded));
+        advance(&mut app, 40);
+        advance(&mut loaded, 40);
+        assert!(
+            rng_state(&app) == rng_state(&loaded),
+            "respawn timer lost on load"
+        );
+    }
+
+    #[test]
+    fn default_founding_waiting_source_draws_no_extra_rng() {
+        // Below 30 energy a microbe cannot found. A charged one waiting in a
+        // full biome must leave the same stream, including respawn attempts.
+        let run = |tile, energy| {
+            let mut app = founding_scene();
+            let pos = scene_pos(&app, tile);
+            spawn_microbe(&mut app, pos, MicrobeType::Nutrient, energy);
+            (0..300)
+                .map(|_| {
+                    advance(&mut app, 1);
+                    assert_eq!(founders(&app), (0, 0));
+                    rng_state(&app)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(run((20, 60), 35.0) == run((20, 60), 20.0));
+        // Control: where there is room, eligibility costs a roll at once.
+        assert!(run((100, 60), 35.0)[0] != run((100, 60), 20.0)[0]);
     }
 
     #[test]
