@@ -571,3 +571,38 @@ foreach ($v in 'control','local','closed') {
 }
 python local_founding.py .
 ```
+
+## ECO-10C founding intervals
+
+**Keep both intervals experimental.** The 60-second variant retained 87 total roots versus 70 in normal open runs, but fewer original roots survived in seven of twelve seeds. The 120-second variant retained 75 total roots and spent less time at the population cap. Neither consistently improved persistence of original families.
+
+| Twelve ten-minute runs per condition | Normal open | 60 s | 120 s | Closed |
+|---|---:|---:|---:|---:|
+| Ordinary founders / additional founders | 153 / 0 | 131 / 108 | 125 / 57 | 0 / 0 |
+| Original roots of 768 still represented | 39 | 36 | 32 | 45 |
+| Surviving ordinary / additional roots | 31 / 0 | 27 / 24 | 26 / 17 | 0 / 0 |
+| Final occupied 12 by 12 regions, summed | 291 | 389 | 252 | 209 |
+| Reproduction cap ticks of 432,000 | 41,626 | 40,950 | 23,228 | 30,569 |
+| Initial-family starvation deaths per animal-minute | 0.441 | 0.460 | 0.424 | 0.428 |
+| Mean update microseconds | 626 | 620 | 600 | 597 |
+
+At 90 seconds after arrival, 46/101 extra roots persisted at the faster interval and 26/57 at the slower interval. At 270 seconds the counts were 24/71 and 14/36. Only arrivals with sufficient follow-up enter each denominator. Seed 42 accounts for 147 of the 169 animals from extra roots in the slower variant. At the faster interval, seeds 1024 and 4099 account for 83 of the 98 additional occupied regions versus normal open. Seed 1024 had no surviving extra roots. Coverage alone cannot establish colonization by newcomers. Changes to shared random draws affect later evolution.
+
+The faster interval reduced the initial-family starvation rate in eight seeds even though its pooled rate rose. Pooled rates weight by animal-ticks. The median paired change was -0.063 deaths per animal-minute. Four concurrent headless runs shared one machine, so these timings do not establish a speedup.
+
+**Next experiment.** Compare the ranked 60-second variant against a version that skips a pulse if an ordinary founder arrived in the preceding minute. Keep a normal open baseline and closed control. Attribute region occupancy to initial, ordinary and supplementary roots, including overlap. Measure the original-family tradeoff and equal-age survival across the same seeds. Test simultaneous arrivals, failed placement and save/restore before changing desktop rules.
+
+### Repeating the interval comparison
+
+The [seed results](../experiments/reef/persistence/interval_results.csv) and [arrival follow-up](../experiments/reef/persistence/interval_arrivals.csv) come from d4b24b0. Blank age cells indicate insufficient follow-up. Base is normal open, fast is 60 seconds, slow is 120 seconds. Both start at second 30 and use the same ranked choice at common pulses. Ranking depends on world seed, tick and entity ID. It does not advance the simulation RNG. Unlike the earlier pilot this avoids always selecting a low ID. Actual successful founding still uses normal genome draws.
+
+Extract the clean archive into trial under scratch. Copy the Python files from the persistence experiment directory into scratch along with patch_control.log and patch_closed.log from the earlier local pilot. Run the following in order with assertions enabled.
+
+```powershell
+python local_probe.py
+python interval_probe.py
+python interval_run.py
+python interval_analysis.py .
+```
+
+The runner builds a release test executable offline and launches four copies with different environment settings. The analysis checks the earlier six seeds in both controls, equal first-minute biological summaries between intervals for all twelve seeds, no supplementary arrivals in controls, scheduled arrival times, slot counts at admission, and reconciliation of living family counts. No desktop files or saves are needed for the experiment.
