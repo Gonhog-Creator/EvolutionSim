@@ -1,4 +1,4 @@
-"""Test the pilot's veto, failed placement and waiting sources, outside the checkout.
+"""Test the pilot's veto, failed placement, waiting sources and capacity, outside the checkout.
 
 Usage: python experiments/reef/persistence/gap_tests.py SCRATCH
 SCRATCH must not exist. The pilot is rebuilt there from d4b24b0 and its probes.
@@ -347,6 +347,136 @@ TESTS = '''
         assert_eq!(founders(&loaded), (1, 0), "veto forgotten after load");
     }
 
+    // The pilot has no lifetime limit on supplemental roots. Its budget is one
+    // supplement per scheduled check, and only below the population cap.
+
+    /// Advance with each source held still on a poor tile, so it cannot drift,
+    /// clone or trigger microbial respawn.
+    fn hold(app: &mut App, tiles: &[(Entity, (usize, usize))], ticks: usize) {
+        for &(_, tile) in tiles {
+            set_nutrients(app, tile, 0.0);
+        }
+        for _ in 0..ticks {
+            for &(source, tile) in tiles {
+                let pos = scene_pos(app, tile);
+                app.world_mut().get_mut::<Position>(source).unwrap().0 = pos;
+            }
+            advance(app, 1);
+        }
+    }
+
+    #[test]
+    fn founding_capacity_is_one_supplement_per_check() {
+        let mut app = pilot_scene(true);
+        advance(&mut app, 1799);
+        let tiles = [(20, 30), (20, 60), (20, 90)];
+        let mut waiting = tiles.map(|tile| (add_candidate(&mut app, tile), tile)).to_vec();
+        for check in 1..=3u64 {
+            advance(&mut app, 1);
+            assert_eq!(founders(&app), (0, check));
+            waiting.retain(|&(source, _)| app.world().get::<Microbe>(source).is_some());
+            assert_eq!(waiting.len() as u64, 3 - check, "one source per supplement");
+            for &(source, _) in &waiting {
+                assert!(app.world().get::<Energy>(source).unwrap().current >= 35.0);
+            }
+            // The others are neither queued nor placed before the next check,
+            // even with a rich tile on the ticks right after this one.
+            advance(&mut app, 10);
+            hold(&mut app, &waiting, 3589);
+            assert_eq!(founders(&app), (0, check));
+            for &(_, tile) in &waiting {
+                set_nutrients(&mut app, tile, 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn founding_capacity_at_cap_drops_the_check() {
+        let run = |mut app: App, cap| {
+            set_cap(&mut app, cap);
+            let pos = scene_pos(&app, (20, 60));
+            supplement_at(app, pos, 0.0)
+        };
+        // Control: one free slot admits the same candidate and genome.
+        let (mut app, source) = run(pilot_scene(true), 21);
+        assert_eq!((founders(&app), animals(&mut app)), ((0, 1), 21));
+        assert!(app.world().get::<Microbe>(source).is_none());
+
+        // At or already above the cap, the source is kept and no RNG is drawn.
+        for cap in [19, 20] {
+            let (mut app, source) = run(pilot_scene(true), cap);
+            assert_source_intact(&app, source, (20, 60), 1.0);
+            assert_eq!(animals(&mut app), 20);
+            assert!(rng_state(&app) == rng_state(&run(without_checks(), cap).0));
+        }
+
+        // A slot that opens later is used at the next check, not before.
+        let (mut app, source) = run(pilot_scene(true), 20);
+        set_cap(&mut app, 21);
+        advance(&mut app, 10);
+        hold(&mut app, &[(source, (20, 60))], 3589);
+        assert_eq!(founders(&app), (0, 0));
+        set_nutrients(&mut app, (20, 60), 1.0);
+        advance(&mut app, 1);
+        assert_eq!((founders(&app), animals(&mut app)), ((0, 1), 21));
+        assert!(app.world().get::<Microbe>(source).is_none());
+    }
+
+    /// An ordinary roll and a supplemental candidate at the same check, with
+    /// the veto off so only capacity decides.
+    fn contested_check(cap: usize, blocked: bool) -> (App, Entity) {
+        let mut app = pilot_scene(false);
+        set_cap(&mut app, cap);
+        if blocked {
+            app.world_mut().resource_mut::<WorldGrid>().tile_mut(100, 60).kind =
+                crate::world::TileKind::Stone;
+        }
+        advance(&mut app, 1799);
+        add_ordinary(&mut app, (100, 60));
+        let source = add_candidate(&mut app, (20, 60));
+        advance(&mut app, 1);
+        (app, source)
+    }
+
+    #[test]
+    fn founding_capacity_ordinary_arrival_takes_the_last_slot() {
+        let (mut app, source) = contested_check(21, false);
+        assert_eq!((founders(&app), animals(&mut app)), ((1, 0), 21));
+        assert!(app.world().get::<Microbe>(source).is_some());
+        let (mut app, source) = contested_check(22, false);
+        assert_eq!((founders(&app), animals(&mut app)), ((1, 1), 22));
+        assert!(app.world().get::<Microbe>(source).is_none());
+    }
+
+    #[test]
+    fn founding_capacity_failed_ordinary_arrival_still_reserves_a_slot() {
+        // The slot is counted before placement, so a blocked ordinary arrival
+        // can leave the last slot empty until the next check.
+        let (mut app, source) = contested_check(21, true);
+        assert_source_intact(&app, source, (20, 60), 1.0);
+        assert_eq!(animals(&mut app), 20);
+        let (mut app, _) = contested_check(22, true);
+        assert_eq!((founders(&app), animals(&mut app)), ((0, 1), 21));
+    }
+
+    #[test]
+    fn founding_capacity_counts_births_from_the_same_tick() {
+        // The crowd and mother make 21, and her child makes 22.
+        for (cap, supplements) in [(22, 0), (23, 1)] {
+            let mut app = pilot_scene(true);
+            set_cap(&mut app, cap);
+            let mother = add_mother(&mut app, 0.0);
+            advance(&mut app, 1799);
+            assert_eq!(animals(&mut app), 21);
+            app.world_mut().get_mut::<Energy>(mother).unwrap().current = 1000.0;
+            let source = add_candidate(&mut app, (20, 60));
+            advance(&mut app, 1);
+            assert!(app.world().get::<Energy>(mother).unwrap().current < 1000.0);
+            assert_eq!((founders(&app), animals(&mut app)), ((0, supplements), cap));
+            assert_eq!(app.world().get::<Microbe>(source).is_none(), supplements == 1);
+        }
+    }
+
 '''
 
 
@@ -368,7 +498,8 @@ def main():
     scene = current[current.index(START):current.index(END)]
     target.write_bytes(pilot.replace(ANCHOR, scene + TESTS + ANCHOR).encode())
     return subprocess.run(["cargo", "test", "--locked", "--release", "--lib", "--",
-                           "founding_window", "founding_failure", "founding_pending"],
+                           "founding_window", "founding_failure", "founding_pending",
+                           "founding_capacity"],
                           cwd=trial).returncode
 
 

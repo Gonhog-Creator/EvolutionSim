@@ -6121,6 +6121,34 @@ mod tests {
             .unwrap();
         (pos.0, vel.0, *kind, energy.current)
     }
+
+    fn set_cap(app: &mut App, cap: usize) {
+        app.world_mut()
+            .resource_mut::<Settings>()
+            .simulation
+            .population_cap = cap;
+    }
+
+    /// Every living animal, including the scene's crowd.
+    fn animals(app: &mut App) -> usize {
+        app.world_mut()
+            .query::<&Creature>()
+            .iter(app.world())
+            .count()
+    }
+
+    /// Run reproduction before microbes, as the game does, and add an animal
+    /// in the crowded biome that can give birth once it has enough energy.
+    fn add_mother(app: &mut App, energy: f32) -> Entity {
+        app.add_systems(
+            Update,
+            reproduction_system
+                .after(rebuild_spatial_hash)
+                .before(microbe_system),
+        );
+        let pos = scene_pos(app, (30, 20));
+        spawn_creature(app, pos, energy)
+    }
     // ── End founding window scene ──
 
     #[test]
@@ -6269,6 +6297,91 @@ mod tests {
         assert!(run((20, 60), 35.0) == run((20, 60), 20.0));
         // Control: where there is room, eligibility costs a roll at once.
         assert!(run((100, 60), 35.0)[0] != run((100, 60), 20.0)[0]);
+    }
+
+    /// Two ordinary founding rolls that succeed in the same tick.
+    fn two_ordinary_arrivals(cap: usize) -> App {
+        let mut app = founding_scene();
+        set_cap(&mut app, cap);
+        for y in [40, 80] {
+            let pos = scene_pos(&app, (100, y));
+            spawn_microbe(&mut app, pos, MicrobeType::Photosynthetic, 35.0);
+        }
+        let rng = (0..)
+            .map(ChaCha8Rng::seed_from_u64)
+            .find(|rng| {
+                let mut rng = rng.clone();
+                // Each microbe draws two drifts and then its founding roll.
+                (0..2).all(|_| {
+                    for _ in 0..2 {
+                        let _: f32 = rng.random_range(-1.0..1.0);
+                    }
+                    rng.random_range(0.0f32..1.0) < MICROBE_EVOLUTION_RATE / 60.0 * 0.9
+                })
+            })
+            .unwrap();
+        app.insert_resource(SimRng(rng));
+        advance(&mut app, 1);
+        assert_eq!(founders(&app).1, 0);
+        app
+    }
+
+    #[test]
+    fn default_founding_capacity_allows_arrivals_up_to_the_cap() {
+        let mut app = founding_scene();
+        set_cap(&mut app, 21);
+        add_ordinary(&mut app, (100, 60));
+        advance(&mut app, 1);
+        assert_eq!((founders(&app), animals(&mut app)), ((1, 0), 21));
+
+        // Simultaneous arrivals have no shared per-tick allowance.
+        let mut app = two_ordinary_arrivals(22);
+        assert_eq!((founders(&app), animals(&mut app)), ((2, 0), 22));
+    }
+
+    #[test]
+    fn default_founding_capacity_used_by_founder_blocks_next_birth() {
+        for (cap, births) in [(22, 0), (23, 1)] {
+            let mut app = founding_scene();
+            set_cap(&mut app, cap);
+            let mother = add_mother(&mut app, 0.0);
+            add_ordinary(&mut app, (100, 60));
+            advance(&mut app, 1);
+            assert_eq!((founders(&app), animals(&mut app)), ((1, 0), 22));
+
+            app.world_mut().get_mut::<Energy>(mother).unwrap().current = 1000.0;
+            advance(&mut app, 1);
+            assert_eq!(animals(&mut app), 22 + births);
+            let energy = app.world().get::<Energy>(mother).unwrap().current;
+            assert_eq!(energy < 1000.0, births == 1, "cap {cap}: {energy}");
+        }
+    }
+
+    /// KNOWN GAP (ECO-10C): microbe_system never reads population_cap. Remove
+    /// should_panic once ordinary founders respect it.
+    #[test]
+    #[should_panic(expected = "ordinary founder exceeded a full population cap")]
+    fn default_founding_capacity_holds_at_a_full_cap() {
+        let mut app = founding_scene();
+        set_cap(&mut app, 20);
+        add_ordinary(&mut app, (100, 60));
+        advance(&mut app, 1);
+        assert!(
+            animals(&mut app) <= 20,
+            "ordinary founder exceeded a full population cap"
+        );
+    }
+
+    /// KNOWN GAP (ECO-10C): as above, with two arrivals for one free slot. A
+    /// check made once per tick would not fix this case.
+    #[test]
+    #[should_panic(expected = "simultaneous founders exceeded the population cap")]
+    fn default_founding_capacity_holds_for_simultaneous_arrivals() {
+        let mut app = two_ordinary_arrivals(21);
+        assert!(
+            animals(&mut app) <= 21,
+            "simultaneous founders exceeded the population cap"
+        );
     }
 
     #[test]

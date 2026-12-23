@@ -648,7 +648,7 @@ The tests record current pilot behavior where the description above leaves room 
 - **What is vetoed.** Only supplements. Ordinary founders always proceed, whatever the window says.
 - **What starts the window.** Only a successful ordinary founder. Supplements and ordinary rolls that fail placement do not.
 
-Decide whether these are the intended rules before desktop integration. Pending arrivals at the population cap remain untested. [Pending arrival tests](#pending-arrival-tests) cover save continuity.
+Decide whether these are the intended rules before desktop integration. [Pending arrival tests](#pending-arrival-tests) cover save continuity and [capacity tests](#capacity-tests) cover the population cap.
 
 ### Failed placement tests
 
@@ -660,7 +660,7 @@ The same script covers the pilot with `founding_failure` tests. Two `default_fou
 - **Retry.** After the space opens, the same source can still found. A failed supplement waits for the next scheduled check.
 - **Known gap.** One test in each suite asserts that the failure is logged and is marked `should_panic`. It will start failing once logging is added. Remove the marker then.
 
-Rejections at the population cap, or because another animal is too close to the final position, remain untested. Add a failure count or log entry before desktop integration.
+[Capacity tests](#capacity-tests) cover rejections at the population cap. Rejections because another animal is too close to the final position remain untested. Add a failure count or log entry before desktop integration.
 
 ### Pending arrival tests
 
@@ -682,6 +682,20 @@ Five behaviors fail the requirement. Each has a `should_panic` test. Remove the 
 | Microbial respawn timer is not saved | Desktop game | The RNG stream diverges after a load. In the test scene, saved at tick 100, it differs from tick 121 |
 
 Before desktop integration, move the clock and veto time out of system-local state and save them. Candidate ranking uses entity IDs, which a load reassigns, so the choice among several candidates may also change. That case is untested.
+
+### Capacity tests
+
+**Supplements respect the population cap. Ordinary founders do not, in either the desktop game or the pilot.** `microbe_system` never reads `population_cap` for an ordinary founder. Its only limit is fewer than 20 animals in the biome, counted once per tick.
+
+Neither version has a stored budget of supplementary roots. The pilot's limit is one supplement per scheduled check, with no lifetime total. The pilot tests are named `founding_capacity` in the same script. The desktop tests are named `default_founding_capacity` in [sim.rs](../src/sim.rs).
+
+- **One per check.** With three qualified sources, each check places one. The others keep their energy and wait for a later check.
+- **At or above the cap.** The check is dropped, the source survives and no RNG is drawn. A slot that opens later is used at the next check.
+- **Last slot.** An ordinary founder or a birth in the same tick takes it before the supplement.
+- **Failed ordinary placement.** An ordinary arrival counts toward the cap before it is placed. If it is then blocked, the supplement is still dropped and the last slot stays empty.
+- **Births.** In the desktop game, a founder that fills the last slot blocks the next birth, and the mother is not charged.
+
+Two desktop tests are marked `should_panic` for the known gap: one arrival at a full cap, and two simultaneous arrivals for one free slot. Remove the markers once ordinary founders respect the cap. A fix must count founders already placed in the tick. Decide first whether a full world should admit founders, because a fix changes the simulation rules.
 
 ### Repeat the quiet-minute comparison
 
