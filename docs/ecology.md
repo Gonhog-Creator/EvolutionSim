@@ -606,3 +606,43 @@ python interval_analysis.py .
 ```
 
 The runner builds a release test executable offline and launches four copies with different environment settings. The analysis checks the earlier six seeds in both controls, equal first-minute biological summaries between intervals for all twelve seeds, no supplementary arrivals in controls, scheduled arrival times, slot counts at admission, and reconciliation of living family counts. No desktop files or saves are needed for the experiment.
+
+## ECO-10C founding after a quiet minute
+
+**Advance the quiet-minute rule to integration testing.** Across twelve ten-minute seeds it retained 24 supplementary families, the same as the unrestricted 60-second pilot, with 85 introductions instead of 108. The game still uses its original rules. This experiment does not establish a reliable improvement in original-family survival.
+
+Each world checks once a minute starting at second 30. The gap variant skips a check if an ordinary microbial founder succeeded during the preceding 3,600 fixed ticks. A same-tick ordinary success also vetoes the supplement before consumption. The first check sees only 30 seconds of history. The rule is global. It uses the previous experiment's ranked candidate selection, nutrient requirement, placement and 150-unit clearance. The closed control admits no founders.
+
+| Across twelve seeds | Normal open | Every minute | Quiet minute | Closed |
+|---|---:|---:|---:|---:|
+| Ordinary / supplemental arrivals | 153 / 0 | 131 / 108 | 143 / 85 | 0 / 0 |
+| Original roots still represented out of 768 | 39 | 36 | 40 | 45 |
+| Ordinary / supplemental roots still represented | 31 / 0 | 27 / 24 | 26 / 24 | 0 / 0 |
+| All surviving roots | 70 | 87 | 90 | 45 |
+| Occupied regions at minute ten | 291 | 389 | 336 | 209 |
+| Regions occupied only by supplemental families | 0 | 36 | 33 | 0 |
+| Initial-family starvation deaths per animal-minute | 0.441 | 0.460 | 0.458 | 0.428 |
+| Reproduction cap ticks | 41626 | 40950 | 32992 | 30569 |
+| Mean update microseconds | 625 | 617 | 608 | 595 |
+
+Relative to normal open runs, the gap variant increased total surviving roots in eight seeds and decreased them in two. Original roots increased in four and decreased in five. The starvation rate increased in six and fell in six. Only one seed accounted for the reduction in cap time relative to unrestricted pulses. Concurrent headless runs share hardware and include diagnostic work. Timing differences do not establish a speedup.
+
+At minute ten, supplemental families occupied 39 regions in the gap runs. They shared six with initial families and none with ordinary newcomers. A region is a 12 by 12 tile square. One snapshot does not demonstrate continuous occupation or show whether the same square would have been empty without intervention. Seed 42 contributed 37 of 64 living supplemental animals. Changes to shared simulation RNG after successful founding can alter other families.
+
+At age 90 seconds, 36/78 gap and 46/101 unrestricted supplemental families remained. At age 270 seconds the counts were 17/49 and 24/71. Only cohorts with sufficient follow-up enter each denominator. Additional arrivals are aligned with minute censuses at those ages. Ordinary arrivals use the next whole-minute census at or after the indicated age.
+
+**Next step.** In an isolated branch test simultaneous ordinary arrivals, failed placement without source consumption, capacity with pending births, and exact 3,600-tick expiry. Verify deterministic selection and persistence of the cooldown and pulse phase across capture and both restore paths. Check paused and accelerated play. Keep the desktop default unchanged pending those checks. Then repeat on longer, held-out seeds and revisit feeding and signal costs.
+
+### Repeat the quiet-minute comparison
+
+Use a fresh d4b24b0 archive under trial. Put local_probe.py, interval_probe.py, gate_windows.py and persistence.py from the persistence experiment directory beside [gap_probe.py](../experiments/reef/persistence/gap_probe.py), [gap_run.py](../experiments/reef/persistence/gap_run.py) and [gap_analysis.py](../experiments/reef/persistence/gap_analysis.py). Include interval_base.log, interval_fast.log and interval_closed.log from the previous comparison. Run the following from scratch with Python assertions enabled, checking each command succeeds.
+
+```powershell
+python local_probe.py
+python interval_probe.py
+python gap_probe.py
+python gap_run.py
+python gap_analysis.py .
+```
+
+All three unchanged arms reproduced prior biological summaries. The analysis checks founder timestamps, the veto interval, admission counts and per-minute population reconciliation. See [seed results](../experiments/reef/persistence/gap_results.csv), [mutually exclusive region categories](../experiments/reef/persistence/gap_coverage.csv) and [arrival outcomes](../experiments/reef/persistence/gap_arrivals.csv). The recent column counts scheduled checks with an ordinary arrival in the preceding minute. Blank age fields indicate incomplete follow-up.
