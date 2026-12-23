@@ -528,3 +528,46 @@ Draws are successful random rolls before placement. Solid and no_fit count place
 ### Repeating the supply audit
 
 Follow the charged reach recipe on d4b24b0 to obtain after_charge_1.log and after_charge_0.log. On another clean copy of that commit under trial run [supply_probe.py](../experiments/reef/persistence/supply_probe.py) from the parent. Use only the 120 by 120 reef_trial with REEF_BUDGET=1, ten minutes, the same six seeds and modes, and prefix supply. Run python supply.py . with [supply.py](../experiments/reef/persistence/supply.py), gate_windows.py and persistence.py beside all four logs. Leave assertions enabled. This is a diagnostic archive only. Counters use fixed arrays sized for this chamber.
+
+## ECO-10C local founding pilot
+
+In six ten-minute open runs, the pilot added 52 founders across all six seeds. Seeds 42 and 7 previously had no arrivals. They gained seven and six respectively. At minute ten, one supplementary family remained in each of those two seeds, with 52 animals in seed 42 and one in seed 7. The default game is unchanged.
+
+| Across six seeds | Normal open | Local pilot | Closed |
+|---|---:|---:|---:|
+| Ordinary / supplementary founders | 61 / 0 | 93 / 52 | 0 / 0 |
+| Initial roots at minute ten | 25 | 25 | 30 |
+| Animals from initial roots | 658 | 590 | 685 |
+| Animals from later roots | 338 | 132 | 0 |
+| Occupied regions at minute ten, summed | 159 | 198 | 121 |
+| Reproduction cap ticks out of 216,000 | 24,421 | 26,076 | 18,018 |
+| Initial-family starvation deaths per animal-minute | 0.489 | 0.512 | 0.480 |
+| Mean update time in microseconds | 483 | 460 | 451 |
+
+Fifteen supplementary families had 93 living animals at minute ten. Comparing at equal ages, 33/52 were represented after 30 seconds, 21/48 after 90, 16/43 after 150 and 10/35 after 270. Denominators count only arrivals with enough follow-up. Final regional coverage increased in five seeds. Initial roots rose from one to three in 2026 but fell from six to four in 99. Seed 2026 went from 299 ordinary-founder animals to 14, explaining much of the population swing. Added genome draws change the subsequent random sequence. The runs do not isolate competition from randomness or establish a speedup. All six control and six closed runs reproduced the earlier biological summaries.
+
+**Decision.** Keep the pilot experimental. Compare 60 and 120 second intervals on at least twelve paired seeds, including the existing six. Report equal-age persistence, territory, starvation, cap time and per-seed variation. Replace low-ID selection with deterministic ranked sampling keyed by seed and pulse. Check placement failure, simultaneous ordinary arrivals and save/restore before any desktop integration. The experimental clock is not saved.
+
+The probe runs at seconds 30, 90 and every 60 seconds thereafter. It considers only microbes already excluded by the 20-animal biome rule, with at least 30 stored energy after clone costs, a nutrient fraction of at least 0.5, and no animal within 150 world units. It uses actual distances at both the source and the final candidate position. It checks the usual collider placement, accounts for pending normal founders and consumes the microbe only on successful placement. It retains the existing diet and genome draws. It chooses at most one candidate by sorting entity IDs and indexing by elapsed whole minutes modulo candidate count. This deterministic choice can favor low IDs. The scan is intended for isolated measurement only.
+
+[Per-seed results](../experiments/reef/persistence/local_founding.csv) separate initial imports, ordinary founders and supplementary founders by lineage root. Animals include descendants. The [arrival table](../experiments/reef/persistence/local_arrivals.csv) gives the live family count at each minute boundary. Zero before arrival is expected. Earlier arrivals face more time at risk. Occupied samples sum the number of distinct 12 by 12 tile regions containing animals at each minute boundary. Cap ticks count reproduction returning early at 300 animals. Timing covers instrumented headless updates, excludes the minute-end census and can vary with background load.
+
+### Repeat the local pilot
+
+In a fresh scratch directory extract d4b24b0 into trial. Copy [local_probe.py](../experiments/reef/persistence/local_probe.py), [local_founding.py](../experiments/reef/persistence/local_founding.py), persistence.py and gate_windows.py beside trial. Include the two after_charge logs from the charged reach recipe. Run the following from scratch in PowerShell. Assertions check the open baseline and closed control against prior biological summaries, the arrival ceiling and the final population split.
+
+```powershell
+python local_probe.py
+if ($LASTEXITCODE) { throw "Probe insertion failed" }
+$env:REEF_SEEDS='42,777,2026,7,99,31337'
+$env:REEF_MINUTES='10'
+$env:REEF_BUDGET='1'
+$env:REEF_TRACE=$null
+foreach ($v in 'control','local','closed') {
+    $env:REEF_LOCAL=if ($v -eq 'control') {'0'} else {'1'}
+    $env:REEF_CLOSED=if ($v -eq 'closed') {'1'} else {'0'}
+    cargo test --manifest-path trial/Cargo.toml --release --offline --locked --lib reef_trial -- --ignored --nocapture *> "patch_$v.log"
+    if ($LASTEXITCODE) { throw "Trial failed" }
+}
+python local_founding.py .
+```
