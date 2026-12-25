@@ -669,9 +669,10 @@ The same script covers the pilot with `founding_failure` tests. Two `default_fou
 The pilot tests are named `founding_pending` in the same script. The desktop tests are in [sim.rs](../src/sim.rs) and [save.rs](../src/save.rs).
 
 - **Source and RNG.** Position, velocity, type, energy, tile nutrients and exact RNG state survive the disk capture and both restore paths. In the desktop game a blocked source that gets space right after a load produces the same founder as the uninterrupted run.
+- **Respawn timer.** The desktop game saves the microbial respawn timer, so the RNG stream continues unchanged after a load. In the test scene, saved at tick 100, every tick through 140 matches the uninterrupted run. Restarting the timer makes the streams differ. Saves without the timer load with zero, as do negative or non-finite values. A new world also starts at zero.
 - **Waiting costs no supplement draws.** Until placement, the pilot's RNG stream matches a run with checks disabled. This includes a vetoed check and a source inside stone. An ordinary source with room in its biome does use one founding roll per tick.
 
-Five behaviors fail the requirement. Each has a `should_panic` test. Remove the marker when the behavior is fixed.
+Four behaviors fail the requirement, all in the pilot. Each has a `should_panic` test. Remove the marker when the behavior is fixed.
 
 | Known gap | Where | Effect |
 |---|---|---|
@@ -679,7 +680,6 @@ Five behaviors fail the requirement. Each has a `should_panic` test. Remove the 
 | Check clock is not rewound | Pilot | Loading into a running session keeps the later clock |
 | Last ordinary arrival is not saved | Pilot | A supplement that should be vetoed proceeds |
 | A founder too large for the space draws its genome before rejection | Pilot | An unplaced arrival advances the RNG. The desktop game uses the same order for ordinary founders |
-| Microbial respawn timer is not saved | Desktop game | The RNG stream diverges after a load. In the test scene, saved at tick 100, it differs from tick 121 |
 
 Before desktop integration, move the clock and veto time out of system-local state and save them. Candidate ranking uses entity IDs, which a load reassigns, so the choice among several candidates may also change. That case is untested.
 

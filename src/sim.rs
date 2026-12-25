@@ -163,16 +163,35 @@ const PHOTOSYNTHESIS_RATE: f32 = 0.8;
 pub struct MicrobeLocal {
     nearby_buf: Vec<Entity>,
     biome_counts: HashMap<Biome, usize>,
-    respawn_accum: f32,
 }
 
-/// Read-only environmental resources grouped to keep microbe_system under the
-/// 16-element SystemParam tuple limit.
+/// Fractional microbes owed by the respawn rule in `microbe_system`. It decides
+/// when respawn draws from `SimRng`, so saves must carry it.
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq)]
+pub struct MicrobeRespawnTimer(pub f32);
+
+impl MicrobeRespawnTimer {
+    /// Timer from a save. A damaged value restarts at zero, since NaN would
+    /// stop respawn for good. Large values are legitimate: the timer keeps
+    /// growing while no tile can support a microbe.
+    pub(crate) fn from_save(value: f32) -> Self {
+        if value.is_finite() && value >= 0.0 {
+            Self(value)
+        } else {
+            warn!("load: resetting invalid microbe respawn timer {value}");
+            Self::default()
+        }
+    }
+}
+
 #[derive(Resource)]
 struct ClosedFounders;
 
+/// Resources grouped to keep microbe_system under the 16-element SystemParam
+/// tuple limit.
 #[derive(SystemParam)]
 pub struct MicrobeEnv<'w> {
+    respawn: ResMut<'w, MicrobeRespawnTimer>,
     closed: Option<Res<'w, ClosedFounders>>,
     light_grid: Res<'w, LightGrid>,
     spatial: Res<'w, SpatialHash>,
@@ -239,6 +258,7 @@ impl Plugin for SimulationPlugin {
             .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
             .init_resource::<InnovationTracker>()
             .init_resource::<NeatSpeciation>()
+            .init_resource::<MicrobeRespawnTimer>()
             .insert_resource(crate::neat::BrainLevelUnlock::default_progression())
             .add_systems(
                 OnEnter(AppState::InGame),
@@ -391,6 +411,7 @@ pub(crate) fn spawn_initial_microbes(
     }
     *analytics = default();
     *stats = default();
+    commands.insert_resource(MicrobeRespawnTimer::default());
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let w = settings.simulation.world_tiles_width;
@@ -1806,7 +1827,7 @@ pub fn microbe_system(
     mut commands: Commands,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
-    env: MicrobeEnv,
+    mut env: MicrobeEnv,
     settings: Res<Settings>,
     mut rng: ResMut<SimRng>,
     mut stats: ResMut<SimStats>,
@@ -1831,8 +1852,8 @@ pub fn microbe_system(
     let MicrobeLocal {
         nearby_buf,
         biome_counts,
-        respawn_accum,
     } = &mut *local;
+    let respawn_accum = &mut env.respawn.0;
     let _start = std::time::Instant::now();
     let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
@@ -3216,6 +3237,7 @@ mod tests {
             .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))
             .init_resource::<InnovationTracker>()
             .init_resource::<NeatSpeciation>()
+            .init_resource::<MicrobeRespawnTimer>()
             .init_resource::<BrainLevelUnlock>()
             .insert_resource(WorldGrid::new(120, 120))
             .insert_resource(LightGrid::new(120, 120))
@@ -6257,24 +6279,39 @@ mod tests {
         assert_eq!(original, restored);
     }
 
-    /// KNOWN GAP (ECO-10C): microbe_system keeps its respawn timer in local
-    /// state that saves omit, so respawn draws start late after a load. Remove
-    /// should_panic once the timer is saved.
     #[test]
-    #[should_panic(expected = "respawn timer lost on load")]
     fn default_founding_rng_stream_continues_after_load() {
         let mut app = founding_scene();
         let pos = scene_pos(&app, (20, 60));
         spawn_microbe(&mut app, pos, MicrobeType::Nutrient, 35.0);
         advance(&mut app, 100);
+        let timer = *app.world().resource::<MicrobeRespawnTimer>();
+        assert!(timer.0 > 0.0 && timer.0 < 1.0, "{timer:?}");
         let mut loaded = founding_scene();
-        transfer(&mut app, &mut loaded);
-        assert_eq!(rng_state(&app), rng_state(&loaded));
-        advance(&mut app, 40);
-        advance(&mut loaded, 40);
+        // The control restarts the timer, as loads did before it was saved.
+        let mut restarted = founding_scene();
+        for into in [&mut loaded, &mut restarted] {
+            transfer(&mut app, into);
+            assert_eq!(rng_state(&app), rng_state(into));
+            assert_eq!(*into.world().resource::<MicrobeRespawnTimer>(), timer);
+        }
+        restarted.insert_resource(MicrobeRespawnTimer::default());
+        for tick in 101..=140 {
+            advance(&mut app, 1);
+            advance(&mut loaded, 1);
+            advance(&mut restarted, 1);
+            assert!(
+                rng_state(&app) == rng_state(&loaded),
+                "respawn timer lost on load, tick {tick}"
+            );
+            assert_eq!(
+                app.world().resource::<MicrobeRespawnTimer>(),
+                loaded.world().resource::<MicrobeRespawnTimer>()
+            );
+        }
         assert!(
-            rng_state(&app) == rng_state(&loaded),
-            "respawn timer lost on load"
+            rng_state(&app) != rng_state(&restarted),
+            "the window must include a respawn draw"
         );
     }
 
@@ -6640,6 +6677,17 @@ mod tests {
             for tx in 0..grid.width {
                 assert_eq!(grid.tile(tx, ty).nutrients, 1.0, "tiles untouched");
             }
+        }
+    }
+
+    #[test]
+    fn new_world_resets_respawn_timer_and_loaded_world_keeps_it() {
+        for (loaded, expected) in [(false, 0.0), (true, 3.5)] {
+            let mut app = seeding_app(loaded);
+            app.insert_resource(MicrobeRespawnTimer(3.5));
+            app.update();
+            let timer = app.world().resource::<MicrobeRespawnTimer>().0;
+            assert_eq!(timer, expected, "loaded: {loaded}");
         }
     }
 
