@@ -4,7 +4,7 @@ import os, subprocess, shutil, sys
 from PIL import Image, ImageDraw, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
-SCENES = dict(creatures="creatures", plants="plants", world="world", tiles="tiles", ui="ui_gallery", swimmers="swimmers", menu="menu", worldgen="worldgen")
+SCENES = dict(creatures="creatures", plants="plants", world="world", tiles="tiles", ui="ui_gallery", swimmers="swimmers", menu="menu", worldgen="worldgen", reef="reef")
 
 def contact_sheet(paths, output):
     sheet = Image.new('RGB', (1280, 392*((len(paths)+1)//2)), '#091624')

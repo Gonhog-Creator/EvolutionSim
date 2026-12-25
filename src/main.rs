@@ -1,8 +1,8 @@
 use bevy::prelude::*;
 use bevy::window::{PresentMode, WindowResolution};
 use evolution_sim::{
-    analytics, camera, charts, config, creature_inspect, plants, save, sim, state, ui, world,
-    world_gen, world_mesh,
+    analytics, camera, charts, config, creature_inspect, lighting, plants, save, sim, state, ui,
+    world, world_gen, world_mesh,
 };
 use std::time::Duration;
 
@@ -96,6 +96,7 @@ fn main() {
             creature_inspect::CreatureInspectPlugin,
             world_gen::WorldGenPlugin,
             bevy::sprite_render::Material2dPlugin::<world_mesh::TerrainMaterial>::default(),
+            lighting::EntityLightPlugin,
         ))
         .run();
 }

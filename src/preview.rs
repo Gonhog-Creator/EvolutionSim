@@ -46,6 +46,7 @@ pub fn preview_app(title: impl Into<String>, width: u32, height: u32, clear: Col
     .add_plugins(bevy::sprite_render::Material2dPlugin::<
         crate::world_mesh::TerrainMaterial,
     >::default())
+    .add_plugins(crate::lighting::EntityLightPlugin)
     .add_systems(PreStartup, load_preview_assets)
     .add_systems(
         Update,

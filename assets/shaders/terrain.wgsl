@@ -167,8 +167,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let t = globals.time;
     let shore = edge.solid - SHORE;
     let coverage = smoothstep(-pixel, pixel, shore);
-    // Overlap neighbours by a pixel so that water never shows through a joint.
-    let ragged = edge.margin + (noise(raw * 7.0) - 0.5) * 0.16;
+    // Noise only ever extends a material. Neighbours therefore overlap and the
+    // upper layer decides the joint, leaving no gap for the backdrop.
+    let ragged = edge.margin + noise(raw * 7.0) * 0.16;
     let joint = smoothstep(-2.0 * pixel - 0.03, 0.0, ragged);
     let alpha = coverage * joint;
     if (alpha <= 0.002) { discard; }

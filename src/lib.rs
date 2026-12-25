@@ -11,6 +11,7 @@ pub mod creature_inspect;
 pub mod genome;
 pub mod journal;
 pub mod lab;
+pub mod lighting;
 pub mod lineage;
 pub mod neat;
 pub mod neural;

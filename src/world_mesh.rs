@@ -191,15 +191,17 @@ fn visual_id(kind: TileKind) -> u8 {
 
 /// World-sized maps shared by all terrain materials, plus the CPU side of the
 /// light map. Presentation only: nothing here is read by the simulation.
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct TerrainMaps {
-    light: Handle<Image>,
+    pub(crate) light: Handle<Image>,
     materials: Vec<Handle<TerrainMaterial>>,
     /// Static light from magma, heat sources and glowstone.
     glow: Vec<Vec3>,
     /// Currently displayed light, eased towards the simulated value.
-    shown: Vec<Vec4>,
+    pub(crate) shown: Vec<Vec4>,
     next_update: f32,
+    /// Bumped on every upload so that dependants can refresh.
+    pub(crate) uploads: u32,
 }
 
 /// Seconds of real time between light map uploads.
@@ -372,6 +374,7 @@ fn spawn_terrain_meshes_impl(
         glow: glow_field(&grid),
         shown: Vec::new(),
         next_update: 0.0,
+        uploads: 0,
     });
 }
 
@@ -622,6 +625,7 @@ pub fn update_terrain_light(
                 .map(|v| (v * 255.0).round() as u8)
         })
         .collect();
+    maps.uploads = maps.uploads.wrapping_add(1);
     if let Some(image) = images.get_mut(&maps.light) {
         image.data = Some(bytes);
     }
