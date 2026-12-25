@@ -759,7 +759,10 @@ fn place_biome_solids(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) {
         }
     }
 
-    for (&biome, tiles) in &biome_tiles {
+    // Hash order differs per map. Sort before drawing random numbers.
+    let mut biome_tiles: Vec<_> = biome_tiles.into_iter().collect();
+    biome_tiles.sort_by_key(|(biome, _)| *biome as i32);
+    for &(biome, ref tiles) in &biome_tiles {
         let wall_options = biome.wall_tiles();
         if wall_options.is_empty() || tiles.is_empty() {
             continue;
@@ -853,7 +856,10 @@ fn place_oval_blobs(grid: &mut WorldGrid, rng: &mut StdRng) {
         }
     }
 
-    for (&biome, tiles) in &biome_tiles {
+    // Hash order differs per map. Sort before drawing random numbers.
+    let mut biome_tiles: Vec<_> = biome_tiles.into_iter().collect();
+    biome_tiles.sort_by_key(|(biome, _)| *biome as i32);
+    for &(biome, ref tiles) in &biome_tiles {
         let wall_options = biome.wall_tiles();
         if wall_options.is_empty() || tiles.is_empty() {
             continue;
@@ -1095,6 +1101,25 @@ mod tests {
         }
         assert!(count > 0, "missing biome {biome:?}");
         total as f32 / count as f32 / grid.height as f32
+    }
+
+    #[test]
+    fn a_seed_always_generates_the_same_world() {
+        let tiles = |seed| {
+            let grid = generated_world(seed);
+            (0..grid.width * grid.height)
+                .map(|i| {
+                    let tile = grid.tile(i % grid.width, i / grid.width);
+                    (tile.kind, tile.biome, tile.terrain_flags)
+                })
+                .collect::<Vec<_>>()
+        };
+        for seed in [42, 777] {
+            let first = tiles(seed);
+            for _ in 0..4 {
+                assert!(first == tiles(seed), "seed {seed} changed between runs");
+            }
+        }
     }
 
     #[test]
