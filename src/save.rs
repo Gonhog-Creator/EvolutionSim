@@ -16,6 +16,7 @@ use crate::genome::{Genome, PlantGenome, PlantSpeciesId};
 use crate::lineage::Lineage;
 use crate::neat::{BrainLevelUnlock, InnovationTracker, NeatSpeciation};
 use crate::plants::{self, BudTimer};
+use crate::sim::MicrobeRespawnTimer;
 use crate::state::{
     AppState, Paused, PerformanceMetrics, SimLog, SimSpeed, SimStats, SystemTimings, UpsTracker,
     sim_active,
@@ -280,6 +281,9 @@ pub(crate) struct SaveData {
     innovation_tracker: InnovationTracker,
     #[serde(default)]
     neat_speciation: NeatSpeciation,
+    /// Fractional microbial respawn. Older saves omit it and restart at zero.
+    #[serde(default)]
+    microbe_respawn_timer: f32,
 }
 
 /// Capture the full simulation state into a `SaveData` without writing to disk.
@@ -293,6 +297,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
     let brain_level_unlock = *world.resource::<BrainLevelUnlock>();
     let innovation_tracker = world.resource::<InnovationTracker>().clone();
     let neat_speciation = world.resource::<NeatSpeciation>().clone();
+    let microbe_respawn_timer = world.resource::<MicrobeRespawnTimer>().0;
     let world_record = {
         let grid = world.resource::<WorldGrid>();
         let (w, h, tiles) = grid.export_tiles();
@@ -525,6 +530,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         brain_level_unlock,
         innovation_tracker,
         neat_speciation,
+        microbe_respawn_timer,
     }
 }
 
@@ -654,6 +660,7 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
     world.insert_resource(data.brain_level_unlock);
     world.insert_resource(data.innovation_tracker.clone());
     world.insert_resource(data.neat_speciation.clone());
+    world.insert_resource(MicrobeRespawnTimer::from_save(data.microbe_respawn_timer));
 
     // Restore creatures.
     let mut load_rng = StdRng::seed_from_u64(0);
@@ -1150,6 +1157,7 @@ impl Plugin for SavePlugin {
 fn build_save_data(
     settings: &Settings,
     rng: &crate::sim::SimRng,
+    respawn: &MicrobeRespawnTimer,
     stats: &SimStats,
     analytics: &AnalyticsData,
     performance_metrics: &PerformanceMetrics,
@@ -1385,6 +1393,7 @@ fn build_save_data(
         brain_level_unlock: *brain_level_unlock,
         innovation_tracker: innovation_tracker.clone(),
         neat_speciation: neat_speciation.clone(),
+        microbe_respawn_timer: respawn.0,
     }
 }
 
@@ -1422,7 +1431,7 @@ fn autosave_system(
     stats: Res<SimStats>,
     mut timer: ResMut<AutosaveTimer>,
     mut slot: ResMut<AutosaveSlot>,
-    rng: Res<crate::sim::SimRng>,
+    (rng, respawn): (Res<crate::sim::SimRng>, Res<MicrobeRespawnTimer>),
     analytics: Res<AnalyticsData>,
     performance_metrics: Res<PerformanceMetrics>,
     brain_level_unlock: Res<BrainLevelUnlock>,
@@ -1493,6 +1502,7 @@ fn autosave_system(
     let data = build_save_data(
         &settings,
         &rng,
+        &respawn,
         &stats,
         &analytics,
         &performance_metrics,
@@ -1534,7 +1544,8 @@ fn handle_save_request(
     mut save_request: ResMut<SaveRequest>,
     keys: Res<ButtonInput<KeyCode>>,
     mut next_state: ResMut<NextState<AppState>>,
-    rng: Res<crate::sim::SimRng>,
+    // Paired to stay within Bevy's 16-parameter limit.
+    (rng, respawn): (Res<crate::sim::SimRng>, Res<MicrobeRespawnTimer>),
     stats: Res<SimStats>,
     analytics: Res<AnalyticsData>,
     performance_metrics: Res<PerformanceMetrics>,
@@ -1598,6 +1609,7 @@ fn handle_save_request(
     let data = build_save_data(
         &settings,
         &rng,
+        &respawn,
         &stats,
         &analytics,
         &performance_metrics,
@@ -1744,6 +1756,7 @@ fn load_system(
     mut log: ResMut<SimLog>,
     mut analytics: ResMut<AnalyticsData>,
     mut rng: ResMut<crate::sim::SimRng>,
+    mut respawn: ResMut<MicrobeRespawnTimer>,
     mut pending_load: ResMut<PendingLoad>,
     mut loaded: ResMut<LoadedFromSave>,
     food_textures: Res<FoodTextures>,
@@ -2059,6 +2072,7 @@ fn load_system(
     *stats = data.stats.clone();
     *analytics = data.analytics.clone();
     *rng = data.rng.clone();
+    *respawn = MicrobeRespawnTimer::from_save(data.microbe_respawn_timer);
     loaded.0 = true;
     let stem_count = data.stems.len();
     info!(
@@ -2742,6 +2756,7 @@ mod tests {
             brain_level_unlock: BrainLevelUnlock::default_progression(),
             innovation_tracker: InnovationTracker::default(),
             neat_speciation: NeatSpeciation::default(),
+            microbe_respawn_timer: 0.0,
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2785,6 +2800,7 @@ mod tests {
             brain_level_unlock: BrainLevelUnlock::default_progression(),
             innovation_tracker: InnovationTracker::default(),
             neat_speciation: NeatSpeciation::default(),
+            microbe_respawn_timer: 0.0,
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2825,6 +2841,7 @@ mod tests {
             brain_level_unlock: BrainLevelUnlock::default_progression(),
             innovation_tracker: InnovationTracker::default(),
             neat_speciation: NeatSpeciation::default(),
+            microbe_respawn_timer: 0.0,
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2867,6 +2884,7 @@ mod tests {
             brain_level_unlock: BrainLevelUnlock::default_progression(),
             innovation_tracker: InnovationTracker::default(),
             neat_speciation: NeatSpeciation::default(),
+            microbe_respawn_timer: 0.0,
         };
 
         assert!(verify_save_version(&make_data(SAVE_VERSION), &mut log, 0.0));
@@ -3197,6 +3215,7 @@ mod tests {
             brain_level_unlock: BrainLevelUnlock::default_progression(),
             innovation_tracker: InnovationTracker::default(),
             neat_speciation: NeatSpeciation::default(),
+            microbe_respawn_timer: 0.0,
         }
     }
 
@@ -3267,6 +3286,258 @@ mod tests {
         assert!(!marked, "records without the flag restore as edible");
     }
 
+    /// Run the capture used by manual saves and autosaves.
+    fn capture_for_disk(
+        settings: Res<Settings>,
+        rng: Res<crate::sim::SimRng>,
+        respawn: Res<MicrobeRespawnTimer>,
+        stats: Res<SimStats>,
+        analytics: Res<AnalyticsData>,
+        metrics: Res<PerformanceMetrics>,
+        unlock: Res<BrainLevelUnlock>,
+        innovations: Res<InnovationTracker>,
+        speciation: Res<NeatSpeciation>,
+        grid: Res<WorldGrid>,
+        creatures: Query<
+            (
+                &CreatureGenome,
+                &Position,
+                &Velocity,
+                &Energy,
+                &Age,
+                &JuvenileState,
+                &Health,
+                &DietaryLock,
+                &CreatureBrain,
+                &CreatureMemory,
+                &Lineage,
+                &crate::genome::SpeciesId,
+            ),
+            With<Creature>,
+        >,
+        plants: Query<
+            (
+                Entity,
+                &PlantSpecies,
+                &Position,
+                &crate::components::PlantGenome,
+                &PlantGrowth,
+                &BudTimer,
+                Option<&StemSkeleton>,
+                Option<&PlantOrientation>,
+            ),
+            With<Plant>,
+        >,
+        stems: Query<(&StemSegment, &Position, &StemColor)>,
+        buds: Query<(
+            &FoodBud,
+            &Position,
+            &Sprite,
+            Option<&FoodCluster>,
+            Option<&Inedible>,
+        )>,
+        microbes: Query<(&Position, &Velocity, &Energy, &MicrobeType), With<Microbe>>,
+        spores: Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
+    ) -> SaveData {
+        build_save_data(
+            &settings,
+            &rng,
+            &respawn,
+            &stats,
+            &analytics,
+            &metrics,
+            &unlock,
+            &innovations,
+            &speciation,
+            &grid,
+            &creatures,
+            &plants,
+            &stems,
+            &buds,
+            &microbes,
+            &spores,
+        )
+    }
+
+    /// World with the resources needed by every restore path.
+    fn bare_world() -> World {
+        let mut world = World::new();
+        world.insert_resource(Settings::default());
+        world.insert_resource(FoodTextures {
+            plant: default(),
+            meat: default(),
+            meat_decay: core::array::from_fn(|_| default()),
+            spore: default(),
+        });
+        world.insert_resource(crate::components::CreatureTextures {
+            body: default(),
+            segment: default(),
+            tail: default(),
+            fin: default(),
+            microbe: default(),
+            microbe_phototroph: default(),
+            microbe_chemotroph: default(),
+        });
+        world.insert_resource(SimSpeed(1.0));
+        world.init_resource::<PerformanceMetrics>();
+        world.init_resource::<SimStats>();
+        world.init_resource::<SimLog>();
+        world.init_resource::<PendingLoad>();
+        world.init_resource::<LoadedFromSave>();
+        world.init_resource::<Paused>();
+        world.init_resource::<ButtonInput<KeyCode>>();
+        world
+    }
+
+    /// ECO-10C: a microbe charged enough to found, but not yet placed, must
+    /// survive the disk capture and both restore paths with the RNG untouched.
+    #[test]
+    fn pending_founding_source_survives_disk_and_both_restores() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut data = minimal_fixture_data();
+        let cfg = Settings::default().simulation;
+        let mut grid = WorldGrid::new(cfg.world_tiles_width, cfg.world_tiles_height);
+        grid.tile_mut(20, 60).nutrients = 0.625;
+        data.world = Some(WorldRecord {
+            width: grid.width,
+            height: grid.height,
+            layout: Some((cfg.seed, cfg.world_width, cfg.world_height)),
+            tiles: grid.export_tiles().2.to_vec(),
+        });
+        let source = |x, energy, microbe_type| MicrobeRecord {
+            x,
+            y: 12.5,
+            vx: 0.25,
+            vy: -0.75,
+            energy,
+            microbe_type,
+        };
+        data.microbes = vec![
+            source(-300.25, 35.5, MicrobeType::Nutrient),
+            source(300.25, 59.5, MicrobeType::Photosynthetic),
+        ];
+        let microbes = ron::to_string(&data.microbes).unwrap();
+        let rng = ron::to_string(&data.rng).unwrap();
+        let mut world = bare_world();
+        load_world(&mut world, data);
+
+        let captured = world.run_system_once(capture_for_disk).unwrap();
+        assert_eq!(ron::to_string(&captured.microbes).unwrap(), microbes);
+        assert_eq!(ron::to_string(&captured.rng).unwrap(), rng);
+        assert_eq!(
+            ron::to_string(world.resource::<crate::sim::SimRng>()).unwrap(),
+            rng,
+            "saving must not draw"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pending.ron");
+        fs::write(&path, ron::to_string(&captured).unwrap()).unwrap();
+        for (name, restore) in [
+            ("menu", load_on_enter as fn(&mut World)),
+            ("in game", load_system_exclusive),
+        ] {
+            let mut world = bare_world();
+            world.resource_mut::<PendingLoad>().path = Some(path.to_str().unwrap().into());
+            restore(&mut world);
+            assert!(world.resource::<LoadedFromSave>().0, "{name}");
+            let restored = save_world(&mut world);
+            assert_eq!(
+                ron::to_string(&restored.microbes).unwrap(),
+                microbes,
+                "{name}"
+            );
+            assert_eq!(ron::to_string(&restored.rng).unwrap(), rng, "{name}");
+            let grid = world.resource::<WorldGrid>();
+            assert_eq!(grid.tile(20, 60).nutrients, 0.625, "{name}");
+        }
+    }
+
+    /// Every restore path, each reading the save from `PendingLoad`.
+    /// `load_system` is unused by the game but must not fall behind.
+    const RESTORE_PATHS: [(&str, fn(&mut World)); 3] = [
+        ("menu", load_on_enter),
+        ("in game", load_system_exclusive),
+        ("system", |world| {
+            use bevy::ecs::system::RunSystemOnce;
+            world.init_resource::<AnalyticsData>();
+            world.init_resource::<crate::sim::SimRng>();
+            world.init_resource::<Assets<Mesh>>();
+            world.init_resource::<Assets<ColorMaterial>>();
+            world.run_system_once(load_system).unwrap();
+        }),
+    ];
+
+    /// Restore `text` from disk through every path, over a different live
+    /// timer, and check the timer that results.
+    fn assert_restored_timer(text: &str, expected: f32) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("timer.ron");
+        fs::write(&path, text).unwrap();
+        for (name, restore) in RESTORE_PATHS {
+            let mut world = bare_world();
+            world.insert_resource(MicrobeRespawnTimer(5.25));
+            world.resource_mut::<PendingLoad>().path = Some(path.to_str().unwrap().into());
+            restore(&mut world);
+            assert!(world.resource::<LoadedFromSave>().0, "{name}");
+            let timer = world.resource::<MicrobeRespawnTimer>().0;
+            assert_eq!(timer.to_bits(), expected.to_bits(), "{name}: {timer}");
+        }
+    }
+
+    /// Fixture with the default map, which the restore paths require.
+    fn mapped_fixture_data(timer: f32) -> SaveData {
+        let mut data = minimal_fixture_data();
+        let cfg = Settings::default().simulation;
+        let grid = WorldGrid::new(cfg.world_tiles_width, cfg.world_tiles_height);
+        data.world = Some(WorldRecord {
+            width: grid.width,
+            height: grid.height,
+            layout: Some((cfg.seed, cfg.world_width, cfg.world_height)),
+            tiles: grid.export_tiles().2.to_vec(),
+        });
+        data.microbe_respawn_timer = timer;
+        data
+    }
+
+    #[test]
+    fn respawn_timer_survives_both_captures_and_every_restore() {
+        use bevy::ecs::system::RunSystemOnce;
+        // A fraction without a short decimal form, and a backlog above one.
+        for timer in [100.0 * (0.5f32 / 60.0), 7.1] {
+            let mut world = bare_world();
+            load_world(&mut world, mapped_fixture_data(timer));
+            let disk = world.run_system_once(capture_for_disk).unwrap();
+            let memory = save_world(&mut world);
+            for data in [disk, memory] {
+                let pretty = ron::ser::PrettyConfig::default();
+                assert_restored_timer(&ron::ser::to_string_pretty(&data, pretty).unwrap(), timer);
+            }
+        }
+    }
+
+    #[test]
+    fn save_without_respawn_timer_replaces_live_timer_with_zero() {
+        for version in [9, SAVE_VERSION] {
+            let mut data = mapped_fixture_data(0.625);
+            data.version = version;
+            let text = ron::to_string(&data).unwrap();
+            let field = "microbe_respawn_timer:0.625";
+            assert_eq!(text.matches(field).count(), 1);
+            let old = text.replace(&format!(",{field}"), "");
+            assert!(!old.contains("microbe_respawn_timer"));
+            assert_restored_timer(&old, 0.0);
+        }
+    }
+
+    #[test]
+    fn invalid_respawn_timer_restarts_at_zero() {
+        for timer in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.5] {
+            assert_restored_timer(&ron::to_string(&mapped_fixture_data(timer)).unwrap(), 0.0);
+        }
+    }
+
     #[test]
     fn fixture_save_loads_into_bare_world() {
         let path = concat!(
@@ -3305,8 +3576,10 @@ mod tests {
             microbe_chemotroph: Handle::<Image>::default(),
         });
         world.init_resource::<crate::state::PerformanceMetrics>();
+        world.insert_resource(MicrobeRespawnTimer(5.25));
 
         load_world(&mut world, data);
+        assert_eq!(world.resource::<MicrobeRespawnTimer>().0, 0.0);
         let (lineage, species) = world
             .query::<(&Lineage, &crate::genome::SpeciesId)>()
             .single(&world)

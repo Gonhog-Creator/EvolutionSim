@@ -633,6 +633,70 @@ At age 90 seconds, 36/78 gap and 46/101 unrestricted supplemental families remai
 
 **Next step.** In an isolated branch test simultaneous ordinary arrivals, failed placement without source consumption, capacity with pending births, and exact 3,600-tick expiry. Verify deterministic selection and persistence of the cooldown and pulse phase across capture and both restore paths. Check paused and accelerated play. Keep the desktop default unchanged pending those checks. Then repeat on longer, held-out seeds and revisit feeding and signal costs.
 
+### Veto window tests
+
+The desktop game has no veto window. Two `default_founding` tests in [sim.rs](../src/sim.rs) pin that: ordinary arrivals on consecutive ticks all proceed, and a crowded biome never receives a supplement. The veto exists only in the pilot patch, so [gap_tests.py](../experiments/reef/persistence/gap_tests.py) rebuilds the pilot from d4b24b0 in a new scratch directory and tests that code directly.
+
+```sh
+python experiments/reef/persistence/gap_tests.py path/to/new/scratch
+```
+
+The tests record current pilot behavior where the description above leaves room for interpretation:
+
+- **Boundary.** The window is inclusive. For a check at tick 5400, an ordinary arrival at 1800 (exactly 3,600 ticks earlier) vetoes and one at 1799 does not.
+- **Suppressed, not queued.** A vetoed check is dropped. The source microbe survives, but nothing happens when the window expires. The next chance is the next scheduled check.
+- **What is vetoed.** Only supplements. Ordinary founders always proceed, whatever the window says.
+- **What starts the window.** Only a successful ordinary founder. Supplements and ordinary rolls that fail placement do not.
+
+Decide whether these are the intended rules before desktop integration. [Pending arrival tests](#pending-arrival-tests) cover save continuity and [capacity tests](#capacity-tests) cover the population cap.
+
+### Failed placement tests
+
+**Failed placement costs nothing, but it is silent.** The source microbe keeps its energy and can found later. Neither the desktop game nor the pilot counts or logs the failure, so a blocked arrival looks the same as no arrival.
+
+The same script covers the pilot with `founding_failure` tests. Two `default_founding_failed_placement` tests in [sim.rs](../src/sim.rs) cover ordinary founders in the desktop game.
+
+- **Rejections covered.** The pilot tests cover a source inside stone, a founder too large for every candidate position, and a fallback position on a nutrient-poor tile. The last two have a control in which the same genome succeeds. The desktop tests cover the oversized founder.
+- **Retry.** After the space opens, the same source can still found. A failed supplement waits for the next scheduled check.
+- **Known gap.** One test in each suite asserts that the failure is logged and is marked `should_panic`. It will start failing once logging is added. Remove the marker then.
+
+[Capacity tests](#capacity-tests) cover rejections at the population cap. Rejections because another animal is too close to the final position remain untested. Add a failure count or log entry before desktop integration.
+
+### Pending arrival tests
+
+**The waiting microbe survives a save, but the pilot's schedule does not.** Neither the desktop game nor the pilot has an arrival queue. A pending arrival is a charged source microbe waiting for a founding roll or a scheduled check. The pilot also depends on its check clock and the time of the last ordinary arrival.
+
+The pilot tests are named `founding_pending` in the same script. The desktop tests are in [sim.rs](../src/sim.rs) and [save.rs](../src/save.rs).
+
+- **Source and RNG.** Position, velocity, type, energy, tile nutrients and exact RNG state survive the disk capture and both restore paths. In the desktop game a blocked source that gets space right after a load produces the same founder as the uninterrupted run.
+- **Respawn timer.** The desktop game saves the microbial respawn timer, so the RNG stream continues unchanged after a load. In the test scene, saved at tick 100, every tick through 140 matches the uninterrupted run. Restarting the timer makes the streams differ. Saves without the timer load with zero, as do negative or non-finite values. A new world also starts at zero.
+- **Waiting costs no supplement draws.** Until placement, the pilot's RNG stream matches a run with checks disabled. This includes a vetoed check and a source inside stone. An ordinary source with room in its biome does use one founding roll per tick.
+
+Four behaviors fail the requirement, all in the pilot. Each has a `should_panic` test. Remove the marker when the behavior is fixed.
+
+| Known gap | Where | Effect |
+|---|---|---|
+| Check clock is not saved | Pilot | After loading into a new session, the next check comes 1,800 ticks later whatever the saved phase |
+| Check clock is not rewound | Pilot | Loading into a running session keeps the later clock |
+| Last ordinary arrival is not saved | Pilot | A supplement that should be vetoed proceeds |
+| A founder too large for the space draws its genome before rejection | Pilot | An unplaced arrival advances the RNG. The desktop game uses the same order for ordinary founders |
+
+Before desktop integration, move the clock and veto time out of system-local state and save them. Candidate ranking uses entity IDs, which a load reassigns, so the choice among several candidates may also change. That case is untested.
+
+### Capacity tests
+
+**Supplements respect the population cap. Ordinary founders do not, in either the desktop game or the pilot.** `microbe_system` never reads `population_cap` for an ordinary founder. Its only limit is fewer than 20 animals in the biome, counted once per tick.
+
+Neither version has a stored budget of supplementary roots. The pilot's limit is one supplement per scheduled check, with no lifetime total. The pilot tests are named `founding_capacity` in the same script. The desktop tests are named `default_founding_capacity` in [sim.rs](../src/sim.rs).
+
+- **One per check.** With three qualified sources, each check places one. The others keep their energy and wait for a later check.
+- **At or above the cap.** The check is dropped, the source survives and no RNG is drawn. A slot that opens later is used at the next check.
+- **Last slot.** An ordinary founder or a birth in the same tick takes it before the supplement.
+- **Failed ordinary placement.** An ordinary arrival counts toward the cap before it is placed. If it is then blocked, the supplement is still dropped and the last slot stays empty.
+- **Births.** In the desktop game, a founder that fills the last slot blocks the next birth, and the mother is not charged.
+
+Two desktop tests are marked `should_panic` for the known gap: one arrival at a full cap, and two simultaneous arrivals for one free slot. Remove the markers once ordinary founders respect the cap. A fix must count founders already placed in the tick. Decide first whether a full world should admit founders, because a fix changes the simulation rules.
+
 ### Repeat the quiet-minute comparison
 
 Use a fresh d4b24b0 archive under trial. Put local_probe.py, interval_probe.py, gate_windows.py and persistence.py from the persistence experiment directory beside [gap_probe.py](../experiments/reef/persistence/gap_probe.py), [gap_run.py](../experiments/reef/persistence/gap_run.py) and [gap_analysis.py](../experiments/reef/persistence/gap_analysis.py). Include interval_base.log, interval_fast.log and interval_closed.log from the previous comparison. Run the following from scratch with Python assertions enabled, checking each command succeeds.

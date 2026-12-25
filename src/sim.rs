@@ -163,11 +163,27 @@ const PHOTOSYNTHESIS_RATE: f32 = 0.8;
 pub struct MicrobeLocal {
     nearby_buf: Vec<Entity>,
     biome_counts: HashMap<Biome, usize>,
-    respawn_accum: f32,
 }
 
-/// Read-only environmental resources grouped to keep microbe_system under the
-/// 16-element SystemParam tuple limit.
+/// Fractional microbes owed by the respawn rule in `microbe_system`. It decides
+/// when respawn draws from `SimRng`, so saves must carry it.
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq)]
+pub struct MicrobeRespawnTimer(pub f32);
+
+impl MicrobeRespawnTimer {
+    /// Timer from a save. A damaged value restarts at zero, since NaN would
+    /// stop respawn for good. Large values are legitimate: the timer keeps
+    /// growing while no tile can support a microbe.
+    pub(crate) fn from_save(value: f32) -> Self {
+        if value.is_finite() && value >= 0.0 {
+            Self(value)
+        } else {
+            warn!("load: resetting invalid microbe respawn timer {value}");
+            Self::default()
+        }
+    }
+}
+
 #[derive(Resource)]
 struct ClosedFounders;
 
@@ -250,8 +266,11 @@ fn supplemental_blocked(
             .any(|q| q.distance_squared(spawn_pos) <= radius_sq)
 }
 
+/// Resources grouped to keep microbe_system under the 16-element SystemParam
+/// tuple limit.
 #[derive(SystemParam)]
 pub struct MicrobeEnv<'w> {
+    respawn: ResMut<'w, MicrobeRespawnTimer>,
     closed: Option<Res<'w, ClosedFounders>>,
     trial: Option<ResMut<'w, SupplementalFounding>>,
     light_grid: Res<'w, LightGrid>,
@@ -319,6 +338,7 @@ impl Plugin for SimulationPlugin {
             .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
             .init_resource::<InnovationTracker>()
             .init_resource::<NeatSpeciation>()
+            .init_resource::<MicrobeRespawnTimer>()
             .insert_resource(crate::neat::BrainLevelUnlock::default_progression())
             .add_systems(
                 OnEnter(AppState::InGame),
@@ -471,6 +491,7 @@ pub(crate) fn spawn_initial_microbes(
     }
     *analytics = default();
     *stats = default();
+    commands.insert_resource(MicrobeRespawnTimer::default());
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let w = settings.simulation.world_tiles_width;
@@ -1911,8 +1932,8 @@ pub fn microbe_system(
     let MicrobeLocal {
         nearby_buf,
         biome_counts,
-        respawn_accum,
     } = &mut *local;
+    let respawn_accum = &mut env.respawn.0;
     let _start = std::time::Instant::now();
     let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
@@ -3404,6 +3425,7 @@ mod tests {
             .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))
             .init_resource::<InnovationTracker>()
             .init_resource::<NeatSpeciation>()
+            .init_resource::<MicrobeRespawnTimer>()
             .init_resource::<BrainLevelUnlock>()
             .insert_resource(WorldGrid::new(120, 120))
             .insert_resource(LightGrid::new(120, 120))
@@ -6485,6 +6507,462 @@ mod tests {
         }
     }
 
+    // ── Founding window scene (ECO-10C) ──
+    // experiments/reef/persistence/gap_tests.py copies this block, up to the
+    // end marker, into the patched pilot so both use the same scene.
+
+    /// Run only microbe_system on a crowded west (20 stationary animals, so
+    /// ordinary founding is blocked) and an empty east. Nutrients start at zero
+    /// to prevent microbial respawn. Each update is one fixed tick.
+    fn founding_scene() -> App {
+        let mut app = test_app();
+        app.add_schedule(Schedule::new(Update));
+        app.add_systems(Update, (rebuild_spatial_hash, microbe_system).chain());
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            for y in 0..grid.height {
+                for x in 0..grid.width {
+                    let tile = grid.tile_mut(x, y);
+                    tile.nutrients = 0.0;
+                    tile.biome = if x < 60 {
+                        Biome::KelpForest
+                    } else {
+                        Biome::OpenOcean
+                    };
+                }
+            }
+        }
+        add_crowd(&mut app);
+        app
+    }
+
+    fn add_crowd(app: &mut App) {
+        let crowd = scene_pos(app, (50, 60));
+        for _ in 0..EVOLUTION_POP_THRESHOLD {
+            app.world_mut().spawn((Creature, Position(crowd)));
+        }
+    }
+
+    fn scene_pos(app: &App, (x, y): (usize, usize)) -> Vec2 {
+        tile_center(app.world().resource::<WorldGrid>(), x, y, 2400.0, 2400.0)
+    }
+
+    /// Add a charged phototroph and an RNG state whose first founding roll
+    /// succeeds. It must be the first microbe visited in the next update.
+    fn add_ordinary(app: &mut App, tile: (usize, usize)) -> Entity {
+        assert_eq!(
+            app.world_mut()
+                .query::<&Microbe>()
+                .iter(app.world())
+                .count(),
+            0
+        );
+        let rng = (0..)
+            .map(ChaCha8Rng::seed_from_u64)
+            .find(|rng| {
+                let mut rng = rng.clone();
+                // Two drift draws precede the founding roll.
+                for _ in 0..2 {
+                    let _: f32 = rng.random_range(-1.0..1.0);
+                }
+                rng.random_range(0.0f32..1.0) < MICROBE_EVOLUTION_RATE / 60.0 * 0.9
+            })
+            .unwrap();
+        app.insert_resource(SimRng(rng));
+        let pos = scene_pos(app, tile);
+        spawn_microbe(app, pos, MicrobeType::Photosynthetic, 35.0)
+    }
+
+    /// Add a charged chemotroph on a rich tile in the crowded biome, the only
+    /// kind of microbe the pilot may use for a supplemental founder.
+    fn add_candidate(app: &mut App, tile: (usize, usize)) -> Entity {
+        set_nutrients(app, tile, 1.0);
+        let pos = scene_pos(app, tile);
+        spawn_microbe(app, pos, MicrobeType::Nutrient, 35.0)
+    }
+
+    fn set_nutrients(app: &mut App, (x, y): (usize, usize), amount: f32) {
+        app.world_mut()
+            .resource_mut::<WorldGrid>()
+            .tile_mut(x, y)
+            .nutrients = amount;
+    }
+
+    fn advance(app: &mut App, ticks: usize) {
+        for _ in 0..ticks {
+            app.update();
+        }
+    }
+
+    /// Cumulative (ordinary, supplemental) founders, told apart by source type.
+    fn founders(app: &App) -> (u64, u64) {
+        let families = &app.world().resource::<AnalyticsData>().families;
+        (families.photo, families.chemo)
+    }
+
+    /// Set the eight tiles around `tile`, closing or opening a one-tile pocket.
+    fn surround(app: &mut App, (x, y): (usize, usize), kind: crate::world::TileKind) {
+        let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+        for ny in y - 1..=y + 1 {
+            for nx in x - 1..=x + 1 {
+                if (nx, ny) != (x, y) {
+                    grid.tile_mut(nx, ny).kind = kind;
+                }
+            }
+        }
+    }
+
+    /// Open water just inside the east edge of `tile`. In a closed pocket every
+    /// placement here fails for a founder with a half-width of 8 or more.
+    fn pocket_pos(app: &App, tile: (usize, usize)) -> Vec2 {
+        scene_pos(app, tile) + Vec2::new(9.9, 0.0)
+    }
+
+    /// RNG state that gives the next update's first microbe a founder too large
+    /// for a closed pocket. Ordinary founding also draws a roll, which succeeds.
+    fn large_founder_rng(ordinary: bool) -> SimRng {
+        let rng = (0..)
+            .map(ChaCha8Rng::seed_from_u64)
+            .find(|rng| {
+                let mut rng = rng.clone();
+                for _ in 0..2 {
+                    let _: f32 = rng.random_range(-1.0..1.0);
+                }
+                (!ordinary || rng.random_range(0.0f32..1.0) < MICROBE_EVOLUTION_RATE / 60.0 * 0.9)
+                    && Genome::from_rng(&mut rng).decode().size >= 2.1
+            })
+            .unwrap();
+        SimRng(rng)
+    }
+
+    /// The source survives with at least its 35 starting energy, any gain came
+    /// from its own tile, and no founder or birth was recorded.
+    fn assert_source_intact(app: &App, source: Entity, tile: (usize, usize), nutrients: f32) {
+        assert!(app.world().get::<Microbe>(source).is_some(), "source lost");
+        let energy = app.world().get::<Energy>(source).unwrap().current;
+        let left = app
+            .world()
+            .resource::<WorldGrid>()
+            .tile(tile.0, tile.1)
+            .nutrients;
+        assert!(energy >= 35.0, "source debited to {energy}");
+        assert!(
+            (energy + left - 35.0 - nutrients).abs() < 1e-4,
+            "{energy} + {left}"
+        );
+        assert_eq!(founders(app), (0, 0));
+        assert_eq!(app.world().resource::<SimStats>().births, 0);
+    }
+
+    /// Energy of the only funded animal. The scene's crowd has no energy.
+    fn founder_energy(app: &mut App) -> f32 {
+        app.world_mut()
+            .query_filtered::<&Energy, With<Creature>>()
+            .single(app.world())
+            .unwrap()
+            .current
+    }
+
+    /// Exact generator state, including the position in the stream.
+    fn rng_state(app: &App) -> String {
+        ron::to_string(app.world().resource::<SimRng>()).unwrap()
+    }
+
+    /// Serialize `from` and restore it into `into`. The crowd is bare markers
+    /// that saves omit, so it is added again.
+    fn transfer(from: &mut App, into: &mut App) {
+        let saved = ron::to_string(&crate::save::save_world(from.world_mut())).unwrap();
+        crate::save::load_world(into.world_mut(), ron::from_str(&saved).unwrap());
+        add_crowd(into);
+    }
+
+    /// Position, velocity, type and energy of the only microbe.
+    fn only_source(app: &mut App) -> (Vec2, Vec2, MicrobeType, f32) {
+        let (pos, vel, kind, energy) = app
+            .world_mut()
+            .query_filtered::<(&Position, &Velocity, &MicrobeType, &Energy), With<Microbe>>()
+            .single(app.world())
+            .unwrap();
+        (pos.0, vel.0, *kind, energy.current)
+    }
+
+    fn set_cap(app: &mut App, cap: usize) {
+        app.world_mut()
+            .resource_mut::<Settings>()
+            .simulation
+            .population_cap = cap;
+    }
+
+    /// Every living animal, including the scene's crowd.
+    fn animals(app: &mut App) -> usize {
+        app.world_mut()
+            .query::<&Creature>()
+            .iter(app.world())
+            .count()
+    }
+
+    /// Run reproduction before microbes, as the game does, and add an animal
+    /// in the crowded biome that can give birth once it has enough energy.
+    fn add_mother(app: &mut App, energy: f32) -> Entity {
+        app.add_systems(
+            Update,
+            reproduction_system
+                .after(rebuild_spatial_hash)
+                .before(microbe_system),
+        );
+        let pos = scene_pos(app, (30, 20));
+        spawn_creature(app, pos, energy)
+    }
+    // ── End founding window scene ──
+
+    #[test]
+    fn default_founding_has_no_veto_window() {
+        // An ordinary arrival never delays another ordinary arrival.
+        let mut app = founding_scene();
+        advance(&mut app, 1799);
+        for (i, y) in [40, 60, 80].into_iter().enumerate() {
+            let source = add_ordinary(&mut app, (100, y));
+            advance(&mut app, 1);
+            assert_eq!(founders(&app), (i as u64 + 1, 0));
+            assert!(app.world().get::<Microbe>(source).is_none());
+        }
+    }
+
+    #[test]
+    fn default_founding_never_supplements_a_crowded_biome() {
+        // Cover both pilot check ticks (1800 and 5400), with and without an
+        // ordinary arrival in the preceding minute.
+        for ordinary in [false, true] {
+            let mut app = founding_scene();
+            advance(&mut app, 1700);
+            if ordinary {
+                add_ordinary(&mut app, (100, 60));
+            }
+            advance(&mut app, 99);
+            let source = add_candidate(&mut app, (20, 60));
+            advance(&mut app, 1);
+            set_nutrients(&mut app, (20, 60), 0.0);
+            advance(&mut app, 3599);
+            set_nutrients(&mut app, (20, 60), 1.0);
+            advance(&mut app, 1);
+            assert_eq!(founders(&app), (u64::from(ordinary), 0));
+            assert!(app.world().get::<Microbe>(source).is_some());
+        }
+    }
+
+    /// One successful ordinary roll for a large founder in a pocket.
+    fn ordinary_in_pocket(closed: bool) -> (App, Entity) {
+        let mut app = founding_scene();
+        if closed {
+            surround(&mut app, (100, 60), crate::world::TileKind::Stone);
+        }
+        let pos = pocket_pos(&app, (100, 60));
+        let source = spawn_microbe(&mut app, pos, MicrobeType::Photosynthetic, 35.0);
+        app.insert_resource(large_founder_rng(true));
+        advance(&mut app, 1);
+        (app, source)
+    }
+
+    #[test]
+    fn default_founding_failed_placement_keeps_source_for_retry() {
+        // Without walls the same roll and genome succeed, so placement is the
+        // only reason the closed pocket fails.
+        let (open, source) = ordinary_in_pocket(false);
+        assert_eq!(founders(&open), (1, 0));
+        assert!(open.world().get::<Microbe>(source).is_none());
+
+        let (mut app, source) = ordinary_in_pocket(true);
+        assert_source_intact(&app, source, (100, 60), 0.0);
+
+        surround(&mut app, (100, 60), crate::world::TileKind::Water);
+        app.insert_resource(large_founder_rng(true));
+        advance(&mut app, 1);
+        assert_eq!(founders(&app), (1, 0));
+        assert!(app.world().get::<Microbe>(source).is_none());
+        assert!((founder_energy(&mut app) - 35.0).abs() < 1e-4);
+    }
+
+    /// KNOWN GAP (ECO-10C): microbe_system skips a failed placement without
+    /// logging it. Remove should_panic once failures are reported.
+    #[test]
+    #[should_panic(expected = "failed placement left no log entry")]
+    fn default_founding_failed_placement_is_logged() {
+        let (app, source) = ordinary_in_pocket(true);
+        assert_source_intact(&app, source, (100, 60), 0.0);
+        assert!(
+            !app.world().resource::<SimLog>().entries.is_empty(),
+            "failed placement left no log entry"
+        );
+    }
+
+    #[test]
+    fn default_founding_pending_source_resumes_identically_after_load() {
+        // A charged source waits in a closed pocket, then space opens.
+        let (mut app, _) = ordinary_in_pocket(true);
+        app.insert_resource(large_founder_rng(true));
+        let mut loaded = founding_scene();
+        transfer(&mut app, &mut loaded);
+        assert_eq!(only_source(&mut app), only_source(&mut loaded));
+        assert_eq!(rng_state(&app), rng_state(&loaded));
+
+        let mut outcomes = [app, loaded].map(|mut app| {
+            surround(&mut app, (100, 60), crate::world::TileKind::Water);
+            advance(&mut app, 1);
+            assert_eq!(founders(&app), (1, 0));
+            let (genome, pos, energy) = app
+                .world_mut()
+                .query::<(&CreatureGenome, &Position, &Energy)>()
+                .single(app.world())
+                .unwrap();
+            let founder = (genome.0.bytes, pos.0, energy.current);
+            (founder, rng_state(&app))
+        });
+        let [original, restored] = &mut outcomes;
+        assert_eq!(original, restored);
+    }
+
+    #[test]
+    fn default_founding_rng_stream_continues_after_load() {
+        let mut app = founding_scene();
+        let pos = scene_pos(&app, (20, 60));
+        spawn_microbe(&mut app, pos, MicrobeType::Nutrient, 35.0);
+        advance(&mut app, 100);
+        let timer = *app.world().resource::<MicrobeRespawnTimer>();
+        assert!(timer.0 > 0.0 && timer.0 < 1.0, "{timer:?}");
+        let mut loaded = founding_scene();
+        // The control restarts the timer, as loads did before it was saved.
+        let mut restarted = founding_scene();
+        for into in [&mut loaded, &mut restarted] {
+            transfer(&mut app, into);
+            assert_eq!(rng_state(&app), rng_state(into));
+            assert_eq!(*into.world().resource::<MicrobeRespawnTimer>(), timer);
+        }
+        restarted.insert_resource(MicrobeRespawnTimer::default());
+        for tick in 101..=140 {
+            advance(&mut app, 1);
+            advance(&mut loaded, 1);
+            advance(&mut restarted, 1);
+            assert!(
+                rng_state(&app) == rng_state(&loaded),
+                "respawn timer lost on load, tick {tick}"
+            );
+            assert_eq!(
+                app.world().resource::<MicrobeRespawnTimer>(),
+                loaded.world().resource::<MicrobeRespawnTimer>()
+            );
+        }
+        assert!(
+            rng_state(&app) != rng_state(&restarted),
+            "the window must include a respawn draw"
+        );
+    }
+
+    #[test]
+    fn default_founding_waiting_source_draws_no_extra_rng() {
+        // Below 30 energy a microbe cannot found. A charged one waiting in a
+        // full biome must leave the same stream, including respawn attempts.
+        let run = |tile, energy| {
+            let mut app = founding_scene();
+            let pos = scene_pos(&app, tile);
+            spawn_microbe(&mut app, pos, MicrobeType::Nutrient, energy);
+            (0..300)
+                .map(|_| {
+                    advance(&mut app, 1);
+                    assert_eq!(founders(&app), (0, 0));
+                    rng_state(&app)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(run((20, 60), 35.0) == run((20, 60), 20.0));
+        // Control: where there is room, eligibility costs a roll at once.
+        assert!(run((100, 60), 35.0)[0] != run((100, 60), 20.0)[0]);
+    }
+
+    /// Two ordinary founding rolls that succeed in the same tick.
+    fn two_ordinary_arrivals(cap: usize) -> App {
+        let mut app = founding_scene();
+        set_cap(&mut app, cap);
+        for y in [40, 80] {
+            let pos = scene_pos(&app, (100, y));
+            spawn_microbe(&mut app, pos, MicrobeType::Photosynthetic, 35.0);
+        }
+        let rng = (0..)
+            .map(ChaCha8Rng::seed_from_u64)
+            .find(|rng| {
+                let mut rng = rng.clone();
+                // Each microbe draws two drifts and then its founding roll.
+                (0..2).all(|_| {
+                    for _ in 0..2 {
+                        let _: f32 = rng.random_range(-1.0..1.0);
+                    }
+                    rng.random_range(0.0f32..1.0) < MICROBE_EVOLUTION_RATE / 60.0 * 0.9
+                })
+            })
+            .unwrap();
+        app.insert_resource(SimRng(rng));
+        advance(&mut app, 1);
+        assert_eq!(founders(&app).1, 0);
+        app
+    }
+
+    #[test]
+    fn default_founding_capacity_allows_arrivals_up_to_the_cap() {
+        let mut app = founding_scene();
+        set_cap(&mut app, 21);
+        add_ordinary(&mut app, (100, 60));
+        advance(&mut app, 1);
+        assert_eq!((founders(&app), animals(&mut app)), ((1, 0), 21));
+
+        // Simultaneous arrivals have no shared per-tick allowance.
+        let mut app = two_ordinary_arrivals(22);
+        assert_eq!((founders(&app), animals(&mut app)), ((2, 0), 22));
+    }
+
+    #[test]
+    fn default_founding_capacity_used_by_founder_blocks_next_birth() {
+        for (cap, births) in [(22, 0), (23, 1)] {
+            let mut app = founding_scene();
+            set_cap(&mut app, cap);
+            let mother = add_mother(&mut app, 0.0);
+            add_ordinary(&mut app, (100, 60));
+            advance(&mut app, 1);
+            assert_eq!((founders(&app), animals(&mut app)), ((1, 0), 22));
+
+            app.world_mut().get_mut::<Energy>(mother).unwrap().current = 1000.0;
+            advance(&mut app, 1);
+            assert_eq!(animals(&mut app), 22 + births);
+            let energy = app.world().get::<Energy>(mother).unwrap().current;
+            assert_eq!(energy < 1000.0, births == 1, "cap {cap}: {energy}");
+        }
+    }
+
+    /// KNOWN GAP (ECO-10C): microbe_system never reads population_cap. Remove
+    /// should_panic once ordinary founders respect it.
+    #[test]
+    #[should_panic(expected = "ordinary founder exceeded a full population cap")]
+    fn default_founding_capacity_holds_at_a_full_cap() {
+        let mut app = founding_scene();
+        set_cap(&mut app, 20);
+        add_ordinary(&mut app, (100, 60));
+        advance(&mut app, 1);
+        assert!(
+            animals(&mut app) <= 20,
+            "ordinary founder exceeded a full population cap"
+        );
+    }
+
+    /// KNOWN GAP (ECO-10C): as above, with two arrivals for one free slot. A
+    /// check made once per tick would not fix this case.
+    #[test]
+    #[should_panic(expected = "simultaneous founders exceeded the population cap")]
+    fn default_founding_capacity_holds_for_simultaneous_arrivals() {
+        let mut app = two_ordinary_arrivals(21);
+        assert!(
+            animals(&mut app) <= 21,
+            "simultaneous founders exceeded the population cap"
+        );
+    }
+
     #[test]
     fn saturated_nutrient_microbe_does_not_drain_tile() {
         let mut app = test_app();
@@ -6741,6 +7219,17 @@ mod tests {
             for tx in 0..grid.width {
                 assert_eq!(grid.tile(tx, ty).nutrients, 1.0, "tiles untouched");
             }
+        }
+    }
+
+    #[test]
+    fn new_world_resets_respawn_timer_and_loaded_world_keeps_it() {
+        for (loaded, expected) in [(false, 0.0), (true, 3.5)] {
+            let mut app = seeding_app(loaded);
+            app.insert_resource(MicrobeRespawnTimer(3.5));
+            app.update();
+            let timer = app.world().resource::<MicrobeRespawnTimer>().0;
+            assert_eq!(timer, expected, "loaded: {loaded}");
         }
     }
 

@@ -20,11 +20,11 @@ use evolution_sim::creature_ai::{
 use evolution_sim::genome::Genome;
 use evolution_sim::neat::{BrainLevelUnlock, InnovationTracker, NeatSpeciation};
 use evolution_sim::sim::{
-    SimRng, attack_system, corpse_system, death_system, forage_system, health_regen_system,
-    juvenile_growth_system, meat_decay_system, meat_fall_system, memory_decay_system,
-    memory_formation_system, memory_navigation_system, metabolism_system, microbe_system,
-    movement_system, neat_speciation_system, reproduction_system, spawn_body_plan_segments,
-    stats_system,
+    MicrobeRespawnTimer, SimRng, attack_system, corpse_system, death_system, forage_system,
+    health_regen_system, juvenile_growth_system, meat_decay_system, meat_fall_system,
+    memory_decay_system, memory_formation_system, memory_navigation_system, metabolism_system,
+    microbe_system, movement_system, neat_speciation_system, reproduction_system,
+    spawn_body_plan_segments, stats_system,
 };
 use evolution_sim::spatial::{SensorSpatialHash, SpatialHash, rebuild_spatial_hash};
 use evolution_sim::state::{PerformanceMetrics, SimLog, SimSpeed, SimStats, SystemTimings};
@@ -74,6 +74,7 @@ fn build_app(seed: u64, n_creatures: usize, with_pipeline: bool) -> App {
         .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))
         .init_resource::<InnovationTracker>()
         .init_resource::<NeatSpeciation>()
+        .init_resource::<MicrobeRespawnTimer>()
         .init_resource::<BrainLevelUnlock>()
         .insert_resource(WorldGrid::new(WORLD_TILES, WORLD_TILES))
         .insert_resource(LightGrid::new(WORLD_TILES, WORLD_TILES))
