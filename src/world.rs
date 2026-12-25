@@ -957,6 +957,10 @@ impl Plugin for WorldPlugin {
             .add_systems(Update, update_sky.run_if(in_state(AppState::InGame)))
             .add_systems(
                 Update,
+                crate::world_mesh::update_terrain_light.run_if(in_state(AppState::InGame)),
+            )
+            .add_systems(
+                Update,
                 update_zone_overlays
                     .run_if(in_state(AppState::InGame))
                     .run_if(
@@ -995,8 +999,14 @@ pub fn update_light_grid(
     mut timings: ResMut<crate::state::SystemTimings>,
 ) {
     let _start = std::time::Instant::now();
+    march_light(&mut light_grid, &grid, stats.elapsed);
+    timings.record("light_grid", _start.elapsed());
+}
+
+/// Fill `light_grid` for one moment of the day. Pure, so the renderer can light
+/// a world that has not ticked yet without touching simulation state.
+pub(crate) fn march_light(light_grid: &mut LightGrid, grid: &WorldGrid, elapsed: f32) {
     if light_grid.levels.is_empty() {
-        timings.record("light_grid", _start.elapsed());
         return;
     }
 
@@ -1005,8 +1015,7 @@ pub fn update_light_grid(
 
     // Offset so the first day starts in the morning (~8am). At elapsed=0,
     // day_phase = TAU/12, sun_height ≈ 0.5 (well after sunrise).
-    let day_phase =
-        (stats.elapsed / DAY_LENGTH) * std::f32::consts::TAU + std::f32::consts::TAU / 12.0;
+    let day_phase = (elapsed / DAY_LENGTH) * std::f32::consts::TAU + std::f32::consts::TAU / 12.0;
     let sun_height = day_phase.sin();
     let sun_arc = sun_height.max(0.0);
     let sun_angle = day_phase
@@ -1038,7 +1047,6 @@ pub fn update_light_grid(
                 light_grid.levels[y * w + x].spectrum = surface_spectrum;
             }
         }
-        timings.record("light_grid", _start.elapsed());
         return;
     }
 
@@ -1076,7 +1084,6 @@ pub fn update_light_grid(
             cur_x += dx_per_row;
         }
     }
-    timings.record("light_grid", _start.elapsed());
 }
 
 // ── Sky background: day/night color + stars ──

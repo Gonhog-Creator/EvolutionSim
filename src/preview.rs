@@ -33,6 +33,11 @@ pub fn preview_app(title: impl Into<String>, width: u32, height: u32, clear: Col
         primary_window: Some(Window {
             title: title.into(),
             resolution: WindowResolution::new(width, height),
+            present_mode: if std::env::var_os("PREVIEW_UNCAPPED").is_some() {
+                bevy::window::PresentMode::AutoNoVsync
+            } else {
+                default()
+            },
             ..default()
         }),
         ..default()
@@ -42,7 +47,10 @@ pub fn preview_app(title: impl Into<String>, width: u32, height: u32, clear: Col
         crate::world_mesh::TerrainMaterial,
     >::default())
     .add_systems(PreStartup, load_preview_assets)
-    .add_systems(Update, capture_preview);
+    .add_systems(
+        Update,
+        (capture_preview, crate::world_mesh::update_terrain_light),
+    );
     app
 }
 
@@ -159,12 +167,21 @@ fn load_preview_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
     });
 }
 
-fn capture_preview(mut commands: Commands, capture: Option<ResMut<PreviewCapture>>) {
+fn capture_preview(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    capture: Option<ResMut<PreviewCapture>>,
+) {
     let Some(mut capture) = capture else {
         return;
     };
     capture.frame += 1;
-    if !capture.captured && capture.frame >= capture.capture_frame {
+    // Uncapped frames can finish before a cold shader pipeline has compiled.
+    if !capture.captured && capture.frame >= capture.capture_frame && time.elapsed_secs() >= 3.0 {
+        if std::env::var_os("PREVIEW_UNCAPPED").is_some() {
+            let mean = time.elapsed_secs() * 1000.0 / capture.frame as f32;
+            println!("mean frame including startup: {mean:.3} ms");
+        }
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_preview_and_exit);

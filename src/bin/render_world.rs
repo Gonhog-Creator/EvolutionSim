@@ -20,6 +20,15 @@ fn main() {
         1000,
         Color::srgb(0.01, 0.025, 0.05),
     );
+    // PREVIEW_ELAPSED picks the time of day in simulated seconds.
+    let elapsed = std::env::var("PREVIEW_ELAPSED")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0);
+    app.insert_resource(evolution_sim::state::SimStats {
+        elapsed,
+        ..default()
+    });
     app.insert_resource(settings)
         .insert_resource(capture_after(90, "test_output/world.png"))
         .add_systems(

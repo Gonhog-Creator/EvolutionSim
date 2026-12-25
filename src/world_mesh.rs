@@ -1,27 +1,39 @@
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
+use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageLoaderSettings};
 use bevy::prelude::*;
 use bevy::reflect::TypePath;
-use bevy::render::render_resource::AsBindGroup;
+use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
 use bevy::sprite_render::{AlphaMode2d, Material2d};
-use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
-use std::collections::VecDeque;
 
 use crate::biomes::Biome;
 use crate::config::Settings;
 use crate::state::AppState;
-use crate::world::{TileKind, WorldGrid};
+use crate::world::{LightGrid, TileKind, WorldGrid};
 
-/// Custom terrain material that multiplies the texture by vertex color
-/// (which carries AO / depth shading) and a uniform tint.
+/// Terrain material. Every kind shares the same three world maps, so contours,
+/// water colour and light stay continuous across meshes.
 #[derive(AsBindGroup, Debug, Clone, Asset, TypePath)]
 pub struct TerrainMaterial {
     #[uniform(0)]
     pub color: LinearRgba,
+    /// Kind id (0 = water), relief style, self-illumination, unused.
+    #[uniform(0)]
+    pub info: Vec4,
     #[texture(1)]
     #[sampler(2)]
     pub texture: Handle<Image>,
+    /// One visual kind id per tile. The shader derives smooth contours from it.
+    #[texture(3, sample_type = "u_int")]
+    pub tiles: Handle<Image>,
+    /// Water colour per tile, extended under solids.
+    #[texture(4)]
+    #[sampler(5)]
+    pub tint: Handle<Image>,
+    /// Square-root encoded light (rgb, range 0..2) and direct sunlight (a).
+    #[texture(6)]
+    pub light: Handle<Image>,
 }
 
 impl Material2d for TerrainMaterial {
@@ -164,26 +176,64 @@ pub fn tile_corner_texture_path(kind: TileKind) -> &'static str {
 #[derive(Component)]
 pub struct TerrainMesh;
 
-/// Build and spawn all terrain meshes for every non-Air tile kind.
-/// Each tile is a perfect square quad; the visual edge detail comes from
-/// the seamless texture, not from vertex deformation.
+/// Visual kind ids stored in the tile map. Water kinds share one id because
+/// their colour comes from the tint map.
+const WATER_ID: u8 = 0;
+const AIR_ID: u8 = 255;
+
+fn visual_id(kind: TileKind) -> u8 {
+    match kind {
+        TileKind::Air => AIR_ID,
+        k if k.is_water() => WATER_ID,
+        k => k as u8,
+    }
+}
+
+/// World-sized maps shared by all terrain materials, plus the CPU side of the
+/// light map. Presentation only: nothing here is read by the simulation.
+#[derive(Resource)]
+pub struct TerrainMaps {
+    light: Handle<Image>,
+    materials: Vec<Handle<TerrainMaterial>>,
+    /// Static light from magma, heat sources and glowstone.
+    glow: Vec<Vec3>,
+    /// Currently displayed light, eased towards the simulated value.
+    shown: Vec<Vec4>,
+    next_update: f32,
+}
+
+/// Seconds of real time between light map uploads.
+const LIGHT_INTERVAL: f32 = 0.066;
+
+/// Build one mesh per tile kind. The meshes cover their tiles plus a one-tile
+/// margin; the shader trims them to a smooth shared contour.
 pub fn spawn_terrain_meshes(
     commands: Commands,
     meshes: ResMut<Assets<Mesh>>,
     materials: ResMut<Assets<TerrainMaterial>>,
+    images: ResMut<Assets<Image>>,
     asset_server: Res<AssetServer>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
 ) {
-    spawn_terrain_meshes_impl(commands, meshes, materials, asset_server, settings, grid);
+    spawn_terrain_meshes_impl(
+        commands,
+        meshes,
+        materials,
+        images,
+        asset_server,
+        settings,
+        grid,
+    );
 }
 
-/// Despawn existing terrain meshes and edge overlays, then rebuild them from
-/// the current grid. Called after the debug tile creator modifies tiles.
+/// Despawn existing terrain meshes, then rebuild them from the current grid.
+/// Called after the debug tile creator modifies tiles.
 pub(crate) fn rebuild_terrain_meshes(
     mut commands: Commands,
     meshes: ResMut<Assets<Mesh>>,
     materials: ResMut<Assets<TerrainMaterial>>,
+    images: ResMut<Assets<Image>>,
     asset_server: Res<AssetServer>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
@@ -198,323 +248,387 @@ pub(crate) fn rebuild_terrain_meshes(
     for entity in existing.iter() {
         commands.entity(entity).despawn();
     }
-    spawn_terrain_meshes_impl(commands, meshes, materials, asset_server, settings, grid);
+    spawn_terrain_meshes_impl(
+        commands,
+        meshes,
+        materials,
+        images,
+        asset_server,
+        settings,
+        grid,
+    );
+}
+
+fn map_image(grid: &WorldGrid, data: Vec<u8>, format: TextureFormat) -> Image {
+    Image::new(
+        Extent3d {
+            width: grid.width as u32,
+            height: grid.height as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        format,
+        RenderAssetUsages::default(),
+    )
 }
 
 fn spawn_terrain_meshes_impl(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
+    mut images: ResMut<Assets<Image>>,
     asset_server: Res<AssetServer>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
 ) {
-    let w = grid.width;
-    let h = grid.height;
-    let world_width = settings.simulation.world_width;
-    let world_height = settings.simulation.world_height;
-    let tile_w = world_width / w as f32;
-    let tile_h = world_height / h as f32;
-    let half_w = world_width / 2.0;
-    let half_h = world_height / 2.0;
+    let world = Vec2::new(
+        settings.simulation.world_width,
+        settings.simulation.world_height,
+    );
+    let cells = grid.width * grid.height;
+    let ids: Vec<u8> = (0..cells)
+        .map(|i| visual_id(grid.tile(i % grid.width, i / grid.width).kind))
+        .collect();
+    let tiles = images.add(map_image(&grid, ids.clone(), TextureFormat::R8Uint));
+    let tint = images.add(map_image(
+        &grid,
+        water_tint(&grid),
+        TextureFormat::Rgba8UnormSrgb,
+    ));
+    let light = images.add(map_image(
+        &grid,
+        vec![0; cells * 4],
+        TextureFormat::Rgba8Unorm,
+    ));
 
-    let mut rng = StdRng::seed_from_u64(settings.simulation.seed ^ 0x7E55_E1FE);
-
-    for kind in TEXTURED_TILE_KINDS {
-        let texture_paths = tile_texture_paths(kind);
-
-        let regions = extract_regions(&grid, kind);
-        if regions.is_empty() {
+    let mut handles = Vec::new();
+    for (layer, kind) in TEXTURED_TILE_KINDS.into_iter().enumerate() {
+        let id = visual_id(kind);
+        // The Water entry draws every water kind.
+        if id == WATER_ID && kind != TileKind::Water {
             continue;
         }
-
-        let texture_handles: Vec<Handle<Image>> = texture_paths
-            .iter()
-            .map(|path| {
-                asset_server.load_with_settings::<Image, ImageLoaderSettings>(*path, |settings| {
-                    settings
-                        .sampler
-                        .get_or_init_descriptor()
-                        .set_address_mode(ImageAddressMode::Repeat);
-                })
-            })
-            .collect();
-        // Fluid tiles sit behind solids.
-        let z = if kind.is_fluid() { 0.005 } else { 0.01 };
-
-        for region in regions {
-            let mesh = build_region_mesh(&region, &grid, tile_w, tile_h, half_w, half_h, &mut rng);
-            let mesh_handle = meshes.add(mesh);
-
-            // Pick a random variant texture for this region.
-            let variant_idx = rng.random_range(0..texture_handles.len());
-            let texture_handle = &texture_handles[variant_idx];
-
-            let mat_color = if kind == TileKind::Insulation {
-                Color::srgba(0.45, 0.42, 0.38, 1.0) // darker stone tint
-            } else if kind == TileKind::HeatSource {
-                Color::srgba(1.0, 0.55, 0.15, 1.0) // bright orange tint
-            } else if kind == TileKind::HeatSink {
-                Color::srgba(0.35, 0.75, 1.0, 1.0) // icy blue tint
-            } else if kind.is_water() {
-                let (r, g, b) = match region.biome {
-                    Biome::SunlitShallows => (0.07, 0.49, 0.56),
-                    Biome::OpenOcean => (0.06, 0.30, 0.44),
-                    Biome::CoralReef => (0.04, 0.42, 0.47),
-                    Biome::KelpForest => (0.08, 0.34, 0.30),
-                    Biome::HydrothermalVent => (0.19, 0.16, 0.22),
-                    Biome::AbyssalPlain => (0.06, 0.12, 0.24),
-                    Biome::FrozenSea => (0.21, 0.42, 0.57),
-                    Biome::SlimeBiome => (0.20, 0.32, 0.17),
-                    Biome::SaltFlats => (0.19, 0.26, 0.43),
-                    Biome::FossilCave => (0.15, 0.18, 0.25),
-                };
-                Color::srgba(r, g, b, 0.85)
-            } else {
-                Color::WHITE
-            };
-            let material = materials.add(TerrainMaterial {
-                color: mat_color.to_linear(),
-                texture: texture_handle.clone(),
-            });
-
-            commands.spawn((
-                TerrainMesh,
-                Mesh2d(mesh_handle),
-                MeshMaterial2d(material),
-                Transform::from_xyz(0.0, 0.0, z),
-                DespawnOnExit(AppState::InGame),
-            ));
-        }
+        let Some(mesh) = build_kind_mesh(&ids, grid.width, grid.height, id, world) else {
+            continue;
+        };
+        let paths = tile_texture_paths(kind);
+        let variant = (settings.simulation.seed as usize).wrapping_add(id as usize) % paths.len();
+        let texture = asset_server.load_with_settings::<Image, ImageLoaderSettings>(
+            paths[variant],
+            |settings| {
+                settings
+                    .sampler
+                    .get_or_init_descriptor()
+                    .set_address_mode(ImageAddressMode::Repeat);
+            },
+        );
+        let color = match kind {
+            TileKind::Insulation => Color::srgb(0.45, 0.42, 0.38), // darker stone tint
+            TileKind::HeatSource => Color::srgb(1.0, 0.55, 0.15),  // bright orange tint
+            TileKind::HeatSink => Color::srgb(0.35, 0.75, 1.0),    // icy blue tint
+            _ => Color::WHITE,
+        };
+        let style = match kind {
+            TileKind::Coral => 1.0,
+            TileKind::Sand | TileKind::Dirt => 2.0,
+            TileKind::Magma | TileKind::HeatSource => 3.0,
+            TileKind::Glowstone => 4.0,
+            TileKind::Ice | TileKind::Salt | TileKind::HeatSink => 5.0,
+            TileKind::Slime => 6.0,
+            _ => 0.0,
+        };
+        let emission = match kind {
+            TileKind::Magma | TileKind::HeatSource => 1.0,
+            TileKind::Glowstone => 0.55,
+            _ => 0.0,
+        };
+        let material = materials.add(TerrainMaterial {
+            color: color.to_linear(),
+            info: Vec4::new(id as f32, style, emission, 0.0),
+            texture,
+            tiles: tiles.clone(),
+            tint: tint.clone(),
+            light: light.clone(),
+        });
+        handles.push(material.clone());
+        // Water lies under everything else, so solid edges blend onto it.
+        let z = if id == WATER_ID {
+            0.005
+        } else {
+            0.01 + layer as f32 * 0.0001
+        };
+        commands.spawn((
+            TerrainMesh,
+            Mesh2d(meshes.add(mesh)),
+            MeshMaterial2d(material),
+            Transform::from_xyz(0.0, 0.0, z),
+            DespawnOnExit(AppState::InGame),
+        ));
     }
+    commands.insert_resource(TerrainMaps {
+        light,
+        materials: handles,
+        glow: glow_field(&grid),
+        shown: Vec::new(),
+        next_update: 0.0,
+    });
 }
 
-/// A connected region of tiles of the same kind.
-struct Region {
-    tiles: Vec<(usize, usize)>,
-    #[allow(dead_code)]
-    biome: Biome,
-}
-
-/// Extract connected regions of a given tile kind using 4-way flood fill.
-fn extract_regions(grid: &WorldGrid, kind: TileKind) -> Vec<Region> {
-    let w = grid.width;
-    let h = grid.height;
-    let mut visited = vec![false; w * h];
-    let mut regions = Vec::new();
-
+/// Quads for every tile whose 3x3 neighbourhood contains `id`, the full reach
+/// of the shader's contour kernel. UVs are tile coordinates.
+fn build_kind_mesh(ids: &[u8], w: usize, h: usize, id: u8, world: Vec2) -> Option<Mesh> {
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
     for y in 0..h {
         for x in 0..w {
-            let idx = y * w + x;
-            if visited[idx] || grid.tile(x, y).kind != kind {
+            let near = (y.saturating_sub(1)..(y + 2).min(h))
+                .any(|ny| (x.saturating_sub(1)..(x + 2).min(w)).any(|nx| ids[ny * w + nx] == id));
+            if !near {
                 continue;
             }
-
-            let mut tiles = Vec::new();
-            let biome = grid.tile(x, y).biome;
-            let mut queue = VecDeque::new();
-            queue.push_back((x, y));
-            visited[idx] = true;
-
-            while let Some((cx, cy)) = queue.pop_front() {
-                tiles.push((cx, cy));
-                for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-                    let nx = (cx as i32 + dx) as usize;
-                    let ny = (cy as i32 + dy) as usize;
-                    if nx < w && ny < h {
-                        let nidx = ny * w + nx;
-                        if !visited[nidx]
-                            && grid.tile(nx, ny).kind == kind
-                            && grid.tile(nx, ny).biome == biome
-                        {
-                            visited[nidx] = true;
-                            queue.push_back((nx, ny));
-                        }
-                    }
-                }
+            let first = positions.len() as u32;
+            for (cx, cy) in [(x, y + 1), (x + 1, y + 1), (x + 1, y), (x, y)] {
+                let uv = Vec2::new(cx as f32, cy as f32);
+                let pos = uv / Vec2::new(w as f32, h as f32) * world - world * 0.5;
+                positions.push([pos.x, -pos.y, 0.0]);
+                uvs.push([uv.x, uv.y]);
             }
-
-            regions.push(Region { tiles, biome });
+            indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
         }
     }
-
-    regions
-}
-
-/// Build a mesh for a region with UV-mapped seamless texture.
-/// Each tile is a perfect square quad; UVs are tile-coordinate based
-/// so adjacent tiles line up seamlessly.  Vertex colors carry per-tile
-/// ambient occlusion: tiles bordering water get a darker rim, and tiles
-/// deeper inside a solid mass get slightly darker.
-fn build_region_mesh(
-    region: &Region,
-    grid: &WorldGrid,
-    tile_w: f32,
-    tile_h: f32,
-    half_w: f32,
-    half_h: f32,
-    rng: &mut StdRng,
-) -> Mesh {
-    let mut positions = Vec::new();
-    let mut uvs = Vec::new();
-    let mut normals = Vec::new();
-    let mut colors = Vec::new();
-
-    let uv_offset_x = rng.random::<f32>();
-    let uv_offset_y = rng.random::<f32>();
-    // P3-1: 512px textures cover 8x8 tiles at uv_per_tile = 0.125, so the
-    // visible tiling period is at least 8 tiles wide (style guide spec).
-    let uv_per_tile = 0.125;
-
-    // One compact style id per region. No separate edge or water entities.
-    let (x, y) = region.tiles[0];
-    let kind = grid.tile(x, y).kind;
-    let code = |kind| match kind {
-        TileKind::Coral => 1,
-        TileKind::Sand | TileKind::Dirt => 2,
-        TileKind::Magma | TileKind::HeatSource => 3,
-        TileKind::Glowstone => 4,
-        TileKind::Ice | TileKind::Salt | TileKind::HeatSink => 5,
-        TileKind::Slime => 6,
-        _ => 0,
-    };
-
-    let style = code(kind);
-    for (tx, ty) in &region.tiles {
-        let tx = *tx as f32;
-        let ty = *ty as f32;
-
-        // World position of this tile's centre.
-        let wx = (tx + 0.5) * tile_w - half_w;
-        let wy = half_h - (ty + 0.5) * tile_h;
-        let half_tw = tile_w * 0.5;
-        let half_th = tile_h * 0.5;
-
-        // Four corners of the tile quad.
-        let bl = [wx - half_tw, wy - half_th];
-        let br = [wx + half_tw, wy - half_th];
-        let tr = [wx + half_tw, wy + half_th];
-        let tl = [wx - half_tw, wy + half_th];
-
-        // UVs are driven by tile coordinates.
-        let base_u = tx * uv_per_tile + uv_offset_x;
-        let base_v = ty * uv_per_tile + uv_offset_y;
-
-        let u_bl = base_u;
-        let v_bl = base_v + uv_per_tile;
-        let u_br = base_u + uv_per_tile;
-        let v_br = base_v + uv_per_tile;
-        let u_tr = base_u + uv_per_tile;
-        let v_tr = base_v;
-        let u_tl = base_u;
-        let v_tl = base_v;
-
-        // P3-2: Compute per-vertex AO. Count solid neighbors (including
-        // this region's tiles) around each vertex corner. Vertices on the
-        // boundary between solid and water get darker.
-        let itx = tx as i32;
-        let ity = ty as i32;
-        let is_solid = |x: i32, y: i32| -> bool {
-            if x < 0 || y < 0 || x >= grid.width as i32 || y >= grid.height as i32 {
-                return true; // out of bounds counts as solid (border)
-            }
-            !grid.tile(x as usize, y as usize).kind.is_water()
-        };
-        // Count solid neighbors in 4 directions for depth-based darkening.
-        let solid_neighbors = [
-            is_solid(itx + 1, ity),
-            is_solid(itx - 1, ity),
-            is_solid(itx, ity + 1),
-            is_solid(itx, ity - 1),
-        ]
-        .iter()
-        .filter(|&&s| s)
-        .count();
-        // Depth factor: tiles fully surrounded by solid are slightly darker.
-        let depth_factor = 1.0 - 0.06 * solid_neighbors as f32 / 4.0;
-
-        // Per-vertex AO: each vertex corner checks the 4 tiles sharing it.
-        // More water neighbors = brighter (exposed), more solid = darker.
-        let vertex_ao = |vx: i32, vy: i32| -> f32 {
-            // vx, vy are the tile coords of the bottom-left tile sharing this vertex.
-            let water_count = [
-                is_solid(vx, vy),
-                is_solid(vx + 1, vy),
-                is_solid(vx, vy + 1),
-                is_solid(vx + 1, vy + 1),
-            ]
-            .iter()
-            .filter(|&&s| !s)
-            .count();
-            // More water neighbors = more exposed = brighter.
-            // 0 water = fully enclosed = darkest.
-            let ao = 0.82 + 0.18 * water_count as f32 / 4.0;
-            ao * depth_factor
-        };
-
-        // Grid y increases downward. Share AO across adjoining corners.
-        let ao_bl = vertex_ao(itx - 1, ity);
-        let ao_br = vertex_ao(itx, ity);
-        let ao_tr = vertex_ao(itx, ity - 1);
-        let ao_tl = vertex_ao(itx - 1, ity - 1);
-        let mut mask = 0;
-        for (bit, x, y) in [
-            (1, itx - 1, ity),
-            (2, itx + 1, ity),
-            (4, itx, ity - 1),
-            (8, itx, ity + 1),
-        ] {
-            if x >= 0 && y >= 0 && x < grid.width as i32 && y < grid.height as i32 {
-                let other = grid.tile(x as usize, y as usize).kind;
-                if other != kind && !(kind.is_water() && other.is_water()) {
-                    let neighbor = if other.is_water() { 7 } else { code(other) };
-                    mask |= bit | (neighbor << (7 + 3 * (bit as u32).trailing_zeros()));
-                }
-            }
-        }
-        // Match terrain.wgsl: ambient light, local tile UV, style/edge flags.
-        let c = |ao: f32, u: f32, v: f32| -> [f32; 4] {
-            let depth = (ty + v) / grid.height as f32;
-            [ao * (1.0 - 0.38 * depth), u, v, (16 * style + mask) as f32]
-        };
-
-        // Triangle 1: BL, BR, TR
-        positions.push([bl[0], bl[1], 0.0]);
-        normals.push([0.0, 0.0, 1.0]);
-        uvs.push([u_bl, v_bl]);
-        colors.push(c(ao_bl, 0., 1.));
-        positions.push([br[0], br[1], 0.0]);
-        normals.push([0.0, 0.0, 1.0]);
-        uvs.push([u_br, v_br]);
-        colors.push(c(ao_br, 1., 1.));
-        positions.push([tr[0], tr[1], 0.0]);
-        normals.push([0.0, 0.0, 1.0]);
-        uvs.push([u_tr, v_tr]);
-        colors.push(c(ao_tr, 1., 0.));
-        // Triangle 2: BL, TR, TL
-        positions.push([bl[0], bl[1], 0.0]);
-        normals.push([0.0, 0.0, 1.0]);
-        uvs.push([u_bl, v_bl]);
-        colors.push(c(ao_bl, 0., 1.));
-        positions.push([tr[0], tr[1], 0.0]);
-        normals.push([0.0, 0.0, 1.0]);
-        uvs.push([u_tr, v_tr]);
-        colors.push(c(ao_tr, 1., 0.));
-        positions.push([tl[0], tl[1], 0.0]);
-        normals.push([0.0, 0.0, 1.0]);
-        uvs.push([u_tl, v_tl]);
-        colors.push(c(ao_tl, 0., 0.));
+    if positions.is_empty() {
+        return None;
     }
-
     let mut mesh = Mesh::new(
         bevy::render::render_resource::PrimitiveTopology::TriangleList,
-        default(),
+        RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_NORMAL,
+        vec![[0.0, 0.0, 1.0]; positions.len()],
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh
+    mesh.insert_indices(bevy::mesh::Indices::U32(indices));
+    Some(mesh)
+}
+
+/// Combine every cell with its already-visited neighbours in two raster
+/// sweeps. One pair of sweeps carries a value across the whole open map.
+fn sweep<T: Copy>(w: usize, h: usize, field: &mut [T], join: impl Fn(usize, T, T) -> T) {
+    for i in 0..w * h {
+        if i % w > 0 {
+            field[i] = join(i, field[i], field[i - 1]);
+        }
+        if i >= w {
+            field[i] = join(i, field[i], field[i - w]);
+        }
+    }
+    for i in (0..w * h).rev() {
+        if i % w + 1 < w {
+            field[i] = join(i, field[i], field[i + 1]);
+        }
+        if i + w < w * h {
+            field[i] = join(i, field[i], field[i + w]);
+        }
+    }
+}
+
+/// 3x3 tent blur with clamped edges.
+fn blur<T>(w: usize, h: usize, field: &[T]) -> Vec<T>
+where
+    T: Copy + std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>,
+{
+    let pass =
+        |src: &[T], step: usize, first: &dyn Fn(usize) -> bool, last: &dyn Fn(usize) -> bool| {
+            (0..w * h)
+                .map(|i| {
+                    let a = if first(i) { src[i] } else { src[i - step] };
+                    let b = if last(i) { src[i] } else { src[i + step] };
+                    src[i] * 0.5 + (a + b) * 0.25
+                })
+                .collect::<Vec<T>>()
+        };
+    let rows = pass(field, 1, &|i| i % w == 0, &|i| i % w + 1 == w);
+    pass(&rows, w, &|i| i < w, &|i| i + w >= w * h)
+}
+
+/// Water colour for every tile. Solids inherit the nearest water colour so
+/// filtering never pulls a foreign colour into the shoreline.
+fn water_tint(grid: &WorldGrid) -> Vec<u8> {
+    let (w, h) = (grid.width, grid.height);
+    let mut field: Vec<(f32, Vec3)> = (0..w * h)
+        .map(|i| {
+            let tile = grid.tile(i % w, i / w);
+            if !tile.kind.is_water() {
+                return (f32::MAX, Vec3::new(0.06, 0.30, 0.44));
+            }
+            let (r, g, b) = match tile.biome {
+                Biome::SunlitShallows => (0.07, 0.49, 0.56),
+                Biome::OpenOcean => (0.06, 0.30, 0.44),
+                Biome::CoralReef => (0.04, 0.42, 0.47),
+                Biome::KelpForest => (0.08, 0.34, 0.30),
+                Biome::HydrothermalVent => (0.19, 0.16, 0.22),
+                Biome::AbyssalPlain => (0.06, 0.12, 0.24),
+                Biome::FrozenSea => (0.21, 0.42, 0.57),
+                Biome::SlimeBiome => (0.20, 0.32, 0.17),
+                Biome::SaltFlats => (0.19, 0.26, 0.43),
+                Biome::FossilCave => (0.15, 0.18, 0.25),
+            };
+            let base = Vec3::new(r, g, b);
+            let color = match tile.kind {
+                TileKind::PollutedWater => base.lerp(Vec3::new(0.24, 0.33, 0.12), 0.6),
+                TileKind::BrineWater => base.lerp(Vec3::new(0.30, 0.50, 0.56), 0.45),
+                _ => base,
+            };
+            (0.0, color)
+        })
+        .collect();
+    sweep(w, h, &mut field, |_, own, other| {
+        if other.0 + 1.0 < own.0 {
+            (other.0 + 1.0, other.1)
+        } else {
+            own
+        }
+    });
+    let mut colors: Vec<Vec3> = field.into_iter().map(|(_, c)| c).collect();
+    for _ in 0..4 {
+        colors = blur(w, h, &colors);
+    }
+    colors
+        .iter()
+        .flat_map(|c| {
+            let [r, g, b] = (*c * 255.0).to_array().map(|v| v.round() as u8);
+            [r, g, b, 255]
+        })
+        .collect()
+}
+
+/// Static coloured light spreading from luminous tiles.
+fn glow_field(grid: &WorldGrid) -> Vec<Vec3> {
+    let (w, h) = (grid.width, grid.height);
+    let mut field: Vec<Vec3> = (0..w * h)
+        .map(|i| match grid.tile(i % w, i / w).kind {
+            TileKind::Magma | TileKind::HeatSource => Vec3::new(1.35, 0.42, 0.10),
+            TileKind::Glowstone => Vec3::new(0.10, 0.46, 0.52),
+            _ => Vec3::ZERO,
+        })
+        .collect();
+    sweep(w, h, &mut field, |i, own, other| {
+        let clear = !is_opaque(grid.tile(i % w, i / w).kind);
+        own.max(other * if clear { 0.84 } else { 0.62 })
+    });
+    blur(w, h, &blur(w, h, &field))
+}
+
+fn is_opaque(kind: TileKind) -> bool {
+    kind.is_solid()
+}
+
+/// Turn the simulated light grid into display light: exposure for deep water,
+/// a readable ambient floor, soft penetration into rock and static glow.
+fn display_light(grid: &WorldGrid, light: &LightGrid, glow: &[Vec3], elapsed: f32) -> Vec<Vec4> {
+    let (w, h) = (grid.width, grid.height);
+    let phase = (elapsed / crate::world::DAY_LENGTH + 1.0 / 12.0) * std::f32::consts::TAU;
+    let day = (phase.sin() * 2.0).clamp(0.0, 1.0);
+    let mut direct: Vec<f32> = light
+        .levels
+        .iter()
+        .map(|level| {
+            // Visible bands only. The square root lifts deep water into range.
+            let visible = level.spectrum.bands[1..5].iter().sum::<f32>() * 0.25;
+            visible.max(0.0).sqrt()
+        })
+        .collect();
+    // At night the grid also assigns starlight inside rock. Start solids dark
+    // so that they always receive light through their surface.
+    for (i, value) in direct.iter_mut().enumerate() {
+        if is_opaque(grid.tile(i % w, i / w).kind) {
+            *value = 0.0;
+        }
+    }
+    sweep(w, h, &mut direct, |i, own, other| {
+        let clear = !is_opaque(grid.tile(i % w, i / w).kind);
+        own.max(other * if clear { 0.90 } else { 0.74 })
+    });
+    let direct = blur(w, h, &blur(w, h, &direct));
+    (0..w * h)
+        .map(|i| {
+            let depth = (i / w) as f32 / h as f32;
+            let ambient = Vec3::new(0.34, 0.40, 0.48) * (0.55 + 0.45 * day) * (1.0 - 0.45 * depth);
+            let absorbed = Vec3::ONE.lerp(Vec3::new(0.55, 0.85, 1.0), depth);
+            let sun = Vec3::new(0.86, 0.83, 0.74) * absorbed * direct[i];
+            (ambient + sun + glow[i]).extend(direct[i] * day)
+        })
+        .collect()
+}
+
+/// Refresh the light map from the simulation's light grid. Runs on real time
+/// and only reads simulation state.
+pub fn update_terrain_light(
+    time: Res<Time<Real>>,
+    maps: Option<ResMut<TerrainMaps>>,
+    grid: Option<Res<WorldGrid>>,
+    light_grid: Option<Res<LightGrid>>,
+    stats: Option<Res<crate::state::SimStats>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<TerrainMaterial>>,
+) {
+    let (Some(mut maps), Some(grid)) = (maps, grid) else {
+        return;
+    };
+    let now = time.elapsed_secs();
+    let first = maps.shown.is_empty();
+    if maps.glow.len() != grid.width * grid.height || (!first && now < maps.next_update) {
+        return;
+    }
+    maps.next_update = now + LIGHT_INTERVAL;
+    let elapsed = stats.map_or(0.0, |s| s.elapsed);
+    // Worlds open paused, before the simulation has filled its grid.
+    let ready = light_grid.filter(|light| {
+        light.levels.len() == maps.glow.len()
+            && light.levels.iter().any(|l| l.spectrum.bands[1] > 0.0)
+    });
+    let target = match ready {
+        Some(light) => display_light(&grid, &light, &maps.glow, elapsed),
+        None => {
+            let mut light = LightGrid::new(grid.width, grid.height);
+            crate::world::march_light(&mut light, &grid, elapsed);
+            display_light(&grid, &light, &maps.glow, elapsed)
+        }
+    };
+    if first {
+        maps.shown = target;
+    } else {
+        let mut change = 0.0f32;
+        for (shown, target) in maps.shown.iter_mut().zip(target) {
+            let step = (target - *shown) * 0.12;
+            change = change.max(step.abs().max_element());
+            *shown += step;
+        }
+        // Skip the upload while paused or steady.
+        if change < 0.0004 {
+            return;
+        }
+    }
+    let bytes: Vec<u8> = maps
+        .shown
+        .iter()
+        .flat_map(|v| {
+            let c = (v.truncate() * 0.5).clamp(Vec3::ZERO, Vec3::ONE);
+            [c.x.sqrt(), c.y.sqrt(), c.z.sqrt(), v.w.clamp(0.0, 1.0)]
+                .map(|v| (v * 255.0).round() as u8)
+        })
+        .collect();
+    if let Some(image) = images.get_mut(&maps.light) {
+        image.data = Some(bytes);
+    }
+    // Bind groups keep the previous texture until their material changes.
+    for handle in &maps.materials {
+        materials.get_mut(handle);
+    }
 }
 
 /// Marker for a drifting particle (bubble, plankton, sediment).
@@ -660,31 +774,68 @@ mod tests {
         }
     }
 
-    #[test]
-    fn fluid_regions_are_split_at_biome_boundaries() {
-        let mut grid = WorldGrid::new(2, 11);
-        grid.tile_mut(0, 10).kind = TileKind::Water;
-        grid.tile_mut(0, 10).biome = Biome::SunlitShallows;
-        grid.tile_mut(1, 10).kind = TileKind::Water;
-        grid.tile_mut(1, 10).biome = Biome::AbyssalPlain;
-        let regions = extract_regions(&grid, TileKind::Water);
-        assert_eq!(regions.len(), 2);
-        assert_ne!(regions[0].biome, regions[1].biome);
+    fn positions(mesh: &Mesh) -> &[[f32; 3]] {
+        match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(VertexAttributeValues::Float32x3(v)) => v,
+            _ => panic!("expected positions"),
+        }
     }
 
     #[test]
-    fn region_mesh_preserves_repeating_uv_coordinates() {
-        let region = Region {
-            tiles: vec![(4, 4)],
-            biome: Biome::OpenOcean,
-        };
-        let grid = WorldGrid::new(8, 8);
-        let mut rng = StdRng::seed_from_u64(42);
-        let mesh = build_region_mesh(&region, &grid, 20.0, 20.0, 100.0, 100.0, &mut rng);
-        let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
-        else {
-            panic!("expected Float32x2 UV coordinates");
-        };
-        assert!(uvs.iter().flatten().any(|coordinate| *coordinate > 1.0));
+    fn kind_mesh_covers_the_contour_margin_and_stays_inside_the_world() {
+        let mut ids = vec![WATER_ID; 25];
+        ids[12] = 2;
+        let world = Vec2::splat(100.0);
+        let mesh = build_kind_mesh(&ids, 5, 5, 2, world).unwrap();
+        assert_eq!(positions(&mesh).len(), 9 * 4);
+        ids[12] = WATER_ID;
+        ids[0] = 2;
+        let corner = build_kind_mesh(&ids, 5, 5, 2, world).unwrap();
+        assert_eq!(positions(&corner).len(), 4 * 4);
+        assert!(
+            positions(&corner)
+                .iter()
+                .all(|p| p[0] >= -50.0 && p[1] <= 50.0)
+        );
+        assert!(build_kind_mesh(&ids, 5, 5, 9, world).is_none());
+    }
+
+    #[test]
+    fn display_light_fades_into_rock_and_keeps_caves_readable() {
+        let mut grid = WorldGrid::new(24, 40);
+        for y in 0..40 {
+            for x in 0..24 {
+                grid.tile_mut(x, y).kind = if y < 20 {
+                    TileKind::Water
+                } else {
+                    TileKind::Stone
+                };
+            }
+        }
+        let mut light = LightGrid::new(24, 40);
+        let noon = crate::world::DAY_LENGTH / 6.0;
+        crate::world::march_light(&mut light, &grid, noon);
+        let glow = glow_field(&grid);
+        let shown = display_light(&grid, &light, &glow, noon);
+        let at = |y: usize| shown[y * 24 + 12];
+        assert!(at(2).x > at(18).x, "water darkens with depth");
+        assert!(at(20).x > at(30).x, "rock darkens away from its surface");
+        assert!(at(39).x > 0.1, "deep rock keeps an ambient floor");
+        let night = display_light(&grid, &light, &glow, crate::world::DAY_LENGTH * 0.66);
+        assert_eq!(night[2 * 24 + 12].w, 0.0, "no sun shafts at night");
+    }
+
+    #[test]
+    fn luminous_tiles_light_their_surroundings() {
+        let mut grid = WorldGrid::new(21, 21);
+        for y in 0..21 {
+            for x in 0..21 {
+                grid.tile_mut(x, y).kind = TileKind::Water;
+            }
+        }
+        grid.tile_mut(10, 10).kind = TileKind::Magma;
+        let glow = glow_field(&grid);
+        let near = glow[10 * 21 + 12];
+        assert!(near.x > glow[10 * 21 + 18].x && near.x > near.z);
     }
 }
