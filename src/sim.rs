@@ -171,9 +171,89 @@ pub struct MicrobeLocal {
 #[derive(Resource)]
 struct ClosedFounders;
 
+/// Ticks covered by the quiet-minute veto after an ordinary founding: the
+/// supplemental check is skipped until more than one simulated minute has
+/// passed without an ordinary arrival.
+const SUPPLEMENTAL_VETO_TICKS: usize = 3600;
+/// Minimum tile nutrient fraction at a supplemental founding site.
+const SUPPLEMENTAL_NUTRIENT_MIN: f32 = 0.5;
+/// Required creature clearance (world units) around a supplemental site.
+const SUPPLEMENTAL_RADIUS: f32 = 150.0;
+
+/// Optional quiet-minute supplemental founding (ECO-10C). While this
+/// resource is present, `microbe_system` checks once per `period_ticks` for
+/// a charged microbe excluded from ordinary founding by the biome
+/// population rule and admits at most one as a founder. An ordinary
+/// founding inside the preceding `SUPPLEMENTAL_VETO_TICKS` suppresses the
+/// check. The desktop never inserts this resource; tests and the reef
+/// harness do. State is cloneable and serializable so experiments can carry
+/// the pulse clock and veto across capture and restore.
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SupplementalFounding {
+    /// `microbe_system` updates run while the resource is present.
+    pub tick: usize,
+    /// Tick of the most recent ordinary founding.
+    pub last_regular: Option<usize>,
+    /// World seed mixed into the deterministic candidate ranking.
+    pub rank_seed: u64,
+    /// Ticks between checks; 3600 is one simulated minute at 60 Hz.
+    pub period_ticks: usize,
+}
+
+impl SupplementalFounding {
+    pub fn new(rank_seed: u64) -> Self {
+        Self {
+            tick: 0,
+            last_regular: None,
+            rank_seed,
+            period_ticks: 3600,
+        }
+    }
+}
+
+/// SplitMix64 finalizer. Ranks supplemental candidates deterministically
+/// without advancing the simulation RNG.
+fn pulse_rank(value: u64) -> u64 {
+    let a = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    let b = (a ^ (a >> 27)).wrapping_mul(0x94d049bb133111eb);
+    b ^ (b >> 31)
+}
+
+/// Admission check at pulse time: pending ordinary arrivals count against
+/// the population cap alongside the supplemental candidate.
+fn supplemental_slots_available(pop: usize, pending: usize, cap: usize) -> bool {
+    pop + pending < cap
+}
+
+/// Placement-time gate for a supplemental candidate. Returns true when the
+/// arrival must be dropped without consuming the source microbe: a same-tick
+/// ordinary founding vetoed it, the population cap (counting arrivals
+/// already placed this pulse) is full, the spawn position is not clear of
+/// creatures, the tile is no longer nutrient-rich, or an earlier arrival
+/// this pulse sits inside the clearance radius.
+fn supplemental_blocked(
+    supp: &SupplementalFounding,
+    spawn_pos: Vec2,
+    clear: bool,
+    tile_nutrients: f32,
+    pop: usize,
+    occupied: &[Vec2],
+    cap: usize,
+) -> bool {
+    let radius_sq = SUPPLEMENTAL_RADIUS * SUPPLEMENTAL_RADIUS;
+    supp.last_regular == Some(supp.tick)
+        || pop + occupied.len() >= cap
+        || !clear
+        || tile_nutrients < SUPPLEMENTAL_NUTRIENT_MIN
+        || occupied
+            .iter()
+            .any(|q| q.distance_squared(spawn_pos) <= radius_sq)
+}
+
 #[derive(SystemParam)]
 pub struct MicrobeEnv<'w> {
     closed: Option<Res<'w, ClosedFounders>>,
+    trial: Option<ResMut<'w, SupplementalFounding>>,
     light_grid: Res<'w, LightGrid>,
     spatial: Res<'w, SpatialHash>,
 }
@@ -1806,7 +1886,7 @@ pub fn microbe_system(
     mut commands: Commands,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
-    env: MicrobeEnv,
+    mut env: MicrobeEnv,
     settings: Res<Settings>,
     mut rng: ResMut<SimRng>,
     mut stats: ResMut<SimStats>,
@@ -1849,6 +1929,20 @@ pub fn microbe_system(
     let population = query.iter().count();
     let mut clone_positions: Vec<(Vec2, MicrobeType)> = Vec::new();
     let mut evolve_positions: Vec<(Entity, Vec2, MicrobeType, u32, u32, f32)> = Vec::new();
+
+    // ECO-10C: optional quiet-minute supplemental founding. The desktop
+    // never inserts `SupplementalFounding`, so the default rules are
+    // unchanged; tests and the reef harness opt in explicitly.
+    let mut pulse_candidates: Vec<(Entity, Vec2, MicrobeType, f32)> = Vec::new();
+    let pulse = if let Some(supp) = env.trial.as_deref_mut() {
+        supp.tick += 1;
+        let recent = supp
+            .last_regular
+            .is_some_and(|prev| supp.tick.saturating_sub(prev) <= SUPPLEMENTAL_VETO_TICKS);
+        env.closed.is_none() && supp.tick % supp.period_ticks == supp.period_ticks / 2 && !recent
+    } else {
+        false
+    };
 
     for (entity, microbe_type, mut pos, mut vel, mut energy) in query.iter_mut() {
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
@@ -1913,6 +2007,22 @@ pub fn microbe_system(
         // Abiogenesis: well-fed microbes can evolve into creatures when local biome population is low.
         let biome_pop = biome_counts.get(&tile_biome).copied().unwrap_or(0);
         let total_creatures = biome_counts.values().sum::<usize>();
+        // Supplemental candidate: charged, nutrient-rich, isolated microbes
+        // in a biome already too crowded for ordinary founding.
+        if pulse
+            && biome_pop >= EVOLUTION_POP_THRESHOLD
+            && energy.current >= MICROBE_MAX_ENERGY * 0.5
+        {
+            let (cx, cy) = grid.world_to_tile(pos.0, world_width, world_height);
+            if grid.tile(cx, cy).biome == tile_biome
+                && grid.tile(cx, cy).nutrients >= SUPPLEMENTAL_NUTRIENT_MIN
+                && creature_query.iter().all(|(a, _)| {
+                    a.0.distance_squared(pos.0) > SUPPLEMENTAL_RADIUS * SUPPLEMENTAL_RADIUS
+                })
+            {
+                pulse_candidates.push((entity, pos.0, *microbe_type, energy.current));
+            }
+        }
         // If the world is nearly empty, microbes evolve much faster so life always bootstraps.
         let global_boost = if total_creatures < 10 { 5.0 } else { 1.0 };
         if env.closed.is_none()
@@ -1950,6 +2060,50 @@ pub fn microbe_system(
     }
 
     // Spawn clones at collected positions.
+    // Pick at most one supplemental candidate per pulse, ranked by a hash of
+    // the world seed, tick and entity id so selection never touches the
+    // simulation RNG. `pop` counts living creatures; pending ordinary
+    // arrivals in evolve_positions count against the cap as well.
+    let mut supplemental = None;
+    let mut pulse_occupied: Vec<Vec2> = Vec::new();
+    let pop = biome_counts.values().sum::<usize>();
+    if pulse
+        && supplemental_slots_available(
+            pop,
+            evolve_positions.len(),
+            settings.simulation.population_cap,
+        )
+        && let Some(supp) = env.trial.as_deref()
+    {
+        let key = pulse_rank(supp.rank_seed ^ pulse_rank(supp.tick as u64));
+        if let Some(&(entity, pos, microbe_type, charge)) = pulse_candidates
+            .iter()
+            .min_by_key(|(e, _, _, _)| (pulse_rank(key ^ e.to_bits()), e.to_bits()))
+        {
+            let mut nearby_creatures = 0u32;
+            let mut nearby_plants = 0u32;
+            env.spatial
+                .query_nearby_to_vec(pos, SUPPLEMENTAL_RADIUS, nearby_buf);
+            for &other in nearby_buf.iter() {
+                if creature_query.contains(other) {
+                    nearby_creatures += 1;
+                } else if let Ok((_, bud)) = food_bud_query.get(other)
+                    && counts_as_founder_plant_stock(bud)
+                {
+                    nearby_plants += 1;
+                }
+            }
+            supplemental = Some(entity);
+            evolve_positions.push((
+                entity,
+                pos,
+                microbe_type,
+                nearby_creatures,
+                nearby_plants,
+                charge,
+            ));
+        }
+    }
     let clone_count = clone_positions.len();
     for (parent_pos, microbe_type) in clone_positions {
         let offset = Vec2::new(rng.0.random_range(-5.0..5.0), rng.0.random_range(-5.0..5.0));
@@ -2025,6 +2179,37 @@ pub fn microbe_system(
         else {
             continue;
         };
+        // Supplemental arrivals are rechecked at placement: an ordinary
+        // founding on the same tick vetoes them, and capacity, creature
+        // clearance and tile nutrient rules still apply. A failed check
+        // drops the candidate without consuming the source microbe.
+        let local_addition = Some(microbe_entity) == supplemental;
+        if local_addition {
+            let (sx, sy) = grid.world_to_tile(spawn_pos, world_width, world_height);
+            let clear = creature_query.iter().all(|(a, _)| {
+                a.0.distance_squared(spawn_pos) > SUPPLEMENTAL_RADIUS * SUPPLEMENTAL_RADIUS
+            });
+            if let Some(supp) = env.trial.as_deref()
+                && supplemental_blocked(
+                    supp,
+                    spawn_pos,
+                    clear,
+                    grid.tile(sx, sy).nutrients,
+                    pop,
+                    &pulse_occupied,
+                    settings.simulation.population_cap,
+                )
+            {
+                continue;
+            }
+            debug_assert!(
+                microbe_charge >= MICROBE_MAX_ENERGY * 0.5,
+                "supplemental candidate must carry the founding charge"
+            );
+        }
+        if pulse {
+            pulse_occupied.push(spawn_pos);
+        }
         // The source microbe is consumed as the founding charge and its stored
         // energy becomes the founder's endowment: founding is now fully
         // energy-conserving, closing the question the ECO-1/ECO-2 audit left
@@ -2042,6 +2227,9 @@ pub fn microbe_system(
                     .families
                     .founder(microbe_type, biome, stats.elapsed);
                 analytics.journal.founder(lineage, microbe_type, biome);
+                if !local_addition && let Some(supp) = env.trial.as_deref_mut() {
+                    supp.last_regular = Some(supp.tick);
+                }
                 CreatureBundle {
                     lineage,
                     ..CreatureBundle::new(
@@ -3512,6 +3700,9 @@ mod tests {
             if std::env::var("REEF_CLOSED").as_deref() == Ok("1") {
                 app.insert_resource(ClosedFounders);
             }
+            if std::env::var("REEF_SUPPLEMENTAL").as_deref() == Ok("1") {
+                app.insert_resource(SupplementalFounding::new(seed));
+            }
             app.update();
             let dt = app.world().resource::<Time<Fixed>>().timestep();
             app.insert_resource(TimeUpdateStrategy::ManualDuration(dt));
@@ -3541,6 +3732,7 @@ mod tests {
                         rows.sort_unstable();
                         let mut hash = DefaultHasher::new();
                         rows.hash(&mut hash);
+                        let tick = (minute - 1) * 3600 + times.len();
                         println!(
                             "trace,{seed},{minute},{},{},{},{}",
                             times.len(),
@@ -3548,6 +3740,16 @@ mod tests {
                             rows.len(),
                             hash.finish()
                         );
+                        // Per-entity rows for the first 90 ticks: lets the
+                        // entity comparator name the first differing entity
+                        // and field instead of just the first differing tick.
+                        if tick <= 90 {
+                            for &(e, x, y, en, b) in &rows {
+                                println!(
+                                    "trow,{seed},{tick},{e:016x},{x:08x},{y:08x},{en:?},{b:?}"
+                                );
+                            }
+                        }
                     }
                 }
                 times.sort_unstable();
@@ -5941,6 +6143,346 @@ mod tests {
             energy.current,
             energy.max
         );
+    }
+
+    // ── ECO-10C supplemental founding ──
+
+    /// App with quiet-minute supplemental founding enabled at `period` ticks.
+    fn supplemental_app(seed: u64, period: usize, last_regular: Option<usize>) -> App {
+        let mut app = test_app_with_seed(seed);
+        app.insert_resource(SupplementalFounding {
+            tick: 0,
+            last_regular,
+            rank_seed: seed,
+            period_ticks: period,
+        });
+        app
+    }
+
+    /// One charged microbe on a rich tile plus `crowd` creatures in the same
+    /// biome outside the 150-unit clearance: ordinary founding is suppressed
+    /// by the biome population rule but the microbe qualifies as a
+    /// supplemental candidate.
+    fn supplemental_scene(app: &mut App, microbe_pos: Vec2, energy: f32, crowd: usize) -> Entity {
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (tx, ty) = grid.world_to_tile(microbe_pos, 2400.0, 2400.0);
+            grid.tile_mut(tx, ty).nutrients = 0.9;
+        }
+        for i in 0..crowd {
+            spawn_creature(
+                app,
+                microbe_pos + Vec2::new(300.0 + 30.0 * i as f32, 300.0),
+                20.0,
+            );
+        }
+        spawn_microbe(app, microbe_pos, MicrobeType::Nutrient, energy)
+    }
+
+    fn creature_count(app: &mut App) -> usize {
+        app.world_mut()
+            .query::<&Creature>()
+            .iter(app.world())
+            .count()
+    }
+
+    #[test]
+    fn supplemental_founding_arrives_on_quiet_pulse() {
+        let mut app = supplemental_app(42, 20, None);
+        let pos = tile_center(app.world().resource::<WorldGrid>(), 60, 100, 2400.0, 2400.0);
+        let source = supplemental_scene(&mut app, pos, 35.0, 20);
+        step(&mut app, 9);
+        assert_eq!(
+            creature_count(&mut app),
+            20,
+            "no pulse before tick period/2"
+        );
+        step(&mut app, 1);
+        assert!(app.world().get::<Microbe>(source).is_none());
+        assert_eq!(creature_count(&mut app), 21, "one supplemental founder");
+        assert_eq!(app.world().resource::<SimStats>().births, 1);
+    }
+
+    #[test]
+    fn supplemental_founding_vetoed_after_recent_arrival() {
+        let mut app = supplemental_app(42, 20, Some(5));
+        let pos = tile_center(app.world().resource::<WorldGrid>(), 60, 100, 2400.0, 2400.0);
+        let source = supplemental_scene(&mut app, pos, 35.0, 20);
+        step(&mut app, 10);
+        assert!(
+            app.world().get::<Microbe>(source).is_some(),
+            "vetoed pulse must leave the source microbe alive"
+        );
+        assert_eq!(creature_count(&mut app), 20);
+        assert_eq!(app.world().resource::<SimStats>().births, 0);
+    }
+
+    #[test]
+    fn supplemental_founding_veto_expires_after_one_minute() {
+        // Pulse at tick 5400 (5400 % 3600 == 1800). A regular arrival 3600
+        // ticks earlier still vetoes; 3601 ticks earlier does not.
+        let pos;
+        {
+            let probe = test_app();
+            pos = tile_center(
+                probe.world().resource::<WorldGrid>(),
+                60,
+                100,
+                2400.0,
+                2400.0,
+            );
+        }
+        let mut vetoed = test_app_with_seed(42);
+        vetoed.insert_resource(SupplementalFounding {
+            tick: 5399,
+            last_regular: Some(1800),
+            rank_seed: 42,
+            period_ticks: 3600,
+        });
+        let vetoed_source = supplemental_scene(&mut vetoed, pos, 35.0, 20);
+        step(&mut vetoed, 1);
+        assert!(vetoed.world().get::<Microbe>(vetoed_source).is_some());
+        assert_eq!(creature_count(&mut vetoed), 20);
+
+        let mut allowed = test_app_with_seed(42);
+        allowed.insert_resource(SupplementalFounding {
+            tick: 5399,
+            last_regular: Some(1799),
+            rank_seed: 42,
+            period_ticks: 3600,
+        });
+        let allowed_source = supplemental_scene(&mut allowed, pos, 35.0, 20);
+        step(&mut allowed, 1);
+        assert!(allowed.world().get::<Microbe>(allowed_source).is_none());
+        assert_eq!(creature_count(&mut allowed), 21);
+    }
+
+    #[test]
+    fn supplemental_founding_failed_placement_preserves_source() {
+        let mut app = supplemental_app(42, 20, None);
+        let pos = tile_center(app.world().resource::<WorldGrid>(), 60, 100, 2400.0, 2400.0);
+        // Seal the microbe's tile so collider placement cannot succeed; the
+        // nutrient store stays set so the candidate remains qualified.
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            for dx in [-1isize, 0, 1] {
+                for dy in [-1isize, 0, 1] {
+                    let tx = (60isize + dx) as usize;
+                    let ty = (100isize + dy) as usize;
+                    grid.tile_mut(tx, ty).kind = crate::world::TileKind::Stone;
+                    grid.tile_mut(tx, ty).nutrients = 0.9;
+                }
+            }
+        }
+        for i in 0..20 {
+            spawn_creature(
+                &mut app,
+                pos + Vec2::new(300.0 + 30.0 * i as f32, 300.0),
+                20.0,
+            );
+        }
+        let source = spawn_microbe(&mut app, pos, MicrobeType::Nutrient, 35.0);
+        step(&mut app, 10);
+        assert!(
+            app.world().get::<Microbe>(source).is_some(),
+            "failed placement must not consume the source microbe"
+        );
+        assert_eq!(creature_count(&mut app), 20);
+        assert_eq!(app.world().resource::<SimStats>().births, 0);
+    }
+
+    #[test]
+    fn supplemental_founding_respects_population_cap() {
+        let mut app = supplemental_app(42, 20, None);
+        app.world_mut()
+            .resource_mut::<Settings>()
+            .simulation
+            .population_cap = 20;
+        let pos = tile_center(app.world().resource::<WorldGrid>(), 60, 100, 2400.0, 2400.0);
+        let source = supplemental_scene(&mut app, pos, 35.0, 20);
+        step(&mut app, 10);
+        assert!(
+            app.world().get::<Microbe>(source).is_some(),
+            "a full population cap blocks the supplemental pulse"
+        );
+        assert_eq!(creature_count(&mut app), 20);
+    }
+
+    #[test]
+    fn supplemental_founding_selection_is_deterministic() {
+        // Twin apps with two qualified candidates must pick the same one.
+        let pos;
+        {
+            let probe = test_app();
+            pos = tile_center(
+                probe.world().resource::<WorldGrid>(),
+                60,
+                100,
+                2400.0,
+                2400.0,
+            );
+        }
+        let run = || {
+            let mut app = supplemental_app(42, 20, None);
+            {
+                let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+                for (tx, ty) in [(60usize, 100usize), (40, 100)] {
+                    grid.tile_mut(tx, ty).nutrients = 0.9;
+                }
+            }
+            for i in 0..20 {
+                spawn_creature(
+                    &mut app,
+                    pos + Vec2::new(300.0 + 30.0 * i as f32, 300.0),
+                    20.0,
+                );
+            }
+            let second = tile_center(app.world().resource::<WorldGrid>(), 40, 100, 2400.0, 2400.0);
+            spawn_microbe(&mut app, pos, MicrobeType::Nutrient, 35.0);
+            spawn_microbe(&mut app, second, MicrobeType::Nutrient, 35.0);
+            step(&mut app, 10);
+            app
+        };
+        let mut a = run();
+        let mut b = run();
+        assert_eq!(creature_count(&mut a), 21);
+        assert_eq!(creature_count(&mut b), 21);
+        let founders = |app: &mut App| {
+            let world = app.world_mut();
+            let mut q = world.query::<(&Position, &Creature)>();
+            let mut v: Vec<Vec2> = q.iter(world).map(|(p, _)| p.0).collect();
+            v.sort_by(|a, b| a.x.total_cmp(&b.x));
+            v
+        };
+        assert_eq!(founders(&mut a), founders(&mut b));
+    }
+
+    #[test]
+    fn supplemental_founding_disabled_for_closed_control() {
+        let mut app = supplemental_app(42, 20, None);
+        app.insert_resource(ClosedFounders);
+        let pos = tile_center(app.world().resource::<WorldGrid>(), 60, 100, 2400.0, 2400.0);
+        let source = supplemental_scene(&mut app, pos, 35.0, 20);
+        step(&mut app, 30);
+        assert!(app.world().get::<Microbe>(source).is_some());
+        assert_eq!(creature_count(&mut app), 20);
+    }
+
+    #[test]
+    fn supplemental_blocked_covers_each_reject_reason() {
+        let supp = SupplementalFounding {
+            tick: 10,
+            last_regular: None,
+            rank_seed: 1,
+            period_ticks: 20,
+        };
+        let p = Vec2::new(0.0, 0.0);
+        assert!(!supplemental_blocked(&supp, p, true, 0.9, 5, &[], 100));
+        // Same-tick ordinary founding vetoes; an older one does not.
+        let mut same_tick = supp.clone();
+        same_tick.last_regular = Some(10);
+        assert!(supplemental_blocked(&same_tick, p, true, 0.9, 5, &[], 100));
+        let mut recent = supp.clone();
+        recent.last_regular = Some(9);
+        assert!(!supplemental_blocked(&recent, p, true, 0.9, 5, &[], 100));
+        // Capacity counts arrivals already placed this pulse.
+        assert!(supplemental_blocked(&supp, p, true, 0.9, 19, &[p], 20));
+        assert!(!supplemental_blocked(&supp, p, true, 0.9, 19, &[], 20));
+        // Creature clearance, tile nutrients and occupied overlap.
+        assert!(supplemental_blocked(&supp, p, false, 0.9, 5, &[], 100));
+        assert!(supplemental_blocked(&supp, p, true, 0.4, 5, &[], 100));
+        assert!(supplemental_blocked(
+            &supp,
+            p,
+            true,
+            0.9,
+            5,
+            &[Vec2::new(149.0, 0.0)],
+            100
+        ));
+        assert!(!supplemental_blocked(
+            &supp,
+            p,
+            true,
+            0.9,
+            5,
+            &[Vec2::new(151.0, 0.0)],
+            100
+        ));
+        // Pulse-time capacity counts pending ordinary arrivals too.
+        assert!(supplemental_slots_available(19, 0, 20));
+        assert!(!supplemental_slots_available(19, 1, 20));
+        assert!(!supplemental_slots_available(20, 0, 20));
+    }
+
+    #[test]
+    fn supplemental_founding_state_ron_round_trip() {
+        let supp = SupplementalFounding {
+            tick: 7,
+            last_regular: Some(3),
+            rank_seed: 42,
+            period_ticks: 20,
+        };
+        let text = ron::ser::to_string_pretty(&supp, ron::ser::PrettyConfig::default()).unwrap();
+        let back: SupplementalFounding = ron::from_str(&text).unwrap();
+        assert_eq!(back, supp);
+    }
+
+    #[test]
+    fn supplemental_founding_clock_carries_across_restore() {
+        // Twin worlds stepped in lockstep. A runs with the resource from the
+        // start; B receives a captured copy at tick 5, before the first
+        // pulse at tick 10. A restore must carry the tick and veto state,
+        // not restart the clock. Path 0 restores by clone, path 1 via RON.
+        let pos;
+        {
+            let probe = test_app();
+            pos = tile_center(
+                probe.world().resource::<WorldGrid>(),
+                60,
+                100,
+                2400.0,
+                2400.0,
+            );
+        }
+        for path in 0..2 {
+            let mut a = supplemental_app(42, 20, None);
+            supplemental_scene(&mut a, pos, 35.0, 20);
+            let mut b = test_app_with_seed(42);
+            supplemental_scene(&mut b, pos, 35.0, 20);
+            step(&mut a, 5);
+            step(&mut b, 5);
+            let captured = a.world().resource::<SupplementalFounding>().clone();
+            assert_eq!(captured.tick, 5);
+            let restored = if path == 0 {
+                captured
+            } else {
+                let text = ron::ser::to_string_pretty(&captured, ron::ser::PrettyConfig::default())
+                    .unwrap();
+                ron::from_str(&text).unwrap()
+            };
+            b.insert_resource(restored);
+            step(&mut a, 5);
+            step(&mut b, 5);
+            assert_eq!(
+                a.world().resource::<SupplementalFounding>().tick,
+                b.world().resource::<SupplementalFounding>().tick
+            );
+            assert_eq!(creature_count(&mut a), 21);
+            assert_eq!(creature_count(&mut b), 21);
+            let positions = |app: &mut App| {
+                let world = app.world_mut();
+                let mut q = world.query::<(&Position, &Creature)>();
+                let mut v: Vec<Vec2> = q.iter(world).map(|(p, _)| p.0).collect();
+                v.sort_by(|a, b| a.x.total_cmp(&b.x));
+                v
+            };
+            assert_eq!(
+                positions(&mut a),
+                positions(&mut b),
+                "restored world must founder identically (path {path})"
+            );
+        }
     }
 
     #[test]
