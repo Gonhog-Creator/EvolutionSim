@@ -687,7 +687,7 @@ Before desktop integration, move the clock and veto time out of system-local sta
 
 ### Capacity tests
 
-**Supplements respect the population cap. Ordinary founders do not, in either the desktop game or the pilot.** `microbe_system` never reads `population_cap` for an ordinary founder. Its only limit is fewer than 20 animals in the biome, counted once per tick.
+**Both kinds of founder respect the population cap in the desktop game.** The owner chose this to limit the cost of large populations. An ordinary founder also needs fewer than 20 animals in its biome. The archived pilot still lets ordinary founders pass the cap.
 
 Neither version has a stored budget of supplementary roots. The pilot's limit is one supplement per scheduled check, with no lifetime total. The pilot tests are named `founding_capacity` in the same script. The desktop tests are named `default_founding_capacity` in [sim.rs](../src/sim.rs).
 
@@ -697,7 +697,7 @@ Neither version has a stored budget of supplementary roots. The pilot's limit is
 - **Failed ordinary placement.** An ordinary arrival counts toward the cap before it is placed. If it is then blocked, the supplement is still dropped and the last slot stays empty.
 - **Births.** In the desktop game, a founder that fills the last slot blocks the next birth, and the mother is not charged.
 
-Two desktop tests are marked `should_panic` for the known gap: one arrival at a full cap, and two simultaneous arrivals for one free slot. Remove the markers once ordinary founders respect the cap. A fix must count founders already placed in the tick. Decide first whether a full world should admit founders, because a fix changes the simulation rules.
+`microbe_system` checks the cap as it places each founder and counts those already placed in the tick. The check comes after the founding roll and before any genome draw. A blocked microbe survives and can try again. The random stream therefore changes only when the cap blocks a founder. Goldens are unchanged. Thirty ten-minute reef runs (the six reference and 24 held-out seeds) kept their living and founder counts. None sampled more than 300 animals at a minute mark, before or after the change.
 
 ### Repeat the quiet-minute comparison
 
@@ -750,4 +750,4 @@ python experiments/reef/persistence/heldout.py experiments/reef/persistence/held
 
 **Checks.** In a clean worktree on Rust 1.100.1: 273 library tests plus the species integration test passed, and the five ignored trials passed in release mode with three-minute soak and stress runs. Formatting, clippy with warnings denied and the ocean script passed. The 22 archived pilot tests still pass. No desktop UI changed, so there was no manual smoke test.
 
-**Next.** Return to why original families fail to replace aging adults. Two rule questions need the owner: whether ordinary founders should respect the population cap, and whether failed placements should be logged.
+**Next.** Return to why original families fail to replace aging adults. Ordinary founders now [respect the population cap](#capacity-tests). The owner still needs to decide whether failed placements should be logged.

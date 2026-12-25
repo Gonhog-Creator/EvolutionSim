@@ -2185,9 +2185,15 @@ pub fn microbe_system(
     //   ~5% carnivore / ~30% omnivore / ~65% herbivore by default
     //   up to ~30% carnivore / ~40% omnivore when surrounded by many creatures.
     // Photosynthetic microbes bias toward plant-eating; nutrient microbes bias toward nutrient-eating.
+    let mut admitted = 0;
     for (microbe_entity, pos, microbe_type, nearby_creatures, nearby_plants, microbe_charge) in
         evolve_positions
     {
+        // Counts founders already placed this tick. The microbe survives, and
+        // no genome is drawn, so an open cap leaves the random stream as is.
+        if pop + admitted >= settings.simulation.population_cap {
+            continue;
+        }
         if grid.is_blocked_at(pos, world_width, world_height) {
             continue;
         }
@@ -2280,6 +2286,7 @@ pub fn microbe_system(
             DespawnOnExit(AppState::InGame),
         ));
         stats.births += 1;
+        admitted += 1;
         log.push(
             stats.elapsed,
             &format!(
@@ -6999,31 +7006,21 @@ mod tests {
         }
     }
 
-    /// KNOWN GAP (ECO-10C): microbe_system never reads population_cap. Remove
-    /// should_panic once ordinary founders respect it.
     #[test]
-    #[should_panic(expected = "ordinary founder exceeded a full population cap")]
     fn default_founding_capacity_holds_at_a_full_cap() {
         let mut app = founding_scene();
         set_cap(&mut app, 20);
-        add_ordinary(&mut app, (100, 60));
+        let source = add_ordinary(&mut app, (100, 60));
         advance(&mut app, 1);
-        assert!(
-            animals(&mut app) <= 20,
-            "ordinary founder exceeded a full population cap"
-        );
+        assert_eq!((founders(&app), animals(&mut app)), ((0, 0), 20));
+        // A blocked founding keeps its microbe.
+        assert!(app.world().get::<Microbe>(source).is_some());
     }
 
-    /// KNOWN GAP (ECO-10C): as above, with two arrivals for one free slot. A
-    /// check made once per tick would not fix this case.
     #[test]
-    #[should_panic(expected = "simultaneous founders exceeded the population cap")]
     fn default_founding_capacity_holds_for_simultaneous_arrivals() {
         let mut app = two_ordinary_arrivals(21);
-        assert!(
-            animals(&mut app) <= 21,
-            "simultaneous founders exceeded the population cap"
-        );
+        assert_eq!((founders(&app), animals(&mut app)), ((1, 0), 21));
     }
 
     #[test]
