@@ -9,6 +9,7 @@ pub mod config;
 pub mod creature_ai;
 pub mod creature_inspect;
 pub mod genome;
+pub mod jointed;
 pub mod journal;
 pub mod lab;
 pub mod lighting;

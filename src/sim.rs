@@ -60,7 +60,7 @@ const MAX_AGE: f32 = 450.0;
 /// Movement drag coefficient — larger/faster creatures burn more energy.
 const DRAG_COEFF: f32 = 0.025;
 /// Buoyancy force strength — controls how strongly buoyancy affects vertical drift.
-const BUOYANCY_FORCE: f32 = 15.0;
+pub(crate) const BUOYANCY_FORCE: f32 = 15.0;
 /// Neural mutation rate — probability each weight is perturbed during reproduction.
 const NEURAL_MUTATION_RATE: f32 = 0.12;
 /// Neural mutation sigma — standard deviation of Gaussian perturbation.
@@ -241,7 +241,7 @@ impl SupplementalFounding {
 
 /// SplitMix64 finalizer. Ranks supplemental candidates deterministically
 /// without advancing the simulation RNG.
-fn pulse_rank(value: u64) -> u64 {
+pub(crate) fn pulse_rank(value: u64) -> u64 {
     let a = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
     let b = (a ^ (a >> 27)).wrapping_mul(0x94d049bb133111eb);
     b ^ (b >> 31)
@@ -351,6 +351,7 @@ impl Plugin for SimulationPlugin {
             .init_resource::<InnovationTracker>()
             .init_resource::<NeatSpeciation>()
             .init_resource::<MicrobeRespawnTimer>()
+            .init_resource::<crate::jointed::JointedWorld>()
             .insert_resource(crate::neat::BrainLevelUnlock::default_progression())
             .add_systems(
                 OnEnter(AppState::InGame),
@@ -366,6 +367,7 @@ impl Plugin for SimulationPlugin {
                 (
                     // Sense and act on the same beginning-of-step neighborhood.
                     (
+                        crate::jointed::attach_bodies,
                         rebuild_spatial_hash,
                         sensor_system,
                         neural_ai_system,
@@ -376,6 +378,7 @@ impl Plugin for SimulationPlugin {
                         signal_emission_system,
                         forage_system,
                         movement_system,
+                        crate::jointed::swim_system,
                     )
                         .chain(),
                     // Resolve costs before paying for birth. Flush removals before counting.
@@ -404,7 +407,11 @@ impl Plugin for SimulationPlugin {
                 Update,
                 (
                     sync_transforms,
-                    spawn_body_plan_segments,
+                    (
+                        crate::jointed::grow_skins,
+                        crate::jointed::bend_skins,
+                        spawn_body_plan_segments,
+                    ),
                     spawn_food_cluster_nodes,
                     food_cluster_render_system,
                     food_shrink_system,
@@ -618,7 +625,7 @@ pub fn movement_system(
             &mut Energy,
             &CreaturePhenotype,
         ),
-        With<Creature>,
+        (With<Creature>, Without<crate::jointed::JointedBody>),
     >,
     mut timings: ResMut<SystemTimings>,
 ) {
@@ -781,6 +788,7 @@ pub fn forage_system(
             &NeuralActions,
             &crate::lineage::Lineage,
             Option<&mut Eating>,
+            Option<&crate::jointed::JointedBody>,
         ),
         With<Creature>,
     >,
@@ -817,8 +825,11 @@ pub fn forage_system(
         actions,
         line,
         eating_opt,
+        jointed,
     ) in creature_forage.iter_mut()
     {
+        // A jointed animal eats where its mouth is.
+        let pos = &Position(jointed.map_or(pos.0, |j| pos.0 + j.mouth()));
         let creature_visual = 8.0 * phenotype.0.size;
         let jaw_radius = body_plan.0.jaw_size * creature_visual;
         let eat_radius = jaw_radius.min(creature_visual).max(5.0); // Min 5.0, max creature size
@@ -1428,7 +1439,10 @@ pub fn reproduction_system(
     mut audit: Option<ResMut<FamilyAudit>>,
     mut timings: ResMut<SystemTimings>,
     mut tracker: ResMut<InnovationTracker>,
-    level_unlock: Res<BrainLevelUnlock>,
+    (level_unlock, jointed_world): (
+        Res<BrainLevelUnlock>,
+        Option<Res<crate::jointed::JointedWorld>>,
+    ),
     mut queries: ParamSet<(
         Query<
             (
@@ -1582,7 +1596,7 @@ pub fn reproduction_system(
         // Body genome crossover only depends on whether a mate was found,
         // regardless of either creature's brain type.
         let mate_snapshot = action.mate_entity.and_then(|m| parent_query.get(m).ok());
-        let child_genome = if let Some((_, _, _, mate_genome, _, _)) = &mate_snapshot {
+        let mut child_genome = if let Some((_, _, _, mate_genome, _, _)) = &mate_snapshot {
             parent_genome.0.crossover_and_mutate(
                 &mate_genome.0,
                 &mut rng.0,
@@ -1593,6 +1607,9 @@ pub fn reproduction_system(
                 .0
                 .mutate(&mut rng.0, MutationParams::default())
         };
+        if jointed_world.as_ref().is_some_and(|w| w.0) {
+            child_genome.mutate_gait(&mut rng.0, MutationParams::default());
+        }
 
         // Brain reproduction: a Neat parent crosses over with a compatible
         // NEAT mate when Level 4 is unlocked (asexual mutation otherwise); a
@@ -1774,6 +1791,7 @@ pub fn attack_system(
             &mut AttackState,
             &SpeciesId,
             &JuvenileState,
+            Option<&crate::jointed::JointedBody>,
         ),
         With<Creature>,
     >,
@@ -1794,13 +1812,14 @@ pub fn attack_system(
     let dt = time.delta_secs();
 
     // Advance cooldowns for all creatures.
-    for (_, _, _, _, mut state, _, _) in attacker_query.iter_mut() {
+    for (_, _, _, _, mut state, ..) in attacker_query.iter_mut() {
         state.cooldown_elapsed += dt;
     }
 
-    for (entity, pos, phenotype, mut energy, mut state, species_id, attacker_juv) in
+    for (entity, pos, phenotype, mut energy, mut state, species_id, attacker_juv, jointed) in
         attacker_query.iter_mut()
     {
+        let pos = &Position(jointed.map_or(pos.0, |j| pos.0 + j.mouth()));
         // Only creatures that can eat meat attack other creatures.
         if phenotype.0.food_mask & FoodType::Meat.mask() == 0 {
             continue;
@@ -2987,7 +3006,12 @@ pub fn stats_system(
 /// Skips plant stems so their sway offset isn't overwritten.
 fn sync_transforms(
     mut query: Query<
-        (&Position, &Velocity, &mut Transform),
+        (
+            &Position,
+            &Velocity,
+            &mut Transform,
+            Has<crate::jointed::JointedBody>,
+        ),
         (
             Without<StemSegment>,
             Without<FoodBud>,
@@ -2998,9 +3022,13 @@ fn sync_transforms(
     mut timings: ResMut<crate::state::SystemTimings>,
 ) {
     let _start = std::time::Instant::now();
-    for (pos, vel, mut transform) in query.iter_mut() {
+    for (pos, vel, mut transform, jointed) in query.iter_mut() {
         transform.translation.x = pos.0.x;
         transform.translation.y = pos.0.y;
+        if jointed {
+            // The skin already holds the world angle of every link.
+            continue;
+        }
         // Face movement direction; segments/tail trail behind.
         let speed = vel.0.length();
         if speed > 0.01 {
@@ -3229,7 +3257,11 @@ pub fn spawn_body_plan_segments(
     part_textures: Option<Res<CreaturePartTextures>>,
     query: Query<
         (Entity, &CreatureBodyPlan, &CreaturePhenotype, &Sprite),
-        (With<Creature>, Without<BodyPlanSpawned>),
+        (
+            With<Creature>,
+            Without<BodyPlanSpawned>,
+            Without<crate::jointed::JointedBody>,
+        ),
     >,
 ) {
     // All skin variants share one atlas. Split at the shoulder to preserve
@@ -3743,6 +3775,9 @@ mod tests {
             }
             if std::env::var("REEF_CLOSED").as_deref() == Ok("1") {
                 app.insert_resource(ClosedFounders);
+            }
+            if std::env::var("REEF_JOINTED").as_deref() == Ok("1") {
+                app.insert_resource(crate::jointed::JointedWorld(true));
             }
             if std::env::var("REEF_SUPPLEMENTAL").as_deref() == Ok("1") {
                 app.insert_resource(SupplementalFounding::new(seed));
@@ -7021,6 +7056,56 @@ mod tests {
     fn default_founding_capacity_holds_for_simultaneous_arrivals() {
         let mut app = two_ordinary_arrivals(21);
         assert_eq!((founders(&app), animals(&mut app)), ((1, 0), 21));
+    }
+
+    #[test]
+    fn jointed_worlds_give_newborns_an_inherited_body_that_swims() {
+        use crate::jointed::{JointedBody, JointedWorld, attach_bodies, swim_system};
+        for enabled in [false, true] {
+            let mut app = founding_scene();
+            app.insert_resource(JointedWorld(enabled)).add_systems(
+                Update,
+                (
+                    attach_bodies.before(rebuild_spatial_hash),
+                    swim_system.after(movement_system),
+                ),
+            );
+            set_cap(&mut app, 22);
+            let mother = add_mother(&mut app, 0.0);
+            advance(&mut app, 1);
+            app.world_mut().get_mut::<Energy>(mother).unwrap().current = 1000.0;
+            let before: Vec<Entity> = living(&mut app);
+            advance(&mut app, 1);
+            let child = *living(&mut app)
+                .iter()
+                .find(|e| !before.contains(e))
+                .unwrap();
+            advance(&mut app, 1);
+            let bodies = [mother, child].map(|e| app.world().get::<JointedBody>(e).cloned());
+            if !enabled {
+                assert!(bodies.iter().all(Option::is_none));
+                continue;
+            }
+            let [parent, young] = bodies.map(Option::unwrap);
+            for i in 0..3 {
+                let drift = (parent.gait.lengths[i] - young.gait.lengths[i]).abs();
+                // Mutations are at most 30 of 256 steps, or one flipped bit.
+                assert!(drift < 0.4, "{drift}");
+            }
+            assert_ne!(parent.gait, young.gait);
+            let start = app.world().get::<Position>(child).unwrap().0;
+            let work = young.body.work;
+            advance(&mut app, 60);
+            let now = app.world().get::<JointedBody>(child).unwrap();
+            assert!(now.body.work > work);
+            assert_ne!(app.world().get::<Position>(child).unwrap().0, start);
+        }
+    }
+
+    fn living(app: &mut App) -> Vec<Entity> {
+        let world = app.world_mut();
+        let mut query = world.query_filtered::<Entity, With<Creature>>();
+        query.iter(world).collect()
     }
 
     #[test]

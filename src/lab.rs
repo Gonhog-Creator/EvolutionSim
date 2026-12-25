@@ -11,6 +11,8 @@ use vision::{Reef, View};
 #[path = "../experiments/ocean/model.rs"]
 mod model;
 use model::{DAY, HZ, WIDTH};
+// The main ocean runs the same mechanics, see `jointed`.
+pub(crate) use model::swimmer::{DT as SWIMMER_DT, Swimmer};
 type Ocean = model::Ocean<Pilot>;
 type Grazer = model::Grazer<Pilot>;
 

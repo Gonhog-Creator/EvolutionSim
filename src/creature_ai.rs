@@ -3,6 +3,7 @@ use bevy::prelude::*;
 use crate::components::*;
 use crate::config::Settings;
 use crate::genome::{FoodType, Genome, SpeciesId};
+use crate::jointed::JointedBody;
 use crate::neural::{N_INPUTS, N_OUTPUTS};
 use crate::spatial::SpatialHash;
 use crate::state::SystemTimings;
@@ -117,6 +118,7 @@ pub fn sensor_system(
             &SpeciesId,
             &SteeringOutput,
             &mut SensorArray,
+            Option<&JointedBody>,
         ),
         With<Creature>,
     >,
@@ -158,11 +160,14 @@ pub fn sensor_system(
             _species_id,
             steering,
             mut sensor,
+            jointed,
         )| {
             let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
             let tile = grid.tile(tx, ty);
 
-            let facing = if vel.0.length_squared() > 0.001 {
+            let facing = if let Some(jointed) = jointed {
+                jointed.facing()
+            } else if vel.0.length_squared() > 0.001 {
                 vel.0.normalize()
             } else {
                 Vec2::Y
@@ -321,7 +326,10 @@ pub fn sensor_system(
                 ((tile.temperature - phenotype.0.thermal_pref) / 40.0).clamp(-1.0, 1.0);
             sensor.data[5] = (vel.0.length() / swim_limit(&phenotype.0)).clamp(0.0, 1.0);
             sensor.data[6] = steering.turn;
-            sensor.data[7] = {
+            sensor.data[7] = if let Some(jointed) = jointed {
+                // A jointed body feels its own stroke instead of a clock.
+                jointed.phase.sin() as f32
+            } else {
                 let osc_period = phenotype.0.oscillator_period.max(0.1);
                 (elapsed_secs * std::f32::consts::TAU / osc_period).sin()
             };
@@ -515,6 +523,7 @@ pub fn motor_system(
             &mut Velocity,
             &mut SteeringOutput,
             &mut NeuralActions,
+            Option<&JointedBody>,
         ),
         With<Creature>,
     >,
@@ -522,9 +531,35 @@ pub fn motor_system(
     let _start = std::time::Instant::now();
     let dt = time.delta_secs();
 
-    for (outputs, phenotype, body_plan, pos, memory_target, mut vel, mut steering, mut actions) in
-        query.iter_mut()
+    for (
+        outputs,
+        phenotype,
+        body_plan,
+        pos,
+        memory_target,
+        mut vel,
+        mut steering,
+        mut actions,
+        jointed,
+    ) in query.iter_mut()
     {
+        // Scale action outputs by organ presence so a creature without a jaw
+        // cannot bite, and one without a gland cannot emit pheromones.
+        let mouth = body_plan.0.mouth_size;
+        let jaw = body_plan.0.jaw_size;
+        let gland = body_plan.0.gland_size;
+        actions.eat = outputs.values[motor::EAT].max(0.0) * mouth;
+        actions.attack = outputs.values[motor::ATTACK].max(0.0) * jaw;
+        actions.emit_signal = outputs.values[motor::EMIT].max(0.0) * gland;
+
+        // `swim_system` drives jointed muscles. No target speed or remembered
+        // steering applies to them. The brain feels how fast its head turns.
+        if let Some(jointed) = jointed {
+            steering.turn = jointed.turning();
+            steering.force = Vec2::ZERO;
+            continue;
+        }
+
         // Size-based speed cap: larger creatures are slower (drag-limited)
         // max_speed ∝ size^(-0.42) from balancing drag power with metabolic power
         let size_speed_cap = swim_limit(&phenotype.0);
@@ -577,15 +612,6 @@ pub fn motor_system(
 
         vel.0 = Vec2::new(new_angle.cos(), new_angle.sin()) * new_speed;
         steering.force = Vec2::new(new_angle.cos(), new_angle.sin()) * (new_speed - speed);
-
-        // Scale action outputs by organ presence so a creature without a jaw
-        // cannot bite, and one without a gland cannot emit pheromones.
-        let mouth = body_plan.0.mouth_size;
-        let jaw = body_plan.0.jaw_size;
-        let gland = body_plan.0.gland_size;
-        actions.eat = outputs.values[motor::EAT].max(0.0) * mouth;
-        actions.attack = outputs.values[motor::ATTACK].max(0.0) * jaw;
-        actions.emit_signal = outputs.values[motor::EMIT].max(0.0) * gland;
     }
     timings.record("motor", _start.elapsed());
 }
@@ -630,6 +656,7 @@ pub fn neural_attack_system(
             &NeuralActions,
             &SpeciesId,
             &JuvenileState,
+            Option<&JointedBody>,
         ),
         With<Creature>,
     >,
@@ -641,7 +668,8 @@ pub fn neural_attack_system(
     const NEURAL_ATTACK_RANGE: f32 = 25.0;
     const NEURAL_ATTACK_COST: f32 = 5.0;
 
-    for (entity, pos, phenotype, actions, _species_id, juv) in query.iter() {
+    for (entity, pos, phenotype, actions, _species_id, juv, jointed) in query.iter() {
+        let pos = &Position(jointed.map_or(pos.0, |j| pos.0 + j.mouth()));
         if actions.attack < 0.3 {
             continue;
         }

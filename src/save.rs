@@ -13,6 +13,7 @@ use crate::biomes::Biome;
 use crate::components::*;
 use crate::config::Settings;
 use crate::genome::{Genome, PlantGenome, PlantSpeciesId};
+use crate::jointed::{JointedBody, JointedWorld, Pose};
 use crate::lineage::Lineage;
 use crate::neat::{BrainLevelUnlock, InnovationTracker, NeatSpeciation};
 use crate::plants::{self, BudTimer};
@@ -132,6 +133,9 @@ pub(crate) struct CreatureRecord {
     brain: Option<CreatureBrain>,
     #[serde(default)]
     memory: Vec<MemoryRecord>,
+    /// Links and stroke of a jointed animal.
+    #[serde(default)]
+    pose: Option<Pose>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -287,6 +291,9 @@ pub(crate) struct SaveData {
     /// Clock and veto of the ECO-10C trial. Absent when the rule is off.
     #[serde(default)]
     supplemental_founding: Option<SupplementalFounding>,
+    /// Movement rule of this world.
+    #[serde(default)]
+    jointed: bool,
 }
 
 /// Capture the full simulation state into a `SaveData` without writing to disk.
@@ -302,6 +309,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
     let neat_speciation = world.resource::<NeatSpeciation>().clone();
     let microbe_respawn_timer = world.resource::<MicrobeRespawnTimer>().0;
     let supplemental_founding = world.get_resource::<SupplementalFounding>().cloned();
+    let jointed = world.get_resource::<JointedWorld>().is_some_and(|r| r.0);
     let world_record = {
         let grid = world.resource::<WorldGrid>();
         let (w, h, tiles) = grid.export_tiles();
@@ -332,6 +340,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         &CreatureMemory,
         &Lineage,
         &crate::genome::SpeciesId,
+        Option<&JointedBody>,
     )>();
     let creatures: Vec<CreatureRecord> = creatures_query
         .iter(world)
@@ -349,6 +358,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
                 memory,
                 lineage,
                 species,
+                jointed,
             )| {
                 CreatureRecord {
                     lineage: *lineage,
@@ -381,6 +391,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
                             memory_type: entry.memory_type,
                         })
                         .collect(),
+                    pose: jointed.map(JointedBody::pose),
                 }
             },
         )
@@ -536,6 +547,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         neat_speciation,
         microbe_respawn_timer,
         supplemental_founding,
+        jointed,
     }
 }
 
@@ -666,6 +678,7 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
     world.insert_resource(data.innovation_tracker.clone());
     world.insert_resource(data.neat_speciation.clone());
     world.insert_resource(MicrobeRespawnTimer::from_save(data.microbe_respawn_timer));
+    world.insert_resource(JointedWorld(data.jointed));
     match SupplementalFounding::from_save(data.supplemental_founding) {
         Some(supp) => world.insert_resource(supp),
         None => {
@@ -730,6 +743,11 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
             brain,
             CreatureMemory::from_records(&rec.memory, &mut memory_placeholder),
         ));
+        if data.jointed
+            && let Some(body) = rec.pose.and_then(|p| JointedBody::from_save(&genome, p))
+        {
+            world.entity_mut(id).insert(body);
+        }
     }
 
     // Restore plants.
@@ -1170,6 +1188,7 @@ fn build_save_data(
     rng: &crate::sim::SimRng,
     respawn: &MicrobeRespawnTimer,
     supplemental: Option<&SupplementalFounding>,
+    jointed: bool,
     stats: &SimStats,
     analytics: &AnalyticsData,
     performance_metrics: &PerformanceMetrics,
@@ -1191,6 +1210,7 @@ fn build_save_data(
             &CreatureMemory,
             &Lineage,
             &crate::genome::SpeciesId,
+            Option<&JointedBody>,
         ),
         With<Creature>,
     >,
@@ -1234,6 +1254,7 @@ fn build_save_data(
                 memory,
                 lineage,
                 species,
+                jointed,
             )| {
                 CreatureRecord {
                     lineage: *lineage,
@@ -1266,6 +1287,7 @@ fn build_save_data(
                             memory_type: entry.memory_type,
                         })
                         .collect(),
+                    pose: jointed.map(JointedBody::pose),
                 }
             },
         )
@@ -1407,6 +1429,7 @@ fn build_save_data(
         neat_speciation: neat_speciation.clone(),
         microbe_respawn_timer: respawn.0,
         supplemental_founding: supplemental.cloned(),
+        jointed,
     }
 }
 
@@ -1444,10 +1467,11 @@ fn autosave_system(
     stats: Res<SimStats>,
     mut timer: ResMut<AutosaveTimer>,
     mut slot: ResMut<AutosaveSlot>,
-    (rng, respawn, supplemental): (
+    (rng, respawn, supplemental, jointed): (
         Res<crate::sim::SimRng>,
         Res<MicrobeRespawnTimer>,
         Option<Res<SupplementalFounding>>,
+        Option<Res<JointedWorld>>,
     ),
     analytics: Res<AnalyticsData>,
     performance_metrics: Res<PerformanceMetrics>,
@@ -1473,6 +1497,7 @@ fn autosave_system(
                 &CreatureMemory,
                 &Lineage,
                 &crate::genome::SpeciesId,
+                Option<&JointedBody>,
             ),
             With<Creature>,
         >,
@@ -1521,6 +1546,7 @@ fn autosave_system(
         &rng,
         &respawn,
         supplemental.as_deref(),
+        jointed.is_some_and(|r| r.0),
         &stats,
         &analytics,
         &performance_metrics,
@@ -1563,10 +1589,11 @@ fn handle_save_request(
     keys: Res<ButtonInput<KeyCode>>,
     mut next_state: ResMut<NextState<AppState>>,
     // Paired to stay within Bevy's 16-parameter limit.
-    (rng, respawn, supplemental): (
+    (rng, respawn, supplemental, jointed): (
         Res<crate::sim::SimRng>,
         Res<MicrobeRespawnTimer>,
         Option<Res<SupplementalFounding>>,
+        Option<Res<JointedWorld>>,
     ),
     stats: Res<SimStats>,
     analytics: Res<AnalyticsData>,
@@ -1593,6 +1620,7 @@ fn handle_save_request(
                 &CreatureMemory,
                 &Lineage,
                 &crate::genome::SpeciesId,
+                Option<&JointedBody>,
             ),
             With<Creature>,
         >,
@@ -1633,6 +1661,7 @@ fn handle_save_request(
         &rng,
         &respawn,
         supplemental.as_deref(),
+        jointed.is_some_and(|r| r.0),
         &stats,
         &analytics,
         &performance_metrics,
@@ -1898,6 +1927,13 @@ fn load_system(
                 }),
             },
         ));
+        if data.jointed
+            && let Some(body) = rec
+                .pose
+                .and_then(|p| JointedBody::from_save(&Genome { bytes }, p))
+        {
+            commands.entity(id).insert(body);
+        }
     }
 
     // ── Restore plants ──
@@ -2096,6 +2132,7 @@ fn load_system(
     *analytics = data.analytics.clone();
     *rng = data.rng.clone();
     *respawn = MicrobeRespawnTimer::from_save(data.microbe_respawn_timer);
+    commands.insert_resource(JointedWorld(data.jointed));
     match SupplementalFounding::from_save(data.supplemental_founding.clone()) {
         Some(supp) => commands.insert_resource(supp),
         None => commands.remove_resource::<SupplementalFounding>(),
@@ -2785,6 +2822,7 @@ mod tests {
             neat_speciation: NeatSpeciation::default(),
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
+            jointed: false,
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2830,6 +2868,7 @@ mod tests {
             neat_speciation: NeatSpeciation::default(),
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
+            jointed: false,
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2872,6 +2911,7 @@ mod tests {
             neat_speciation: NeatSpeciation::default(),
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
+            jointed: false,
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2916,6 +2956,7 @@ mod tests {
             neat_speciation: NeatSpeciation::default(),
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
+            jointed: false,
         };
 
         assert!(verify_save_version(&make_data(SAVE_VERSION), &mut log, 0.0));
@@ -2971,6 +3012,7 @@ mod tests {
                 fixed.clone(),
             ))),
             memory: Vec::new(),
+            pose: None,
         };
         let text =
             ron::ser::to_string_pretty(&fixed_record, ron::ser::PrettyConfig::default()).unwrap();
@@ -3011,6 +3053,7 @@ mod tests {
                 neat.clone(),
             ))),
             memory: Vec::new(),
+            pose: None,
         };
         let text =
             ron::ser::to_string_pretty(&neat_record, ron::ser::PrettyConfig::default()).unwrap();
@@ -3154,6 +3197,7 @@ mod tests {
             diet_dominant: Some(0),
             brain: None,
             memory: vec![],
+            pose: None,
         };
 
         let plant = PlantRecord {
@@ -3248,6 +3292,7 @@ mod tests {
             neat_speciation: NeatSpeciation::default(),
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
+            jointed: false,
         }
     }
 
@@ -3321,10 +3366,11 @@ mod tests {
     /// Run the capture used by manual saves and autosaves.
     fn capture_for_disk(
         settings: Res<Settings>,
-        (rng, respawn, supplemental): (
+        (rng, respawn, supplemental, jointed): (
             Res<crate::sim::SimRng>,
             Res<MicrobeRespawnTimer>,
             Option<Res<SupplementalFounding>>,
+            Option<Res<JointedWorld>>,
         ),
         stats: Res<SimStats>,
         analytics: Res<AnalyticsData>,
@@ -3347,6 +3393,7 @@ mod tests {
                 &CreatureMemory,
                 &Lineage,
                 &crate::genome::SpeciesId,
+                Option<&JointedBody>,
             ),
             With<Creature>,
         >,
@@ -3379,6 +3426,7 @@ mod tests {
             &rng,
             &respawn,
             supplemental.as_deref(),
+            jointed.is_some_and(|r| r.0),
             &stats,
             &analytics,
             &metrics,
@@ -3592,6 +3640,66 @@ mod tests {
                 let pretty = ron::ser::PrettyConfig::default();
                 let text = ron::ser::to_string_pretty(&data, pretty).unwrap();
                 assert_restored_supplemental(&text, expected.as_ref());
+            }
+        }
+    }
+
+    #[test]
+    fn jointed_worlds_survive_both_captures_and_every_restore() {
+        use bevy::ecs::system::RunSystemOnce;
+        let genome = Genome::from_rng(&mut StdRng::seed_from_u64(3));
+        let mut world = bare_world();
+        load_world(&mut world, mapped_fixture_data(0.0));
+        world.insert_resource(JointedWorld(true));
+        let mut body = JointedBody::new(&genome, 1.25);
+        body.phase = 0.1 + 0.2;
+        body.body.omega = [0.1, -1.0 / 3.0, 7e-9];
+        body.body.vx = -0.7 / 3.0;
+        body.body.work = 12.5;
+        let animal = CreatureBundle::new(
+            Vec2::ZERO,
+            genome,
+            &mut StdRng::seed_from_u64(4),
+            None,
+            50.0,
+        );
+        world.spawn((animal, body.clone()));
+        let disk = world.run_system_once(capture_for_disk).unwrap();
+        let memory = save_world(&mut world);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("jointed.ron");
+        // An older save has neither field and loads as an ordinary world.
+        for (data, old) in [(&disk, false), (&memory, false), (&memory, true)] {
+            let mut text = ron::to_string(data).unwrap();
+            if old {
+                text = text.replace(",jointed:true", "");
+                let start = text.find(",pose:Some(").unwrap();
+                let end = start + text[start..].find("))").unwrap() + 2;
+                text.replace_range(start..end, "");
+            }
+            fs::write(&path, text).unwrap();
+            for (name, restore) in RESTORE_PATHS {
+                let mut world = bare_world();
+                world.init_resource::<MicrobeRespawnTimer>();
+                world.insert_resource(JointedWorld(old));
+                world.resource_mut::<PendingLoad>().path = Some(path.to_str().unwrap().into());
+                restore(&mut world);
+                assert!(world.resource::<LoadedFromSave>().0, "{name}");
+                assert_eq!(
+                    *world.resource::<JointedWorld>(),
+                    JointedWorld(!old),
+                    "{name}"
+                );
+                let bodies: Vec<_> = world
+                    .query::<&JointedBody>()
+                    .iter(&world)
+                    .cloned()
+                    .collect();
+                assert_eq!(bodies.len(), usize::from(!old), "{name}");
+                for restored in bodies {
+                    assert_eq!(restored.pose(), body.pose(), "{name}");
+                    assert_eq!((restored.gait, restored.unit), (body.gait, body.unit));
+                }
             }
         }
     }

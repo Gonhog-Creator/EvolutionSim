@@ -6,7 +6,7 @@ The source observations below refer to the [September desktop baseline](https://
 
 ## Current gap to distinct, evolving animals
 
-The [desktop ocean](../src/genome.rs) can vary segment offsets, scale, silhouettes, fins and organs. Its [motor system](../src/creature_ai.rs) still converts two drive outputs to speed and turn. It also adds a steering bias from remembered targets. Neither visual complexity nor a successful chase proves the animal discovered an effective swimming stroke.
+The [desktop ocean](../src/genome.rs) can vary segment offsets, scale, silhouettes, fins and organs. Its [motor system](../src/creature_ai.rs) still converts two drive outputs to speed and turn. It also adds a steering bias from remembered targets. An [opt-in jointed world](ocean.md#jointed-swimmers-in-the-main-ocean) replaces both with muscles and water resistance. Neither visual complexity nor a successful chase proves the animal discovered an effective swimming stroke.
 
 The [lab](../src/lab.rs) uses a connected three-link spine. Inherited lengths change the physical lever arms. Relative width and the size of each of up to three paired fins change drag. Hinge stiffness changes passive recovery. An eye count from one to four selects a set of directions for local food sampling. Each additional eye, larger body and more neural connections carry maintenance costs. Pattern is cosmetic. A [continuous mesh](../src/skin.rs) wraps the spine and tapers at the feeding tip. The skeleton overlay shows the underlying joints.
 

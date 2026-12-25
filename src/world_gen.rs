@@ -46,12 +46,17 @@ pub struct WorldGenPlugin;
 impl Plugin for WorldGenPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WorldGenState>()
+            .init_resource::<crate::jointed::JointedWorld>()
             .init_resource::<SaveFileList>()
             .add_systems(
                 OnEnter(AppState::Menu),
                 (
                     refresh_save_file_list,
-                    |mut mode: ResMut<crate::state::TestScenarioMode>| *mode = default(),
+                    |mut mode: ResMut<crate::state::TestScenarioMode>,
+                     mut rule: ResMut<crate::jointed::JointedWorld>| {
+                        *mode = default();
+                        *rule = default();
+                    },
                 ),
             )
             .add_systems(OnEnter(AppState::LoadSave), refresh_save_file_list);

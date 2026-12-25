@@ -24,6 +24,39 @@ Keep the Rust desktop app, map, tools, existing brain implementations and regres
 | 8. Investigation | Save a compact event stream and periodic checkpoints. Rank changes since a bookmark. Record resource flows, injury, mating, movement and location summaries for the pinned family. | Show observed facts and alternative explanations. Branch the same checkpoint, change one factor and compare multiple seeds. |
 | 9. Scale | Profile clustered and dispersed worlds with evolved brains, births, collisions and plant growth. Include frame time, memory, save latency and worst stalls. | Pass 5,000 active animals before 10,000. Test 100,000 visible objects separately. Publish hardware and workload with every number. |
 
+### Jointed swimmers in the main ocean
+
+**Choose "Jointed swimmers (experimental)" when creating an ocean.** It is off by default, fixed for that world and stored in its save. Older saves load as ordinary worlds. This covers steps 3 and 6 in part. Code is in [jointed.rs](../src/jointed.rs), and the physics is the [same file](../experiments/ocean/swimmer.rs) that the lab and the standalone experiment use.
+
+| Topic | Rule in a jointed world |
+|---|---|
+| Body | Three links and two hinges. Twelve previously unused genome bytes set link lengths, widths, hinge stiffness, muscle strengths, lag and rhythm frequency. They mutate and cross over at birth. |
+| Muscles | An inherited rhythm alternates the left and right muscles. The two brain motor outputs set the tension on each side. An output of 0 gives half tension, and -1 relaxes that side completely. |
+| Movement | Water resistance on each link moves the body. No brain output or remembered target sets speed or heading. Buoyancy uses the ordinary force. |
+| Energy | Muscle work and tension are charged, scaled by body area. The two prices keep the lab's ratio to basal upkeep. The ordinary drag charge does not apply. |
+| Contact | No joint, mouth or tail tip may enter rock. Contact only removes motion, with sliding friction of 0.5. |
+| Feeding and attacks | Reach is measured from the mouth instead of the body center. |
+| Senses | Facing follows the head. The clock input reports the stroke and the turn input reports head rotation. |
+
+Friction is needed. Without it, a relaxed body pressed against the floor crept sideways for free, because angled links turn a downward push into travel. `walls_stop_every_body_point_and_add_no_motion` found this.
+
+**Thirty ten-minute reefs.** These are the six reference and 24 held-out seeds, with the same founders and habitat for both rules. No price or speed was tuned to these results. [Rows](../experiments/reef/jointed/results.csv).
+
+| Total over 30 seeds | Ordinary | Jointed | Seeds up / down |
+|---|---:|---:|---:|
+| Living animals | 5,382 | 1,569 | 5 / 25 |
+| Original roots left of 1,920 | 101 | 178 | 24 / 5 |
+| Offspring | 13,290 | 4,619 | 4 / 26 |
+| Deaths from starvation | 9,767 | 4,445 | 1 / 29 |
+| Deaths from age | 453 | 652 | 26 / 4 |
+| New founders from microbes | 424 | 154 | 7 / 17 |
+
+Every seed still had at least 20 animals. Jointed populations were smaller, and more original families remained. Ten minutes covers little more than one lifespan. The rules change movement, steering help, feeding position and movement cost together, so this trial cannot say which one matters. It also does not show that swimming improved through selection. That needs a comparison of ancestors and descendants in still water, and a control without mutation.
+
+To repeat one seed, run the ignored `reef_trial` test with `REEF_JOINTED=1`. Six seeds run twice matched in every column apart from timing.
+
+**Limits.** All bodies have three links of equal mass, whatever their length. Animals do not collide with each other. Juveniles use adult mechanics and only look smaller. Larger animals swim proportionally faster because the model has no size-dependent time scale. Contact checks cover the four body points, not the skin between them. The brain feels its stroke and head rotation, but not each hinge. Fin and tail genes from the ordinary body plan have no effect on swimming.
+
 ## Decisions about biology
 
 **Origins.** A brainless producer pool with no hereditary variation cannot evolve a flagellum through selection. Treat a paid founder as the start of recorded inheritance. If the player should witness motility evolve before larger organisms appear, add a tiny inheritable controller and appendage specification to a subset of microbes. Keep the rest aggregated. Use microscope, colony and ocean views of one world. Earlier forms can remain successful indefinitely. [Motion and origins](origins.md)

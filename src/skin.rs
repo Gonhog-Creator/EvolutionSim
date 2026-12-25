@@ -74,9 +74,8 @@ fn fin(mesh: &mut Mesh, root: Pos2, back: Vec2, out: Vec2, color: C, steps: usiz
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn draw(
-    p: &Painter,
+/// Fins and body for a renderer without a painter, with simple eyes.
+pub(crate) fn flesh(
     points: [Pos2; 4],
     scale: f32,
     color: C,
@@ -84,8 +83,48 @@ pub fn draw(
     fins: [f64; 3],
     pattern: f64,
     eyes: usize,
-    skeleton: bool,
-) {
+) -> Mesh {
+    let (spine, mut mesh) = body(points, scale, color, widths, fins, pattern);
+    let radius = eye_radius(eyes, scale, widths[2] as f32 * scale);
+    for &(t, side) in eye_sites(eyes) {
+        let eye = spine.at(t, side);
+        for (size, tint) in [(1.4, PEARL), (0.9, INK)] {
+            let hub = mesh.vertices.len() as u32;
+            mesh.colored_vertex(eye, tint);
+            for i in 0..8 {
+                let rim = Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4);
+                mesh.colored_vertex(eye + rim * (radius * size), tint);
+                mesh.add_triangle(hub, hub + 1 + i, hub + 1 + (i + 1) % 8);
+            }
+        }
+    }
+    mesh
+}
+
+fn eye_sites(eyes: usize) -> &'static [(f32, f32)] {
+    match eyes {
+        0 => &[],
+        1 => &[(2.69, 0.)],
+        3 => &[(2.58, -0.59), (2.58, 0.59), (2.79, 0.)],
+        4 => &[(2.48, -0.58), (2.48, 0.58), (2.74, -0.52), (2.74, 0.52)],
+        _ => &[(2.68, -0.56), (2.68, 0.56)],
+    }
+}
+
+fn eye_radius(eyes: usize, scale: f32, head: f32) -> f32 {
+    ((if eyes >= 3 { 0.086 } else { 0.105 }) * scale)
+        .min(head * 0.115)
+        .max(0.8)
+}
+
+fn body(
+    points: [Pos2; 4],
+    scale: f32,
+    color: C,
+    widths: [f64; 3],
+    fins: [f64; 3],
+    pattern: f64,
+) -> (Spine, Mesh) {
     let [tail, hip, neck, mouth] = points;
     let [a, b, c] = widths.map(|v| v as f32 * scale);
     let fins = fins.map(|x| x as f32);
@@ -201,7 +240,27 @@ pub fn draw(
             join_rows(&mut mesh, 8);
         }
     }
+    (spine, mesh)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw(
+    p: &Painter,
+    points: [Pos2; 4],
+    scale: f32,
+    color: C,
+    widths: [f64; 3],
+    fins: [f64; 3],
+    pattern: f64,
+    eyes: usize,
+    skeleton: bool,
+) {
+    let (spine, mesh) = body(points, scale, color, widths, fins, pattern);
     p.add(mesh);
+    let [_, hip, neck, _] = points;
+    let c = widths[2] as f32 * scale;
+    let pattern = pattern as f32;
+    let shade = color.lerp_to_gamma(INK, 0.53);
 
     if scale >= 13. && pattern < 0.68 {
         let count = 3 + (pattern * 6.) as usize;
@@ -251,16 +310,8 @@ pub fn draw(
         }
     }
     if scale >= 7. {
-        let eye_sites: &[(f32, f32)] = match eyes {
-            1 => &[(2.69, 0.)],
-            3 => &[(2.58, -0.59), (2.58, 0.59), (2.79, 0.)],
-            4 => &[(2.48, -0.58), (2.48, 0.58), (2.74, -0.52), (2.74, 0.52)],
-            _ => &[(2.68, -0.56), (2.68, 0.56)],
-        };
-        let radius = ((if eyes >= 3 { 0.086 } else { 0.105 }) * scale)
-            .min(c * 0.115)
-            .max(0.8);
-        for &(t, side) in eye_sites {
+        let radius = eye_radius(eyes, scale, c);
+        for &(t, side) in eye_sites(eyes) {
             let eye = spine.at(t, side);
             p.circle_filled(eye, radius * 1.18, PEARL);
             p.circle_filled(eye, radius, INK);

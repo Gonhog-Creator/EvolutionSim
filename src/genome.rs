@@ -347,6 +347,12 @@ const OFF_JAW_SIZE: usize = 45; // jaw size controls attack effectiveness
 const OFF_GLAND_SIZE: usize = 46; // gland size controls pheromone emission effectiveness
 const OFF_MATERNAL: usize = 47; // maternal investment: fraction of the mother's max energy endowed to each offspring
 
+/// Skeleton and muscle rhythm for jointed worlds: three lengths, three widths,
+/// two stiffnesses, two strengths, lag and frequency. Other worlds ignore them.
+const OFF_GAIT: usize = 64;
+const GAIT_BYTES: usize = 12;
+const GAIT_LAG: usize = 10;
+
 fn map_byte(b: u8, lo: f32, hi: f32) -> f32 {
     lo + (b as f32 / 255.0) * (hi - lo)
 }
@@ -549,6 +555,31 @@ impl Genome {
         }
 
         child
+    }
+
+    pub(crate) fn gait_bytes(&self) -> [u8; GAIT_BYTES] {
+        std::array::from_fn(|i| self.bytes[OFF_GAIT + i])
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_gait_bytes(&mut self, bytes: [u8; GAIT_BYTES]) {
+        self.bytes[OFF_GAIT..OFF_GAIT + GAIT_BYTES].copy_from_slice(&bytes);
+    }
+
+    /// Small changes to skeleton and rhythm. Kept out of `mutate` so that
+    /// worlds without joints draw the same random numbers as before.
+    pub(crate) fn mutate_gait(&mut self, rng: &mut impl RngExt, params: MutationParams) {
+        for i in 0..GAIT_BYTES {
+            if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
+                let delta = gaussian(rng, params.field_sigma);
+                let byte = &mut self.bytes[OFF_GAIT + i];
+                *byte = if i == GAIT_LAG {
+                    byte.wrapping_add_signed(delta)
+                } else {
+                    byte.saturating_add_signed(delta)
+                };
+            }
+        }
     }
 
     /// Sexual reproduction: uniform crossover with another parent, then mutate.

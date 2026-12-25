@@ -75,10 +75,15 @@ type PlantPart = (
 );
 type UnlitPlantPart = (
     With<MeshMaterial2d<ColorMaterial>>,
-    Or<(With<StemSegment>, With<PlantBase>, With<FoodBud>)>,
+    Or<(
+        With<StemSegment>,
+        With<PlantBase>,
+        With<FoodBud>,
+        With<crate::jointed::JointedSkin>,
+    )>,
 );
 
-/// Move new plant parts onto the shared lit materials. Without terrain light,
+/// Move new plant parts and jointed animals onto the shared lit materials. Without terrain light,
 /// as in isolated previews, they keep their original material.
 fn light_plants(
     mut commands: Commands,
