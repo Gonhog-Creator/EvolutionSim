@@ -201,9 +201,9 @@ const SUPPLEMENTAL_RADIUS: f32 = 150.0;
 /// a charged microbe excluded from ordinary founding by the biome
 /// population rule and admits at most one as a founder. An ordinary
 /// founding inside the preceding `SUPPLEMENTAL_VETO_TICKS` suppresses the
-/// check. The desktop never inserts this resource; tests and the reef
-/// harness do. State is cloneable and serializable so experiments can carry
-/// the pulse clock and veto across capture and restore.
+/// check. The desktop never enables this rule; tests and the reef harness do.
+/// Saves carry the pulse clock and veto, so loading a save made with the rule
+/// keeps it on, and loading any other save or starting a new world turns it off.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SupplementalFounding {
     /// `microbe_system` updates run while the resource is present.
@@ -224,6 +224,18 @@ impl SupplementalFounding {
             rank_seed,
             period_ticks: 3600,
         }
+    }
+
+    /// State from a save. A zero period would divide by zero in the pulse
+    /// check, so a damaged record turns the rule off.
+    pub(crate) fn from_save(saved: Option<Self>) -> Option<Self> {
+        saved.filter(|supp| {
+            let valid = supp.period_ticks > 0;
+            if !valid {
+                warn!("load: ignoring supplemental founding with a zero period");
+            }
+            valid
+        })
     }
 }
 
@@ -492,6 +504,7 @@ pub(crate) fn spawn_initial_microbes(
     *analytics = default();
     *stats = default();
     commands.insert_resource(MicrobeRespawnTimer::default());
+    commands.remove_resource::<SupplementalFounding>();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let w = settings.simulation.world_tiles_width;
@@ -2082,8 +2095,8 @@ pub fn microbe_system(
 
     // Spawn clones at collected positions.
     // Pick at most one supplemental candidate per pulse, ranked by a hash of
-    // the world seed, tick and entity id so selection never touches the
-    // simulation RNG. `pop` counts living creatures; pending ordinary
+    // the world seed, tick and position so selection never touches the
+    // simulation RNG. Entity ids would not do: a load reassigns them. `pop` counts living creatures; pending ordinary
     // arrivals in evolve_positions count against the cap as well.
     let mut supplemental = None;
     let mut pulse_occupied: Vec<Vec2> = Vec::new();
@@ -2097,9 +2110,11 @@ pub fn microbe_system(
         && let Some(supp) = env.trial.as_deref()
     {
         let key = pulse_rank(supp.rank_seed ^ pulse_rank(supp.tick as u64));
-        if let Some(&(entity, pos, microbe_type, charge)) = pulse_candidates
-            .iter()
-            .min_by_key(|(e, _, _, _)| (pulse_rank(key ^ e.to_bits()), e.to_bits()))
+        if let Some(&(entity, pos, microbe_type, charge)) =
+            pulse_candidates.iter().min_by_key(|(_, pos, _, _)| {
+                let place = (u64::from(pos.x.to_bits()) << 32) | u64::from(pos.y.to_bits());
+                (pulse_rank(key ^ place), place)
+            })
         {
             let mut nearby_creatures = 0u32;
             let mut nearby_plants = 0u32;
@@ -6858,6 +6873,54 @@ mod tests {
     }
 
     #[test]
+    fn supplemental_founding_picks_the_same_source_after_load() {
+        // A load reassigns entity IDs. With several qualified sources, every
+        // seed must still choose the one the uninterrupted run chooses.
+        for seed in 0..8 {
+            let mut app = founding_scene();
+            app.insert_resource(SupplementalFounding {
+                tick: 1700,
+                last_regular: None,
+                rank_seed: seed,
+                period_ticks: 3600,
+            });
+            let sources: Vec<Entity> = [10, 30, 50, 70, 90, 110]
+                .map(|y| add_candidate(&mut app, (20, y)))
+                .into();
+            advance(&mut app, 50);
+            // Entity slots taken before the load shift every restored ID.
+            let mut loaded = founding_scene();
+            for _ in 0..7 {
+                loaded.world_mut().spawn_empty();
+            }
+            transfer(&mut app, &mut loaded);
+            let restored: Vec<Entity> = loaded
+                .world_mut()
+                .query_filtered::<Entity, With<Microbe>>()
+                .iter(loaded.world())
+                .collect();
+            assert_eq!(restored.len(), sources.len());
+            assert_ne!(restored, sources, "the load must change the IDs");
+
+            let [original, restored] = [app, loaded].map(|mut app| {
+                advance(&mut app, 49);
+                assert_eq!(founders(&app), (0, 0), "before the check");
+                advance(&mut app, 1);
+                assert_eq!(founders(&app), (0, 1), "at the check");
+                let founder = app
+                    .world_mut()
+                    .query::<(&CreatureGenome, &Position, &Energy)>()
+                    .single(app.world())
+                    .map(|(genome, pos, energy)| (genome.0.bytes, pos.0, energy.current))
+                    .unwrap();
+                let state = app.world().resource::<SupplementalFounding>().clone();
+                (founder, state, rng_state(&app))
+            });
+            assert!(original == restored, "seed {seed}: a different source won");
+        }
+    }
+
+    #[test]
     fn default_founding_waiting_source_draws_no_extra_rng() {
         // Below 30 energy a microbe cannot found. A charged one waiting in a
         // full biome must leave the same stream, including respawn attempts.
@@ -7223,13 +7286,19 @@ mod tests {
     }
 
     #[test]
-    fn new_world_resets_respawn_timer_and_loaded_world_keeps_it() {
+    fn new_world_resets_founding_state_and_loaded_world_keeps_it() {
         for (loaded, expected) in [(false, 0.0), (true, 3.5)] {
             let mut app = seeding_app(loaded);
             app.insert_resource(MicrobeRespawnTimer(3.5));
+            app.insert_resource(SupplementalFounding::new(1));
             app.update();
             let timer = app.world().resource::<MicrobeRespawnTimer>().0;
             assert_eq!(timer, expected, "loaded: {loaded}");
+            assert_eq!(
+                app.world().contains_resource::<SupplementalFounding>(),
+                loaded,
+                "an experiment must not leak into a new world"
+            );
         }
     }
 

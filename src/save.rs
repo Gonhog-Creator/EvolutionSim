@@ -16,7 +16,7 @@ use crate::genome::{Genome, PlantGenome, PlantSpeciesId};
 use crate::lineage::Lineage;
 use crate::neat::{BrainLevelUnlock, InnovationTracker, NeatSpeciation};
 use crate::plants::{self, BudTimer};
-use crate::sim::MicrobeRespawnTimer;
+use crate::sim::{MicrobeRespawnTimer, SupplementalFounding};
 use crate::state::{
     AppState, Paused, PerformanceMetrics, SimLog, SimSpeed, SimStats, SystemTimings, UpsTracker,
     sim_active,
@@ -284,6 +284,9 @@ pub(crate) struct SaveData {
     /// Fractional microbial respawn. Older saves omit it and restart at zero.
     #[serde(default)]
     microbe_respawn_timer: f32,
+    /// Clock and veto of the ECO-10C trial. Absent when the rule is off.
+    #[serde(default)]
+    supplemental_founding: Option<SupplementalFounding>,
 }
 
 /// Capture the full simulation state into a `SaveData` without writing to disk.
@@ -298,6 +301,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
     let innovation_tracker = world.resource::<InnovationTracker>().clone();
     let neat_speciation = world.resource::<NeatSpeciation>().clone();
     let microbe_respawn_timer = world.resource::<MicrobeRespawnTimer>().0;
+    let supplemental_founding = world.get_resource::<SupplementalFounding>().cloned();
     let world_record = {
         let grid = world.resource::<WorldGrid>();
         let (w, h, tiles) = grid.export_tiles();
@@ -531,6 +535,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         innovation_tracker,
         neat_speciation,
         microbe_respawn_timer,
+        supplemental_founding,
     }
 }
 
@@ -661,6 +666,12 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
     world.insert_resource(data.innovation_tracker.clone());
     world.insert_resource(data.neat_speciation.clone());
     world.insert_resource(MicrobeRespawnTimer::from_save(data.microbe_respawn_timer));
+    match SupplementalFounding::from_save(data.supplemental_founding) {
+        Some(supp) => world.insert_resource(supp),
+        None => {
+            world.remove_resource::<SupplementalFounding>();
+        }
+    }
 
     // Restore creatures.
     let mut load_rng = StdRng::seed_from_u64(0);
@@ -1158,6 +1169,7 @@ fn build_save_data(
     settings: &Settings,
     rng: &crate::sim::SimRng,
     respawn: &MicrobeRespawnTimer,
+    supplemental: Option<&SupplementalFounding>,
     stats: &SimStats,
     analytics: &AnalyticsData,
     performance_metrics: &PerformanceMetrics,
@@ -1394,6 +1406,7 @@ fn build_save_data(
         innovation_tracker: innovation_tracker.clone(),
         neat_speciation: neat_speciation.clone(),
         microbe_respawn_timer: respawn.0,
+        supplemental_founding: supplemental.cloned(),
     }
 }
 
@@ -1431,7 +1444,11 @@ fn autosave_system(
     stats: Res<SimStats>,
     mut timer: ResMut<AutosaveTimer>,
     mut slot: ResMut<AutosaveSlot>,
-    (rng, respawn): (Res<crate::sim::SimRng>, Res<MicrobeRespawnTimer>),
+    (rng, respawn, supplemental): (
+        Res<crate::sim::SimRng>,
+        Res<MicrobeRespawnTimer>,
+        Option<Res<SupplementalFounding>>,
+    ),
     analytics: Res<AnalyticsData>,
     performance_metrics: Res<PerformanceMetrics>,
     brain_level_unlock: Res<BrainLevelUnlock>,
@@ -1503,6 +1520,7 @@ fn autosave_system(
         &settings,
         &rng,
         &respawn,
+        supplemental.as_deref(),
         &stats,
         &analytics,
         &performance_metrics,
@@ -1545,7 +1563,11 @@ fn handle_save_request(
     keys: Res<ButtonInput<KeyCode>>,
     mut next_state: ResMut<NextState<AppState>>,
     // Paired to stay within Bevy's 16-parameter limit.
-    (rng, respawn): (Res<crate::sim::SimRng>, Res<MicrobeRespawnTimer>),
+    (rng, respawn, supplemental): (
+        Res<crate::sim::SimRng>,
+        Res<MicrobeRespawnTimer>,
+        Option<Res<SupplementalFounding>>,
+    ),
     stats: Res<SimStats>,
     analytics: Res<AnalyticsData>,
     performance_metrics: Res<PerformanceMetrics>,
@@ -1610,6 +1632,7 @@ fn handle_save_request(
         &settings,
         &rng,
         &respawn,
+        supplemental.as_deref(),
         &stats,
         &analytics,
         &performance_metrics,
@@ -2073,6 +2096,10 @@ fn load_system(
     *analytics = data.analytics.clone();
     *rng = data.rng.clone();
     *respawn = MicrobeRespawnTimer::from_save(data.microbe_respawn_timer);
+    match SupplementalFounding::from_save(data.supplemental_founding.clone()) {
+        Some(supp) => commands.insert_resource(supp),
+        None => commands.remove_resource::<SupplementalFounding>(),
+    }
     loaded.0 = true;
     let stem_count = data.stems.len();
     info!(
@@ -2757,6 +2784,7 @@ mod tests {
             innovation_tracker: InnovationTracker::default(),
             neat_speciation: NeatSpeciation::default(),
             microbe_respawn_timer: 0.0,
+            supplemental_founding: None,
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2801,6 +2829,7 @@ mod tests {
             innovation_tracker: InnovationTracker::default(),
             neat_speciation: NeatSpeciation::default(),
             microbe_respawn_timer: 0.0,
+            supplemental_founding: None,
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2842,6 +2871,7 @@ mod tests {
             innovation_tracker: InnovationTracker::default(),
             neat_speciation: NeatSpeciation::default(),
             microbe_respawn_timer: 0.0,
+            supplemental_founding: None,
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2885,6 +2915,7 @@ mod tests {
             innovation_tracker: InnovationTracker::default(),
             neat_speciation: NeatSpeciation::default(),
             microbe_respawn_timer: 0.0,
+            supplemental_founding: None,
         };
 
         assert!(verify_save_version(&make_data(SAVE_VERSION), &mut log, 0.0));
@@ -3216,6 +3247,7 @@ mod tests {
             innovation_tracker: InnovationTracker::default(),
             neat_speciation: NeatSpeciation::default(),
             microbe_respawn_timer: 0.0,
+            supplemental_founding: None,
         }
     }
 
@@ -3289,8 +3321,11 @@ mod tests {
     /// Run the capture used by manual saves and autosaves.
     fn capture_for_disk(
         settings: Res<Settings>,
-        rng: Res<crate::sim::SimRng>,
-        respawn: Res<MicrobeRespawnTimer>,
+        (rng, respawn, supplemental): (
+            Res<crate::sim::SimRng>,
+            Res<MicrobeRespawnTimer>,
+            Option<Res<SupplementalFounding>>,
+        ),
         stats: Res<SimStats>,
         analytics: Res<AnalyticsData>,
         metrics: Res<PerformanceMetrics>,
@@ -3343,6 +3378,7 @@ mod tests {
             &settings,
             &rng,
             &respawn,
+            supplemental.as_deref(),
             &stats,
             &analytics,
             &metrics,
@@ -3515,6 +3551,66 @@ mod tests {
                 assert_restored_timer(&ron::ser::to_string_pretty(&data, pretty).unwrap(), timer);
             }
         }
+    }
+
+    /// Restore `text` through every path, over an unrelated live experiment,
+    /// and check the founding state that results.
+    fn assert_restored_supplemental(text: &str, expected: Option<&SupplementalFounding>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("supplemental.ron");
+        fs::write(&path, text).unwrap();
+        for (name, restore) in RESTORE_PATHS {
+            let mut world = bare_world();
+            world.init_resource::<MicrobeRespawnTimer>();
+            world.insert_resource(SupplementalFounding::new(99));
+            world.resource_mut::<PendingLoad>().path = Some(path.to_str().unwrap().into());
+            restore(&mut world);
+            assert!(world.resource::<LoadedFromSave>().0, "{name}");
+            assert_eq!(
+                world.get_resource::<SupplementalFounding>(),
+                expected,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn supplemental_founding_survives_both_captures_and_every_restore() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut running = SupplementalFounding::new(42);
+        running.tick = 5399;
+        running.last_regular = Some(1800);
+        // `None` covers the default game: a load must clear a live experiment.
+        for expected in [Some(running), None] {
+            let mut data = mapped_fixture_data(0.0);
+            data.supplemental_founding = expected.clone();
+            let mut world = bare_world();
+            load_world(&mut world, data);
+            let disk = world.run_system_once(capture_for_disk).unwrap();
+            let memory = save_world(&mut world);
+            for data in [disk, memory] {
+                let pretty = ron::ser::PrettyConfig::default();
+                let text = ron::ser::to_string_pretty(&data, pretty).unwrap();
+                assert_restored_supplemental(&text, expected.as_ref());
+            }
+        }
+    }
+
+    #[test]
+    fn save_without_valid_supplemental_founding_turns_the_rule_off() {
+        for version in [9, SAVE_VERSION] {
+            let mut data = mapped_fixture_data(0.0);
+            data.version = version;
+            let text = ron::to_string(&data).unwrap();
+            let field = ",supplemental_founding:None";
+            assert_eq!(text.matches(field).count(), 1);
+            assert_restored_supplemental(&text.replace(field, ""), None);
+        }
+        let mut data = mapped_fixture_data(0.0);
+        let mut damaged = SupplementalFounding::new(42);
+        damaged.period_ticks = 0;
+        data.supplemental_founding = Some(damaged);
+        assert_restored_supplemental(&ron::to_string(&data).unwrap(), None);
     }
 
     #[test]

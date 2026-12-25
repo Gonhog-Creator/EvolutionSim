@@ -635,6 +635,8 @@ At age 90 seconds, 36/78 gap and 46/101 unrestricted supplemental families remai
 
 ### Veto window tests
 
+This section and the next three describe the archived pilot and the default game. The opt-in port in sim.rs now saves its clock and veto and ranks sources by position. See [save support and held-out seeds](#eco-10c-save-support-and-held-out-seeds).
+
 The desktop game has no veto window. Two `default_founding` tests in [sim.rs](../src/sim.rs) pin that: ordinary arrivals on consecutive ticks all proceed, and a crowded biome never receives a supplement. The veto exists only in the pilot patch, so [gap_tests.py](../experiments/reef/persistence/gap_tests.py) rebuilds the pilot from d4b24b0 in a new scratch directory and tests that code directly.
 
 ```sh
@@ -717,4 +719,35 @@ The quiet-minute rule is now ported into src/sim.rs behind the optional `Supplem
 
 Ten tests cover the boundaries in isolation. `supplemental_founding_arrives_on_quiet_pulse` admits one founder at the pulse tick and none before. `supplemental_founding_vetoed_after_recent_arrival` and `supplemental_founding_veto_expires_after_one_minute` pin the veto window: an arrival 3,600 ticks earlier still vetoes, 3,601 does not. `supplemental_founding_failed_placement_preserves_source` seals the site in stone and keeps the source alive. `supplemental_founding_respects_population_cap` blocks admission at the cap. `supplemental_founding_selection_is_deterministic` requires twin apps to pick the same candidate. `supplemental_founding_disabled_for_closed_control` keeps the closed control free of arrivals. `supplemental_blocked_covers_each_reject_reason` and `supplemental_slots_available` cover same-tick veto, cap, clearance, nutrient, occupied-overlap and pending-arrival branches directly. `supplemental_founding_state_ron_round_trip` and `supplemental_founding_clock_carries_across_restore` carry the pulse clock and veto across capture and both restore shapes (resource clone and RON round-trip) and verify a restored world founders identically at the correct tick.
 
-Verification: `cargo test --locked --release --lib --tests` 249 passed, 5 ignored; golden snapshots unchanged; fmt and clippy `-D warnings` clean. Not covered yet: accelerated play changes tick accounting only through the fixed-update schedule (the resource counts `microbe_system` runs, so pause and speed are already consistent), save-file integration (the resource is serializable but not yet wired into save.rs — needed before any desktop use), and the longer held-out seed comparison from the previous decision.
+Verification: `cargo test --locked --release --lib --tests` 249 passed, 5 ignored; golden snapshots unchanged; fmt and clippy `-D warnings` clean. Not covered yet: accelerated play changes tick accounting only through the fixed-update schedule (the resource counts `microbe_system` runs, so pause and speed are already consistent), and longer runs. Save support and held-out seeds follow below.
+
+## ECO-10C save support and held-out seeds
+
+**Keep the quiet-minute rule off by default.** On 24 seeds not used before, it added newcomers but showed no benefit for the original families.
+
+**Saves.** `SaveData` now carries the optional `SupplementalFounding` state through both captures and all three restore paths. Loading a save without it, or starting a new world, turns the rule off, so an experiment cannot leak into an ordinary game. A zero period, which would divide by zero, also turns it off. The save version stays at 10 because the field is optional. The microbial respawn timer from the overnight branch is merged as well.
+
+**Bug fixed.** Candidates were ranked by entity ID, and a load reassigns IDs. With six qualified sources, seed 0 founded from a different microbe after a load. Ranking now uses the position, which saves preserve. `supplemental_founding_picks_the_same_source_after_load` failed before the change and passes on eight ranking seeds. The earlier restore test had only one candidate. The archived pilot still ranks by ID, so its rows are not directly comparable with new runs.
+
+**Default unchanged.** With the rule off, seeds 42 / 777 / 2026 / 7 / 99 / 31337 reproduce the founder and living counts in [supply.csv](../experiments/reef/persistence/supply.csv) exactly. Goldens are unchanged.
+
+| Ten minutes, seeds 201 to 224 | Off | On | Seeds up / down | Sign test p |
+|---|---:|---:|---:|---:|
+| New founders | 363 | 590 | 20 / 1 | < 0.001 |
+| Living animals from new founders | 703 | 538 | 16 / 4 | 0.012 |
+| Original roots left of 1,536 | 76 | 63 | 6 / 9 | 0.61 |
+| Living animals from original roots | 3,683 | 3,663 | 6 / 13 | 0.17 |
+| All living animals | 4,386 | 4,201 | 7 / 9 | 0.80 |
+| Minute samples at the 300 cap, of 240 | 38 | 42 | 6 / 2 | 0.29 |
+
+Newcomer animals rose in most seeds although their total fell, because a few large families dominate the total. The p values are not corrected for testing several measures. Ten minutes covers little more than one 450-second lifespan, so this says nothing about longer persistence.
+
+Repeat with the command below. It takes about three minutes with ten jobs and writes [these rows](../experiments/reef/persistence/heldout.csv). One trial runs twice and must match apart from timing.
+
+```sh
+python experiments/reef/persistence/heldout.py experiments/reef/persistence/heldout.csv
+```
+
+**Checks.** In a clean worktree on Rust 1.100.1: 273 library tests plus the species integration test passed, and the five ignored trials passed in release mode with three-minute soak and stress runs. Formatting, clippy with warnings denied and the ocean script passed. The 22 archived pilot tests still pass. No desktop UI changed, so there was no manual smoke test.
+
+**Next.** Return to why original families fail to replace aging adults. Two rule questions need the owner: whether ordinary founders should respect the population cap, and whether failed placements should be logged.
