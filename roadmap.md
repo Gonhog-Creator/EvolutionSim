@@ -41,7 +41,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | MICROBE-2 | [Colonies](docs/origins.md#colonies) | Second opt-in switch. Daughters can stay attached, share energy and move as one body. Selection reduced attachment in 15 of 16 seeds. |
 | MICROBE-3 | Grazers with small mouths | Limit what an animal can swallow by mouth and colony size, then repeat the colony trial with and without grazers. Later, found animals from a colony's inherited traits instead of a random genome. |
 | FLOW-1 | [Heat-driven currents](docs/research/currents.md) | Opt-in world rule. Vents drive circulation that carries heat, gases, nutrients and everything afloat. Eight paired ten-minute oceans show no effect on life beyond chance. Open: play test, longer trials with more seeds, plants that slow the water. |
-| VISUAL-1 | Lit animals, vent smoke and vector icons | Shipped, now also in the menus, side panels and inspector. Open: smoke over rock edges, hand test of the toolbars and menus. |
+| VISUAL-1 | Lit animals, vent smoke and vector icons | Shipped, now also in the menus, side panels and inspector. Rock hides smoke and drifting motes behind its edges. Open: hand test of the toolbars and menus. |
 | PERF-1 | Water, signals and drift | Done, with bit-identical results. A crowded ocean with currents draws a typical frame in 8.4 ms instead of 16.6. Next are the animal systems: fixed brains, foraging, sensors and memory. |
 | ECO-11 | Adaptation experiments | Reverse gradients and transplant clones over at least 16 paired seeds. Compare inherited trait mismatch and offspring within families against controls. Report extinction and immigration. |
 | ECO-12 | Performance and visual checks | Profile fixed updates and rendering separately at 50/200/600 plants and 500/2000/5000 animals. Report achieved counts and caps. Review selection, motion, pod sway, terrain seams and zoom with the [rubric](visual_baselines/RUBRIC.md). |
@@ -50,6 +50,18 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**26 December 2026, rock hides the smoke behind it (VISUAL-1).**
+
+- **Found.** Vent smoke and drifting motes were drawn over the rock, so clouds spilled across its edges.
+- **Choice.** They now sit between the water and the rock. The rock already cuts itself to a smooth outline, so it hides them exactly, with no distance checks and no shader change.
+- **Smoke that meets rock** slides along it and fades. Before, the puff vanished at once and started again at a vent.
+- **A trap on the way.** Lighting picks what it lights by depth, so the smoke first lost the vents' warm glow. The lighting test now uses the same named depth as the smoke.
+- **Cost.** None that can be measured. With 500 animals at 10x and currents on, three alternating runs of each build give a typical frame of 6.9 ms before and 6.7 ms after. The smoke itself stays at 71 microseconds a frame.
+
+```sh
+PREVIEW_CURRENTS=1 PREVIEW_AT=65,90 PREVIEW_ZOOM=0.25 PREVIEW_SPEED=3 cargo run --locked --release --bin render_game -- 60 smoke.png
+```
 
 **26 December 2026, menus and panels use the toolbar's icons (VISUAL-1).**
 

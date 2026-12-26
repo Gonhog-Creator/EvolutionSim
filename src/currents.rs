@@ -596,7 +596,7 @@ pub(crate) fn vent_smoke(
     let mut start = |smoke: &mut Smoke, at: &mut Transform| {
         let vent = vents[rng.random_range(0..vents.len())];
         let spread = Vec2::new(rng.random_range(-0.25..0.25), rng.random_range(-0.4..0.0));
-        at.translation = (vent + spread * tile).extend(0.022);
+        at.translation = (vent + spread * tile).extend(crate::world_mesh::ADRIFT_Z);
         *smoke = Smoke {
             age: 0.0,
             life: rng.random_range(12.0..50.0),
@@ -642,10 +642,15 @@ pub(crate) fn vent_smoke(
         // Small eddies the tiles are too coarse to hold.
         let sway = (smoke.age * 0.9 + smoke.angle).sin() * 0.12 * water.length();
         let next = here + (water + water.perp().normalize_or_zero() * sway) * dt;
-        if smoke.age >= smoke.life || grid.is_blocked_at(next, world.x, world.y) {
+        if smoke.age >= smoke.life {
             start(&mut smoke, &mut at);
         } else {
-            at.translation = next.extend(at.translation.z);
+            // Smoke gathers and spreads along rock, and fades there with age.
+            let slide = [next, Vec2::new(next.x, here.y), Vec2::new(here.x, next.y)];
+            let clear = |p: &Vec2| !grid.is_blocked_at(*p, world.x, world.y);
+            if let Some(next) = slide.into_iter().find(clear) {
+                at.translation = next.extend(at.translation.z);
+            }
         }
         let t = smoke.age / smoke.life;
         let turn = smoke.angle + smoke.spin * smoke.age * std::f32::consts::TAU * 0.25;

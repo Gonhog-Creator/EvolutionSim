@@ -37,6 +37,14 @@ pub struct TerrainMaterial {
     pub light: Handle<Image>,
 }
 
+/// Depth of the open water, and of the first solid layer above it.
+const WATER_Z: f32 = 0.005;
+const ROCK_Z: f32 = 0.01;
+/// Depth for things adrift. Rock is drawn over them, so its smooth outline
+/// hides whatever passes behind an edge.
+pub(crate) const ADRIFT_Z: f32 = 0.0075;
+const _: () = assert!(WATER_Z < ADRIFT_Z && ADRIFT_Z < ROCK_Z);
+
 impl Material2d for TerrainMaterial {
     fn fragment_shader() -> bevy::shader::ShaderRef {
         "shaders/terrain.wgsl".into()
@@ -375,9 +383,9 @@ fn spawn_terrain_meshes_impl(
         handles.push(material.clone());
         // Water lies under everything else, so solid edges blend onto it.
         let z = if id == WATER_ID {
-            0.005
+            WATER_Z
         } else {
-            0.01 + layer as f32 * 0.0001
+            ROCK_Z + layer as f32 * 0.0001
         };
         commands.spawn((
             TerrainMesh,
@@ -755,7 +763,7 @@ pub(crate) fn spawn_drift_particles(
                 custom_size: Some(Vec2::splat(size)),
                 ..default()
             },
-            Transform::from_translation(pos.extend(0.02)),
+            Transform::from_translation(pos.extend(ADRIFT_Z)),
             DespawnOnExit(AppState::InGame),
         ));
     }

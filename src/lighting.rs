@@ -342,10 +342,11 @@ fn extract_light(
     }
 }
 
-/// Living things and food draw above 0.3; drifting particles sit at 0.02.
-/// The sky, the map border and the debug overlays in between stay unlit.
+/// Living things and food draw above 0.3; smoke and drifting motes sit
+/// just above the water. The sky, the map border and the debug overlays stay
+/// unlit.
 fn is_lit_layer(z: f32) -> bool {
-    z > 0.3 || (0.015..0.03).contains(&z)
+    z > 0.3 || (crate::world_mesh::ADRIFT_Z..0.03).contains(&z)
 }
 
 fn display_tint(light: Vec3) -> Vec3 {
@@ -403,7 +404,7 @@ mod tests {
         for z in [0.001, 0.002, 0.1, 0.15] {
             assert!(!is_lit_layer(z));
         }
-        for z in [0.02, 0.4, 0.5, 1.0] {
+        for z in [crate::world_mesh::ADRIFT_Z, 0.4, 0.5, 1.0] {
             assert!(is_lit_layer(z));
         }
     }
