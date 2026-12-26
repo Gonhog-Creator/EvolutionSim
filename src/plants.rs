@@ -1141,13 +1141,142 @@ pub(crate) fn build_stem_mesh(
         bevy::render::render_resource::PrimitiveTopology::TriangleList,
         default(),
     );
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_UV_0,
+        tissue_uvs(&positions, Tissue::Stem, Vec2::new(length * 0.5, half)),
+    );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh
 }
 
-/// Bake curved blades and feeding crowns into a segment once. No leaf
+/// Plant tissue ids read by `plant.wgsl`. The horizontal UV holds
+/// `2 * tissue + position along the organ`, the vertical UV runs across it from
+/// -1 to 1. Meshes without UVs are drawn with their plain vertex colours.
+#[derive(Clone, Copy)]
+enum Tissue {
+    Blade = 1,
+    Frond = 2,
+    Tube = 3,
+    Plume = 4,
+    Crystal = 5,
+    Stem = 6,
+    Holdfast = 7,
+    Fruit = 8,
+}
+
+impl Tissue {
+    fn uv(self, along: f32, across: f32) -> [f32; 2] {
+        // Stay clear of the next id.
+        [
+            self as u8 as f32 * 2. + along.clamp(0., 1.),
+            across.clamp(-1., 1.),
+        ]
+    }
+
+    /// Half-width profile along the organ.
+    fn profile(self, t: f32) -> f32 {
+        let bell = (std::f32::consts::PI * t).sin().max(0.);
+        match self {
+            // Long blade: quick shoulder, slow taper.
+            Tissue::Blade => 0.10 + bell.sqrt() * (1.15 - 0.62 * t),
+            Tissue::Frond => 0.12 + bell.powf(0.7) * (1.1 - 0.5 * t),
+            Tissue::Plume => (0.55 + 0.45 * bell) * (1. - 0.86 * t * t),
+            Tissue::Crystal => {
+                if t < 0.68 {
+                    0.55 + 0.66 * t
+                } else {
+                    (1. - t) * 3.12
+                }
+            }
+            Tissue::Fruit => bell.sqrt(),
+            _ => 1.,
+        }
+    }
+}
+
+/// UVs for a finished mesh, taken from vertex positions within `half`.
+fn tissue_uvs(positions: &[[f32; 3]], tissue: Tissue, half: Vec2) -> Vec<[f32; 2]> {
+    let half = half.max(Vec2::splat(1e-4));
+    positions
+        .iter()
+        .map(|p| match tissue {
+            Tissue::Stem => tissue.uv(0.5 + 0.5 * p[0] / half.x, p[1] / half.y),
+            // Round organs keep both axes.
+            _ => tissue.uv(0.5 + 0.5 * p[1] / half.y, p[0] / half.x),
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct OrganMesh {
+    positions: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
+    uvs: Vec<[f32; 2]>,
+}
+
+impl OrganMesh {
+    /// Sweep one organ from `start` along `axis`, bowed sideways by `bend`.
+    /// `ripple` waves the margins.
+    fn organ(
+        &mut self,
+        tissue: Tissue,
+        start: Vec2,
+        axis: Vec2,
+        bend: f32,
+        width: f32,
+        ripple: f32,
+        steps: usize,
+        tint: [[f32; 4]; 2],
+    ) {
+        let normal = axis.normalize_or_zero().perp();
+        let row = |k: usize| {
+            let t = k as f32 / steps as f32;
+            let slope = normal * (bend * 4. * (1. - 2. * t));
+            let across = (axis + slope).normalize_or_zero().perp();
+            let center = start + axis * t + normal * (bend * 4. * t * (1. - t));
+            let half = width * tissue.profile(t);
+            let wave = |phase: f32| 1. + ripple * (t * 21. + phase).sin();
+            (
+                t,
+                [
+                    center - across * half * wave(0.),
+                    center,
+                    center + across * half * wave(2.1),
+                ],
+            )
+        };
+        let mut last = row(0);
+        for k in 1..=steps {
+            let next = row(k);
+            for j in 0..2 {
+                for (r, i) in [
+                    (&last, j),
+                    (&next, j),
+                    (&next, j + 1),
+                    (&last, j),
+                    (&next, j + 1),
+                    (&last, j + 1),
+                ] {
+                    let pt = r.1[i];
+                    self.positions.push([pt.x, pt.y, 0.501]);
+                    self.uvs.push(tissue.uv(r.0, i as f32 - 1.));
+                    self.colors.push(std::array::from_fn(|c| {
+                        tint[0][c] + (tint[1][c] - tint[0][c]) * r.0
+                    }));
+                }
+            }
+            last = next;
+        }
+    }
+}
+
+fn mix_color(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// Bake blades, feeding crowns and crystals into a segment once. No leaf
 /// entities, extra materials or per-frame geometry uploads.
 pub fn dress_stems(
     stems: Query<(&StemSegment, &Mesh2d), Added<StemSegment>>,
@@ -1171,116 +1300,188 @@ pub fn dress_stems(
             PlantSpecies::Stalactite => l * 0.24,
             _ => 0.,
         });
-        let mut positions = Vec::new();
-        let mut colors = Vec::new();
         let base = species_stem_color(*species, &traits.0)
             .to_linear()
             .to_f32_array();
         let bud = species_bud_color(*species, &traits.0)
             .to_linear()
             .to_f32_array();
-        let mut blade = |start: Vec2, axis: Vec2, bend: f32, width: f32, steps: usize| {
-            let normal = axis.normalize_or_zero().perp();
-            let mut last = [Vec2::ZERO; 3];
-            for k in 0..=steps {
-                let t = k as f32 / steps as f32;
-                let center = start + axis * t + normal * (bend * 4. * t * (1. - t));
-                let half = normal
-                    * width
-                    * (0.08 + (std::f32::consts::PI * t).sin().max(0.).sqrt() * (1.2 - 0.48 * t));
-                let row = [center - half, center, center + half];
-                if k > 0 {
-                    for j in 0..2 {
-                        for (pt, id) in [
-                            (last[j], j),
-                            (row[j], j),
-                            (row[j + 1], j + 1),
-                            (last[j], j),
-                            (row[j + 1], j + 1),
-                            (last[j + 1], j + 1),
-                        ] {
-                            positions.push([pt.x, pt.y, 0.501]);
-                            let gain = [0.54, 1.55, 0.84][id];
-                            let channel =
-                                |i: usize| (base[i] * (1. - t * 0.64) + bud[i] * t * 0.64) * gain;
-                            colors.push([channel(0), channel(1), channel(2), 1.]);
-                        }
-                    }
-                }
-                last = row;
-            }
+        // Stable variation between the organs of one plant.
+        let vary = |k: usize| {
+            let n = (stem.node_index * 7 + k).wrapping_mul(0x9E37_79B9) >> 7;
+            (n % 1000) as f32 / 1000.
         };
-        let sign = if stem.node_index % 2 == 0 { 1. } else { -1. };
+        let sign = if stem.node_index.is_multiple_of(2) {
+            1.
+        } else {
+            -1.
+        };
+        let mut out = OrganMesh::default();
         match species {
             PlantSpecies::Kelp => {
-                for side in [-1., 1.] {
-                    blade(
-                        Vec2::new(-l * 0.39, 0.),
-                        Vec2::new(l * (1.12 + side * sign * 0.23), side * l * 0.66 * spread),
-                        side * l * 0.21,
+                let tip = mix_color(base, bud, 0.60);
+                for (k, side) in [-1.0f32, 1.].into_iter().enumerate() {
+                    let at = Vec2::new(l * (-0.30 + 0.22 * side * sign), 0.);
+                    let reach = 0.88 + 0.34 * vary(k);
+                    let axis = Vec2::new(
+                        l * 1.05 * reach,
+                        side * l * (0.62 + 0.2 * vary(k + 3)) * spread,
+                    );
+                    // Gas bladder at the root of each blade.
+                    let float = axis * 0.17;
+                    out.organ(
+                        Tissue::Blade,
+                        at + float * 0.7,
+                        axis,
+                        side * l * (0.16 + 0.12 * vary(k + 5)),
                         l * 0.18,
-                        6,
+                        0.13,
+                        9,
+                        [base, tip],
+                    );
+                    out.organ(
+                        Tissue::Fruit,
+                        at,
+                        float,
+                        0.,
+                        l * 0.062,
+                        0.,
+                        5,
+                        [mix_color(base, bud, 0.35), bud],
+                    );
+                }
+                if node.is_tip {
+                    out.organ(
+                        Tissue::Blade,
+                        Vec2::new(l * 0.36, 0.),
+                        Vec2::new(l * 1.05, 0.),
+                        sign * l * 0.16,
+                        l * 0.17,
+                        0.13,
+                        9,
+                        [base, tip],
                     );
                 }
             }
             PlantSpecies::Glowfern => {
-                for i in 0..3 {
-                    for side in [-1., 1.] {
-                        blade(
-                            Vec2::new(l * (-0.45 + i as f32 * 0.29), 0.),
-                            Vec2::new(l * 0.47, side * l * spread * (0.68 - 0.1 * i as f32)),
-                            side * l * 0.09,
-                            l * 0.105,
-                            3,
+                let tip = mix_color(base, bud, 0.75);
+                for i in 0..4 {
+                    let u = i as f32 / 4.;
+                    for (k, side) in [-1.0f32, 1.].into_iter().enumerate() {
+                        let reach = 0.92 + 0.22 * vary(i * 2 + k);
+                        out.organ(
+                            Tissue::Frond,
+                            Vec2::new(l * (-0.44 + u * 0.94), 0.),
+                            Vec2::new(l * 0.42, side * l * spread * 0.66) * reach,
+                            side * l * 0.10,
+                            l * 0.078,
+                            0.,
+                            5,
+                            [base, tip],
                         );
                     }
+                }
+                if node.is_tip {
+                    out.organ(
+                        Tissue::Frond,
+                        Vec2::new(l * 0.40, 0.),
+                        Vec2::new(l * 0.62, 0.),
+                        sign * l * 0.07,
+                        l * 0.075,
+                        0.,
+                        5,
+                        [base, tip],
+                    );
                 }
             }
             PlantSpecies::Tubeworm => {
-                for side in [-1., 1.] {
-                    blade(
-                        Vec2::new(-l * 0.52, 0.),
-                        Vec2::new(l * 1.04, side * w * 0.4),
-                        side * w * 0.38,
-                        w * 0.75,
-                        4,
-                    );
-                }
+                // Pale mineral tubes carry the coloured plume.
+                let ivory = mix_color(base, [0.62, 0.55, 0.44, 1.], 0.72);
+                out.organ(
+                    Tissue::Tube,
+                    Vec2::new(-l * 0.53, 0.),
+                    Vec2::new(l * 1.06, 0.),
+                    0.,
+                    w * 0.52,
+                    0.,
+                    2,
+                    [ivory, ivory],
+                );
                 if node.is_tip {
-                    for i in -5..=5 {
-                        let a = i as f32 * 0.235;
-                        blade(
-                            Vec2::X * l * 0.39,
-                            Vec2::from_angle(a) * l * (1.82 - 0.32 * a.abs()),
-                            a * l * 0.18,
-                            l * 0.108,
-                            4,
-                        );
+                    let deep = mix_color(base, [0.30, 0.01, 0.02, 1.], 0.45);
+                    // Outer filaments first; the bright centre lies on top.
+                    for i in (0..=7).rev() {
+                        for side in [-1.0f32, 1.] {
+                            if i == 0 && side < 0. {
+                                continue;
+                            }
+                            let a = side * i as f32 * 0.165;
+                            let reach = 1.62 - 0.42 * a.abs() + 0.22 * vary(i);
+                            out.organ(
+                                Tissue::Plume,
+                                Vec2::new(l * 0.46, side * w * 0.05 * i as f32),
+                                Vec2::from_angle(a) * l * reach,
+                                a * l * 0.24,
+                                l * 0.070,
+                                0.,
+                                6,
+                                [deep, mix_color(base, bud, 0.8)],
+                            );
+                        }
                     }
+                    // Collar around the opening.
+                    out.organ(
+                        Tissue::Tube,
+                        Vec2::new(l * 0.40, 0.),
+                        Vec2::new(l * 0.15, 0.),
+                        0.,
+                        w * 0.64,
+                        0.,
+                        1,
+                        [ivory, ivory],
+                    );
                 }
             }
             PlantSpecies::Stalactite => {
-                for side in [-1., 1.] {
-                    blade(
-                        Vec2::new(-l * 0.46, 0.),
-                        Vec2::new(l * 0.94, w * side * 0.76),
-                        side * w * 0.32,
-                        w * 0.32,
-                        2,
+                let pale = mix_color(base, bud, 0.7);
+                for (k, side) in [-1.0f32, 1., -1., 1.].into_iter().enumerate() {
+                    let long = if k < 2 { 1.0 } else { 0.62 };
+                    out.organ(
+                        Tissue::Crystal,
+                        Vec2::new(l * (-0.47 + 0.10 * k as f32), 0.),
+                        Vec2::new(l * long, w * side * (0.5 + 0.35 * vary(k)) * long),
+                        0.,
+                        w * 0.27 * (0.55 + 0.45 * long),
+                        0.,
+                        8,
+                        [base, pale],
                     );
                 }
+                out.organ(
+                    Tissue::Crystal,
+                    Vec2::new(-l * 0.5, 0.),
+                    Vec2::new(l * if node.is_tip { 1.45 } else { 1.12 }, 0.),
+                    0.,
+                    w * 0.34,
+                    0.,
+                    8,
+                    [base, pale],
+                );
             }
         }
-        let n = positions.len();
         let mut organ = Mesh::new(
             bevy::render::render_resource::PrimitiveTopology::TriangleList,
             default(),
         );
-        organ.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-        organ.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 0., 1.]; n]);
-        organ.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+        organ.insert_attribute(
+            Mesh::ATTRIBUTE_NORMAL,
+            vec![[0., 0., 1.]; out.positions.len()],
+        );
+        organ.insert_attribute(Mesh::ATTRIBUTE_POSITION, out.positions);
+        organ.insert_attribute(Mesh::ATTRIBUTE_COLOR, out.colors);
+        organ.insert_attribute(Mesh::ATTRIBUTE_UV_0, out.uvs);
         mesh.merge(&organ)
-            .expect("matching stem and blade attributes");
+            .expect("matching stem and organ attributes");
     }
 }
 
@@ -1337,6 +1538,10 @@ pub(crate) fn build_base_mesh(size: Vec2, color: Color) -> Mesh {
     let mut mesh = Mesh::new(
         bevy::render::render_resource::PrimitiveTopology::TriangleList,
         default(),
+    );
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_UV_0,
+        tissue_uvs(&positions, Tissue::Holdfast, size * 0.5),
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
@@ -1437,6 +1642,10 @@ pub(crate) fn build_bud_mesh(size: f32, color: Color) -> Mesh {
     let mut mesh = Mesh::new(
         bevy::render::render_resource::PrimitiveTopology::TriangleList,
         default(),
+    );
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_UV_0,
+        tissue_uvs(&positions, Tissue::Fruit, Vec2::splat(radius * 1.2)),
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
@@ -4472,6 +4681,40 @@ mod tests {
         app.world_mut().get_mut::<Position>(bud).unwrap().0 = Vec2::ZERO;
         app.world_mut().run_schedule(FixedPreUpdate);
         assert_eq!(app.world().get::<Position>(bud).unwrap().0, Vec2::ZERO);
+    }
+
+    #[test]
+    fn organ_uvs_keep_their_tissue_id_and_merge_with_stems() {
+        let mut out = OrganMesh::default();
+        let tint = [[0.2, 0.4, 0.1, 1.0]; 2];
+        let kinds = [
+            Tissue::Blade,
+            Tissue::Frond,
+            Tissue::Tube,
+            Tissue::Plume,
+            Tissue::Crystal,
+            Tissue::Fruit,
+        ];
+        for tissue in kinds {
+            let first = out.uvs.len();
+            out.organ(tissue, Vec2::ZERO, Vec2::X * 9.0, 1.0, 2.0, 0.1, 5, tint);
+            for uv in &out.uvs[first..] {
+                // Mirrors the decoding in plant.wgsl.
+                assert_eq!((uv[0] * 0.5 + 0.001).floor() as u8, tissue as u8);
+                assert!(uv[1].abs() <= 1.0);
+            }
+        }
+        assert!(out.positions.iter().flatten().all(|v| v.is_finite()));
+        assert_eq!(out.positions.len(), out.uvs.len());
+        assert_eq!(out.positions.len(), out.colors.len());
+        for mesh in [
+            build_stem_mesh(20.0, 4.0, Color::WHITE, Color::WHITE),
+            build_base_mesh(Vec2::splat(8.0), Color::WHITE),
+            build_bud_mesh(4.0, Color::WHITE),
+        ] {
+            let uvs = mesh.attribute(Mesh::ATTRIBUTE_UV_0).expect("tissue uvs");
+            assert_eq!(uvs.len(), mesh.count_vertices());
+        }
     }
 
     #[test]
