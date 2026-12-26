@@ -394,7 +394,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
                 CreatureRecord {
                     lineage: *lineage,
                     species: Some(*species),
-                    genome: genome.0.bytes.to_vec(),
+                    genome: genome.0.to_bytes(),
                     x: pos.0.x,
                     y: pos.0.y,
                     vx: velocity.0.x,
@@ -740,13 +740,10 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
     let mut load_rng = StdRng::seed_from_u64(0);
     let mut memory_placeholder = 1u64;
     for rec in &data.creatures {
-        if rec.genome.len() != 128 {
+        let Some(genome) = Genome::from_bytes(&rec.genome) else {
             warn!("load_world: skipping creature with invalid genome length");
             continue;
-        }
-        let mut bytes = [0u8; 128];
-        bytes.copy_from_slice(&rec.genome);
-        let genome = Genome { bytes };
+        };
         let id = world
             .spawn((
                 CreatureBundle::new(
@@ -794,7 +791,10 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
             CreatureMemory::from_records(&rec.memory, &mut memory_placeholder),
         ));
         if data.jointed
-            && let Some(body) = rec.pose.and_then(|p| JointedBody::from_save(&genome, p))
+            && let Some(body) = rec
+                .pose
+                .as_ref()
+                .and_then(|p| JointedBody::from_save(&genome, p))
         {
             world.entity_mut(id).insert(body);
         }
@@ -1328,7 +1328,7 @@ fn build_save_data(
                 CreatureRecord {
                     lineage: *lineage,
                     species: Some(*species),
-                    genome: genome.0.bytes.to_vec(),
+                    genome: genome.0.to_bytes(),
                     x: pos.0.x,
                     y: pos.0.y,
                     vx: velocity.0.x,
@@ -1979,19 +1979,16 @@ fn load_system(
     let creature_count = data.creatures.len();
     let mut load_rng = StdRng::seed_from_u64(0);
     for rec in &data.creatures {
-        if rec.genome.len() != 128 {
+        let Some(genome) = Genome::from_bytes(&rec.genome) else {
             warn!("load: skipping creature with invalid genome length");
             continue;
-        }
-        let mut bytes = [0u8; 128];
-        bytes.copy_from_slice(&rec.genome);
-        let genome = Genome { bytes };
+        };
 
         let id = commands
             .spawn((
                 CreatureBundle::new(
                     Vec2::new(rec.x, rec.y),
-                    genome,
+                    genome.clone(),
                     &mut load_rng,
                     rec.species,
                     rec.energy,
@@ -2023,7 +2020,8 @@ fn load_system(
         if data.jointed
             && let Some(body) = rec
                 .pose
-                .and_then(|p| JointedBody::from_save(&Genome { bytes }, p))
+                .as_ref()
+                .and_then(|p| JointedBody::from_save(&genome, p))
         {
             commands.entity(id).insert(body);
         }
@@ -3320,7 +3318,7 @@ mod tests {
         let creature = CreatureRecord {
             lineage: analytics.families.imported(),
             species: Some(crate::genome::SpeciesId::from_genome(&genome)),
-            genome: genome.bytes.to_vec(),
+            genome: genome.to_bytes(),
             x: 100.0,
             y: 50.0,
             vx: 0.5,
@@ -3909,15 +3907,18 @@ mod tests {
     #[test]
     fn jointed_worlds_survive_both_captures_and_every_restore() {
         use bevy::ecs::system::RunSystemOnce;
-        let genome = Genome::from_rng(&mut StdRng::seed_from_u64(3));
+        let mut genome = Genome::from_rng(&mut StdRng::seed_from_u64(3));
+        // Five links, two of them copies.
+        genome.list_links();
+        genome.links.extend([genome.links[0], genome.links[2]]);
         let mut world = bare_world();
         load_world(&mut world, mapped_fixture_data(0.0));
         world.insert_resource(JointedWorld(true));
         world.insert_resource(RealEnergy(true));
         let mut body = JointedBody::new(&genome, 1.25);
         body.phase = 0.1 + 0.2;
-        body.body.omega = [0.1, -1.0 / 3.0, 7e-9];
-        body.body.vx = -0.7 / 3.0;
+        body.body.now.omega[..5].copy_from_slice(&[0.1, -1.0 / 3.0, 7e-9, 2.0, 0.3]);
+        body.body.now.speed[0] = -0.7 / 3.0;
         body.body.work = 12.5;
         let animal = CreatureBundle::new(
             Vec2::ZERO,
@@ -3964,7 +3965,7 @@ mod tests {
                 assert_eq!(bodies.len(), usize::from(!old), "{name}");
                 for restored in bodies {
                     assert_eq!(restored.pose(), body.pose(), "{name}");
-                    assert_eq!((restored.gait, restored.unit), (body.gait, body.unit));
+                    assert_eq!((&restored.gait, restored.unit), (&body.gait, body.unit));
                 }
             }
         }
@@ -3975,17 +3976,20 @@ mod tests {
     fn carcasses_survive_both_captures_and_every_restore() {
         use crate::carcass::Carcass;
         use bevy::ecs::system::RunSystemOnce;
-        let genome = Genome::from_rng(&mut StdRng::seed_from_u64(3));
+        let mut genome = Genome::from_rng(&mut StdRng::seed_from_u64(3));
+        // Five links, two of them copies.
+        genome.list_links();
+        genome.links.extend([genome.links[0], genome.links[2]]);
         let mut world = bare_world();
         load_world(&mut world, mapped_fixture_data(0.0));
         world.insert_resource(JointedWorld(true));
         let mut body = JointedBody::new(&genome, 1.25);
-        body.body.angles = [0.1, 0.9, -1.0 / 3.0];
+        body.body.now.angles[..5].copy_from_slice(&[0.1, 0.9, -1.0 / 3.0, 0.4, 0.2]);
         let mut carcass = Carcass::new(&body, 20.0, 0.7);
         carcass.flesh[1] /= 3.0;
         world.spawn((
-            carcass,
             carcass.food(9.0),
+            carcass,
             CreaturePhenotype(genome.decode()),
             CreatureGenome(genome),
             Position(Vec2::new(12.5, -3.25)),

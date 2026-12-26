@@ -9,8 +9,14 @@ fn register(data: &mut AnalyticsData, genome: &Genome, parent: Option<SpeciesId>
 fn overlapping_species_respect_parent_liveness_and_stable_fallback() {
     // Representatives are 32 bytes apart. The child is 16 from each,
     // so either would satisfy the current 24-byte split threshold.
-    let a = Genome { bytes: [64; 128] };
-    let b = Genome { bytes: [192; 128] };
+    let a = Genome {
+        bytes: [64; 128],
+        links: Vec::new(),
+    };
+    let b = Genome {
+        bytes: [192; 128],
+        links: Vec::new(),
+    };
     let mut child = a.clone();
     child.bytes[..16].copy_from_slice(&b.bytes[..16]);
     assert_eq!(SpeciesId::genome_distance(&a, &child), 16);

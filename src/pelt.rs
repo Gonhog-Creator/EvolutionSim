@@ -7,12 +7,14 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy_egui::egui::{Pos2, Vec2 as Offset, pos2};
 
+use crate::genome::Link;
 use crate::skin::{Spine, eye_radius, eye_sites};
 
 /// Surface ids understood by `creature.wgsl`, encoded as `u = 8 * id + along`.
 #[derive(Clone, Copy)]
 enum Surface {
     /// `along` runs from 0 at the tail to 3 at the mouth, `v` across the back.
+    /// The head link always covers 2 to 3, however many links lie behind it.
     Body = 1,
     /// `along` runs from root to tip, `v` from trailing to leading edge.
     Fin = 2,
@@ -28,11 +30,10 @@ const DETAIL: f32 = 15.0;
 /// The body strip extends past the skin, which leaves room for a soft edge.
 const FRINGE: f32 = 1.12;
 
-pub(crate) struct Look {
+pub(crate) struct Look<'a> {
     /// Inherited dark, warm and mirror pigment, each from 0 to 1.
     pub pigments: [f32; 3],
-    pub widths: [f64; 3],
-    pub fins: [f64; 3],
+    pub links: &'a [Link],
     pub pattern: f32,
     pub eyes: usize,
 }
@@ -86,45 +87,57 @@ impl Pelt {
     }
 }
 
-/// `points` are tail tip, two hinges and mouth in world units.
-pub(crate) fn mesh(points: [Vec2; 4], unit: f32, look: &Look) -> Mesh {
+/// `points` are tail tip, hinges and mouth in world units.
+pub(crate) fn mesh(points: &[Vec2], unit: f32, look: &Look) -> Mesh {
     let scale = DETAIL / unit;
-    let spine = Spine::new(
-        points.map(|p| pos2(p.x * scale, p.y * scale)),
-        DETAIL,
-        look.widths,
-        look.fins,
-    );
+    let points: Vec<_> = points
+        .iter()
+        .map(|p| pos2(p.x * scale, p.y * scale))
+        .collect();
+    let spine = Spine::of(&points, DETAIL, look.links);
+    let count = look.links.len();
     let mut pelt = Pelt {
         to_world: 1.0 / scale,
         pattern: look.pattern.clamp(0.0, 1.0),
         ..default()
     };
-    for (i, size) in look.fins.into_iter().enumerate() {
-        if size > 0.0 {
+    for (i, link) in look.links.iter().enumerate() {
+        if link.fin > 0.0 {
             for sign in [-1.0, 1.0] {
-                pelt.fin(spine.fin(i, sign, size as f32, DETAIL, pelt.pattern));
+                pelt.fin(spine.fin(i, sign, DETAIL, pelt.pattern));
             }
         }
     }
-    for i in 0..=ROWS * 3 {
-        let mut t = i as f32 / ROWS as f32;
-        if t > 2.0 {
+    // Many short links need fewer rows each.
+    let rows = (3 * ROWS).div_ceil(count).clamp(4, ROWS);
+    let end = count as f32;
+    let neck = end - 1.0;
+    for i in 0..=rows * count {
+        let mut t = i as f32 / rows as f32;
+        if t > neck {
             // The snout rounds off quickly, so rows crowd towards the mouth.
-            t = 3.0 - (3.0 - t) * (3.0 - t);
+            t = end - (end - t) * (end - t);
         }
         let (center, normal) = spine.section(t);
         // The snout closes to a point, so take the direction just behind it.
-        let side = spine.section(t.min(2.95)).1;
+        let side = spine.section(t.min(end - 0.05)).1;
+        let along = if count == 1 {
+            t * 3.0
+        } else if t > neck {
+            2.0 + t - neck
+        } else {
+            2.0 * t / neck
+        };
         for v in [-FRINGE, -0.5, 0.5, FRINGE] {
-            pelt.vertex(center + normal * v, side, Surface::Body, t, v);
+            pelt.vertex(center + normal * v, side, Surface::Body, along, v);
         }
         if i > 0 {
             pelt.join(4);
         }
     }
-    let radius = eye_radius(look.eyes, DETAIL, look.widths[2] as f32 * DETAIL) * 1.75;
+    let radius = eye_radius(look.eyes, DETAIL, &spine) * 1.75;
     for &(t, side) in eye_sites(look.eyes) {
+        let t = spine.on_head(t).max(0.0);
         let eye = spine.at(t, side);
         let across = spine.section(t).1.normalized();
         let ahead = -across.rot90();
@@ -156,19 +169,34 @@ mod tests {
 
     #[test]
     fn every_pose_gives_finite_vertices_and_one_surface_per_triangle() {
-        for (bend, eyes) in [(0.0, 0), (0.9, 1), (-1.0, 2), (3.1, 2)] {
-            let mut points = [Vec2::ZERO; 4];
-            for i in 0..3 {
+        for (count, bend, eyes) in [
+            (3, 0.0, 0),
+            (3, 0.9, 1),
+            (1, 0.0, 2),
+            (2, -1.0, 2),
+            (24, 0.4, 2),
+            (3, 3.1, 2),
+        ] {
+            let mut points = vec![Vec2::ZERO; count + 1];
+            let mut links = Vec::new();
+            for i in 0..count {
+                links.push(Link {
+                    length: 1.0,
+                    width: 0.3 + 0.5 * (i % 3) as f64,
+                    fin: 0.6 * (i % 2) as f64,
+                    stiffness: 1.0,
+                    strength: 1.0,
+                    lag: 0.0,
+                });
                 points[i + 1] = points[i] + Vec2::from_angle(bend * i as f32) * 6.0;
             }
             let look = Look {
                 pigments: [0.5; 3],
-                widths: [0.65, 1.0, 1.45],
-                fins: [0.0, 0.2, 1.0],
+                links: &links,
                 pattern: 0.4,
                 eyes,
             };
-            let mesh = mesh(points, 6.0, &look);
+            let mesh = mesh(&points, 6.0, &look);
             let Some(Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
                 panic!("no positions");
             };
@@ -194,7 +222,7 @@ mod tests {
                 .zip(uvs)
                 .filter(|(_, uv)| (uv[0] - 11.0).abs() < 1e-4);
             for (p, _) in mouth {
-                assert!(Vec2::new(p[0], p[1]).distance(points[3]) < 0.05);
+                assert!(Vec2::new(p[0], p[1]).distance(points[count]) < 0.05);
             }
         }
     }

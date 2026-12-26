@@ -1703,7 +1703,10 @@ pub fn reproduction_system(
                 .mutate(&mut rng.0, MutationParams::default())
         };
         if jointed_world.as_ref().is_some_and(|w| w.0) {
-            child_genome.mutate_gait(&mut rng.0, MutationParams::default());
+            if let Some((_, _, _, mate_genome, _, _, _)) = &mate_snapshot {
+                child_genome.mix_links(&mate_genome.0, &mut rng.0);
+            }
+            child_genome.mutate_links(&mut rng.0, MutationParams::default());
         }
 
         // Brain reproduction: a Neat parent crosses over with a compatible
@@ -2662,7 +2665,7 @@ pub fn death_system(
                 commands
                     .entity(entity)
                     .remove::<(Creature, Sprite)>()
-                    .insert((carcass, carcass.food(creature_visual)));
+                    .insert((carcass.food(creature_visual), carcass));
             } else {
                 commands.entity(entity).remove::<Creature>().insert(Corpse {
                     elapsed: 0.0,
@@ -3850,12 +3853,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// Gait bytes by animal ID, for the frozen control.
+    /// Gait bytes and links by animal ID, for the frozen control.
     #[derive(Resource, Default)]
-    struct GaitRecords(HashMap<u64, [u8; 12]>);
+    struct GaitRecords(HashMap<u64, ([u8; 12], Vec<crate::genome::LinkGene>)>);
 
-    /// Undo gait mutations at birth but keep crossover: each byte becomes the
-    /// parental value closest to the one drawn.
+    /// Undo gait mutations at birth. The links are those of the mother, and each
+    /// other byte becomes the parental value closest to the one drawn.
     fn freeze_gaits(
         mut records: ResMut<GaitRecords>,
         mut young: Query<(&crate::lineage::Lineage, &mut CreatureGenome), Added<CreatureGenome>>,
@@ -3864,19 +3867,23 @@ pub(crate) mod tests {
             let mut bytes = genome.0.gait_bytes();
             let parents: Vec<_> = [line.parent, line.mate]
                 .iter()
-                .filter_map(|id| records.0.get(id).copied())
+                .filter_map(|id| records.0.get(id).cloned())
                 .collect();
             for (i, byte) in bytes.iter_mut().enumerate() {
                 if let Some(old) = parents
                     .iter()
-                    .map(|p| p[i])
+                    .map(|p| p.0[i])
                     .min_by_key(|old| old.abs_diff(*byte))
                 {
                     *byte = old;
                 }
             }
+            let links = parents
+                .first()
+                .map_or_else(|| genome.0.links.clone(), |p| p.1.clone());
             genome.0.set_gait_bytes(bytes);
-            records.0.insert(line.id, bytes);
+            genome.0.links = links.clone();
+            records.0.insert(line.id, (bytes, links));
         }
     }
 
@@ -3930,7 +3937,13 @@ pub(crate) mod tests {
             .par_iter()
             .map(|(line, genome)| {
                 let t = crate::jointed::SwimTrial::run(genome);
-                let genes = genome.gait_bytes().map(|b| b.to_string()).join(" ");
+                let genes = genome
+                    .links
+                    .iter()
+                    .flatten()
+                    .map(|b| b.to_string())
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 format!(
                     "swim,{seed},{minute},{},{},{},{:.5},{:.5},{:.5},{:.3},{genes}",
                     line.id,
@@ -3989,7 +4002,10 @@ pub(crate) mod tests {
                     .unwrap()
                     .0
                     .gait_bytes();
-                (genes, app.world().get::<JointedBody>(entity).unwrap().gait)
+                (
+                    genes,
+                    app.world().get::<JointedBody>(entity).unwrap().gait.clone(),
+                )
             };
             let (old, _) = spawn(&mut app, &parent, 1, 0);
             let (young, gait) = spawn(&mut app, &child, 2, 1);
@@ -5106,8 +5122,8 @@ pub(crate) mod tests {
         let dead = app
             .world_mut()
             .spawn((
-                carcass,
                 carcass.food(8.0),
+                carcass,
                 body,
                 Position(-tail),
                 Velocity(Vec2::ZERO),
@@ -7702,11 +7718,8 @@ pub(crate) mod tests {
                 continue;
             }
             let [parent, young] = bodies.map(Option::unwrap);
-            for i in 0..3 {
-                let drift = (parent.gait.lengths[i] - young.gait.lengths[i]).abs();
-                // Mutations are at most 30 of 256 steps, or one flipped bit.
-                assert!(drift < 0.4, "{drift}");
-            }
+            let count = parent.gait.links.len();
+            assert!(young.gait.links.len().abs_diff(count) <= 1);
             assert_ne!(parent.gait, young.gait);
             let start = app.world().get::<Position>(child).unwrap().0;
             let work = young.body.work;

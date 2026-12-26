@@ -22,7 +22,14 @@ fn main() {
 
 fn populate(mut commands: Commands) {
     let mut rng = StdRng::seed_from_u64(11);
-    let genomes: Vec<Genome> = (0..21).map(|_| Genome::from_rng(&mut rng)).collect();
+    let mut genomes: Vec<Genome> = (0..21).map(|_| Genome::from_rng(&mut rng)).collect();
+    // The third and fourth row show what copied links can lead to.
+    for (i, genome) in genomes.iter_mut().enumerate().skip(10).take(10) {
+        genome.list_links();
+        for k in 0..[1, 3, 6, 12, 21][i % 5] {
+            genome.links.insert(1, genome.links[k % 3]);
+        }
+    }
     for i in 0..30 {
         // The last row repeats one animal at five moments, then shows game size.
         let (genome, ticks) = match i {

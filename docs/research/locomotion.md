@@ -67,7 +67,7 @@ Across fish, amphibians, larvae, reptiles, mammals and birds, speed follows two 
 
 ## Limits
 
-- **Three stiff links cannot carry a full body wave.** Eels pass most of a wavelength along the body. This probably explains the remaining gap, and more links would test it.
+- **Three stiff links cannot carry a full body wave.** Eels pass most of a wavelength along the body. This probably explains the remaining gap, and more links would test it. Since JOINT-7 [animals can evolve them](body-plans.md).
 - No wake is modeled, so animals gain nothing from vortices or from each other.
 - Skin friction uses a still plate. Bending bodies thin that layer and feel more.
 - The body is a cylinder. Width genes change drag and carried water, but not mass.

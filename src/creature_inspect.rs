@@ -103,7 +103,10 @@ fn selection_tracks_rotation_and_juvenile_scale() {
     };
     let tr = Transform::from_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))
         .with_scale(Vec3::splat(0.5));
-    let mut genome = crate::genome::Genome { bytes: [0; 128] };
+    let mut genome = crate::genome::Genome {
+        bytes: [0; 128],
+        links: Vec::new(),
+    };
     genome.bytes[crate::genome::OFF_BP_SEGMENT_COUNT] = 3;
     let plan = CreatureBodyPlan(genome.build_body_plan());
     let hit = |p| pick_distance(p, &bbox, &tr, Some(&plan), 0.5).is_some();

@@ -29,6 +29,8 @@ struct Life {
     children: u32,
     alive: bool,
     genome: Option<crate::genome::Genome>,
+    brain: Option<CreatureBrain>,
+    eyes: usize,
 }
 
 /// SEED and MINUTES, plus the rules of `testing::generated_ocean`. GAIT set to
@@ -68,13 +70,14 @@ fn life_trial() {
                 &Age,
                 &CreaturePhenotype,
                 &CreatureGenome,
+                &CreatureBrain,
             ), With<Creature>>();
             for life in lives.values_mut() {
                 life.alive = false;
             }
             let mut parents = Vec::new();
             let mut roots = Vec::new();
-            for (line, pos, energy, age, body, genome) in query.iter(world) {
+            for (line, pos, energy, age, body, genome, brain) in query.iter(world) {
                 let life = lives.entry(line.id).or_insert_with(|| {
                     parents.push(line.parent);
                     roots.push(line.root);
@@ -87,6 +90,8 @@ fn life_trial() {
                         birth_cost: energy.max * body.0.maternal_investment * 1.25,
                         start: energy.current,
                         genome: swim.then(|| genome.0.clone()),
+                        brain: swim.then(|| brain.clone()),
+                        eyes: body.0.eye_count.min(2),
                         ..default()
                     }
                 });
@@ -166,18 +171,33 @@ fn life_trial() {
     let swims: Vec<_> = lives
         .par_iter()
         .filter_map(|(id, l)| {
-            let t = crate::jointed::SwimTrial::run(l.genome.as_ref()?);
+            let genome = l.genome.as_ref()?;
+            let t = crate::jointed::SwimTrial::run(genome);
+            let links = genome.body_links();
+            let volume: f64 = links.iter().map(crate::genome::Link::volume).sum();
+            // Positive when this brain turns this body toward food it sees
+            // (sense 13) or smells (24) at one side.
+            let way = (t.turn * t.speed).signum() as f32;
+            let toward = [13, 24].map(|sense| {
+                way * crate::steer_trial::steering(l.brain.as_ref().unwrap(), sense, l.eyes)
+            });
             Some(format!(
-                "swim,{seed},{id},{},{},{},{:.5},{:.5}",
+                "swim,{seed},{id},{},{},{},{:.5},{:.5},{:.5},{:.5},{},{:.2},{:.3}",
                 l.generation,
                 l.children,
                 u8::from(l.alive),
                 t.speed,
-                t.cost
+                t.cost,
+                toward[0],
+                toward[1],
+                links.len(),
+                // Length in cube roots of the volume: how drawn out it is.
+                links.iter().map(|l| l.length).sum::<f64>() / volume.cbrt(),
+                links.iter().map(|l| l.fin).sum::<f64>() / links.len() as f64
             ))
         })
         .collect();
-    println!("swim,seed,id,generation,children,alive,speed,cost");
+    println!("swim,seed,id,generation,children,alive,speed,cost,sight,scent,links,slender,fin");
     for row in swims {
         println!("{row}");
     }

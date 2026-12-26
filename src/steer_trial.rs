@@ -110,7 +110,7 @@ fn assign(
 
 /// How hard a brain pulls to the left when a sense reports food on the left,
 /// averaged over 32 fixed situations.
-fn steering(brain: &CreatureBrain, sensor: usize, eyes: usize) -> f32 {
+pub(crate) fn steering(brain: &CreatureBrain, sensor: usize, eyes: usize) -> f32 {
     let CreatureBrain::Fixed(brain) = brain else {
         return 0.0;
     };

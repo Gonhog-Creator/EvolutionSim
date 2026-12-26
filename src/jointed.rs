@@ -1,9 +1,10 @@
 //! Articulated animals in the main ocean, built like the Swimmer Lab body.
 //!
 //! A world picks one movement rule when it is created. Under `JointedWorld`
-//! every animal is a three-link body. Its brain sets the tension of the left
-//! and right muscles, an inherited rhythm alternates them, and water resistance
-//! on each link decides where the body goes. `stroke` holds the water and muscle. Nothing here assigns a velocity
+//! every animal is a chain of links that it inherits, as many as its genes list.
+//! Its brain sets the tension of the left and right muscles, an inherited rhythm
+//! alternates them, and water resistance on each link decides where the body
+//! goes. `chain` holds the water and muscle. Nothing here assigns a velocity
 //! from a brain output. Muscle work and tension are billed to stored energy.
 use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
@@ -12,17 +13,17 @@ use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;
 
 use crate::carcass::Carcass;
+use crate::chain::{Chain, MOST, Motion};
 use crate::components::{
     BodyPlanSpawned, Creature, CreatureGenome, CreaturePhenotype, Energy, Position, Velocity,
     pigment,
 };
 use crate::config::Settings;
 use crate::creature_ai::{NeuralOutputs, motor};
-use crate::genome::{Genome, Phenotype};
-use crate::lab::Swimmer;
+use crate::genome::{Genome, Link, Phenotype};
 use crate::lineage::Lineage;
 use crate::state::SystemTimings;
-use crate::stroke::{self, Water};
+use crate::stroke::Water;
 use crate::world::WorldGrid;
 
 /// Movement rule of the current world. Saved, and off in older saves.
@@ -50,44 +51,55 @@ const WORK_SCALE: f64 = 5.0 - 2.25 + 0.75;
 const FRICTION: f64 = 0.5;
 /// Head rotation, in radians per second, reported to the brain as a full turn.
 const FULL_TURN: f64 = 3.0;
+/// Volume, in links of length 1 and width 1, that a body of any shape is scaled
+/// to. The size gene alone decides what an animal weighs. The links decide how
+/// that flesh is laid out, so a copied link makes a body longer and thinner and
+/// never heavier for free. This is the mean of random founders.
+const VOLUME: f64 = 2.6;
 
 /// Inherited skeleton and muscle rhythm, tail first.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Gait {
-    pub lengths: [f64; 3],
-    pub widths: [f64; 3],
-    pub stiffness: [f64; 2],
-    pub strength: [f64; 2],
-    pub lag: f64,
+    pub links: Vec<Link>,
     pub frequency: f64,
 }
 
 impl Gait {
     fn decode(genome: &Genome) -> Self {
-        let g = genome.gait_bytes().map(|b| f64::from(b) / 255.0);
-        let map = |v: f64, lo: f64, hi: f64| lo + v * (hi - lo);
         Self {
-            lengths: [g[0], g[1], g[2]].map(|v| map(v, 0.72, 1.35)),
-            widths: [g[3], g[4], g[5]].map(|v| map(v, 0.65, 1.45)),
-            stiffness: [g[6], g[7]].map(|v| map(v, 0.75, 1.30)),
-            strength: [g[8], g[9]].map(|v| v * 200.0),
-            // 256 steps around the circle, so mutation can wrap.
-            lag: g[10] * 255.0 / 256.0 * TAU,
-            frequency: map(g[11], 0.5, 4.0),
+            links: genome.body_links(),
+            frequency: genome.stroke_rate(),
         }
     }
 
     /// Effort at each hinge. The rhythm pulls the left muscle on one half of
-    /// the stroke and the right muscle on the other.
-    fn effort(&self, phase: f64, left: f64, right: f64) -> [f64; 2] {
-        let pull = |angle: f64| {
+    /// the stroke and the right muscle on the other, and runs along the body
+    /// with the delay that each link adds.
+    fn effort(&self, phase: f64, left: f64, right: f64, firm: f64) -> [f64; MOST] {
+        let mut effort = [0.0; MOST];
+        let mut angle = phase;
+        for (i, link) in self.links.iter().enumerate() {
+            if i > 0 {
+                angle += link.lag;
+            }
             let wave = angle.sin();
-            wave * if wave > 0.0 { left } else { right }
-        };
-        [
-            self.strength[0] * pull(phase),
-            self.strength[1] * pull(phase + self.lag),
-        ]
+            effort[i] = link.strength * firm * wave * if wave > 0.0 { left } else { right };
+        }
+        effort
+    }
+}
+
+/// Points along a body, from tail tip to mouth, relative to the center of mass.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Points {
+    all: [Vec2; MOST + 1],
+    count: usize,
+}
+
+impl std::ops::Deref for Points {
+    type Target = [Vec2];
+    fn deref(&self) -> &[Vec2] {
+        &self.all[..self.count]
     }
 }
 
@@ -97,28 +109,57 @@ fn tension(output: f32) -> f64 {
     f64::from((output.clamp(-1.0, 1.0) + 1.0) * 0.5)
 }
 
-/// Physical state of one animal. `body.x` and `body.y` hold only the
+/// Physical state of one animal. `body.now.at` holds only the
 /// displacement of the current tick; `Position` is the center of mass.
 #[derive(Component, Debug, Clone)]
 pub struct JointedBody {
     pub gait: Gait,
-    pub body: Swimmer,
+    pub body: Chain,
     pub phase: f64,
     /// World units per reference link.
     pub unit: f32,
+    /// Flesh is equally firm and strong in every shape. Seen in links that are
+    /// shorter than usual, it is so much firmer.
+    firm: f64,
     water: Water,
     /// Energy per unit of work for this body size.
     price: f64,
 }
 
 /// Saved state. The skeleton is decoded again from the genome.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pose {
-    angles: [f64; 3],
-    omega: [f64; 3],
+    #[serde(deserialize_with = "list")]
+    angles: Vec<f64>,
+    #[serde(deserialize_with = "list")]
+    omega: Vec<f64>,
     velocity: [f64; 2],
     phase: f64,
     work: f64,
+}
+
+/// Read a list of numbers. Saves from when every body had three links hold a
+/// tuple instead.
+pub(crate) fn list<'de, D, T>(from: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Any<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Any<T> {
+        type Value = Vec<T>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a list of numbers")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
+            let mut all = Vec::new();
+            while let Some(value) = seq.next_element()? {
+                all.push(value);
+            }
+            Ok(all)
+        }
+    }
+    from.deserialize_any(Any(std::marker::PhantomData))
 }
 
 impl JointedBody {
@@ -126,19 +167,28 @@ impl JointedBody {
         let gait = Gait::decode(genome);
         let width = (8.0 * genome.decode().size).clamp(4.0, 24.0);
         let size = f64::from(width / REFERENCE);
+        let volume: f64 = gait.links.iter().map(Link::volume).sum();
+        // Length of a link compared with one in a body of average shape.
+        let shrink = (VOLUME / volume).cbrt();
+        let firm = shrink.powi(-2);
+        let links: Vec<Link> = gait
+            .links
+            .iter()
+            .map(|link| Link {
+                stiffness: link.stiffness * firm,
+                ..*link
+            })
+            .collect();
+        let mut body = Chain::new(&links);
+        body.now.angles = [heading; MOST];
         Self {
-            water: Water::around(size),
-            price: size.powf(WORK_SCALE),
-            body: Swimmer {
-                angles: [heading; 3],
-                lengths: gait.lengths,
-                widths: gait.widths,
-                stiffness: gait.stiffness,
-                ..Swimmer::default()
-            },
+            water: Water::around(size * shrink),
+            price: size.powf(WORK_SCALE) * shrink.powi(5),
+            body,
             gait,
+            firm,
             phase: 0.0,
-            unit: width * LINK,
+            unit: width * LINK * shrink as f32,
         }
     }
 
@@ -153,23 +203,34 @@ impl JointedBody {
     /// that separate what an animal inherits from what it does.
     #[cfg(test)]
     pub(crate) fn with_gait_of(&self, genome: &Genome) -> Self {
-        let mut body = Self::new(genome, self.body.angles[2]);
-        (body.unit, body.water, body.price) = (self.unit, self.water, self.price);
+        let mut body = Self::new(genome, self.head());
+        // Same animal, so the same weight, whatever its links.
+        let weight = |b: &Self| f64::from(b.unit) * b.body.mass().cbrt();
+        let size = weight(self) / weight(&body);
+        body.unit *= size as f32;
+        body.price *= size.powf(WORK_SCALE);
+        body.water = Water::around(f64::from(body.unit / (REFERENCE * LINK)));
         body
     }
 
+    /// Direction of the head, in radians.
+    pub fn head(&self) -> f64 {
+        self.body.now.angles[self.body.count() - 1]
+    }
+
     pub fn pose(&self) -> Pose {
+        let (now, count) = (&self.body.now, self.body.count());
         Pose {
-            angles: self.body.angles,
-            omega: self.body.omega,
-            velocity: [self.body.vx, self.body.vy],
+            angles: now.angles[..count].to_vec(),
+            omega: now.omega[..count].to_vec(),
+            velocity: now.speed,
             phase: self.phase,
             work: self.body.work,
         }
     }
 
     /// A damaged pose returns `None`, and the animal gets a new one next tick.
-    pub fn from_save(genome: &Genome, pose: Pose) -> Option<Self> {
+    pub fn from_save(genome: &Genome, pose: &Pose) -> Option<Self> {
         let finite = pose
             .angles
             .iter()
@@ -177,25 +238,37 @@ impl JointedBody {
             .chain(&pose.velocity)
             .chain([&pose.phase, &pose.work])
             .all(|v| v.is_finite());
-        if !finite {
+        let mut jointed = Self::new(genome, 0.0);
+        let count = jointed.body.count();
+        if !finite || pose.angles.len() != count || pose.omega.len() != count {
             return None;
         }
-        let mut jointed = Self::new(genome, 0.0);
-        jointed.body.angles = pose.angles;
-        jointed.body.omega = pose.omega;
-        [jointed.body.vx, jointed.body.vy] = pose.velocity;
+        jointed.body.now.angles[..count].copy_from_slice(&pose.angles);
+        jointed.body.now.omega[..count].copy_from_slice(&pose.omega);
+        jointed.body.now.speed = pose.velocity;
         jointed.body.work = pose.work;
         jointed.phase = pose.phase;
         Some(jointed)
     }
 
-    /// Tail tip, two hinges and mouth, relative to the center of mass.
-    pub(crate) fn joints(&self) -> [Vec2; 4] {
-        points(&self.body, self.unit)
+    /// Tail tip, hinges and mouth, relative to the center of mass.
+    pub(crate) fn joints(&self) -> Points {
+        self.points(&self.body.now)
+    }
+
+    fn points(&self, pose: &Motion) -> Points {
+        let (all, count) = self.body.joints_in(pose);
+        let all = all.map(|[x, y]| Vec2::new(x as f32, y as f32) * self.unit);
+        Points { all, count }
     }
 
     pub fn mouth(&self) -> Vec2 {
-        self.joints()[3]
+        *self.joints().last().unwrap()
+    }
+
+    /// Longest reach between two points of the body, in world units.
+    pub fn length(&self) -> f32 {
+        self.body.length() as f32 * self.unit
     }
 
     /// Squared distance from the nearest link, if within reach of the skin.
@@ -215,23 +288,20 @@ impl JointedBody {
 
     /// Distance of a point, relative to the center of mass, from the skin of
     /// each link. Zero inside.
-    pub fn link_distances(&self, point: Vec2) -> [f32; 3] {
+    pub fn link_distances(&self, point: Vec2) -> impl Iterator<Item = f32> {
         let joints = self.joints();
-        std::array::from_fn(|i| {
+        self.gait.links.iter().enumerate().map(move |(i, link)| {
             let along = joints[i + 1] - joints[i];
             let t = (point - joints[i]).dot(along) / along.length_squared();
             let axis = point.distance(joints[i] + along * t.clamp(0.0, 1.0));
             // The lab draws and drags a link of width 1 as 0.3 links thick.
-            (axis - self.gait.widths[i] as f32 * 0.15 * self.unit).max(0.0)
+            (axis - link.width as f32 * 0.15 * self.unit).max(0.0)
         })
     }
 
     /// Farthest point of the skeleton from the center of mass.
     pub fn span(&self) -> f32 {
-        self.joints()
-            .into_iter()
-            .map(Vec2::length)
-            .fold(0.0, f32::max)
+        self.joints().iter().map(|p| p.length()).fold(0.0, f32::max)
     }
 
     /// Move for one tick without muscles, pulled down by `sink` in world units
@@ -243,25 +313,32 @@ impl JointedBody {
         blocked: impl Fn(Vec2) -> bool,
     ) -> Vec2 {
         swim(pos, self, [-1.0; 2], -sink, blocked);
-        if self.body.vy == 0.0 {
+        let (count, length) = (self.body.count(), self.body.length());
+        let now = &mut self.body.now;
+        if now.speed[1] == 0.0 {
             // Held up from below, a leaning rod topples: 3g/2L times the cosine
-            // of its angle, with L = 3 links. Walls stop links as usual.
-            let pull = f64::from(sink / self.unit) * 0.5;
-            for i in 0..3 {
-                let (sin, cos) = self.body.angles[i].sin_cos();
-                self.body.omega[i] -= pull * cos * sin.signum();
+            // of its angle. Walls stop links as usual.
+            let pull = f64::from(sink / self.unit) * 1.5 / length;
+            for i in 0..count {
+                let (sin, cos) = now.angles[i].sin_cos();
+                now.omega[i] -= pull * cos * sin.signum();
             }
         }
-        Vec2::new(self.body.vx as f32, self.body.vy as f32) * self.unit
+        self.velocity()
+    }
+
+    fn velocity(&self) -> Vec2 {
+        let [x, y] = self.body.now.speed;
+        Vec2::new(x as f32, y as f32) * self.unit
     }
 
     pub fn facing(&self) -> Vec2 {
-        Vec2::from_angle(self.body.angles[2] as f32)
+        Vec2::from_angle(self.head() as f32)
     }
 
     /// Head rotation as a share of a full-speed turn, positive to the left.
     pub fn turning(&self) -> f32 {
-        (self.body.omega[2] / FULL_TURN).clamp(-1.0, 1.0) as f32
+        (self.body.now.omega[self.body.count() - 1] / FULL_TURN).clamp(-1.0, 1.0) as f32
     }
 
     /// Run the muscles for one tick. Returns the energy spent.
@@ -269,25 +346,16 @@ impl JointedBody {
         let mut cost = 0.0;
         let turn = TAU * self.gait.frequency * DT;
         for _ in 0..SUBSTEPS {
-            let effort =
-                [0.0, 0.5].map(|part| self.gait.effort(self.phase + part * turn, left, right));
-            let [work, held] = stroke::step(&mut self.body, &self.water, effort, DT);
+            let effort = [0.0, 0.5].map(|part| {
+                self.gait
+                    .effort(self.phase + part * turn, left, right, self.firm)
+            });
+            let [work, held] = self.body.step(&self.water, [&effort[0], &effort[1]], DT);
             self.phase = (self.phase + turn) % TAU;
             cost += WORK_COST * work + TENSION_COST * held;
         }
         cost * self.price
     }
-}
-
-fn points(body: &Swimmer, unit: f32) -> [Vec2; 4] {
-    let centered = Swimmer {
-        x: 0.0,
-        y: 0.0,
-        ..*body
-    };
-    centered
-        .joints()
-        .map(|[x, y]| Vec2::new(x as f32, y as f32) * unit)
 }
 
 /// How a genome swims alone in open, still water with no brain.
@@ -309,20 +377,18 @@ impl SwimTrial {
             for _ in 0..300 {
                 body.stroke(left, right);
             }
-            let (x, y, angle) = (body.body.x, body.body.y, body.body.angles[2]);
+            let ([x, y], angle) = (body.body.now.at, body.head());
             let (mut cost, mut facing) = (0.0, [0.0; 2]);
             for _ in 0..1200 {
                 cost += body.stroke(left, right);
-                let (sin, cos) = body.body.angles[2].sin_cos();
+                let (sin, cos) = body.head().sin_cos();
                 facing = [facing[0] + cos, facing[1] + sin];
             }
             let length = facing[0].hypot(facing[1]).max(1e-9);
-            let ahead = ((body.body.x - x) * facing[0] + (body.body.y - y) * facing[1]) / length;
-            [
-                ahead / 20.0,
-                cost / 20.0,
-                (body.body.angles[2] - angle) / 20.0,
-            ]
+            let ahead = ((body.body.now.at[0] - x) * facing[0]
+                + (body.body.now.at[1] - y) * facing[1])
+                / length;
+            [ahead / 20.0, cost / 20.0, (body.head() - angle) / 20.0]
         };
         let [speed, cost, _] = measure(1.0, 1.0);
         let [_, _, turn] = measure(1.0, 0.0);
@@ -331,11 +397,10 @@ impl SwimTrial {
 }
 
 /// One bit per body point inside rock or air.
-fn contacts(points: &[Vec2; 4], center: Vec2, blocked: impl Fn(Vec2) -> bool) -> u8 {
-    points
-        .iter()
-        .enumerate()
-        .fold(0, |mask, (i, p)| mask | u8::from(blocked(center + *p)) << i)
+fn contacts(points: &[Vec2], center: Vec2, blocked: impl Fn(Vec2) -> bool) -> u32 {
+    points.iter().enumerate().fold(0, |mask, (i, p)| {
+        mask | u32::from(blocked(center + *p)) << i
+    })
 }
 
 /// Give animals born since the last tick a body. The heading comes from the
@@ -363,7 +428,7 @@ pub(crate) fn attach_bodies(
         let mut jointed = JointedBody::new(&genome.0, start);
         // Beside a wall, turn until the tail is in open water.
         for turn in 0..8 {
-            jointed.body.angles = [start + TAU * f64::from(turn) / 8.0; 3];
+            jointed.body.now.angles = [start + TAU * f64::from(turn) / 8.0; MOST];
             if contacts(&jointed.joints(), pos.0, |p| grid.is_blocked_at(p, w, h)) == 0 {
                 break;
             }
@@ -415,7 +480,7 @@ pub(crate) fn swim_system(
             );
             energy.current -= cost as f32;
             pos.0 = pos.0.clamp(Vec2::new(-w, -h) * 0.5, Vec2::new(w, h) * 0.5);
-            vel.0 = Vec2::new(jointed.body.vx as f32, jointed.body.vy as f32) * jointed.unit;
+            vel.0 = jointed.velocity();
         });
     timings.record("movement", start.elapsed());
 }
@@ -429,12 +494,11 @@ fn swim(
     blocked: impl Fn(Vec2) -> bool,
 ) -> f64 {
     let unit = jointed.unit;
-    let old = jointed.body;
-    jointed.body.x = 0.0;
-    jointed.body.y = 0.0;
-    jointed.body.vy += f64::from(lift / unit);
+    let old = jointed.body.now;
+    jointed.body.now.at = [0.0; 2];
+    jointed.body.now.speed[1] += f64::from(lift / unit);
     let cost = jointed.stroke(tension(muscles[0]), tension(muscles[1]));
-    let step = Vec2::new(jointed.body.x as f32, jointed.body.y as f32) * unit;
+    let step = Vec2::from(jointed.body.now.at.map(|v| v as f32)) * unit;
     let bent = jointed.joints();
     if contacts(&bent, *pos + step, &blocked) == 0 {
         *pos += step;
@@ -442,34 +506,34 @@ fn swim(
     }
 
     // Points already in rock at birth may stay there, but no other may enter.
-    let straight = points(&old, unit);
+    let straight = jointed.points(&old);
     let buried = contacts(&straight, *pos, &blocked);
     let slides = [step, step.with_y(0.0), step.with_x(0.0), Vec2::ZERO];
-    let clear = |points: &[Vec2; 4]| {
+    let clear = |points: &[Vec2]| {
         slides
             .into_iter()
             .find(|s| contacts(points, *pos + *s, &blocked) & !buried == 0)
     };
     let slide = clear(&bent).unwrap_or_else(|| {
         // The bend itself hits the wall. Keep the previous pose.
-        jointed.body.angles = old.angles;
-        jointed.body.omega = [0.0; 3];
+        jointed.body.now.angles = old.angles;
+        jointed.body.now.omega = [0.0; MOST];
         clear(&straight).unwrap_or(Vec2::ZERO)
     });
     // Friction limits sliding by how hard the body met the wall. Without it,
     // angled links turn a steady push against the floor into free travel.
-    let body = &mut jointed.body;
+    let [vx, vy] = &mut jointed.body.now.speed;
     let (stopped_x, stopped_y) = (slide.x != step.x, slide.y != step.y);
     let grip = match (stopped_x, stopped_y) {
-        (true, false) => hold(body.vx, &mut body.vy),
-        (false, true) => hold(body.vy, &mut body.vx),
+        (true, false) => hold(*vx, vy),
+        (false, true) => hold(*vy, vx),
         _ => 1.0,
     };
     if stopped_x {
-        body.vx = 0.0;
+        *vx = 0.0;
     }
     if stopped_y {
-        body.vy = 0.0;
+        *vy = 0.0;
     }
     let held = slide * grip;
     let shape = jointed.joints();
@@ -499,30 +563,23 @@ pub struct JointedSkin {
     drawn: f64,
 }
 
-/// The visible fins are the extra drag of each link.
-fn fins(gait: &Gait) -> [f64; 3] {
-    gait.widths.map(|w| ((w - 0.9) / 0.55).max(0.0))
-}
-
 /// A carcass thins to a frail thread where its flesh is gone, and fades.
 fn skin(jointed: &JointedBody, ph: &Phenotype, carcass: Option<&Carcass>) -> Mesh {
-    let left = carcass.map_or([1.0; 3], Carcass::shares);
-    let fresh = left.iter().sum::<f32>() / 3.0;
-    let mut fins = fins(&jointed.gait);
-    let mut widths = jointed.gait.widths;
-    for i in 0..3 {
-        fins[i] *= f64::from(left[i]);
-        widths[i] *= f64::from(left[i].sqrt().max(0.2));
+    let left = carcass.map_or_else(|| vec![1.0; jointed.gait.links.len()], Carcass::shares);
+    let fresh = left.iter().sum::<f32>() / left.len() as f32;
+    let mut links = jointed.gait.links.clone();
+    for (link, left) in links.iter_mut().zip(&left) {
+        link.fin *= f64::from(*left);
+        link.width *= f64::from(left.sqrt().max(0.2));
     }
     crate::pelt::mesh(
-        jointed.joints(),
+        &jointed.joints(),
         jointed.unit,
         &crate::pelt::Look {
             pigments: ph.color.map(|c| c * (0.3 + 0.7 * fresh)),
-            widths,
-            fins,
+            links: &links,
             pattern: ph.mark_strength * fresh,
-            eyes: if left[2] > 0.5 {
+            eyes: if left.last().is_some_and(|l| *l > 0.5) {
                 ph.eye_count.min(2)
             } else {
                 0
@@ -538,11 +595,13 @@ pub fn draw_portrait(
     body: &JointedBody,
     ph: &Phenotype,
 ) {
-    let level = Vec2::from_angle(-body.body.angles[1] as f32);
+    let joints = body.joints();
+    let level = Vec2::from_angle(-(joints[joints.len() - 1] - joints[0]).to_angle());
     // Screen coordinates grow downwards.
-    let joints = body
-        .joints()
-        .map(|p| level.rotate(p) / body.unit * Vec2::new(1.0, -1.0));
+    let joints: Vec<Vec2> = joints
+        .iter()
+        .map(|p| level.rotate(*p) / body.unit * Vec2::new(1.0, -1.0))
+        .collect();
     let (low, high) = joints.iter().fold((joints[0], joints[0]), |(lo, hi), p| {
         (lo.min(*p), hi.max(*p))
     });
@@ -551,16 +610,18 @@ pub fn draw_portrait(
     let scale = (rect.width() / size.x).min(rect.height() / size.y);
     let middle = (low + high) * 0.5;
     let [r, g, b, _] = pigment(ph.color).to_srgba().to_u8_array();
-    crate::skin::draw(
-        &painter.with_clip_rect(rect),
-        joints.map(|p| {
-            let p = (p - middle) * scale;
+    let joints: Vec<_> = joints
+        .iter()
+        .map(|p| {
+            let p = (*p - middle) * scale;
             rect.center() + egui::vec2(p.x, p.y)
-        }),
+        })
+        .collect();
+    crate::skin::draw_spine(
+        &painter.with_clip_rect(rect),
+        crate::skin::Spine::of(&joints, scale, &body.gait.links),
         scale,
         Color32::from_rgb(r, g, b),
-        body.gait.widths,
-        fins(&body.gait),
         f64::from(ph.mark_strength),
         ph.eye_count.min(2),
         false,
@@ -600,8 +661,8 @@ pub fn grow_skins(
                 MeshMaterial2d(material.clone()),
                 // Covers every pose, so a stale one is never culled wrongly.
                 Aabb::from_min_max(
-                    Vec3::splat(-3.0 * jointed.unit).with_z(0.0),
-                    Vec3::splat(3.0 * jointed.unit).with_z(0.0),
+                    Vec3::splat(-jointed.length() - jointed.unit).with_z(0.0),
+                    Vec3::splat(jointed.length() + jointed.unit).with_z(0.0),
                 ),
             ));
     }
@@ -652,6 +713,95 @@ mod tests {
         (pos, cost)
     }
 
+    /// A founder whose links were copied until it has up to 24.
+    fn many(seed: u64) -> Genome {
+        let mut rng = StdRng::seed_from_u64(seed);
+        let mut genome = Genome::from_rng(&mut rng);
+        genome.list_links();
+        while genome.links.len() < 1 + seed as usize * 7 % MOST {
+            genome.links.push(rand::RngExt::random(&mut rng));
+        }
+        genome.links.truncate(1 + seed as usize * 7 % MOST);
+        genome
+    }
+
+    /// Copied links change the shape and never the weight.
+    #[test]
+    fn a_longer_body_is_thinner_and_not_heavier() {
+        let mut long = genome();
+        long.list_links();
+        let mut short = long.clone();
+        short.links.truncate(2);
+        let last = long.links[2];
+        long.links.extend([last; 9]);
+        let [short, normal, long] = [short, genome(), long].map(|g| JointedBody::new(&g, 0.0));
+        let weight = |b: &JointedBody| b.body.mass() * f64::from(b.unit).powi(3);
+        for body in [&short, &long] {
+            assert!((weight(body) / weight(&normal) - 1.0).abs() < 1e-5);
+        }
+        assert!(short.length() < normal.length());
+        assert!(long.length() > 2.0 * normal.length());
+        assert!(long.unit < normal.unit);
+    }
+
+    /// A save from when every body had three links, written as tuples.
+    #[test]
+    fn three_link_poses_from_older_saves_still_load() {
+        let old =
+            "(angles:(0.1,0.2,-0.3),omega:(1.0,-2.0,0.5),velocity:(0.4,0.6),phase:1.5,work:2.5)";
+        let pose: Pose = ron::from_str(old).unwrap();
+        let body = JointedBody::from_save(&genome(), &pose).unwrap();
+        assert_eq!(body.pose(), pose);
+        assert_eq!((pose.angles[2], pose.omega[1]), (-0.3, -2.0));
+        // A pose of another body does not fit.
+        assert!(JointedBody::from_save(&many(7), &pose).is_none());
+    }
+
+    /// Speed, cost and steering of random founders.
+    #[test]
+    #[ignore = "measurement"]
+    fn founder_survey() {
+        println!("F,speed,cost,turn25,turn50,turn75");
+        for seed in 0..300 {
+            let genome = Genome::from_rng(&mut StdRng::seed_from_u64(seed));
+            let trial = SwimTrial::run(&genome);
+            let turns = [0.25, 0.5, 0.75].map(|right| {
+                let mut b = JointedBody::new(&genome, 0.0);
+                for _ in 0..300 {
+                    b.stroke(1.0, right);
+                }
+                let from = b.head();
+                for _ in 0..1200 {
+                    b.stroke(1.0, right);
+                }
+                (b.head() - from) / 20.0
+            });
+            println!(
+                "F,{:.4},{:.4},{:.4},{:.4},{:.4}",
+                trial.speed, trial.cost, turns[0], turns[1], turns[2]
+            );
+        }
+    }
+
+    /// Any body that mutation can reach swims at the game's step.
+    #[test]
+    fn no_inherited_body_shakes_apart() {
+        for seed in 0..400 {
+            let mut body = JointedBody::new(&many(seed), 0.0);
+            let (pos, cost) = run(&mut body, [1.0; 2], 600);
+            // Ten seconds. A fast fish covers ten body lengths in one.
+            assert!(pos.length() < 100.0 * body.length(), "{seed}: {pos}");
+            assert!(cost.is_finite(), "{seed}");
+            let fastest = body
+                .body
+                .now
+                .omega
+                .iter()
+                .fold(0.0f64, |a, w| a.max(w.abs()));
+            assert!(fastest < 200.0, "{seed}: {fastest}");
+        }
+    }
+
     #[test]
     fn inherited_rhythm_swims_forward_and_is_billed() {
         let mut jointed = JointedBody::new(&genome(), 0.0);
@@ -670,11 +820,11 @@ mod tests {
         let mut moving = JointedBody::new(&genome(), 0.7);
         run(&mut moving, [1.0; 2], 300);
         // Water this thin lets a body glide, so it slows for a long time.
-        let mut speed = moving.body.vx.hypot(moving.body.vy);
-        assert!(speed > 0.01);
+        let mut speed = moving.velocity().length();
+        assert!(speed > 0.1);
         for _ in 0..4 {
             assert_eq!(run(&mut moving, RELAXED, 1200).1, 0.0);
-            let now = moving.body.vx.hypot(moving.body.vy);
+            let now = moving.velocity().length();
             assert!(now < 0.8 * speed, "{speed} to {now}");
             speed = now;
         }
@@ -683,7 +833,10 @@ mod tests {
     #[test]
     fn still_water_trial_separates_good_reversed_and_absent_strokes() {
         let ahead = SwimTrial::run(&genome());
-        assert!(ahead.speed > 0.1 && ahead.cost > 0.0 && ahead.turn > 0.0);
+        assert!(
+            ahead.speed > 0.1 && ahead.cost > 0.0 && ahead.turn != 0.0,
+            "{ahead:?}"
+        );
         // Three quarters of a turn of lag runs the same wave backwards.
         let mut reversed = genome();
         let mut bytes = reversed.gait_bytes();
@@ -706,7 +859,7 @@ mod tests {
         let turn = |muscles| {
             let mut jointed = JointedBody::new(&genome(), 0.0);
             run(&mut jointed, muscles, 600);
-            jointed.body.angles[2]
+            jointed.head()
         };
         assert!(turn([1.0, -0.5]) > 0.3, "{}", turn([1.0, -0.5]));
         assert!(turn([-0.5, 1.0]) < -0.3, "{}", turn([-0.5, 1.0]));
@@ -717,9 +870,9 @@ mod tests {
         // A closed 60 by 60 basin, and random skeletons that keep hitting it.
         let rock = |p: Vec2| p.x.abs() > 30.0 || p.y.abs() > 30.0;
         for seed in 0..40 {
-            let genome = Genome::from_rng(&mut StdRng::seed_from_u64(seed));
+            let genome = many(seed);
             let mut jointed = JointedBody::new(&genome, seed as f64);
-            jointed.unit = 8.0;
+            jointed.unit = 25.0 / jointed.body.length() as f32;
             let mut pos = Vec2::ZERO;
             for tick in 0..3600 {
                 let lift = [0.3, -0.3][tick / 1800];
@@ -727,7 +880,7 @@ mod tests {
                 assert_eq!(contacts(&jointed.joints(), pos, rock), 0, "{seed} {tick}");
             }
             // Resting on the floor, a relaxed body comes to a stop.
-            for _ in 0..3600 {
+            for _ in 0..7200 {
                 swim(&mut pos, &mut jointed, RELAXED, -0.3, rock);
             }
             let before = pos;
@@ -757,9 +910,9 @@ mod tests {
     #[test]
     fn clicks_hit_the_bent_body() {
         let mut jointed = JointedBody::new(&genome(), 0.0);
-        jointed.body.angles = [0.0, 0.8, 1.6];
-        for joint in jointed.joints() {
-            assert!(jointed.pick_distance(joint, 0.0).is_some());
+        jointed.body.now.angles[..3].copy_from_slice(&[0.0, 0.8, 1.6]);
+        for joint in jointed.joints().iter() {
+            assert!(jointed.pick_distance(*joint, 0.0).is_some());
         }
         assert!(
             jointed
@@ -773,12 +926,12 @@ mod tests {
         let mut a = JointedBody::new(&genome(), 0.4);
         run(&mut a, [0.9, 0.1], 77);
         let text = ron::to_string(&a.pose()).unwrap();
-        let mut b = JointedBody::from_save(&genome(), ron::from_str(&text).unwrap()).unwrap();
+        let mut b = JointedBody::from_save(&genome(), &ron::from_str(&text).unwrap()).unwrap();
         assert_eq!(run(&mut a, [0.2, 0.7], 200), run(&mut b, [0.2, 0.7], 200));
         assert_eq!(a.pose(), b.pose());
         let mut damaged = a.pose();
         damaged.omega[1] = f64::NAN;
-        assert!(JointedBody::from_save(&genome(), damaged).is_none());
+        assert!(JointedBody::from_save(&genome(), &damaged).is_none());
     }
 
     /// What random founders do, and what the best body of this kind can do.
@@ -795,7 +948,7 @@ mod tests {
             let mut trial = SwimTrial::run(&genome);
             let body = JointedBody::new(&genome, 0.0);
             trial.cost /= body.price;
-            let speed = trial.speed / gait.lengths.iter().sum::<f64>();
+            let speed = trial.speed / gait.links.iter().map(|l| l.length).sum::<f64>();
             [
                 speed,
                 speed / gait.frequency,

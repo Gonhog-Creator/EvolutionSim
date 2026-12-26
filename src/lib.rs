@@ -5,6 +5,7 @@ pub mod biomes;
 pub mod budget;
 pub mod camera;
 pub mod carcass;
+pub mod chain;
 pub mod charts;
 pub mod components;
 pub mod config;

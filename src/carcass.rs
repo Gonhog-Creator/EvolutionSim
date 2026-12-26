@@ -1,6 +1,6 @@
 //! What is left of a jointed animal after death: its own body.
 //!
-//! The three links keep their shape, each with its share of the flesh. They
+//! The links keep their shape, each with its share of the flesh. They
 //! sink limp through the water, are eaten where a mouth reaches them, and rot
 //! into the water around each link. `FoodBud::remaining` is always the sum of
 //! the links, so senses, inspectors and the ledger read a carcass like any meat.
@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::components::*;
 use crate::config::Settings;
-use crate::genome::Genome;
-use crate::jointed::{JointedBody, Pose};
+use crate::genome::{Genome, Link};
+use crate::jointed::{JointedBody, Pose, list};
 use crate::ledger::{
     Meter,
     Pool::{Meat, Nutrient},
@@ -36,10 +36,10 @@ const EXCESS: f32 = 0.03;
 const INERTIA: f32 = 2.0;
 
 /// Flesh of each link from tail to head, in energy.
-#[derive(Component, Debug, Clone, Copy, PartialEq)]
+#[derive(Component, Debug, Clone, PartialEq)]
 pub struct Carcass {
-    pub flesh: [f32; 3],
-    whole: [f32; 3],
+    pub flesh: Vec<f32>,
+    whole: Vec<f32>,
     /// Drawn size of a young animal, relative to an adult.
     scale: f32,
 }
@@ -47,13 +47,14 @@ pub struct Carcass {
 impl Carcass {
     /// Share the flesh out by the volume of each link.
     pub fn new(body: &JointedBody, energy: f32, scale: f32) -> Self {
-        let volume: [f32; 3] = std::array::from_fn(|i| {
-            (body.gait.lengths[i] * body.gait.widths[i] * body.gait.widths[i]) as f32
-        });
-        let total: f32 = volume.iter().sum();
-        let whole = volume.map(|v| energy * v / total);
+        let links = &body.gait.links;
+        let total: f64 = links.iter().map(Link::volume).sum();
+        let whole: Vec<f32> = links
+            .iter()
+            .map(|link| energy * (link.volume() / total) as f32)
+            .collect();
         Self {
-            flesh: whole,
+            flesh: whole.clone(),
             whole,
             scale,
         }
@@ -64,20 +65,20 @@ impl Carcass {
     }
 
     /// Share of each link that is left.
-    pub fn shares(&self) -> [f32; 3] {
-        std::array::from_fn(|i| {
-            if self.whole[i] > 0.0 {
-                (self.flesh[i] / self.whole[i]).clamp(0.0, 1.0)
+    pub fn shares(&self) -> Vec<f32> {
+        let share = |(left, whole): (&f32, &f32)| {
+            if *whole > 0.0 {
+                (left / whole).clamp(0.0, 1.0)
             } else {
                 0.0
             }
-        })
+        };
+        self.flesh.iter().zip(&self.whole).map(share).collect()
     }
 
     /// Distance from a mouth to the nearest link with flesh on it, and which.
     pub fn nearest(&self, body: &JointedBody, mouth: Vec2) -> Option<(f32, usize)> {
         body.link_distances(mouth)
-            .into_iter()
             .zip(0..)
             .filter(|(_, i)| self.flesh[*i] > 0.0)
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -146,7 +147,7 @@ pub(crate) fn carcass_system(
 
         let before = bud.remaining;
         let joints = body.joints();
-        for i in 0..3 {
+        for i in 0..carcass.flesh.len() {
             let middle = pos.0 + (joints[i] + joints[i + 1]) * 0.5;
             // A link pressed into a wall seeps out beside the body.
             let wet = [middle, pos.0]
@@ -183,8 +184,10 @@ pub(crate) fn carcass_system(
 pub(crate) struct CarcassRecord {
     genome: Vec<u8>,
     at: [f32; 2],
-    flesh: [f32; 3],
-    whole: [f32; 3],
+    #[serde(deserialize_with = "list")]
+    flesh: Vec<f32>,
+    #[serde(deserialize_with = "list")]
+    whole: Vec<f32>,
     base_size: f32,
     scale: f32,
     pose: Pose,
@@ -209,10 +212,10 @@ impl CarcassRecord {
         ),
     ) -> Self {
         Self {
-            genome: genome.0.bytes.to_vec(),
+            genome: genome.0.to_bytes(),
             at: pos.0.to_array(),
-            flesh: carcass.flesh,
-            whole: carcass.whole,
+            flesh: carcass.flesh.clone(),
+            whole: carcass.whole.clone(),
             base_size: bud.base_size,
             scale: carcass.scale,
             pose: body.pose(),
@@ -221,23 +224,25 @@ impl CarcassRecord {
 
     /// The entity to spawn. A damaged record is dropped.
     pub fn bundle(&self) -> Option<impl Bundle + use<>> {
-        let genome = Genome {
-            bytes: self.genome.as_slice().try_into().ok()?,
-        };
-        let body = JointedBody::from_save(&genome, self.pose)?;
+        let genome = Genome::from_bytes(&self.genome)?;
+        let body = JointedBody::from_save(&genome, &self.pose)?;
+        let count = body.gait.links.len();
+        if self.flesh.len() != count || self.whole.len() != count {
+            return None;
+        }
         let energies = self.flesh.iter().chain(&self.whole);
         if !energies.chain(&self.at).all(|v| v.is_finite()) {
             return None;
         }
         let carcass = Carcass {
-            flesh: self.flesh,
-            whole: self.whole,
+            flesh: self.flesh.clone(),
+            whole: self.whole.clone(),
             scale: self.scale,
         };
         let at = Vec2::from_array(self.at);
         Some((
-            carcass,
             carcass.food(self.base_size),
+            carcass,
             CreaturePhenotype(genome.decode()),
             CreatureGenome(genome),
             body,
@@ -286,8 +291,8 @@ mod tests {
         let id = app
             .world_mut()
             .spawn((
-                carcass,
                 carcass.food(8.0),
+                carcass,
                 CreaturePhenotype(genome.decode()),
                 CreatureGenome(genome),
                 body,
@@ -348,7 +353,7 @@ mod tests {
         assert_eq!(carcass.nearest(&body, body.mouth()).unwrap().1, 2);
         carcass.flesh[0] = 0.0;
         assert_eq!(carcass.nearest(&body, tail).unwrap().1, 1);
-        carcass.flesh = [0.0; 3];
+        carcass.flesh = vec![0.0; 3];
         assert_eq!(carcass.nearest(&body, tail), None);
     }
 

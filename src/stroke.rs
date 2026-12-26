@@ -22,17 +22,17 @@ const CROSSFLOW: f64 = 1.1;
 const FRICTION: f64 = 1.328;
 /// Fastest hinge rate a muscle can still pull at, in radians per second.
 /// Five fiber lengths per second, with the fibers a quarter diameter off axis.
-const FASTEST: f64 = 5.0 / (DIAMETER / 4.0);
+pub(crate) const FASTEST: f64 = 5.0 / (DIAMETER / 4.0);
 /// Bend at which the shortened side has no force left, in radians.
-const FULL_BEND: f64 = 1.0;
+pub(crate) const FULL_BEND: f64 = 1.0;
 /// Force of a muscle that is being stretched, relative to holding still.
-const STRETCH: f64 = 1.3;
-const SPRING: f64 = 5.0;
-const DAMPING: f64 = 0.45;
-const STOP: f64 = 400.0;
+pub(crate) const STRETCH: f64 = 1.3;
+pub(crate) const SPRING: f64 = 5.0;
+pub(crate) const DAMPING: f64 = 0.45;
+pub(crate) const STOP: f64 = 400.0;
 
 /// Five-point Gauss rule on a link of unit length.
-const GAUSS: [(f64, f64); 5] = [
+pub(crate) const GAUSS: [(f64, f64); 5] = [
     (-0.453_089_922_969_332, 0.118_463_442_528_095),
     (-0.269_234_655_052_842, 0.239_314_335_249_683),
     (0.0, 0.284_444_444_444_444),
@@ -54,10 +54,29 @@ pub struct Water {
     /// Skin friction factor per unit width.
     skin: f64,
     crossflow: f64,
-    added: f64,
+    pub(crate) added: f64,
 }
 
 impl Water {
+    /// Drag per unit length on a link that moves sideways at `v`.
+    pub(crate) fn sideways(&self, width: f64, v: f64) -> f64 {
+        self.creep[0] * v + self.crossflow * width * v.abs() * v
+    }
+
+    /// How fast sideways drag, and lengthways drag, grow with speed. A light
+    /// link with a wide fin stops within one step, so solvers must look ahead.
+    pub(crate) fn slopes(&self, width: f64, sideways: f64, lengthways: f64) -> [f64; 2] {
+        [
+            self.creep[0] + 2.0 * self.crossflow * width * sideways.abs(),
+            self.creep[1] + 1.5 * self.skin * width * lengthways.abs().sqrt(),
+        ]
+    }
+
+    /// Drag per unit length on a link that slides along itself at `v`.
+    pub(crate) fn lengthways(&self, width: f64, v: f64) -> f64 {
+        self.creep[1] * v + self.skin * width * v.abs().sqrt() * v
+    }
+
     /// `size` is body length relative to a 4 cm animal. Water is thicker to a
     /// smaller body. Below a tenth of size 1 the game's step is too coarse.
     pub fn around(size: f64) -> Self {
@@ -140,12 +159,11 @@ fn accelerate(body: &Swimmer, water: &Water, effort: [f64; 2]) -> ([f64; 5], [f6
         let (mut normal, mut torque) = (0.0, 0.0);
         for (x, weight) in GAUSS {
             let v = vn + w[i] * x * len[i];
-            let drag = -(water.creep[0] * v + water.crossflow * width * v.abs() * v);
+            let drag = -water.sideways(width, v);
             normal += drag * weight * len[i];
             torque += drag * weight * len[i] * x * len[i];
         }
-        let mut tangent =
-            -(water.creep[1] * vt + water.skin * width * vt.abs().sqrt() * vt) * len[i];
+        let mut tangent = -water.lengthways(width, vt) * len[i];
         // Water carried sideways with the link. It has inertia across the link
         // only, so turning or sliding a link also pushes on that water.
         let added = water.added * width * width * len[i];

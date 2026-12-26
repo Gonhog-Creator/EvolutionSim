@@ -43,6 +43,72 @@ impl SpeciesId {
 #[derive(Clone, Debug)]
 pub struct Genome {
     pub bytes: [u8; 128],
+    /// Body links from tail to head. Empty in worlds without jointed animals
+    /// and in animals saved before links could be copied. Those read three
+    /// links from the gait bytes.
+    pub links: Vec<LinkGene>,
+}
+
+/// Genes of one body link: length, width, stiffness, muscle, delay of the
+/// stroke behind the link before it, and fin.
+pub type LinkGene = [u8; 6];
+const LINK_LAG: usize = 4;
+/// Chance per birth that one link is copied, and that one is lost. The rate is
+/// an assumption. Equal chances leave the direction to selection.
+const LINK_CHANGE: f32 = 0.03;
+
+/// One link of the decoded body. Lengths are in links of a middling animal.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Link {
+    pub length: f64,
+    pub width: f64,
+    /// Width that thin membranes add at the sides, for the water only.
+    pub fin: f64,
+    pub stiffness: f64,
+    pub strength: f64,
+    /// Delay behind the link before it, in radians.
+    pub lag: f64,
+}
+
+/// Thickness of a fin, as a share of what a body of its width would weigh.
+const FIN_TISSUE: f64 = 0.1;
+
+impl Link {
+    fn decode(gene: LinkGene) -> Self {
+        let g = gene.map(|b| f64::from(b) / 255.0);
+        let map = |v: f64, lo: f64, hi: f64| lo + v * (hi - lo);
+        Self {
+            length: map(g[0], 0.2, 2.0),
+            width: map(g[1], 0.2, 2.0),
+            stiffness: map(g[2], 0.3, 2.0),
+            strength: g[3] * 200.0,
+            // 256 steps around the circle, so mutation can wrap.
+            lag: g[LINK_LAG] * 255.0 / 256.0 * std::f64::consts::TAU,
+            // Nothing in the lower half, so a fin has to appear before it grows.
+            fin: (g[5] - 0.5).max(0.0) * 3.0,
+        }
+    }
+
+    fn encode(&self) -> LinkGene {
+        let byte = |v: f64, lo: f64, hi: f64| ((v - lo) / (hi - lo) * 255.0).round() as u8;
+        [
+            byte(self.length, 0.2, 2.0),
+            byte(self.width, 0.2, 2.0),
+            byte(self.stiffness, 0.3, 2.0),
+            byte(self.strength, 0.0, 200.0),
+            (self.lag / std::f64::consts::TAU * 256.0).round() as u8,
+            if self.fin > 0.0 {
+                byte(self.fin, -1.5, 1.5)
+            } else {
+                100
+            },
+        ]
+    }
+
+    /// Tissue in this link. A link of length 1 and width 1 holds 1.
+    pub fn volume(&self) -> f64 {
+        self.length * (self.width * self.width + FIN_TISSUE * self.fin)
+    }
 }
 
 /// Decoded phenotype — all values in [0,1] or natural units, derived from bytes.
@@ -379,7 +445,10 @@ impl Genome {
         bytes[OFF_BP_SEGMENT_COUNT] = 0;
         bytes[OFF_BP_TAIL_LEN] = 0;
         bytes[OFF_BP_FIN_SIZE] = 0;
-        Self { bytes }
+        Self {
+            bytes,
+            links: Vec::new(),
+        }
     }
 
     pub fn decode(&self) -> Phenotype {
@@ -565,22 +634,113 @@ impl Genome {
     #[cfg(test)]
     pub(crate) fn set_gait_bytes(&mut self, bytes: [u8; GAIT_BYTES]) {
         self.bytes[OFF_GAIT..OFF_GAIT + GAIT_BYTES].copy_from_slice(&bytes);
+        self.links.clear();
     }
 
-    /// Small changes to skeleton and rhythm. Kept out of `mutate` so that
-    /// worlds without joints draw the same random numbers as before.
-    pub(crate) fn mutate_gait(&mut self, rng: &mut impl RngExt, params: MutationParams) {
-        for i in 0..GAIT_BYTES {
-            if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
-                let delta = gaussian(rng, params.field_sigma);
-                let byte = &mut self.bytes[OFF_GAIT + i];
-                *byte = if i == GAIT_LAG {
-                    byte.wrapping_add_signed(delta)
-                } else {
-                    byte.saturating_add_signed(delta)
-                };
+    /// The body, tail first.
+    pub fn body_links(&self) -> Vec<Link> {
+        if !self.links.is_empty() {
+            return self.links.iter().map(|gene| Link::decode(*gene)).collect();
+        }
+        let g = self.gait_bytes().map(|b| f64::from(b) / 255.0);
+        let map = |v: f64, lo: f64, hi: f64| lo + v * (hi - lo);
+        (0..3)
+            .map(|i| {
+                // These genes had one width for body and fin together.
+                let span = map(g[3 + i], 0.65, 1.45);
+                Link {
+                    length: map(g[i], 0.72, 1.35),
+                    width: span.min(0.95),
+                    fin: (span - 0.95).max(0.0),
+                    stiffness: map(g[6 + i.min(1)], 0.75, 1.30),
+                    strength: g[8 + i.min(1)] * 200.0,
+                    lag: if i == 1 {
+                        g[GAIT_LAG] * 255.0 / 256.0 * std::f64::consts::TAU
+                    } else {
+                        0.0
+                    },
+                }
+            })
+            .collect()
+    }
+
+    /// Strokes per second.
+    pub fn stroke_rate(&self) -> f64 {
+        0.5 + f64::from(self.gait_bytes()[GAIT_BYTES - 1]) / 255.0 * 3.5
+    }
+
+    /// Write the body down as a list, which mutation can then lengthen.
+    pub fn list_links(&mut self) {
+        if self.links.is_empty() {
+            self.links = self.body_links().iter().map(Link::encode).collect();
+        }
+    }
+
+    /// The child of two parents has as many links as the first. Each gene may
+    /// come from the other parent, from the same relative place on its body.
+    pub(crate) fn mix_links(&mut self, other: &Genome, rng: &mut impl RngExt) {
+        let mut other = other.clone();
+        other.list_links();
+        self.list_links();
+        let count = self.links.len();
+        for (i, gene) in self.links.iter_mut().enumerate() {
+            let there = &other.links[(2 * i + 1) * other.links.len() / (2 * count)];
+            for (mine, theirs) in gene.iter_mut().zip(there) {
+                if rng.random_range(0.0..1.0_f32) < 0.5 {
+                    *mine = *theirs;
+                }
             }
         }
+    }
+
+    /// Change single genes, and now and then copy or lose a whole link. A copy
+    /// starts out identical, beside the original, and drifts from there.
+    /// Kept out of `mutate` so that worlds without joints draw the same random
+    /// numbers as before.
+    pub(crate) fn mutate_links(&mut self, rng: &mut impl RngExt, params: MutationParams) {
+        self.list_links();
+        if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
+            let rhythm = &mut self.bytes[OFF_GAIT + GAIT_BYTES - 1];
+            *rhythm = rhythm.saturating_add_signed(gaussian(rng, params.field_sigma));
+        }
+        for gene in &mut self.links {
+            for (i, byte) in gene.iter_mut().enumerate() {
+                if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
+                    let delta = gaussian(rng, params.field_sigma);
+                    *byte = if i == LINK_LAG {
+                        byte.wrapping_add_signed(delta)
+                    } else {
+                        byte.saturating_add_signed(delta)
+                    };
+                }
+            }
+        }
+        if rng.random_range(0.0..1.0_f32) < LINK_CHANGE && self.links.len() < crate::chain::MOST {
+            let i = rng.random_range(0..self.links.len());
+            self.links.insert(i, self.links[i]);
+        }
+        if rng.random_range(0.0..1.0_f32) < LINK_CHANGE && self.links.len() > 1 {
+            let i = rng.random_range(0..self.links.len());
+            self.links.remove(i);
+        }
+    }
+
+    /// Everything a save has to keep.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut all = self.bytes.to_vec();
+        all.extend(self.links.iter().flatten());
+        all
+    }
+
+    /// `None` when there are too few bytes, a broken link or too many links.
+    pub fn from_bytes(all: &[u8]) -> Option<Self> {
+        let (bytes, rest) = all.split_at_checked(128)?;
+        let links = rest.chunks(6).map(|gene| gene.try_into().ok());
+        Some(Self {
+            bytes: bytes.try_into().ok()?,
+            links: links.collect::<Option<Vec<LinkGene>>>()?,
+        })
+        .filter(|g| g.links.len() <= crate::chain::MOST)
     }
 
     /// Sexual reproduction: uniform crossover with another parent, then mutate.
@@ -833,6 +993,69 @@ mod tests {
     use super::*;
     use rand::SeedableRng;
     use rand::rngs::StdRng;
+
+    /// Copying and losing links happens equally often, stays in bounds, and a
+    /// copy is identical at first.
+    #[test]
+    fn links_are_copied_and_lost_without_a_preference() {
+        let mut rng = StdRng::seed_from_u64(1);
+        let mut start = Genome::from_rng(&mut rng);
+        start.list_links();
+        let mut longer = 0i32;
+        let mut shorter = 0;
+        for _ in 0..20_000 {
+            let mut child = start.clone();
+            let still = MutationParams {
+                field_gauss_prob: 0.0,
+                ..MutationParams::default()
+            };
+            child.mutate_links(&mut rng, still);
+            match child.links.len() {
+                2 => shorter += 1,
+                4 => {
+                    longer += 1;
+                    assert!(child.links.windows(2).any(|w| w[0] == w[1]));
+                }
+                3 => (),
+                other => panic!("{other} links"),
+            }
+        }
+        assert!((longer - shorter).abs() < 150, "{longer} {shorter}");
+        assert!((450..750).contains(&longer), "{longer}");
+        for _ in 0..5_000 {
+            start.mutate_links(&mut rng, MutationParams::default());
+            assert!((1..=crate::chain::MOST).contains(&start.links.len()));
+        }
+    }
+
+    #[test]
+    fn link_lists_keep_the_body_and_survive_bytes() {
+        let mut rng = StdRng::seed_from_u64(2);
+        for _ in 0..50 {
+            let old = Genome::from_rng(&mut rng);
+            let mut listed = old.clone();
+            listed.list_links();
+            for (a, b) in old.body_links().iter().zip(listed.body_links()) {
+                assert!((a.length - b.length).abs() < 0.004);
+                assert!((a.width - b.width).abs() < 0.004);
+                assert!((a.fin - b.fin).abs() < 0.007, "{a:?} {b:?}");
+                assert!((a.strength - b.strength).abs() < 0.5);
+                assert!((a.lag - b.lag).abs() < 0.025);
+            }
+            let mut mate = Genome::from_rng(&mut rng);
+            mate.list_links();
+            mate.links.extend(mate.links.clone());
+            listed.mix_links(&mate, &mut rng);
+            assert_eq!(listed.links.len(), 3);
+            let again = Genome::from_bytes(&listed.to_bytes()).unwrap();
+            assert_eq!((again.bytes, &again.links), (listed.bytes, &listed.links));
+        }
+        let whole = Genome::from_rng(&mut rng).to_bytes();
+        assert_eq!(whole.len(), 128);
+        assert!(Genome::from_bytes(&whole[..127]).is_none());
+        assert!(Genome::from_bytes(&[whole.clone(), vec![0; 5]].concat()).is_none());
+        assert!(Genome::from_bytes(&[whole, vec![0; 25 * 6]].concat()).is_none());
+    }
 
     #[test]
     fn genome_decode_roundtrip() {
@@ -1127,6 +1350,7 @@ mod tests {
 
         fn arb_genome() -> impl Strategy<Value = Genome> {
             proptest::collection::vec(proptest::num::u8::ANY, 128).prop_map(|v| Genome {
+                links: Vec::new(),
                 bytes: v.try_into().unwrap(),
             })
         }

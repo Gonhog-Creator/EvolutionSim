@@ -39,10 +39,12 @@ pub struct BrainComplexityCounts {
 
 /// Reconstruct a Genome from a stored representative_genome Vec.
 pub(crate) fn genome_from_vec(v: &[u8]) -> Genome {
-    let mut bytes = [0u8; 128];
-    let len = v.len().min(128);
-    bytes[..len].copy_from_slice(&v[..len]);
-    Genome { bytes }
+    let mut all = v.to_vec();
+    all.resize(v.len().max(128), 0);
+    Genome::from_bytes(&all).unwrap_or_else(|| Genome {
+        bytes: std::array::from_fn(|i| all[i]),
+        links: Vec::new(),
+    })
 }
 
 /// How many genome bytes must differ to create a new species.
@@ -151,7 +153,7 @@ impl SpeciesNode {
         first_seen: f32,
         genome: &Genome,
     ) -> Self {
-        let rep = genome.bytes.to_vec();
+        let rep = genome.to_bytes();
         Self {
             id,
             parent_id,

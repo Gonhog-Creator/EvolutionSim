@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/carcasses` | ECO-15, dead animals keep their bodies | `carcass.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/limbs` | JOINT-8, fins that become limbs | `carcass.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/steady-stems` | PLANT-1, then FLOW-3, kelp that slows the water | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, `sway_stems` in `plants.rs` |
 | Codex | none active | | |
 
@@ -44,8 +44,10 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-3 | [A stroke worth paying for](docs/research/locomotion.md) | Done. Water, muscle and price now come from measurements, and the best bodies swim like slow eels. Jointed reefs hold five times as many animals. Swimming still does not adapt, so speed was not the only obstacle. |
 | JOINT-4 | [Families that last in a generated ocean](docs/research/energetics.md#what-this-did-to-generated-oceans) | Done for worlds with a real energy budget. Three faults caused much of the starvation: signals and brain-driven strikes charged on every tick, growth that ignored hunger, and rock that absorbed 58% of nutrients. Median births per 30 minutes rose from 174 to 413 and the deepest family from 6 to 16 generations. Repeating JOINT-2 there showed selection for small bodies but none for swimming, p 1.0. |
 | JOINT-5 | [Why travel does not pay](docs/ocean.md#jointed-swimmers-in-the-main-ocean) | Done. A good stroke and good steering are worth little apart and 3.6 times the young together. Mirrored brain halves and a sense for the slope of dissolved food make a good stroke pay by itself. Swimming still did not adapt in 30 minutes, 12 of 24 oceans, p 1.0. |
-| JOINT-6 | [Does steering evolve when given time?](docs/research/energetics.md#newcomers-hide-how-few-families-last) | Diagnosed. Brains and strokes are inherited well (correlation 0.8 and 0.96 without a mate). Selection on stroke is weak beside luck, because few animals breed and two thirds of all animals are newcomers. Raise the number of resident animals through the food web first, then repeat the trial. |
+| JOINT-6 | [Does steering evolve when given time?](docs/research/energetics.md#newcomers-hide-how-few-families-last) | Diagnosed. Brains and strokes are inherited well (correlation 0.8 and 0.96 without a mate). Selection on stroke is weak beside luck, because few animals breed and two thirds of all animals are newcomers. Raise the number of resident animals through the food web first, then repeat the trial. Repeated for an hour in 24 oceans after ECO-14 and ECO-15: [strokes still did not improve](docs/ocean.md#jointed-swimmers-in-the-main-ocean), 8 of 24, p 0.15. |
 | ECO-14 | [Let animals reach the food that is there](docs/research/energetics.md#do-animals-reach-the-food-that-is-there) | Microbes are now eaten at a real pace, can be smelled, and only one species has young together. Faster eating raised the number of animals in 10 of 12 oceans. The other two rules showed no clear effect. Carcasses continue in ECO-15. |
+| JOINT-7 | [Body plans that evolve](docs/research/body-plans.md) | Rule from the owner: shapes and limbs come only from evolutionary pressure. Animals inherit 1 to 24 links, each with its own shape, muscle, delay and fin, and mutations copy or lose links. In 21 of 24 hour-long oceans bodies gained links against a control, p 0.0003. Open: find out what extra links are good for. |
+| JOINT-8 | [Limbs](docs/research/body-plans.md) | Let a fin gain a muscle of its own, so that it can become a paddle or a leg in small steps. |
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
@@ -65,6 +67,16 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**26 December 2026, body shape evolves (JOINT-7).**
+
+- **Rule from the owner:** shapes and limbs are never written into the code. Every jointed animal had exactly three links, so a snake could not arise.
+- **What changed.** Bodies are inherited lists of 1 to 24 links. Births copy or lose a link equally often. Ocean animals are drawn as wide as their genes make them, not with a painted fish outline.
+- **Why weight is fixed by the size gene.** Otherwise a copied link would be free flesh, and evolution would collect links for that alone.
+- **Found.** Over an hour bodies gained links in 21 of 24 oceans against a control in which shape cannot matter, p 0.0003. Speed did not change, so what the links are good for is still open.
+- **Not found.** With three links and an hour of time, strokes did not improve (JOINT-6), 8 of 24, p 0.15.
+- **Speed.** With 500 animals, moving bodies takes 191 µs a tick instead of 108, and the whole tick 1.37 ms instead of 1.20, 14% more. The cost grows faster than the number of links, so a solver whose cost grows in step with length is the next saving.
+- **Artificial limit.** 24 links, for speed. The longest living animal had 6.
 
 **26 December 2026, stems no longer flick beside rock (PLANT-1).**
 

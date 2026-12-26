@@ -123,7 +123,11 @@ With mirrored halves, the good stroke pays without help: 0.57 young per life aga
 
 Jointed worlds saved before this change load, but their animals now move with mirrored halves. Ordinary worlds are unchanged.
 
-**Limits.** All bodies have three links of equal mass, whatever their length. Animals do not collide with each other. Juveniles use adult mechanics and only look smaller. Three stiff links cannot carry a full body wave, which probably keeps the best stroke below that of real eels. Contact checks cover the four body points, not the skin between them. The brain feels its stroke and head rotation, but not each hinge. Fin and tail genes from the ordinary body plan have no effect on swimming.
+**An hour did not change that.** With the better food web, 24 new oceans ran for 60 minutes and reached 27 generations. Heritable strokes beat scrambled ones in only 8 of 24, p 0.15, so there is no sign that swimming improves. One secondary measure moved. Where brains drive their own bodies, they turn toward food they smell more than in the scrambled arm, in 19 of 24 oceans, p 0.007. That is one of seven comparisons, and it needs its own trial before it counts. [Rows](../experiments/reef/jointed/ocean_adaptation_hour.csv).
+
+**Bodies of any length.** Since JOINT-7 the number of links is inherited, along with a fin on each. [Rules, physics and limits](research/body-plans.md). Weight follows the size gene and the shape of the links only spreads it. Poses in older jointed saves load, and those animals now swim by the new rules. Trials above this line used three links.
+
+**Limits.** Animals do not collide with each other. Juveniles use adult mechanics and only look smaller. Contact checks cover the ends of the links, not the skin between them. The brain feels its stroke and head rotation, but not each hinge. Fin and tail genes from the ordinary body plan have no effect on swimming.
 
 ## Decisions about biology
 

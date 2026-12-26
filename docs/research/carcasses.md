@@ -4,7 +4,7 @@ Rules for dead animals in worlds with jointed bodies. Code in `src/carcass.rs`. 
 
 ## What happens to a body
 
-1. **It stays itself.** The three links keep their shape and pose. The energy left in the body is shared between them by volume.
+1. **It stays itself.** The links keep their shape and pose. The energy left in the body is shared between them by volume.
 2. **It sinks.** The same water drag as in life, without muscles. Fresh flesh is taken as 3% heavier than sea water. As it rots it gets lighter and sinks more slowly.
 3. **It is eaten limb by limb.** A mouth takes flesh from the nearest link that still has some. An eaten link thins to a thread.
 4. **It rots into the water.** Each link loses a fixed share of its flesh per second, into the water around that link. At 5% left the body falls apart.
