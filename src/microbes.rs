@@ -16,6 +16,10 @@
 use crate::{
     components::*,
     config::Settings,
+    ledger::{
+        Meter,
+        Pool::{Microbial, Nutrient},
+    },
     sim::pulse_rank,
     state::SimStats,
     world::{LightGrid, WorldGrid},
@@ -425,6 +429,7 @@ fn move_bodies(
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn living_microbe_system(
+    mut meter: Meter,
     mut commands: Commands,
     time: Res<Time>,
     settings: Res<Settings>,
@@ -473,22 +478,38 @@ pub(crate) fn living_microbe_system(
         let bright: f32 = light.light(tx, ty).spectrum.bands.iter().sum();
         let tile = grid.tile_mut(tx, ty);
         let taken = tile.nutrients * (build.uptake * UPTAKE * dt).min(1.0);
+        let before = tile.nutrients;
         tile.nutrients -= taken;
-        let income =
-            build.light * bright * LIGHT_YIELD / sharing as f32 + taken * NUTRIENT_YIELD / dt;
+        meter.change(Nutrient, "microbial uptake", before, tile.nutrients);
+        let light_rate = build.light * bright * LIGHT_YIELD / sharing as f32;
+        let uptake = taken * NUTRIENT_YIELD;
+        let income = light_rate + uptake / dt;
         let glue = GLUE_COST * build.stick;
-        energy.current += (income - UPKEEP - MOTOR_COST * build.motor - glue) * dt;
+        let motor = MOTOR_COST * build.motor;
+        energy.current += (income - UPKEEP - motor - glue) * dt;
+        meter.cell_budget(start, dt, light_rate, uptake, [UPKEEP, motor, glue]);
         // Every member closes the same share of its gap to the mean, so what
         // one gives the others receive.
         if let Some(body) = bodies.get(&cell.colony) {
             let mean = body.energy / body.count as f32;
+            let before = energy.current;
             energy.current += (mean - start) * (SHARE_RATE * dt).min(1.0);
+            let side = if energy.current < before {
+                "share out"
+            } else {
+                "share in"
+            };
+            meter.change(Microbial, side, before, energy.current);
         }
+        let uncapped = energy.current;
         energy.current = energy.current.min(energy.max);
+        meter.change(Microbial, "capacity", uncapped, energy.current);
         if energy.current <= 0.0 || luck.next() < HAZARD * dt {
             if energy.current <= 0.0 {
+                meter.change(Microbial, "starvation debt", energy.current, 0.);
                 rule.starved += 1;
             } else {
+                meter.change(Microbial, "accident", energy.current, 0.);
                 rule.accidents += 1;
             }
             commands.entity(entity).despawn();
@@ -543,7 +564,9 @@ pub(crate) fn living_microbe_system(
             continue;
         };
         let mut luck = Luck(rank);
+        let before = energy.current;
         energy.current /= 2.0;
+        meter.change(Microbial, "division parent", before, energy.current);
         let stick = rule.expressed(&cell).stick;
         let mut daughter = Cell {
             id: rule.id(),
@@ -581,6 +604,7 @@ pub(crate) fn living_microbe_system(
             energy.current,
             image(daughter.genes.kind(), &textures),
         ));
+        meter.change(Microbial, "division daughter", 0., energy.current);
         rule.divisions += 1;
         stats.biogenesis += 1;
     }
@@ -662,6 +686,74 @@ mod tests {
             .collect();
         all.sort_by_key(|(cell, ..)| cell.id);
         all
+    }
+
+    #[test]
+    fn ledger_tracks_cell_flows_without_changing_the_chamber() {
+        use crate::ledger::{Ledger, audit_chamber};
+        fn setup() -> App {
+            let mut app = chamber(20, 1);
+            app.world_mut()
+                .resource_mut::<WorldGrid>()
+                .tile_mut(10, 10)
+                .nutrients = 0.75;
+            for level in &mut app.world_mut().resource_mut::<LightGrid>().levels {
+                level.spectrum.bands.fill(1.);
+            }
+            let glued = Genes {
+                stick: 255,
+                ..genes(100, 200, 50, 0)
+            };
+            attached(
+                &mut app,
+                &[(Vec2::ZERO, 10., 0.), (Vec2::ZERO, 50., 0.)],
+                glued,
+            );
+            put(&mut app, 3, Vec2::ZERO, MAX_ENERGY, genes(0, 255, 0, 0));
+            put(&mut app, 4, Vec2::ZERO, 0.0001, genes(0, 0, 0, 0));
+            // With the chamber's initial cell seed, ID 96 has an accident on tick 1.
+            put(&mut app, 96, Vec2::ZERO, 20., genes(0, 0, 0, 0));
+            app
+        }
+
+        let (mut audited, mut plain) = (setup(), setup());
+        audit_chamber(&mut audited);
+        for tick in 1..=120 {
+            audited.update();
+            plain.update();
+            let l = audited.world().resource::<Ledger>();
+            assert_eq!(l.tick, tick);
+            l.assert_balanced();
+            assert_eq!(cells(&mut audited), cells(&mut plain));
+            assert_eq!(
+                audited.world().resource::<LivingMicrobes>(),
+                plain.world().resource::<LivingMicrobes>()
+            );
+        }
+        let l = audited.world().resource::<Ledger>();
+        let flow = |name| l.totals[&(Microbial, name)];
+        for name in [
+            "photosynthesis",
+            "uptake",
+            "share in",
+            "division daughter",
+            "starvation debt",
+        ] {
+            assert!(flow(name) > 0., "{name}");
+        }
+        for name in [
+            "upkeep",
+            "motor",
+            "glue",
+            "share out",
+            "capacity",
+            "accident",
+            "division parent",
+        ] {
+            assert!(flow(name) < 0., "{name}");
+        }
+        assert_eq!(flow("division daughter"), -flow("division parent"));
+        assert!(l.totals[&(Nutrient, "microbial uptake")] < 0.);
     }
 
     #[test]

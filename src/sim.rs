@@ -4074,7 +4074,9 @@ mod tests {
                 app.insert_resource(crate::jointed::JointedWorld(true));
             }
             if std::env::var("REEF_MICROBES").as_deref() == Ok("1") {
-                app.insert_resource(crate::microbes::LivingMicrobes::new(true));
+                let mut rule = crate::microbes::LivingMicrobes::new(true);
+                rule.colonies = std::env::var("REEF_COLONIES").as_deref() == Ok("1");
+                app.insert_resource(rule);
             }
             control_gaits(
                 &mut app,
@@ -4195,6 +4197,18 @@ mod tests {
             if let Some(l) = app.world().get_resource::<crate::ledger::Ledger>() {
                 assert_eq!(l.tick, minutes as u64 * 3600);
                 l.report(seed);
+                let rule = app.world().resource::<crate::microbes::LivingMicrobes>();
+                if rule.enabled {
+                    println!(
+                        "cells,{seed},{},{},{},{},{},{}",
+                        rule.colonies,
+                        rule.arrivals,
+                        rule.divisions,
+                        rule.refused,
+                        rule.starved,
+                        rule.accidents
+                    );
+                }
             }
             let mut living_generation: BTreeMap<u64, u32> = BTreeMap::new();
             let mut line_query = app
