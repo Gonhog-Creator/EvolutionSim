@@ -32,6 +32,7 @@ pub mod skin;
 pub mod spatial;
 pub mod state;
 pub mod stroke;
+pub mod terrain;
 pub mod test_scenarios;
 #[cfg(test)]
 pub mod testing;

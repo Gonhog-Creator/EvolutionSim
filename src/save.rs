@@ -185,6 +185,9 @@ pub(crate) struct StemRecord {
     thickness: f32,
     #[serde(default)]
     node_index: usize,
+    /// Progress of `StemGrowth`. Older saves hold only finished segments.
+    #[serde(default)]
+    growth: Option<f32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -462,10 +465,11 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         .collect();
     drop(plants_query);
 
-    let mut stems_query = world.query::<(&StemSegment, &Position, &StemColor)>();
+    let mut stems_query =
+        world.query::<(&StemSegment, &Position, &StemColor, Option<&StemGrowth>)>();
     let stems: Vec<StemRecord> = stems_query
         .iter(world)
-        .map(|(stem, pos, colors)| {
+        .map(|(stem, pos, colors, growth)| {
             let plant_index = plant_entities
                 .iter()
                 .position(|&e| e == stem.plant)
@@ -483,6 +487,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
                 tip_color: Some([tip.red, tip.green, tip.blue]),
                 thickness: stem.thickness,
                 node_index: stem.node_index,
+                growth: growth.map(|g| g.progress),
             }
         })
         .collect();
@@ -603,6 +608,9 @@ fn build_stem_bundle(
             angle: rec.angle,
             depth: rec.depth,
             thickness: rec.thickness,
+        },
+        StemGrowth {
+            progress: rec.growth.unwrap_or(StemGrowth::MATURE),
         },
         StemColor {
             base: base_color,
@@ -1269,7 +1277,7 @@ fn build_save_data(
         ),
         With<Plant>,
     >,
-    stem_query: &Query<(&StemSegment, &Position, &StemColor)>,
+    stem_query: &Query<(&StemSegment, &Position, &StemColor, Option<&StemGrowth>)>,
     bud_query: &Query<(
         &FoodBud,
         &Position,
@@ -1369,7 +1377,7 @@ fn build_save_data(
 
     let stems: Vec<StemRecord> = stem_query
         .iter()
-        .map(|(stem, pos, colors)| {
+        .map(|(stem, pos, colors, growth)| {
             let plant_index = plant_entities
                 .iter()
                 .position(|&e| e == stem.plant)
@@ -1387,6 +1395,7 @@ fn build_save_data(
                 tip_color: Some([tip.red, tip.green, tip.blue]),
                 thickness: stem.thickness,
                 node_index: stem.node_index,
+                growth: growth.map(|g| g.progress),
             }
         })
         .collect();
@@ -1566,7 +1575,7 @@ fn autosave_system(
             ),
             With<Plant>,
         >,
-        Query<(&StemSegment, &Position, &StemColor)>,
+        Query<(&StemSegment, &Position, &StemColor, Option<&StemGrowth>)>,
         Query<(
             &FoodBud,
             &Position,
@@ -1695,7 +1704,7 @@ fn handle_save_request(
             ),
             With<Plant>,
         >,
-        Query<(&StemSegment, &Position, &StemColor)>,
+        Query<(&StemSegment, &Position, &StemColor, Option<&StemGrowth>)>,
         Query<(
             &FoodBud,
             &Position,
@@ -2051,8 +2060,8 @@ fn load_system(
             ))
             .id();
 
-        // Rebuild the full skeleton and reveal up to the saved progress.
-        let mut skeleton = match rec.species {
+        // Keep the shape the plant grew into. Only the oldest saves lack it.
+        let mut skeleton = rec.skeleton.clone().unwrap_or_else(|| match rec.species {
             PlantSpecies::Stalactite => crate::plants::build_stalactite_skeleton(
                 &phenotype,
                 &orientation,
@@ -2064,10 +2073,23 @@ fn load_system(
                 &orientation,
                 &mut orientation_rng,
             ),
-        };
+        });
         skeleton.grown_nodes = rec
             .skeleton_grown_nodes
             .min(skeleton.nodes.len().saturating_sub(1));
+        skeleton.blocked_nodes.resize(skeleton.nodes.len(), false);
+        let mut revealed: Vec<(usize, f32)> = data
+            .stems
+            .iter()
+            .filter(|s| {
+                s.plant_index == plant_entities.len()
+                    && (1..skeleton.nodes.len()).contains(&s.node_index)
+            })
+            .map(|s| (s.node_index, s.growth.unwrap_or(StemGrowth::MATURE)))
+            .collect();
+        if revealed.is_empty() {
+            revealed = crate::plants::counted_stems(&skeleton, StemGrowth::MATURE);
+        }
         let stem_color = plants::species_stem_color(rec.species, &phenotype);
         let tip_color = plants::species_bud_color(rec.species, &phenotype);
         let node_entities = crate::plants::spawn_stem_hierarchy(
@@ -2077,6 +2099,7 @@ fn load_system(
             id,
             pos,
             &skeleton,
+            &revealed,
             stem_color,
             tip_color,
             orientation.z_offset,
@@ -3318,6 +3341,7 @@ mod tests {
             tip_color: None,
             thickness: 0.8,
             node_index: 1,
+            growth: Some(0.4),
         };
 
         let bud = FoodBudRecord {
@@ -3501,7 +3525,7 @@ mod tests {
             ),
             With<Plant>,
         >,
-        stems: Query<(&StemSegment, &Position, &StemColor)>,
+        stems: Query<(&StemSegment, &Position, &StemColor, Option<&StemGrowth>)>,
         buds: Query<(
             &FoodBud,
             &Position,
@@ -3738,6 +3762,112 @@ mod tests {
                 let pretty = ron::ser::PrettyConfig::default();
                 let text = ron::ser::to_string_pretty(&data, pretty).unwrap();
                 assert_restored_supplemental(&text, expected.as_ref());
+            }
+        }
+    }
+
+    /// A plant keeps the shape it bent into, the branches it has, and how far
+    /// each has grown.
+    #[test]
+    fn plants_keep_their_shape_through_both_captures_and_every_restore() {
+        use bevy::ecs::system::RunSystemOnce;
+        type Stem = (usize, f32, f32, f32);
+        fn shape(world: &mut World) -> (Vec<(f32, f32)>, Vec<bool>, Vec<Stem>) {
+            let tree = world.query::<&StemSkeleton>().single(world).unwrap();
+            let nodes = tree
+                .nodes
+                .iter()
+                .map(|n| (n.local_angle, n.length))
+                .collect();
+            let blocked = tree.blocked_nodes.clone();
+            let mapped = world.query::<&StemNodeEntities>().single(world).unwrap();
+            let mapped = mapped.0.clone();
+            let mut stems: Vec<Stem> = world
+                .query::<(Entity, &StemSegment, &StemGrowth)>()
+                .iter(world)
+                .map(|(e, s, g)| {
+                    assert_eq!(mapped[s.node_index], e);
+                    (s.node_index, s.length, s.angle, g.progress)
+                })
+                .collect();
+            stems.sort_by_key(|s| s.0);
+            (nodes, blocked, stems)
+        }
+        let mut world = bare_world();
+        load_world(&mut world, mapped_fixture_data(0.0));
+        for e in world
+            .query_filtered::<Entity, With<StemSegment>>()
+            .iter(&world)
+            .collect::<Vec<_>>()
+        {
+            world.despawn(e);
+        }
+        let plant = world
+            .query_filtered::<Entity, With<Plant>>()
+            .single(&world)
+            .unwrap();
+        let mut tree = world.get::<StemSkeleton>(plant).unwrap().clone();
+        for _ in 0..3 {
+            let (parent, depth) = (1, tree.nodes[1].depth + 1);
+            let child = tree.nodes.len();
+            tree.nodes[parent].children.push(child);
+            tree.nodes.push(StemNode {
+                local_angle: 0.0,
+                length: 0.0,
+                thickness: 2.0,
+                depth,
+                parent: Some(parent),
+                children: Vec::new(),
+                is_tip: true,
+            });
+        }
+        let count = tree.nodes.len();
+        for (i, node) in tree.nodes.iter_mut().enumerate().skip(1) {
+            node.local_angle = 0.1 * i as f32;
+            node.length = 5.0 + i as f32;
+        }
+        tree.blocked_nodes = vec![false; count];
+        tree.blocked_nodes[count - 1] = true;
+        tree.grown_nodes = 2;
+        // The last segment is not among the first two in breadth-first order.
+        let mut mapped = vec![Entity::PLACEHOLDER; count];
+        mapped[0] = plant;
+        for (i, progress) in [(1, StemGrowth::MATURE), (count - 2, 0.375)] {
+            mapped[i] = world
+                .spawn((
+                    StemSegment {
+                        plant,
+                        node_index: i,
+                        angle: tree.nodes[i].local_angle,
+                        length: tree.nodes[i].length,
+                        depth: tree.nodes[i].depth,
+                        thickness: 3.0,
+                    },
+                    StemGrowth { progress },
+                    StemColor {
+                        base: Color::WHITE,
+                        tip: Color::WHITE,
+                    },
+                    Position(Vec2::ZERO),
+                ))
+                .id();
+        }
+        world
+            .entity_mut(plant)
+            .insert((tree, StemNodeEntities(mapped)));
+        let before = shape(&mut world);
+        let disk = world.run_system_once(capture_for_disk).unwrap();
+        let memory = save_world(&mut world);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plant.ron");
+        for data in [&disk, &memory] {
+            fs::write(&path, ron::to_string(data).unwrap()).unwrap();
+            for (name, restore) in RESTORE_PATHS {
+                let mut world = bare_world();
+                world.init_resource::<MicrobeRespawnTimer>();
+                world.resource_mut::<PendingLoad>().path = Some(path.to_str().unwrap().into());
+                restore(&mut world);
+                assert_eq!(shape(&mut world), before, "{name}");
             }
         }
     }

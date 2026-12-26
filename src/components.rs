@@ -584,11 +584,15 @@ pub struct StemColor {
     pub tip: Color,
 }
 
-/// Growth animation component for stem segments.
-/// Progress goes from 0.0 to 1.0; the segment scales up from its base.
+/// Growth of a stem segment. It lengthens while progress goes from 0 to 1, then
+/// thickens and unfolds its leaves until `StemGrowth::MATURE`.
 #[derive(Component, Debug)]
 pub struct StemGrowth {
     pub progress: f32,
+}
+
+impl StemGrowth {
+    pub const MATURE: f32 = 2.0;
 }
 
 /// Runtime mapping from `StemSkeleton` node index to the entity that renders

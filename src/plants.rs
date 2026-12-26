@@ -12,6 +12,7 @@ use crate::genome::{PlantGenome, PlantSpeciesId};
 use crate::ledger::{Meter, Pool::*};
 use crate::plant_growth::{ScaParameters, SpaceColonization};
 use crate::state::{AppState, SimLog, SimStats, SystemTimings, TestScenarioMode, sim_active};
+use crate::terrain::Rock;
 use crate::world::{LightGrid, TileKind, WorldGrid};
 
 /// Cap of plants per biome to bound entity count.
@@ -644,6 +645,7 @@ fn spawn_kelp_style(
         root,
         pos,
         &skeleton,
+        &counted_stems(&skeleton, 0.),
         stem_color,
         tip_color,
         orientation.z_offset,
@@ -768,6 +770,7 @@ fn spawn_stalactite_style(
         root,
         pos,
         &skeleton,
+        &counted_stems(&skeleton, 0.),
         stem_color,
         stem_color,
         orientation.z_offset,
@@ -1755,9 +1758,8 @@ pub(crate) fn compute_node_world_transforms(
     (pos, angle)
 }
 
-/// Return the indices of all segment nodes (1..n) sorted by depth, then by
-/// creation index. Revealing nodes in this order makes plants grow outward like
-/// a real canopy instead of following one main stem to its tip first.
+/// Segments in breadth-first order. Saves from before stems kept their own
+/// record count revealed segments this way.
 fn bfs_reveal_order(skeleton: &StemSkeleton) -> Vec<usize> {
     let mut order = Vec::with_capacity(skeleton.nodes.len().saturating_sub(1));
     let mut queue = VecDeque::from([0usize]);
@@ -1770,6 +1772,79 @@ fn bfs_reveal_order(skeleton: &StemSkeleton) -> Vec<usize> {
         }
     }
     order
+}
+
+/// The first `grown_nodes` segments of a plant that keeps no other record.
+pub(crate) fn counted_stems(skeleton: &StemSkeleton, progress: f32) -> Vec<(usize, f32)> {
+    let mut order = bfs_reveal_order(skeleton);
+    order.truncate(skeleton.grown_nodes);
+    order.into_iter().map(|i| (i, progress)).collect()
+}
+
+/// How many segments the leading shoot stays ahead of its side branches.
+const APICAL_LEAD: f32 = 1.5;
+
+/// Segments in the order a living shoot makes them. The tip adds one segment
+/// after another, and a side branch starts only once the tip has moved on.
+/// Branches near the base are therefore the oldest.
+fn emergence_order(skeleton: &StemSkeleton) -> Vec<usize> {
+    let nodes = &skeleton.nodes;
+    // Children always follow their parents in the list.
+    let mut height = vec![0usize; nodes.len()];
+    for i in (1..nodes.len()).rev() {
+        let parent = nodes[i].parent.unwrap_or(0);
+        height[parent] = height[parent].max(height[i] + 1);
+    }
+    let mut age = vec![0f32; nodes.len()];
+    for i in 1..nodes.len() {
+        let parent = nodes[i].parent.unwrap_or(0);
+        // The last of the tallest children carries the shoot on.
+        let leader = nodes[parent]
+            .children
+            .iter()
+            .copied()
+            .max_by_key(|&c| height[c]);
+        let wait = if leader == Some(i) { 0. } else { APICAL_LEAD };
+        age[i] = age[parent] + 1. + wait;
+    }
+    let mut order: Vec<usize> = (1..nodes.len()).collect();
+    order.sort_by(|&a, &b| age[a].total_cmp(&age[b]).then(a.cmp(&b)));
+    order
+}
+
+/// The next segment to grow, if any can.
+fn next_stem(skeleton: &StemSkeleton, stems: &[Entity]) -> Option<usize> {
+    let grown = |i: usize| i == 0 || stems.get(i).is_some_and(|e| *e != Entity::PLACEHOLDER);
+    emergence_order(skeleton).into_iter().find(|&i| {
+        !grown(i)
+            && !skeleton.blocked_nodes.get(i).copied().unwrap_or(false)
+            && grown(skeleton.nodes[i].parent.unwrap_or(0))
+    })
+}
+
+/// How far the leaves of a segment reach past its tip and to its side, as a
+/// share of its length. These follow the organs drawn by `dress_stems`.
+fn leaf_reach(species: PlantSpecies, spread: f32, is_tip: bool) -> (f32, f32) {
+    let spread = 0.74 + spread.clamp(0., 1.) * 0.54;
+    let (ahead, side) = match species {
+        PlantSpecies::Kelp => (0.91, 0.82 * spread),
+        PlantSpecies::Glowfern => (0.52, 0.75 * spread),
+        PlantSpecies::Tubeworm if is_tip => (1.4, 1.2),
+        PlantSpecies::Tubeworm => (0., 0.1),
+        PlantSpecies::Stalactite => (0.45, 0.2),
+    };
+    (if is_tip { ahead } else { 0. }, side)
+}
+
+/// Whether a segment and the leaf at its tip fit in the water.
+fn stem_fits(rock: &Rock, base: Vec2, angle: f32, length: f32, thickness: f32, ahead: f32) -> bool {
+    let along = Vec2::from_angle(angle) * length;
+    let radius = (thickness * 0.5).max(1.);
+    rock.clears(base, along, radius)
+        && (ahead <= 0. || {
+            let leaf = base + along * (1. + ahead);
+            rock.open(leaf, 1.) || rock.gap(leaf, 1.) >= 1.
+        })
 }
 
 /// Mark a node and all of its descendants as blocked so growth stops on this
@@ -1792,7 +1867,7 @@ fn mark_node_blocked(skeleton: &mut StemSkeleton, node_index: usize) {
     }
 }
 
-/// Spawn (or reveal) the segment hierarchy for `StemSkeleton` nodes 1..=grown_nodes.
+/// Spawn the given segments of a skeleton, each at its growth progress.
 /// Returns a vector where index 0 is the plant root entity and index i is the
 /// entity rendering the segment leading to skeleton node i.
 pub(crate) fn spawn_stem_hierarchy(
@@ -1802,6 +1877,7 @@ pub(crate) fn spawn_stem_hierarchy(
     plant: Entity,
     root_pos: Vec2,
     skeleton: &StemSkeleton,
+    revealed: &[(usize, f32)],
     base_color: Color,
     tip_color: Color,
     z_offset: f32,
@@ -1813,8 +1889,6 @@ pub(crate) fn spawn_stem_hierarchy(
         return node_entities;
     }
     let (tips, angles) = compute_node_world_transforms(root_pos, skeleton);
-    let order = bfs_reveal_order(skeleton);
-    let reveal_count = skeleton.grown_nodes.min(order.len());
     let max_depth = skeleton
         .nodes
         .iter()
@@ -1822,7 +1896,7 @@ pub(crate) fn spawn_stem_hierarchy(
         .max()
         .unwrap_or(1)
         .max(1);
-    for &i in order.iter().take(reveal_count) {
+    for &(i, progress) in revealed {
         let node = &skeleton.nodes[i];
         let parent = node.parent.unwrap_or(0);
         let world_angle = angles[i];
@@ -1867,6 +1941,7 @@ pub(crate) fn spawn_stem_hierarchy(
             world_angle,
             render_z,
         );
+        commands.entity(entity).insert(StemGrowth { progress });
         node_entities[i] = entity;
     }
     node_entities
@@ -1889,7 +1964,9 @@ fn finish_stem_growth(
         let direction = Vec2::from_angle(angles[i]);
         let midpoint = tips[parent] + direction * (node.length * 0.5);
         commands.entity(entity).insert((
-            StemGrowth { progress: 1.0 },
+            StemGrowth {
+                progress: StemGrowth::MATURE,
+            },
             Transform::from_translation(midpoint.extend(render_z))
                 .with_rotation(Quat::from_rotation_z(angles[i])),
         ));
@@ -2080,6 +2157,7 @@ pub fn spawn_plant_preview(
                 root,
                 pos,
                 &skeleton,
+                &counted_stems(&skeleton, 0.),
                 stem_color,
                 bud_color,
                 orientation.z_offset,
@@ -2193,6 +2271,7 @@ pub fn spawn_plant_preview(
                 root,
                 pos,
                 &skeleton,
+                &counted_stems(&skeleton, 0.),
                 stem_color,
                 stem_color,
                 orientation.z_offset,
@@ -2341,6 +2420,7 @@ pub(crate) fn spawn_test_plants(
             root,
             pos,
             &skeleton,
+            &counted_stems(&skeleton, 0.),
             stem_color,
             tip_color,
             orientation.z_offset,
@@ -2573,7 +2653,6 @@ fn grow_stalactites(
         }
 
         let (tips, _angles) = compute_node_world_transforms(root_pos.0, &skeleton);
-        let order = bfs_reveal_order(&skeleton);
         let base_color = species_stem_color(*species, p);
         let tip_color = species_bud_color(*species, p);
         let render_z = 0.52 + orientation.z_offset;
@@ -2592,18 +2671,11 @@ fn grow_stalactites(
             .map(|i| skeleton.nodes[i].length)
             .sum();
 
-        for (k, &i) in order
-            .iter()
-            .enumerate()
-            .take(target)
-            .skip(skeleton.grown_nodes)
-        {
-            if skeleton.blocked_nodes.get(i).copied().unwrap_or(false) {
-                skeleton.grown_nodes = k + 1;
-                growth.current_depth = skeleton.grown_nodes;
-                continue;
-            }
-
+        while skeleton.grown_nodes < target {
+            let Some(i) = next_stem(&skeleton, &node_entities.0) else {
+                skeleton.grown_nodes = node_count - 1;
+                break;
+            };
             let node = &skeleton.nodes[i];
             let parent = node.parent.unwrap_or(0);
             let local_angle = node.local_angle;
@@ -2616,8 +2688,6 @@ fn grow_stalactites(
             let proposed_length = grown_length + length;
             if proposed_length > MAX_PLANT_TOTAL_LENGTH {
                 mark_node_blocked(&mut skeleton, i);
-                skeleton.grown_nodes = k + 1;
-                growth.current_depth = skeleton.grown_nodes;
                 continue;
             }
             grown_length = proposed_length;
@@ -2718,7 +2788,7 @@ fn grow_stalactites(
                 }
             }
 
-            skeleton.grown_nodes = k + 1;
+            skeleton.grown_nodes += 1;
             growth.current_depth = skeleton.grown_nodes;
         }
 
@@ -2754,6 +2824,7 @@ fn grow_l_systems(
     let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
+    let rock = Rock::new(&grid, Vec2::new(world_width, world_height));
     for (
         plant_entity,
         mut growth,
@@ -2787,7 +2858,6 @@ fn grow_l_systems(
         }
 
         let (mut tips, mut angles) = compute_node_world_transforms(root_pos.0, &skeleton);
-        let order = bfs_reveal_order(&skeleton);
         let stem_color = species_stem_color(*species, p);
         let tip_color = species_bud_color(*species, p);
         let render_z = 0.52 + orientation.z_offset;
@@ -2806,78 +2876,78 @@ fn grow_l_systems(
             .map(|i| skeleton.nodes[i].length)
             .sum();
 
-        for (k, &i) in order
-            .iter()
-            .enumerate()
-            .take(target)
-            .skip(skeleton.grown_nodes)
-        {
-            if skeleton.blocked_nodes.get(i).copied().unwrap_or(false) {
-                skeleton.grown_nodes = k + 1;
-                growth.current_depth = skeleton.grown_nodes;
-                continue;
-            }
-
+        while skeleton.grown_nodes < target {
+            let Some(i) = next_stem(&skeleton, &node_entities.0) else {
+                skeleton.grown_nodes = node_count - 1;
+                break;
+            };
             let node = &skeleton.nodes[i];
             let parent = node.parent.unwrap_or(0);
             let start = tips[parent];
-            let length = node.length;
+            let mut length = node.length;
             let thickness = node.thickness;
             let depth = node.depth;
             let is_tip = node.is_tip;
             // Probe both sides only when a new segment is due. Prefer the
             // inherited heading, then bend around occupied tiles.
             let heading = angles[parent] + node.local_angle;
-            let clear = |angle: f32| {
+            let (ahead, _) = leaf_reach(*species, p.branch_spread, is_tip);
+            let clear = |angle: f32, length: f32| {
                 let step = Vec2::from_angle(angle) * length;
-                (1..=4).all(|k| {
-                    let (x, y) = grid.world_to_tile(
-                        start + step * (k as f32 / 4.),
-                        world_width,
-                        world_height,
-                    );
-                    grid.tile(x, y).kind.is_water()
-                })
+                stem_fits(&rock, start, angle, length, thickness, ahead)
+                    && (1..=4).all(|k| {
+                        let (x, y) = grid.world_to_tile(
+                            start + step * (k as f32 / 4.),
+                            world_width,
+                            world_height,
+                        );
+                        grid.tile(x, y).kind.is_water()
+                    })
             };
             // Evaluate only on emergence. Directional plasticity uses inherited
             // preferences, with a small penalty for departing from the axis.
             let mut best = None;
-            for delta in [0., 0.32, -0.32, 0.68, -0.68, 1.12, -1.12] {
-                let angle = heading + delta;
-                if !clear(angle) {
-                    continue;
+            // In a tight place the segment stays short, leaves and all.
+            for share in [1., 0.6, 0.35] {
+                if best.is_some() {
+                    break;
                 }
-                let tip = start + Vec2::from_angle(angle) * length;
-                let (x, y) = grid.world_to_tile(tip, world_width, world_height);
-                let tile = grid.tile(x, y);
-                let irradiance = light.light(x, y).spectrum.bands.iter().sum::<f32>();
-                let chemical = (tile.h2s * (1. - p.chemosynthesis_preference)
-                    + tile.ch4 * p.chemosynthesis_preference)
-                    .clamp(0., 5.)
-                    / 5.;
-                let score = plant_growth_budget(p, tile, irradiance)
-                    + 0.3 * p.chemosynthesis_efficiency * chemical
-                    - 0.06 * delta.abs();
-                if best.is_none_or(|(old, _)| score > old) {
-                    best = Some((score, angle));
+                length = node.length * share;
+                for delta in [0., 0.32, -0.32, 0.68, -0.68, 1.12, -1.12] {
+                    let angle = heading + delta;
+                    if !clear(angle, length) {
+                        continue;
+                    }
+                    let tip = start + Vec2::from_angle(angle) * length;
+                    let (x, y) = grid.world_to_tile(tip, world_width, world_height);
+                    let tile = grid.tile(x, y);
+                    let irradiance = light.light(x, y).spectrum.bands.iter().sum::<f32>();
+                    let chemical = (tile.h2s * (1. - p.chemosynthesis_preference)
+                        + tile.ch4 * p.chemosynthesis_preference)
+                        .clamp(0., 5.)
+                        / 5.;
+                    let score = plant_growth_budget(p, tile, irradiance)
+                        + 0.3 * p.chemosynthesis_efficiency * chemical
+                        - 0.06 * delta.abs();
+                    if best.is_none_or(|(old, _)| score > old) {
+                        best = Some((score, angle));
+                    }
                 }
             }
             let Some((_, angle)) = best else {
                 mark_node_blocked(&mut skeleton, i);
-                skeleton.grown_nodes = k + 1;
                 continue;
             };
             angles[i] = angle;
             let local_angle = angle - angles[parent];
             skeleton.nodes[i].local_angle = local_angle;
+            skeleton.nodes[i].length = length;
             let end = start + Vec2::from_angle(angle) * length;
             tips[i] = end;
 
             let proposed_length = grown_length + length;
             if proposed_length > MAX_PLANT_TOTAL_LENGTH {
                 mark_node_blocked(&mut skeleton, i);
-                skeleton.grown_nodes = k + 1;
-                growth.current_depth = skeleton.grown_nodes;
                 continue;
             }
             grown_length = proposed_length;
@@ -2951,7 +3021,7 @@ fn grow_l_systems(
                 );
             }
 
-            skeleton.grown_nodes = k + 1;
+            skeleton.grown_nodes += 1;
             growth.current_depth = skeleton.grown_nodes;
         }
 
@@ -3222,24 +3292,32 @@ fn calculate_chemical_stress(h2s: f32, ch4: f32, chemo_efficiency: f32) -> f32 {
     .clamp(0.0, 1.0)
 }
 
-// Growth follows breadth-first order, so a numeric prefix can include
-// invisible descendants and miss branches that already carry leaves.
-fn bud_sites(entities: &StemNodeEntities, blocked: &[bool]) -> Vec<usize> {
-    let mut sites: Vec<_> = entities
-        .0
+/// Joints that carry buds, oldest first. They are spread evenly along the
+/// order of growth, so fruiting follows the shoot from its base to its tip.
+/// Joints not grown yet, or that never will, are left out.
+fn bud_sites(skeleton: &StemSkeleton, stems: &StemNodeEntities, count: usize) -> Vec<usize> {
+    let open = |i: &usize| {
+        stems.0.get(*i).is_some_and(|e| *e != Entity::PLACEHOLDER)
+            && !skeleton.blocked_nodes.get(*i).copied().unwrap_or(false)
+    };
+    let order = emergence_order(skeleton);
+    let stride = order.len().div_ceil(count.max(1)).max(1);
+    let sites: Vec<_> = order
         .iter()
-        .enumerate()
-        .skip(1)
-        .filter(|(i, e)| **e != Entity::PLACEHOLDER && !blocked.get(*i).copied().unwrap_or(false))
-        .map(|(i, _)| i)
+        .skip(stride / 2)
+        .step_by(stride)
+        .copied()
+        .filter(open)
         .collect();
-    if sites.is_empty() {
-        sites.push(0);
+    // A plant hemmed in by rock may never reach its first joint.
+    if sites.is_empty() && skeleton.grown_nodes + 1 >= skeleton.nodes.len() {
+        return vec![order.into_iter().find(|i| open(i)).unwrap_or(0)];
     }
     sites
 }
 
-/// Continuously spawn new food buds attached to skeleton nodes of mature plants.
+/// Open the next bud of each plant. A joint bears one bud at a time, and the
+/// oldest empty joint goes first.
 fn continuous_budding(
     mut meter: Meter,
     time: Res<Time>,
@@ -3267,7 +3345,7 @@ fn continuous_budding(
         ),
         With<Plant>,
     >,
-    bud_query: Query<(Entity, &FoodBud, &Position)>,
+    bud_query: Query<&FoodBud, Without<Inedible>>,
 ) {
     let _start = std::time::Instant::now();
     let dt = time.delta_secs();
@@ -3276,8 +3354,8 @@ fn continuous_budding(
 
     let mut rng_wrapper = RngWrapper::SimRng(rng);
 
-    // Collect all bud positions once for distance checks.
-    let buds: Vec<(Entity, Vec2)> = bud_query.iter().map(|(e, _, pos)| (e, pos.0)).collect();
+    // Joints in use. Filled only on ticks when some plant is due.
+    let mut taken: Option<std::collections::HashSet<(Entity, usize)>> = None;
 
     for (plant_entity, mut timer, species, phenotype, plant_pos, orientation, skeleton, stems) in
         plant_query.iter_mut()
@@ -3302,58 +3380,29 @@ fn continuous_budding(
         if skeleton.nodes.is_empty() || stems.0.len() != skeleton.nodes.len() {
             continue;
         }
-        let mut candidates = bud_sites(stems, &skeleton.blocked_nodes);
-        for i in (1..candidates.len()).rev() {
-            let k = rng_wrapper.random_range_inclusive(0..=i);
-            candidates.swap(i, k);
-        }
-
-        // Compute node world positions for attachment and distance checks.
-        let (tips, angles) = compute_node_world_transforms(plant_pos.0, skeleton);
-        let attachment_positions: Vec<(usize, f32, Vec2)> = candidates
-            .iter()
-            .map(|&node_idx| {
-                let node = &skeleton.nodes[node_idx];
-                let parent = node.parent.unwrap_or(0);
-                let offset = rng_wrapper.random_range_f32(0.2f32..1.0f32);
-                let dir = Vec2::from_angle(angles[node_idx]);
-                let pos = tips[parent] + dir * (node.length * offset);
-                (node_idx, offset, pos)
-            })
-            .collect();
-
-        // Count active unconsumed buds near any attachment point of this plant.
-        let mut active_bud_count = 0usize;
-        for (_, bud_pos) in &buds {
-            for (_, _, pos) in &attachment_positions {
-                if bud_pos.distance(*pos) < 14.0 {
-                    active_bud_count += 1;
-                    break;
-                }
-            }
-        }
-
-        if active_bud_count >= timer.max_active_buds {
-            timer.roll_next(&mut rng_wrapper);
-            continue;
-        }
+        let taken = taken.get_or_insert_with(|| {
+            bud_query
+                .iter()
+                .filter_map(|bud| Some((bud.plant?, bud.attached_node?)))
+                .collect()
+        });
+        let site = bud_sites(skeleton, stems, timer.max_active_buds)
+            .into_iter()
+            .find(|&i| !taken.contains(&(plant_entity, i)));
 
         let mut new_buds = 0usize;
-        for (node_idx, offset, pos) in &attachment_positions {
-            let existing = buds
-                .iter()
-                .find(|(_, bud_pos)| bud_pos.distance(*pos) < 10.0);
-            if existing.is_some() || active_bud_count >= timer.max_active_buds {
-                continue;
-            }
+        if let Some(node_idx) = site {
+            let (tips, _) = compute_node_world_transforms(plant_pos.0, skeleton);
+            let (offset, pos) = (1.0, tips[node_idx]);
 
             // Skip if the attachment position is inside a solid tile.
-            if grid.is_solid_at(*pos, world_width, world_height) {
+            if grid.is_solid_at(pos, world_width, world_height) {
+                timer.roll_next(&mut rng_wrapper);
                 continue;
             }
 
             // Drip nutrients into nearby water tiles from this attachment point.
-            let (nx, ny) = grid.world_to_tile(*pos, world_width, world_height);
+            let (nx, ny) = grid.world_to_tile(pos, world_width, world_height);
             for dy in -1..=1 {
                 for dx in -1..=1 {
                     let tx = (nx as i32 + dx).max(0) as usize;
@@ -3392,10 +3441,10 @@ fn continuous_budding(
                     is_meat: false,
                     growth_rate: p.bud_growth_rate,
                     plant: Some(plant_entity),
-                    attached_node: Some(*node_idx),
-                    offset_along: *offset,
+                    attached_node: Some(node_idx),
+                    offset_along: offset,
                 },
-                *pos,
+                pos,
                 bud_size,
                 bud_color,
                 0.6 + orientation.z_offset,
@@ -3405,7 +3454,6 @@ fn continuous_budding(
                     .entity(bud_entity)
                     .insert(make_food_cluster(p.bud_energy_max, bud_size));
             }
-            active_bud_count += 1;
             new_buds += 1;
         }
 
@@ -3430,10 +3478,38 @@ fn continuous_budding(
     timings.record("plant_continuous_budding", _start.elapsed());
 }
 
+/// Turn from an angle that meets rock toward the one the stem grew at, and stop
+/// where it first fits. It moves smoothly as the target does. Where the stem it
+/// grows on has moved too far for that, take the nearest angle that fits.
+fn lean_back(wanted: f32, home: f32, fits: impl Fn(f32) -> bool) -> Option<f32> {
+    use std::f32::consts::{PI, TAU};
+    let mut turn = (home - wanted + PI).rem_euclid(TAU) - PI;
+    if !fits(wanted + turn) {
+        let near = (1..=20)
+            .flat_map(|k| [0.1, -0.1].map(|step| step * k as f32 * turn.signum()))
+            .find(|t| fits(wanted + t));
+        turn = near?;
+    }
+    let (mut blocked, mut free) = (0., 1.);
+    for _ in 0..6 {
+        let middle = 0.5 * (blocked + free);
+        if fits(wanted + turn * middle) {
+            free = middle;
+        } else {
+            blocked = middle;
+        }
+    }
+    Some(wanted + turn * free)
+}
+
+/// Turns between looks at the room a resting leaf has. Only drawing uses it.
+const LEAF_REST: usize = 6;
+
 /// Update stem transforms from the skeleton with per-segment bending, and move
-/// attached food buds so they follow their parent segment.
+/// attached food buds so they follow their parent segment. Stems stop at rock
+/// and lean back toward the place they grew in.
 fn sway_stems(
-    stats: Res<SimStats>,
+    (stats, grid, settings): (Res<SimStats>, Option<Res<WorldGrid>>, Option<Res<Settings>>),
     mut scratch: Local<(Vec<f32>, Vec<Vec2>)>,
     mut attached: Local<bevy::ecs::entity::EntityHashMap<Vec<Entity>>>,
     time: Res<Time>,
@@ -3446,6 +3522,7 @@ fn sway_stems(
             &PlantOrientation,
             &StemSkeleton,
             &StemNodeEntities,
+            Option<&PlantSpecies>,
         ),
         With<Plant>,
     >,
@@ -3472,10 +3549,27 @@ fn sway_stems(
         }
     }
     let dt = time.delta_secs();
+    let beat = (t * 60.) as usize;
+    let rock = grid
+        .as_ref()
+        .zip(settings.as_ref())
+        .map(|(grid, settings)| {
+            let sim = &settings.simulation;
+            Rock::new(grid, Vec2::new(sim.world_width, sim.world_height))
+        });
 
-    for (plant_entity, root_pos, phenotype, orientation, skeleton, node_entities) in
+    for (plant_entity, root_pos, phenotype, orientation, skeleton, node_entities, species) in
         plant_query.iter()
     {
+        // A full-grown plant moves slowly enough for every second tick.
+        let still = skeleton.grown_nodes + 1 >= skeleton.nodes.len();
+        if still && !(beat + root_pos.0.x.abs() as usize).is_multiple_of(2) {
+            continue;
+        }
+        let dt = if still { 2. * dt } else { dt };
+        let species = species.copied().unwrap_or(PlantSpecies::Kelp);
+        // Where each segment grew, worked out only if this plant meets rock.
+        let mut grown: Option<Vec<Vec2>> = None;
         let p = &phenotype.0;
         if skeleton.nodes.is_empty() || node_entities.0.len() != skeleton.nodes.len() {
             continue;
@@ -3491,40 +3585,84 @@ fn sway_stems(
         world_angles[0] = 0.;
         world_pos[0] = root_pos.0;
         let flexibility = p.flexibility.clamp(0.0, 1.0);
-        let frequency = 1.0 + flexibility * 0.5;
+        // A swell moves neighbours together and reaches the tips last.
+        let swell = t * 1.1 - root_pos.0.x * 0.012 + orientation.base_angle * 0.5;
+        let mut stems = params.p0();
         for (i, node) in skeleton.nodes.iter().enumerate().skip(1) {
             let parent = node.parent.unwrap_or(0);
             // Depth makes tips sway more while the base stays nearly rigid.
             let depth_factor = (node.depth as f32 * 0.6).min(2.5);
-            let amp = 0.042 * flexibility * depth_factor;
-            let phase = t * frequency + i as f32 * 0.37 + orientation.base_angle;
+            let give = match species {
+                PlantSpecies::Stalactite => 0.,
+                PlantSpecies::Tubeworm if !node.is_tip => 0.,
+                _ => flexibility,
+            };
+            let amp = 0.042 * give * depth_factor;
+            let phase = swell - node.depth as f32 * 0.45 + (i % 3) as f32 * 0.2;
             let primary = phase.sin() * amp;
             let secondary = (phase * 1.7 + 1.3).sin() * amp * 0.35;
             let bend = primary + secondary;
-            let world_angle = world_angles[parent] + node.local_angle + bend;
-            world_angles[i] = world_angle;
+            let mut world_angle = world_angles[parent] + node.local_angle + bend;
             let segment_entity = node_entities.0[i];
-            let dir = Vec2::from_angle(world_angle);
-            world_pos[i] = world_pos[parent] + dir * node.length;
-            let mid = world_pos[parent].lerp(world_pos[i], 0.5);
-            if let Ok((_, mut transform, growth_opt)) = params.p0().get_mut(segment_entity) {
-                if let Some(mut growth) = growth_opt {
-                    if growth.progress < 1.0 {
-                        growth.progress = (growth.progress + dt * 1.5).min(1.0);
-                    }
-                    let p = growth.progress;
-                    world_pos[i] = world_pos[parent] + dir * (node.length * p);
-                    let grown_mid = world_pos[parent].lerp(world_pos[i], 0.5);
-                    transform.translation.x = grown_mid.x;
-                    transform.translation.y = grown_mid.y;
-                    transform.rotation = Quat::from_rotation_z(world_angle);
-                    transform.scale.x = p.max(0.01);
-                } else {
-                    transform.translation.x = mid.x;
-                    transform.translation.y = mid.y;
-                    transform.rotation = Quat::from_rotation_z(world_angle);
-                }
+            if segment_entity == Entity::PLACEHOLDER {
+                world_angles[i] = world_angle;
+                world_pos[i] = world_pos[parent];
+                continue;
             }
+            let base = world_pos[parent];
+            let (ahead, side) = leaf_reach(species, p.branch_spread, node.is_tip);
+            let Ok((_, mut transform, mut growth)) = stems.get_mut(segment_entity) else {
+                world_angles[i] = world_angle;
+                world_pos[i] = base + Vec2::from_angle(world_angle) * node.length;
+                continue;
+            };
+            let mut progress = StemGrowth::MATURE;
+            if let Some(growth) = &mut growth {
+                if growth.progress < StemGrowth::MATURE {
+                    // One segment lengthens in the time the next takes to start.
+                    growth.progress =
+                        (growth.progress + dt * p.growth_rate).min(StemGrowth::MATURE);
+                }
+                progress = growth.progress;
+            }
+            let grown_share = progress.min(1.);
+            let length = node.length * grown_share;
+            let mature = progress / StemGrowth::MATURE;
+            let refresh = (beat / 2 + i).is_multiple_of(LEAF_REST) || mature < 1.;
+            if let Some(rock) = &rock
+                && !rock.open(base, length * (1. + ahead.max(side)) + node.thickness)
+            {
+                let fits = |angle| stem_fits(rock, base, angle, length, node.thickness, ahead);
+                if !fits(world_angle) {
+                    let home = grown.get_or_insert_with(|| {
+                        compute_node_world_transforms(root_pos.0, skeleton).0
+                    })[i];
+                    let home = (home - base).to_angle();
+                    // Squeezed tight, it is enough that the bare stem fits.
+                    let bare = |angle| stem_fits(rock, base, angle, length, 0., 0.);
+                    world_angle = lean_back(world_angle, home, fits)
+                        .or_else(|| lean_back(world_angle, home, bare))
+                        .unwrap_or(home);
+                }
+                if refresh {
+                    let along = Vec2::from_angle(world_angle) * length;
+                    let room = (side * length).max(0.1);
+                    let gap = rock
+                        .gap(base + along * 0.5, room)
+                        .min(rock.gap(base + along, room));
+                    // Leaves press against the stem where rock is in the way.
+                    transform.scale.y = (0.25 + 0.75 * mature) * (gap / room).clamp(0.15, 1.);
+                }
+            } else if refresh {
+                transform.scale.y = 0.25 + 0.75 * mature;
+            }
+            world_angles[i] = world_angle;
+            world_pos[i] = base + Vec2::from_angle(world_angle) * length;
+            let mid = base.lerp(world_pos[i], 0.5);
+            transform.translation.x = mid.x;
+            transform.translation.y = mid.y;
+            transform.rotation = Quat::from_rotation_z(world_angle);
+            transform.scale.x = grown_share.max(0.01);
         }
 
         // Move attached buds.
@@ -3935,6 +4073,7 @@ fn spawn_kelp_style_with_genome(
         root,
         pos,
         &skeleton,
+        &counted_stems(&skeleton, 0.),
         stem_color,
         tip_color,
         orientation.z_offset,
@@ -4055,6 +4194,7 @@ fn spawn_stalactite_style_with_genome(
         root,
         pos,
         &skeleton,
+        &counted_stems(&skeleton, 0.),
         stem_color,
         stem_color,
         orientation.z_offset,
@@ -4560,14 +4700,97 @@ mod tests {
         }
     }
 
+    fn shoot(plan: &str) -> StemSkeleton {
+        let mut rng = RngWrapper::StdRng(StdRng::seed_from_u64(1));
+        interpret_l_system(plan, 1.5, 20., 0.6, 4., &mut rng, 0.)
+    }
+
     #[test]
-    fn bud_sites_follow_revealed_branches() {
+    fn side_branches_follow_behind_the_leading_tip() {
+        // Stem 1, 2, 4, 6 and 8 with a branch at each joint from 2 on.
+        let shoot = shoot("FF[+F]F[-F]F[+F]F");
+        let order = emergence_order(&shoot);
+        let rank = |i: usize| order.iter().position(|&n| n == i).unwrap();
+        assert_eq!(order.len(), 8);
+        for (i, node) in shoot.nodes.iter().enumerate().skip(1) {
+            let parent = node.parent.unwrap();
+            assert!(parent == 0 || rank(parent) < rank(i));
+        }
+        // The tip is two joints ahead before a branch opens, and branches open
+        // from the base up.
+        assert!(rank(3) > rank(6) && rank(5) > rank(8));
+        assert!(rank(3) < rank(5) && rank(5) < rank(7));
+    }
+
+    #[test]
+    fn buds_open_from_the_oldest_joint_to_the_youngest() {
         let mut world = World::new();
-        let root = world.spawn_empty().id();
-        let tip = world.spawn_empty().id();
-        let stems = StemNodeEntities(vec![root, Entity::PLACEHOLDER, tip]);
-        assert_eq!(bud_sites(&stems, &[false; 3]), vec![2]);
-        assert_eq!(bud_sites(&stems, &[false, false, true]), vec![0]);
+        let shoot = shoot("FFFFFFFF");
+        let mut stems = StemNodeEntities(vec![Entity::PLACEHOLDER; 9]);
+        let sites = |stems: &StemNodeEntities, s: &StemSkeleton| bud_sites(s, stems, 4);
+        assert!(sites(&stems, &shoot).is_empty(), "nothing has grown");
+        let mut seen = Vec::new();
+        for i in 1..9 {
+            stems.0[i] = world.spawn_empty().id();
+            let now = sites(&stems, &shoot);
+            assert!(now.starts_with(&seen), "a joint keeps its place");
+            seen = now;
+        }
+        assert_eq!(seen, vec![2, 4, 6, 8]);
+        // Cut off by rock after one segment, it still fruits.
+        let mut hemmed = shoot.clone();
+        mark_node_blocked(&mut hemmed, 2);
+        hemmed.grown_nodes = 8;
+        for e in &mut stems.0[2..] {
+            *e = Entity::PLACEHOLDER;
+        }
+        assert_eq!(sites(&stems, &hemmed), vec![1]);
+    }
+
+    #[test]
+    fn a_stem_leans_away_from_rock_without_jumping() {
+        let wall = 0.3;
+        let fits = |a: f32| a <= wall;
+        let mut last = lean_back(0.301, -0.5, fits).unwrap();
+        for i in 0..200 {
+            let a = lean_back(0.301 + i as f32 * 0.005, -0.5, fits).unwrap();
+            assert!(fits(a) && a > wall - 0.03, "{a}");
+            assert!((a - last).abs() < 0.03);
+            last = a;
+        }
+        // No room where it grew: the nearest angle that has some.
+        let a = lean_back(1., 0.4, |a| a > 1.45).unwrap();
+        assert!(a > 1.45 && a < 1.51, "{a}");
+        assert!(lean_back(1., 0.4, |_| false).is_none());
+    }
+
+    /// No stem of a living ocean enters rock, however it sways.
+    #[test]
+    fn swaying_plants_stay_out_of_rock() {
+        let mut app = crate::testing::generated_ocean(42);
+        let sim = &app.world().resource::<Settings>().simulation;
+        let world_size = Vec2::new(sim.world_width, sim.world_height);
+        let (mut looks, mut inside) = (0, 0);
+        for tick in 0..1800 {
+            app.update();
+            if tick % 60 != 0 {
+                continue;
+            }
+            let world = app.world_mut();
+            let mut stems = world.query::<(&StemSegment, &Transform, &StemGrowth)>();
+            let rock = Rock::new(world.resource::<WorldGrid>(), world_size);
+            for (stem, pose, growth) in stems.iter(world) {
+                let at = pose.translation.truncate();
+                let along = Vec2::from_angle(pose.rotation.to_euler(EulerRot::ZYX).0);
+                let half = stem.length * growth.progress.min(1.) * 0.5;
+                // From the middle on. Its foot may stand on the ground.
+                for point in [at, at + along * half * 0.99] {
+                    inside += usize::from(rock.gap(point, 1.) <= 0.);
+                    looks += 1;
+                }
+            }
+        }
+        assert!(looks > 5_000 && inside == 0, "{inside} of {looks}");
     }
 
     #[test]

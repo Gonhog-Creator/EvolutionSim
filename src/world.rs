@@ -332,6 +332,8 @@ pub struct WorldGrid {
     tiles: Vec<Tile>,
     /// Double-buffer for diffusion steps.
     next: Vec<Tile>,
+    /// Steps from each tile to the nearest rock, for `terrain::Rock`.
+    pub(crate) rock_rings: std::sync::OnceLock<Vec<u8>>,
 }
 
 impl WorldGrid {
@@ -356,6 +358,7 @@ impl WorldGrid {
             height,
             tiles,
             next,
+            rock_rings: default(),
         }
     }
 
@@ -372,6 +375,7 @@ impl WorldGrid {
             height,
             tiles,
             next,
+            rock_rings: default(),
         }
     }
 
