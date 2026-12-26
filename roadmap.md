@@ -45,7 +45,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-4 | [Families that last in a generated ocean](docs/research/energetics.md#what-this-did-to-generated-oceans) | Done for worlds with a real energy budget. Three faults caused much of the starvation: signals and brain-driven strikes charged on every tick, growth that ignored hunger, and rock that absorbed 58% of nutrients. Median births per 30 minutes rose from 174 to 413 and the deepest family from 6 to 16 generations. Repeating JOINT-2 there showed selection for small bodies but none for swimming, p 1.0. |
 | JOINT-5 | [Why travel does not pay](docs/ocean.md#jointed-swimmers-in-the-main-ocean) | Done. A good stroke and good steering are worth little apart and 3.6 times the young together. Mirrored brain halves and a sense for the slope of dissolved food make a good stroke pay by itself. Swimming still did not adapt in 30 minutes, 12 of 24 oceans, p 1.0. |
 | JOINT-6 | [Does steering evolve when given time?](docs/research/energetics.md#newcomers-hide-how-few-families-last) | Diagnosed. Brains and strokes are inherited well (correlation 0.8 and 0.96 without a mate). Selection on stroke is weak beside luck, because few animals breed and two thirds of all animals are newcomers. Raise the number of resident animals through the food web first, then repeat the trial. |
-| ECO-14 | Let animals reach the food that is there | Animals cannot sense microbes, which take about 30 to 60% of all dissolved food, and about nine tenths of carcasses rot uneaten. Real oceans feed animals through both. Also give mating a species barrier: nearly half of all matings are between unrelated families, and their young keep almost nothing of either parent's steering. |
+| ECO-14 | [Let animals reach the food that is there](docs/research/energetics.md#do-animals-reach-the-food-that-is-there) | Microbes are now eaten at a real pace, can be smelled, and only one species has young together. Faster eating raised the number of animals in 10 of 12 oceans. The other two rules showed no clear effect. Open: most carcasses probably still rot uneaten. Measure that share, then repeat JOINT-6. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Open: growth should cost the plant energy. Bending with the currents waits for water that moves away from vents, see 26 December below. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
 | LEDGER-2 | [Account for heritable microbes](docs/cycles.md#ledger-2--heritable-microbes-and-colonies) | Done. Nine reefs close on every tick. |
@@ -106,6 +106,13 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 ```sh
 JOINTED=1 CURRENTS=1 SECONDS=10 cargo test --locked --release --lib crowd_trial -- --ignored --nocapture
 ```
+
+**26 December 2026, animals can reach the microbes around them (ECO-14).**
+
+- **Found.** A mouth took over a minute to empty one microbe, dozens of times slower than meat, and no sense reported microbes at all.
+- **Choice.** One rate for all solid food, scaled by mouth size, in worlds with real energy. In jointed worlds microbes join the existing smell of dissolved food, so brains need no new input and saves keep their shape. Mates must be of one species.
+- **Result.** Faster eating raised the median ocean from 21 to 55 animals, in 10 of 12 oceans (p 0.04, one of four comparisons). Smell and the species barrier showed no clear effect and stay for realism. All three together beat the old rules in only 8 of 12 (p 0.39).
+- **Speed.** With 500 animals a tick took 1.10 to 1.37 ms against 1.12 to 1.15 ms before, three runs each, so no change stands out from the noise. The smell of microbes is summed once per tile and tick instead of searched for by each animal.
 
 **26 December 2026, newcomers lived on energy from nowhere (JOINT-6, ENERGY-1).**
 

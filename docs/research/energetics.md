@@ -63,6 +63,22 @@ Without newcomers an ocean holds 30 to 65 animals from two to four families. Tha
 
 `CLOSE=5` with `life_trial` stops newcomers after five minutes.
 
+### Do animals reach the food that is there?
+
+Animals could not sense microbes, and a mouth took over a minute to empty one. Three rules were added one after another. Twelve new oceans each, seeds 401 to 412, 30 minutes, newcomers stopped after five. The measure was fixed before the run: mean number of animals over minutes 16 to 30. [Script](../../experiments/reef/ocean_life/residents.py), [rows](../../experiments/reef/ocean_life/residents.csv).
+
+| Rules, each added to the one above | Animals, median | Births, median | Energy from microbes, median | Oceans with more animals than the row above |
+|---|---:|---:|---:|---|
+| Before | 21 | 129 | 464 | |
+| A mouth takes in microbes as fast as other solid food | 55 | 300 | 6,759 | 10 of 12, p 0.04 |
+| Animals smell microbes together with dissolved food | 75 | 325 | 9,505 | 7 of 12, p 0.77 |
+| Only one species has young together | 69 | 395 | 8,417 | 6 of 12, p 1.0 |
+
+- **Only the first rule has evidence behind it, and it is modest.** With four comparisons, p 0.04 does not survive a correction for looking more than once. All three rules together against none: 8 of 12, p 0.39.
+- **The other two are kept because real animals work that way**, not because they were shown to help. Neither showed clear harm. Fewer families were left with the species barrier in 8 of 10 oceans that differed (p 0.11), which is worth watching.
+- **Oceans differ enormously.** With all rules, single oceans held from 8 to 197 animals. Some still nearly die out.
+- **Not measured here:** what share of carcass energy still rots, and whether steering now evolves.
+
 ## Still not physical
 
 - **Upkeep of the young.** A newborn pays an adult's upkeep.

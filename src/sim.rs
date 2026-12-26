@@ -41,7 +41,7 @@ const FORAGE_RATE: f32 = 3.0;
 /// stays finite). The old 0.5 predates the size^0.75, organ and neural cost
 /// additions and left grazing permanently below upkeep, starving every
 /// lineage.
-const TILE_FORAGE_RATE: f32 = 12.0;
+pub(crate) const TILE_FORAGE_RATE: f32 = 12.0;
 /// Fraction of nutrients removed per forage action per second.
 const NUTRIENT_DRAIN: f32 = 0.05;
 /// Energy per second a creature drains from a food bud while eating.
@@ -364,6 +364,7 @@ impl Plugin for SimulationPlugin {
         );
         app.insert_resource(SpatialHash::new(SPATIAL_CELL_SIZE))
             .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
+            .init_resource::<crate::creature_ai::MicrobeScent>()
             .init_resource::<InnovationTracker>()
             .init_resource::<NeatSpeciation>()
             .init_resource::<MicrobeRespawnTimer>()
@@ -391,6 +392,7 @@ impl Plugin for SimulationPlugin {
                     (
                         crate::jointed::attach_bodies,
                         rebuild_spatial_hash,
+                        crate::creature_ai::scent_microbes,
                         sensor_system,
                         neural_ai_system,
                         memory_formation_system,
@@ -1064,21 +1066,19 @@ pub fn forage_system(
                         } else {
                             1.0
                         };
-                        // Old worlds credit three times what the cell loses.
-                        // Real ones take three times as much instead.
+                        // Old worlds nibble, and credit three times what the
+                        // cell loses. In real ones a mouth takes in microbes
+                        // like any other solid food.
                         let [haste, kept] = budget.bite(efficiency, true);
-                        let (speed, worth) = if budget.real() {
-                            (haste * FORAGE_RATE, 1.0)
+                        let (rate, worth) = if budget.real() {
+                            let bite = (creature_visual / MICROBE_SIZE).clamp(0.1, 2.0);
+                            (EAT_RATE * bite * eat_effort * dt * haste, 1.0)
                         } else {
-                            (1.0, FORAGE_RATE)
+                            let nibble =
+                                NUTRIENT_DRAIN * dt * phenotype.0.metabolism * 5.0 * eat_effort;
+                            (nibble, FORAGE_RATE)
                         };
-                        let consumed = (NUTRIENT_DRAIN
-                            * dt
-                            * phenotype.0.metabolism
-                            * 5.0
-                            * eat_effort
-                            * speed)
-                            .min(microbe_energy.current);
+                        let consumed = rate.min(microbe_energy.current);
                         let before = microbe_energy.current;
                         microbe_energy.current -= consumed;
                         meter.change(Microbial, "grazing", before, microbe_energy.current);
@@ -1440,7 +1440,7 @@ fn finalize_fixed_child_brain(
 /// The perception grid was built earlier, so it cannot safely exclude blockers.
 #[derive(Default)]
 pub struct ReproductionSnapshot {
-    mates: HashMap<Entity, (Vec2, f32)>,
+    mates: HashMap<Entity, (Vec2, f32, SpeciesId)>,
     cells: HashMap<(i32, i32), Vec<(Entity, Vec2)>>,
 }
 
@@ -1463,8 +1463,8 @@ impl ReproductionSnapshot {
         });
     }
 
-    fn insert(&mut self, entity: Entity, pos: Vec2, fitness: f32) {
-        self.mates.insert(entity, (pos, fitness));
+    fn insert(&mut self, entity: Entity, pos: Vec2, fitness: f32, species: SpeciesId) {
+        self.mates.insert(entity, (pos, fitness, species));
         let bucket = self.cells.entry(Self::cell(pos)).or_default();
         bucket.push((entity, pos));
     }
@@ -1487,7 +1487,9 @@ impl ReproductionSnapshot {
     }
 
     fn fitness(&self, entity: Entity) -> f32 {
-        self.mates.get(&entity).map_or(0.0, |&(_, fitness)| fitness)
+        self.mates
+            .get(&entity)
+            .map_or(0.0, |&(_, fitness, _)| fitness)
     }
 }
 
@@ -1528,6 +1530,7 @@ pub fn reproduction_system(
                 &CreatureGenome,
                 &CreatureBrain,
                 &crate::lineage::Lineage,
+                &SpeciesId,
             ),
             With<Creature>,
         >,
@@ -1547,9 +1550,9 @@ pub fn reproduction_system(
     snapshot.clear();
     {
         let mate_query = queries.p1();
-        for (other_entity, other_pos, other_energy, _, _, _) in mate_query.iter() {
+        for (other_entity, other_pos, other_energy, _, _, _, species) in mate_query.iter() {
             let fitness = other_energy.current / other_energy.max;
-            snapshot.insert(other_entity, other_pos.0, fitness);
+            snapshot.insert(other_entity, other_pos.0, fitness, *species);
         }
     }
 
@@ -1567,6 +1570,8 @@ pub fn reproduction_system(
     let mut actions: Vec<ReproAction> = Vec::new();
     let available_slots = settings.simulation.population_cap.saturating_sub(pop);
     let mut audit = audit.as_deref_mut();
+    // Worlds with jointed animals only. Older worlds let any two animals mate.
+    let barrier = jointed_world.as_ref().is_some_and(|w| w.0);
 
     {
         let mut query = queries.p0();
@@ -1618,7 +1623,7 @@ pub fn reproduction_system(
                 if other == entity {
                     continue;
                 }
-                let Some(&(other_pos, fitness)) = snapshot.mates.get(&other) else {
+                let Some(&(other_pos, fitness, species)) = snapshot.mates.get(&other) else {
                     continue;
                 };
                 let dist = pos.0.distance(other_pos);
@@ -1626,6 +1631,10 @@ pub fn reproduction_system(
                     continue;
                 }
                 if fitness < 0.5 {
+                    continue;
+                }
+                // Animals too different to be one species have no young together.
+                if barrier && !same_species(&species, parent_species) {
                     continue;
                 }
                 if fitness > best_fitness {
@@ -1656,7 +1665,7 @@ pub fn reproduction_system(
         }
 
         let parent_query = queries.p1();
-        let Ok((_, _, _, parent_genome, parent_brain, parent_line)) =
+        let Ok((_, _, _, parent_genome, parent_brain, parent_line, _)) =
             parent_query.get(action.parent_entity)
         else {
             continue;
@@ -1665,7 +1674,7 @@ pub fn reproduction_system(
         // Body genome crossover only depends on whether a mate was found,
         // regardless of either creature's brain type.
         let mate_snapshot = action.mate_entity.and_then(|m| parent_query.get(m).ok());
-        let mut child_genome = if let Some((_, _, _, mate_genome, _, _)) = &mate_snapshot {
+        let mut child_genome = if let Some((_, _, _, mate_genome, _, _, _)) = &mate_snapshot {
             parent_genome.0.crossover_and_mutate(
                 &mate_genome.0,
                 &mut rng.0,
@@ -1693,13 +1702,12 @@ pub fn reproduction_system(
                 // compatible (same species by NEAT distance), the child is a
                 // historical-markings crossover of both parents; otherwise
                 // the parent reproduces asexually as before.
-                let mate_neat =
-                    mate_snapshot
-                        .as_ref()
-                        .and_then(|(e, _, _, _, brain, _)| match brain {
-                            CreatureBrain::Neat(g) => Some((*e, g.as_ref())),
-                            _ => None,
-                        });
+                let mate_neat = mate_snapshot
+                    .as_ref()
+                    .and_then(|(e, _, _, _, brain, _, _)| match brain {
+                        CreatureBrain::Neat(g) => Some((*e, g.as_ref())),
+                        _ => None,
+                    });
                 let mut cg = match mate_neat {
                     Some((mate_entity, mate_genome)) if level_unlock.topology_neat => {
                         let pk = parent_genome_brain.compatibility_key();
@@ -1731,7 +1739,7 @@ pub fn reproduction_system(
             CreatureBrain::Fixed(parent_fixed) => {
                 let parent_fixed = parent_fixed.as_ref();
                 let mut child_fixed = match &mate_snapshot {
-                    Some((_, _, _, _, CreatureBrain::Fixed(mate_fixed), _)) => {
+                    Some((_, _, _, _, CreatureBrain::Fixed(mate_fixed), _, _)) => {
                         Brain::crossover_and_mutate(
                             parent_fixed,
                             mate_fixed.as_ref(),
@@ -5052,6 +5060,22 @@ pub(crate) mod tests {
         assert!(rec.energy_credited > 0.0);
     }
 
+    /// A real mouth takes in a microbe as fast as any other solid food.
+    #[test]
+    fn microbes_are_eaten_like_other_solid_food() {
+        let left = |real: bool| {
+            let (mut app, _) = forage_setup(false, 1.0, 20.0, FOOD_NUTRIENT, 0.0);
+            app.insert_resource(crate::budget::RealEnergy(real));
+            let prey = spawn_microbe(&mut app, Vec2::ZERO, MicrobeType::Photosynthetic, 30.0);
+            step(&mut app, 60);
+            app.world()
+                .get::<Energy>(prey)
+                .map_or(0.0, |energy| energy.current)
+        };
+        assert!(left(false) > 25.0);
+        assert!(left(true) < 10.0, "{}", left(true));
+    }
+
     #[test]
     fn forage_audit_reports_clipped_credit_and_overflow() {
         // Measure this build's per-tick maintenance drain with a foodless twin.
@@ -5596,18 +5620,18 @@ pub(crate) mod tests {
         let b = world.spawn_empty().id();
         let mut snapshot = ReproductionSnapshot::default();
         let pos = Vec2::new(-6.0, -8.0);
-        snapshot.insert(a, pos, 0.9);
+        snapshot.insert(a, pos, 0.9, SpeciesId(0));
         assert!(!snapshot.crowded(a, pos, 10.0));
-        snapshot.insert(b, Vec2::ZERO, 0.1);
+        snapshot.insert(b, Vec2::ZERO, 0.1, SpeciesId(0));
         assert!(!snapshot.crowded(a, pos, 10.0));
         assert!(snapshot.crowded(a, pos, 10.01));
         snapshot.clear();
-        snapshot.insert(a, pos, 0.9);
-        snapshot.insert(b, Vec2::splat(500.0), 0.1);
+        snapshot.insert(a, pos, 0.9, SpeciesId(0));
+        snapshot.insert(b, Vec2::splat(500.0), 0.1, SpeciesId(0));
         assert!(!snapshot.crowded(a, pos, 60.0));
         snapshot.clear();
-        snapshot.insert(a, pos, 0.9);
-        snapshot.insert(b, pos, 0.0);
+        snapshot.insert(a, pos, 0.9, SpeciesId(0));
+        snapshot.insert(b, pos, 0.0, SpeciesId(0));
         assert!(snapshot.crowded(a, pos, 10.0));
     }
 
@@ -5622,12 +5646,12 @@ pub(crate) mod tests {
             for &id in &ids {
                 let x = rng.random_range(-width..width);
                 let y = rng.random_range(-width..width);
-                snapshot.insert(id, Vec2::new(x, y), 1.0);
+                snapshot.insert(id, Vec2::new(x, y), 1.0, SpeciesId(0));
             }
-            for (&id, &(pos, _)) in &snapshot.mates {
+            for (&id, &(pos, _, _)) in &snapshot.mates {
                 for space in [10.0, 60.0, 64.0, 97.0, rng.random_range(10.0..60.0)] {
                     let mut expected = false;
-                    for (&other, &(loc, _)) in &snapshot.mates {
+                    for (&other, &(loc, _, _)) in &snapshot.mates {
                         if other != id && loc.distance(pos) < space {
                             expected = true;
                             break;
@@ -5687,6 +5711,51 @@ pub(crate) mod tests {
             count_after, count_before,
             "Creature with low energy should not reproduce"
         );
+    }
+
+    /// Two unlike animals side by side. In a jointed world every child takes
+    /// after its own mother alone. Elsewhere the young mix both bodies.
+    #[test]
+    fn unlike_animals_have_no_young_together() {
+        let mixed = |jointed: bool, alike: bool| {
+            let mut app = test_app();
+            app.insert_resource(crate::jointed::JointedWorld(jointed));
+            app.world_mut()
+                .resource_mut::<Settings>()
+                .simulation
+                .population_cap = 4;
+            let mut rng = StdRng::seed_from_u64(42);
+            let one = Genome::from_rng(&mut rng);
+            let mut two = Genome::from_rng(&mut rng);
+            // The same room to live in and the same price of a child.
+            two.bytes[..32].copy_from_slice(&one.bytes[..32]);
+            let space = one.decode().personal_space;
+            for (genome, x) in [(&one, 0.0), (&two, space * 1.5)] {
+                let at = Vec2::new(x, 0.0);
+                let mut animal = CreatureBundle::new(at, genome.clone(), &mut rng, None, 80.0);
+                animal.energy = Energy {
+                    current: 1000.0,
+                    max: 100.0,
+                };
+                animal.species_id = SpeciesId(if alike { 1 } else { 1 + x as u64 });
+                app.world_mut().spawn(animal);
+            }
+            step(&mut app, 1);
+            let unlike = |a: &Genome, b: &Genome| {
+                let pairs = a.bytes[32..].iter().zip(&b.bytes[32..]);
+                pairs.filter(|(a, b)| a != b).count()
+            };
+            let mut all = app.world_mut().query::<&CreatureGenome>();
+            let nearest: Vec<usize> = all
+                .iter(app.world())
+                .map(|g| unlike(&g.0, &one).min(unlike(&g.0, &two)))
+                .collect();
+            assert_eq!(nearest.len(), 4, "both animals must breed");
+            nearest.into_iter().max().unwrap()
+        };
+        assert!(mixed(true, false) < 20, "{}", mixed(true, false));
+        assert!(mixed(true, true) > 30, "{}", mixed(true, true));
+        assert!(mixed(false, false) > 30, "{}", mixed(false, false));
     }
 
     #[test]

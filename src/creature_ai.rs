@@ -140,6 +140,38 @@ fn spectral_signal(spectrum: &crate::world::LightSpectrum, peak: f32, half_width
     num / den
 }
 
+/// Energy held by microbes in each tile, in units of dissolved food. A mouth
+/// cannot tell a cloud of cells from the food leaking out of them, so the two
+/// smell as one. Refilled before every use and never saved. Empty in worlds
+/// without jointed animals.
+#[derive(Resource, Default)]
+pub struct MicrobeScent(Vec<f32>);
+
+pub fn scent_microbes(
+    jointed: Option<Res<crate::jointed::JointedWorld>>,
+    settings: Res<Settings>,
+    grid: Res<WorldGrid>,
+    microbes: Query<(&Position, &Energy), With<Microbe>>,
+    mut scent: ResMut<MicrobeScent>,
+    mut timings: ResMut<SystemTimings>,
+) {
+    let _start = std::time::Instant::now();
+    scent.0.clear();
+    if !jointed.is_some_and(|j| j.0) {
+        return;
+    }
+    let sim = &settings.simulation;
+    scent.0.resize(grid.width * grid.height, 0.0);
+    for (pos, energy) in &microbes {
+        let (x, y) = grid.world_to_tile(pos.0, sim.world_width, sim.world_height);
+        // Steps of 1/1024 add up exactly, so the order of the microbes, which a
+        // load changes, cannot change the sum.
+        let units = energy.current / crate::sim::TILE_FORAGE_RATE;
+        scent.0[y * grid.width + x] += (units * 1024.0).round() / 1024.0;
+    }
+    timings.record("microbe scent", _start.elapsed());
+}
+
 /// Populate sensor arrays for every creature. Runs before neural AI.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn sensor_system(
@@ -148,6 +180,7 @@ pub fn sensor_system(
     light_grid: Res<LightGrid>,
     signal_grid: Res<SignalGrid>,
     sensor_spatial: Res<crate::spatial::SensorSpatialHash>,
+    microbes: Option<Res<MicrobeScent>>,
     stats: Res<crate::state::SimStats>,
     mut timings: ResMut<SystemTimings>,
     mut creature_query: Query<
@@ -190,6 +223,7 @@ pub fn sensor_system(
     let signal_grid = &*signal_grid;
     let sensor_spatial = &*sensor_spatial;
     let elapsed_secs = stats.elapsed;
+    let microbes = microbes.as_ref().map_or(&[][..], |m| &m.0);
 
     // Each creature writes only its own SensorArray — safe to parallelize.
     creature_query.par_iter_mut().for_each(
@@ -497,7 +531,9 @@ pub fn sensor_system(
             if let Some(jointed) = jointed {
                 let mouth = pos.0 + jointed.mouth();
                 let apart = 8.0 * phenotype.0.size;
-                let smell = |d: Vec2| grid.dissolved(mouth + d * apart, world_width, world_height);
+                let smell = |d: Vec2| {
+                    grid.dissolved(mouth + d * apart, world_width, world_height, microbes)
+                };
                 // Beside rock only one side smells anything, so there is nothing
                 // to compare.
                 let compare = |d: Vec2| match (smell(d), smell(-d)) {
@@ -920,6 +956,42 @@ mod tests {
                 assert!(turned > 0.0);
             }
         }
+    }
+
+    /// Microbes add to the smell of their own tile, in any order, and only in
+    /// worlds with jointed animals.
+    #[test]
+    fn microbes_smell_like_the_food_they_hold() {
+        let smell = |jointed: bool, order: [f32; 3]| {
+            let mut app = App::new();
+            let settings = Settings::default();
+            let sim = &settings.simulation;
+            let grid = WorldGrid::new(sim.world_tiles_width, sim.world_tiles_height);
+            let (x, y) = grid.world_to_tile(Vec2::ZERO, sim.world_width, sim.world_height);
+            let here = y * grid.width + x;
+            app.insert_resource(settings)
+                .insert_resource(grid)
+                .insert_resource(crate::jointed::JointedWorld(jointed))
+                .init_resource::<MicrobeScent>()
+                .init_resource::<SystemTimings>()
+                .add_systems(Update, scent_microbes);
+            for current in order {
+                app.world_mut().spawn((
+                    Microbe,
+                    Position(Vec2::ZERO),
+                    Energy { current, max: 60.0 },
+                ));
+            }
+            app.update();
+            app.update();
+            let scent = &app.world().resource::<MicrobeScent>().0;
+            (scent.get(here).copied(), scent.iter().sum::<f32>())
+        };
+        let (here, total) = smell(true, [7.3, 31.1, 59.9]);
+        assert!((here.unwrap() - 98.3 / 12.0).abs() < 0.01);
+        assert_eq!(here.unwrap(), total);
+        assert_eq!(smell(true, [59.9, 7.3, 31.1]).0, here);
+        assert_eq!(smell(false, [7.3, 31.1, 59.9]).0, None);
     }
 
     #[test]
