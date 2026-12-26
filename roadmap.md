@@ -1,5 +1,15 @@
 # EvolutionSim Roadmap
 
+## Who is working on what
+
+Update your row when you start and when you finish, and land that change at once. Work on your own branch, in your own worktree. Ask before editing files in another row. Whoever lands second rebases and runs every check again. Build first and test afterwards, and say so before a long run, because two full test suites with a build exhaust the memory.
+
+| Who | Branch | Topic | Files |
+|---|---|---|---|
+| Claude, evolution and food web | `agent/food-web` | ECO-14, animals reach the food that is there | `creature_ai.rs`, `jointed.rs`, `neural.rs`, `plants.rs`, `budget.rs`, `microbes.rs`, `save.rs`, feeding, mating and microbes in `sim.rs` |
+| Claude, water and visuals | `agent/draw-speed` | Drawing speed and drift | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs` |
+| Codex | none active | | |
+
 ## Resume desktop development
 
 **Active task ECO-10C - Explain why original families fail to replace aging adults.** The quiet-minute founding trial is closed and stays off by default. Work locally on `codex/living-ocean-foundations` in `C:\Users\josem\PycharmProjects\EvolutionSim`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
