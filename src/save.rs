@@ -13,6 +13,7 @@ use crate::biomes::Biome;
 use crate::budget::RealEnergy;
 use crate::components::*;
 use crate::config::Settings;
+use crate::currents::Currents;
 use crate::genome::{Genome, PlantGenome, PlantSpeciesId};
 use crate::jointed::{JointedBody, JointedWorld, Pose};
 use crate::lineage::Lineage;
@@ -305,6 +306,9 @@ pub(crate) struct SaveData {
     /// Heritable microbe rule and its counters.
     #[serde(default)]
     living_microbes: LivingMicrobes,
+    /// Heat-driven currents rule and the moving water.
+    #[serde(default)]
+    currents: Currents,
 }
 
 /// Capture the full simulation state into a `SaveData` without writing to disk.
@@ -322,6 +326,10 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
     let supplemental_founding = world.get_resource::<SupplementalFounding>().cloned();
     let jointed = world.get_resource::<JointedWorld>().is_some_and(|r| r.0);
     let real_energy = world.get_resource::<RealEnergy>().is_some_and(|r| r.0);
+    let currents = world
+        .get_resource::<Currents>()
+        .cloned()
+        .unwrap_or_default();
     let living_microbes = world
         .get_resource::<LivingMicrobes>()
         .cloned()
@@ -567,6 +575,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         jointed,
         real_energy,
         living_microbes,
+        currents,
     }
 }
 
@@ -699,6 +708,7 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
     world.insert_resource(MicrobeRespawnTimer::from_save(data.microbe_respawn_timer));
     world.insert_resource(JointedWorld(data.jointed));
     world.insert_resource(RealEnergy(data.real_energy));
+    world.insert_resource(data.currents);
     world.insert_resource(data.living_microbes.clone());
     match SupplementalFounding::from_save(data.supplemental_founding) {
         Some(supp) => world.insert_resource(supp),
@@ -1220,6 +1230,7 @@ fn build_save_data(
     jointed: bool,
     real_energy: bool,
     living: Option<&LivingMicrobes>,
+    currents: Option<&Currents>,
     stats: &SimStats,
     analytics: &AnalyticsData,
     performance_metrics: &PerformanceMetrics,
@@ -1467,6 +1478,7 @@ fn build_save_data(
         jointed,
         real_energy,
         living_microbes: living.cloned().unwrap_or_default(),
+        currents: currents.cloned().unwrap_or_default(),
     }
 }
 
@@ -1504,13 +1516,14 @@ fn autosave_system(
     stats: Res<SimStats>,
     mut timer: ResMut<AutosaveTimer>,
     mut slot: ResMut<AutosaveSlot>,
-    (rng, respawn, supplemental, jointed, real_energy, living): (
+    (rng, respawn, supplemental, jointed, real_energy, living, currents): (
         Res<crate::sim::SimRng>,
         Res<MicrobeRespawnTimer>,
         Option<Res<SupplementalFounding>>,
         Option<Res<JointedWorld>>,
         Option<Res<RealEnergy>>,
         Option<Res<LivingMicrobes>>,
+        Option<Res<Currents>>,
     ),
     analytics: Res<AnalyticsData>,
     performance_metrics: Res<PerformanceMetrics>,
@@ -1588,6 +1601,7 @@ fn autosave_system(
         jointed.is_some_and(|r| r.0),
         real_energy.is_some_and(|r| r.0),
         living.as_deref(),
+        currents.as_deref(),
         &stats,
         &analytics,
         &performance_metrics,
@@ -1630,13 +1644,14 @@ fn handle_save_request(
     keys: Res<ButtonInput<KeyCode>>,
     mut next_state: ResMut<NextState<AppState>>,
     // Paired to stay within Bevy's 16-parameter limit.
-    (rng, respawn, supplemental, jointed, real_energy, living): (
+    (rng, respawn, supplemental, jointed, real_energy, living, currents): (
         Res<crate::sim::SimRng>,
         Res<MicrobeRespawnTimer>,
         Option<Res<SupplementalFounding>>,
         Option<Res<JointedWorld>>,
         Option<Res<RealEnergy>>,
         Option<Res<LivingMicrobes>>,
+        Option<Res<Currents>>,
     ),
     stats: Res<SimStats>,
     analytics: Res<AnalyticsData>,
@@ -1707,6 +1722,7 @@ fn handle_save_request(
         jointed.is_some_and(|r| r.0),
         real_energy.is_some_and(|r| r.0),
         living.as_deref(),
+        currents.as_deref(),
         &stats,
         &analytics,
         &performance_metrics,
@@ -2187,6 +2203,7 @@ fn load_system(
     *respawn = MicrobeRespawnTimer::from_save(data.microbe_respawn_timer);
     commands.insert_resource(JointedWorld(data.jointed));
     commands.insert_resource(RealEnergy(data.real_energy));
+    commands.insert_resource(data.currents);
     commands.insert_resource(data.living_microbes.clone());
     match SupplementalFounding::from_save(data.supplemental_founding.clone()) {
         Some(supp) => commands.insert_resource(supp),
@@ -2880,6 +2897,7 @@ mod tests {
             jointed: false,
             real_energy: false,
             living_microbes: LivingMicrobes::default(),
+            currents: Currents::default(),
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2928,6 +2946,7 @@ mod tests {
             jointed: false,
             real_energy: false,
             living_microbes: LivingMicrobes::default(),
+            currents: Currents::default(),
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2973,6 +2992,7 @@ mod tests {
             jointed: false,
             real_energy: false,
             living_microbes: LivingMicrobes::default(),
+            currents: Currents::default(),
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -3020,6 +3040,7 @@ mod tests {
             jointed: false,
             real_energy: false,
             living_microbes: LivingMicrobes::default(),
+            currents: Currents::default(),
         };
 
         assert!(verify_save_version(&make_data(SAVE_VERSION), &mut log, 0.0));
@@ -3359,6 +3380,7 @@ mod tests {
             jointed: false,
             real_energy: false,
             living_microbes: LivingMicrobes::default(),
+            currents: Currents::default(),
         }
     }
 
@@ -3432,13 +3454,14 @@ mod tests {
     /// Run the capture used by manual saves and autosaves.
     fn capture_for_disk(
         settings: Res<Settings>,
-        (rng, respawn, supplemental, jointed, real_energy, living): (
+        (rng, respawn, supplemental, jointed, real_energy, living, currents): (
             Res<crate::sim::SimRng>,
             Res<MicrobeRespawnTimer>,
             Option<Res<SupplementalFounding>>,
             Option<Res<JointedWorld>>,
             Option<Res<RealEnergy>>,
             Option<Res<LivingMicrobes>>,
+            Option<Res<Currents>>,
         ),
         stats: Res<SimStats>,
         analytics: Res<AnalyticsData>,
@@ -3500,6 +3523,7 @@ mod tests {
             jointed.is_some_and(|r| r.0),
             real_energy.is_some_and(|r| r.0),
             living.as_deref(),
+            currents.as_deref(),
             &stats,
             &analytics,
             &metrics,
@@ -3778,6 +3802,78 @@ mod tests {
                     assert_eq!(restored.pose(), body.pose(), "{name}");
                     assert_eq!((restored.gait, restored.unit), (body.gait, body.unit));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn moving_water_survives_both_captures_and_every_restore() {
+        use bevy::ecs::system::RunSystemOnce;
+        let bits = |grid: &WorldGrid| -> Vec<[u32; 3]> {
+            let tiles = grid.export_tiles().2.iter();
+            tiles
+                .map(|t| [t.temperature, t.oxygen, t.nutrients].map(f32::to_bits))
+                .collect()
+        };
+        let mut world = bare_world();
+        load_world(&mut world, mapped_fixture_data(0.0));
+        let mut flow = Currents::new(true);
+        let mut grid = world.remove_resource::<WorldGrid>().unwrap();
+        for x in 0..grid.width {
+            for y in 0..grid.height {
+                let tile = grid.tile_mut(x, y);
+                *tile = crate::world::Tile::default_water(0.0);
+                tile.temperature = 10.0 + x as f32 / 3.0;
+            }
+        }
+        for _ in 0..100 {
+            grid.flowing_step(1.0 / 60.0, &mut flow);
+        }
+        world.insert_resource(grid);
+        world.insert_resource(flow);
+        let disk = world.run_system_once(capture_for_disk).unwrap();
+        let memory = save_world(&mut world);
+        // What the ocean does next when it is never saved.
+        let mut flow = world.remove_resource::<Currents>().unwrap();
+        let mut grid = world.remove_resource::<WorldGrid>().unwrap();
+        let saved = (flow.clone(), bits(&grid));
+        for _ in 0..50 {
+            grid.flowing_step(1.0 / 60.0, &mut flow);
+        }
+        assert_ne!(saved.0, flow);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("currents.ron");
+        // An older save has no field and loads with still water.
+        for (data, old) in [(&disk, false), (&memory, false), (&memory, true)] {
+            let mut text = ron::to_string(data).unwrap();
+            if old {
+                let start = text.find(",currents:(").unwrap();
+                let end = start + text[start..].find(')').unwrap() + 1;
+                text.replace_range(start..end, "");
+            }
+            fs::write(&path, text).unwrap();
+            for (name, restore) in RESTORE_PATHS {
+                let mut world = bare_world();
+                world.init_resource::<MicrobeRespawnTimer>();
+                world.insert_resource(Currents::new(old));
+                world.resource_mut::<PendingLoad>().path = Some(path.to_str().unwrap().into());
+                restore(&mut world);
+                assert!(world.resource::<LoadedFromSave>().0, "{name}");
+                let mut loaded = world.remove_resource::<Currents>().unwrap();
+                if old {
+                    assert_eq!(loaded, Currents::default(), "{name}");
+                    continue;
+                }
+                let mut tiles = world.remove_resource::<WorldGrid>().unwrap();
+                assert_eq!(
+                    (&loaded, bits(&tiles)),
+                    (&saved.0, saved.1.clone()),
+                    "{name}"
+                );
+                for _ in 0..50 {
+                    tiles.flowing_step(1.0 / 60.0, &mut loaded);
+                }
+                assert_eq!((&loaded, bits(&tiles)), (&flow, bits(&grid)), "{name}");
             }
         }
     }

@@ -1,0 +1,805 @@
+//! Water that moves when it is heated or cooled.
+//!
+//! An opt-in world rule. Warm water rises, and because water cannot pile up or
+//! leave a gap, the rest of the basin has to circulate to replace it. Velocity
+//! lives on tile faces, so what leaves one tile always enters its neighbour.
+//! Rock, air, magma and the edge of the world are closed. No random numbers.
+use bevy::prelude::*;
+use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+use crate::components::{Corpse, Creature, FoodBud, Microbe, Position, Spore, StemSegment};
+use crate::config::Settings;
+use crate::jointed::JointedBody;
+use crate::microbes::Cell;
+use crate::state::{AppState, DebugZones, Paused, SimSpeed};
+use crate::world::{ALPHA_THERMAL, CONVECT_DAMPING, G, WorldGrid, flags};
+
+/// Real size of a tile. A size 1 animal is 14.4 of a tile's 20 world units long
+/// and stands for 4 cm, so currents and swimmers share one scale.
+const TILE_METRES: f32 = 0.04 * 20.0 / 14.4;
+/// Ticks between solves. Transport and drift use the latest flow every tick.
+const EVERY: u32 = 6;
+/// Over-relaxation of the pressure solve.
+const RELAX: f32 = 1.85;
+const SWEEPS: usize = 60;
+/// Largest net flow left in a tile, in tile volumes per second.
+const TOLERANCE: f32 = 2e-5;
+/// Tiles per second. Keeps transport stable, far above speeds seen in play.
+const LIMIT: f32 = 4.0;
+
+/// The flow of the current world. Saved, and off in older saves.
+#[derive(Resource, Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Currents {
+    pub enabled: bool,
+    width: usize,
+    height: usize,
+    /// Rightward speed through the left face of each tile, `width + 1` per row.
+    right: Vec<f32>,
+    /// Upward speed through the top face of each tile, `height + 1` rows.
+    up: Vec<f32>,
+    /// Push that balances the flow, in tiles per second. The starting guess
+    /// for the next solve. Saved so a reload continues exactly.
+    pressure: Vec<f32>,
+    ticks: u32,
+}
+
+impl Currents {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            ..default()
+        }
+    }
+
+    /// A damaged or resized field restarts from still water.
+    fn fit(&mut self, grid: &WorldGrid) {
+        let (w, h) = (grid.width, grid.height);
+        let sound = (self.width, self.height) == (w, h)
+            && self.right.len() == (w + 1) * h
+            && self.up.len() == w * (h + 1)
+            && self.pressure.len() == w * h
+            && [&self.right, &self.up, &self.pressure]
+                .into_iter()
+                .flatten()
+                .all(|v| v.is_finite());
+        if !sound {
+            *self = Self {
+                enabled: self.enabled,
+                width: w,
+                height: h,
+                right: vec![0.0; (w + 1) * h],
+                up: vec![0.0; w * (h + 1)],
+                pressure: vec![0.0; w * h],
+                ticks: 0,
+            };
+        }
+    }
+
+    /// Advance one simulation tick.
+    pub(crate) fn step(&mut self, grid: &WorldGrid, dt: f32) {
+        self.fit(grid);
+        if self.ticks.is_multiple_of(EVERY) {
+            self.solve(grid, dt * EVERY as f32);
+        }
+        self.ticks = (self.ticks + 1) % EVERY;
+    }
+
+    fn solve(&mut self, grid: &WorldGrid, dt: f32) {
+        let (w, h) = (self.width, self.height);
+        let (_, _, tiles) = grid.export_tiles();
+        let open: Vec<bool> = tiles.iter().map(|t| t.kind.is_water()).collect();
+
+        // Water carries its own motion. Trace each face back to where its
+        // water came from, then push it with buoyancy and slow it with drag.
+        let old = self.clone();
+        let keep = 1.0 / (1.0 + CONVECT_DAMPING * dt);
+        for y in 0..h {
+            for x in 0..=w {
+                let i = y * (w + 1) + x;
+                self.right[i] = if x > 0 && x < w && open[y * w + x - 1] && open[y * w + x] {
+                    let at = Vec2::new(x as f32, y as f32 + 0.5);
+                    old.sample(at - down(old.sample(at)) * dt).x * keep
+                } else {
+                    0.0
+                };
+            }
+        }
+        for y in 0..=h {
+            for x in 0..w {
+                let i = y * w + x;
+                self.up[i] = if y > 0 && y < h && open[i - w] && open[i] {
+                    let at = Vec2::new(x as f32 + 0.5, y as f32);
+                    // Only differences along a level matter. Whatever a whole
+                    // level shares is balanced by pressure in the solve below.
+                    let warmth = 0.5 * (tiles[i].temperature + tiles[i - w].temperature);
+                    let lift = G * ALPHA_THERMAL * (warmth - 4.0) / TILE_METRES;
+                    (old.sample(at - down(old.sample(at)) * dt).y + dt * lift) * keep
+                } else {
+                    0.0
+                };
+            }
+        }
+
+        // Find the pressure that leaves no net flow in any tile. Neighbours
+        // always have the opposite colour, so the order cannot matter.
+        let doors: Vec<f32> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let n = u8::from(x > 0 && open[i - 1])
+                    + u8::from(x + 1 < w && open[i + 1])
+                    + u8::from(y > 0 && open[i - w])
+                    + u8::from(y + 1 < h && open[i + w]);
+                if open[i] && n > 0 {
+                    1.0 / f32::from(n)
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        // Start from the last answer, which is nearly right.
+        for (i, push) in old.pressure.iter().enumerate() {
+            if doors[i] == 0.0 {
+                self.pressure[i] = 0.0;
+            } else {
+                self.spread(i % w, i / w, *push, &open);
+            }
+        }
+        for _ in 0..SWEEPS {
+            let mut worst = 0.0_f32;
+            for colour in 0..2 {
+                for y in 0..h {
+                    for x in (((y + colour) % 2)..w).step_by(2) {
+                        let i = y * w + x;
+                        if doors[i] == 0.0 {
+                            continue;
+                        }
+                        let excess = self.excess(x, y);
+                        worst = worst.max(excess.abs());
+                        let push = excess * doors[i] * RELAX;
+                        self.pressure[i] += push;
+                        self.spread(x, y, push, &open);
+                    }
+                }
+            }
+            if worst < TOLERANCE {
+                break;
+            }
+        }
+        for v in self.right.iter_mut().chain(&mut self.up) {
+            *v = v.clamp(-LIMIT, LIMIT);
+        }
+    }
+
+    /// Push water out of a tile through every open side.
+    fn spread(&mut self, x: usize, y: usize, push: f32, open: &[bool]) {
+        let (w, h) = (self.width, self.height);
+        let i = y * w + x;
+        let row = y * (w + 1) + x;
+        if x > 0 && open[i - 1] {
+            self.right[row] -= push;
+        }
+        if x + 1 < w && open[i + 1] {
+            self.right[row + 1] += push;
+        }
+        if y > 0 && open[i - w] {
+            self.up[i] += push;
+        }
+        if y + 1 < h && open[i + w] {
+            self.up[i + w] -= push;
+        }
+    }
+
+    /// Water entering a tile minus water leaving it, in volumes per second.
+    fn excess(&self, x: usize, y: usize) -> f32 {
+        let (i, row) = (y * self.width + x, y * (self.width + 1) + x);
+        self.right[row] - self.right[row + 1] + self.up[i + self.width] - self.up[i]
+    }
+
+    /// Rate at which the flow changes a dissolved amount in one tile. Each face
+    /// carries the concentration of the tile it leaves, so nothing is created.
+    pub(crate) fn supply(&self, x: usize, y: usize, amount: impl Fn(usize) -> f32) -> f32 {
+        let w = self.width;
+        let (i, row) = (y * w + x, y * (w + 1) + x);
+        let here = amount(i);
+        // Speed into this tile, and the tile on the other side of that face.
+        let face = |speed: f32, other: Option<usize>| {
+            if speed > 0.0 {
+                speed * other.map_or(here, &amount)
+            } else {
+                speed * here
+            }
+        };
+        face(self.right[row], (x > 0).then(|| i - 1))
+            + face(-self.right[row + 1], (x + 1 < w).then(|| i + 1))
+            + face(-self.up[i], (y > 0).then(|| i.wrapping_sub(w)))
+            + face(self.up[i + w], (y + 1 < self.height).then(|| i + w))
+    }
+
+    /// Upward speed in the middle of a tile.
+    pub(crate) fn rise(&self, x: usize, y: usize) -> f32 {
+        let i = y * self.width + x;
+        0.5 * (self.up[i] + self.up[i + self.width])
+    }
+
+    /// Smooth velocity in tiles per second, right and up, at a point measured
+    /// in tiles from the top left corner.
+    fn sample(&self, at: Vec2) -> Vec2 {
+        let blend = |field: &[f32], across: usize, rows: usize, p: Vec2| {
+            let p = p.clamp(Vec2::ZERO, Vec2::new(across as f32, rows as f32) - 1.0);
+            let (x, y) = (p.x as usize, p.y as usize);
+            let (x1, y1) = ((x + 1).min(across - 1), (y + 1).min(rows - 1));
+            let f = p.fract();
+            let get = |x: usize, y: usize| field[y * across + x];
+            let top = get(x, y) + (get(x1, y) - get(x, y)) * f.x;
+            let bottom = get(x, y1) + (get(x1, y1) - get(x, y1)) * f.x;
+            top + (bottom - top) * f.y
+        };
+        let (w, h) = (self.width, self.height);
+        Vec2::new(
+            blend(&self.right, w + 1, h, at - Vec2::new(0.0, 0.5)),
+            blend(&self.up, w, h + 1, at - Vec2::new(0.5, 0.0)),
+        )
+    }
+
+    /// Velocity of the water at a place in the ocean, in world units per second.
+    pub fn at(&self, pos: Vec2, world: Vec2) -> Vec2 {
+        if !self.enabled || self.right.is_empty() {
+            return Vec2::ZERO;
+        }
+        let tile = world / Vec2::new(self.width as f32, self.height as f32);
+        let from_corner = Vec2::new(pos.x + world.x * 0.5, world.y * 0.5 - pos.y);
+        self.sample(from_corner / tile) * tile
+    }
+}
+
+/// The same motion in tile coordinates, which grow downwards.
+fn down(v: Vec2) -> Vec2 {
+    Vec2::new(v.x, -v.y)
+}
+
+type Afloat = Or<(
+    With<Creature>,
+    With<Microbe>,
+    With<Spore>,
+    With<Corpse>,
+    With<FoodBud>,
+)>;
+
+/// Move everything that floats with the water around it. Swimming is added on
+/// top by each animal's own movement rule. Rooted plants and buds stay put.
+#[allow(clippy::type_complexity)]
+pub(crate) fn drift_system(
+    time: Res<Time>,
+    settings: Res<Settings>,
+    grid: Res<WorldGrid>,
+    currents: Option<Res<Currents>>,
+    mut afloat: Query<
+        (
+            &mut Position,
+            Option<&JointedBody>,
+            Option<&Cell>,
+            Option<&FoodBud>,
+        ),
+        (Afloat, Without<StemSegment>),
+    >,
+    mut colonies: Local<BTreeMap<u64, (Vec2, f32, [bool; 2])>>,
+) {
+    let Some(currents) = currents.filter(|c| c.enabled) else {
+        return;
+    };
+    let dt = time.delta_secs();
+    let world = Vec2::new(
+        settings.simulation.world_width,
+        settings.simulation.world_height,
+    );
+    let half = world * 0.5;
+    let wall = |p: Vec2| p.clamp(-half, half) != p || grid.is_blocked_at(p, world.x, world.y);
+    let colony = |cell: Option<&Cell>| cell.map(|c| c.colony).filter(|id| *id != 0);
+
+    // A colony is one rigid raft, carried by the average flow around it.
+    colonies.clear();
+    for (pos, _, cell, _) in &afloat {
+        if let Some(id) = colony(cell) {
+            let raft = colonies.entry(id).or_default();
+            raft.0 += currents.at(pos.0, world) * dt;
+            raft.1 += 1.0;
+        }
+    }
+    for raft in colonies.values_mut() {
+        raft.0 /= raft.1;
+    }
+    if !colonies.is_empty() {
+        for (pos, _, cell, _) in &afloat {
+            if let Some(raft) = colony(cell).and_then(|id| colonies.get_mut(&id)) {
+                raft.2[0] |= wall(pos.0 + Vec2::new(raft.0.x, 0.0));
+                raft.2[1] |= wall(pos.0 + raft.0);
+            }
+        }
+    }
+
+    for (mut pos, body, cell, bud) in &mut afloat {
+        if bud.is_some_and(|b| b.plant.is_some()) {
+            continue;
+        }
+        if let Some(raft) = colony(cell).and_then(|id| colonies.get(&id)) {
+            let free = raft.2.map(|blocked| f32::from(u8::from(!blocked)));
+            pos.0 += raft.0 * Vec2::from_array(free);
+            continue;
+        }
+        let step = currents.at(pos.0, world) * dt;
+        let hits = |p: Vec2| body.map_or_else(|| wall(p), |b| b.touches(pos.0, p, wall));
+        // Slide along walls, one axis at a time.
+        let mut next = pos.0;
+        for part in [Vec2::new(step.x, 0.0), Vec2::new(0.0, step.y)] {
+            if !hits(next + part) {
+                next += part;
+            }
+        }
+        if next != pos.0 {
+            pos.0 = next;
+        }
+    }
+}
+
+/// One puff of mineral smoke above a hot vent. Drawing only.
+#[derive(Component)]
+pub(crate) struct Smoke {
+    age: f32,
+    life: f32,
+}
+
+const PUFFS: usize = 900;
+
+/// Hot vents smoke, and the smoke follows the water. Puffs have their own
+/// random stream and nothing in the simulation reads them.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(crate) fn vent_smoke(
+    mut commands: Commands,
+    time: Res<Time>,
+    pace: (Res<Paused>, Res<SimSpeed>),
+    settings: Res<Settings>,
+    grid: Res<WorldGrid>,
+    currents: Res<Currents>,
+    halo: Option<Res<crate::lighting::Halo>>,
+    mut puffs: Query<(&mut Smoke, &mut Transform, &mut Sprite)>,
+    mut vents: Local<Vec<Vec2>>,
+    mut random: Local<Option<StdRng>>,
+) {
+    let Some(halo) = halo.filter(|_| currents.enabled && !pace.0.0) else {
+        return;
+    };
+    let rng = random.get_or_insert_with(|| StdRng::seed_from_u64(0x5_0C4E));
+    let dt = time.delta_secs() * pace.1.0;
+    let world = Vec2::new(
+        settings.simulation.world_width,
+        settings.simulation.world_height,
+    );
+    let tile = world / Vec2::new(grid.width as f32, grid.height as f32);
+    // Rock can be repainted while the game runs, so look again now and then.
+    if vents.is_empty() || rng.random_range(0..600) == 0 {
+        vents.clear();
+        for (i, t) in grid.export_tiles().2.iter().enumerate() {
+            if t.kind.is_water() && t.terrain_flags & flags::HOT_VENT != 0 {
+                let (x, y) = ((i % grid.width) as f32, (i / grid.width) as f32);
+                vents.push(Vec2::new(
+                    (x + 0.5) * tile.x - world.x * 0.5,
+                    world.y * 0.5 - (y + 0.5) * tile.y,
+                ));
+            }
+        }
+        if vents.is_empty() {
+            return;
+        }
+    }
+    let mut start = |smoke: &mut Smoke, at: &mut Transform| {
+        let vent = vents[rng.random_range(0..vents.len())];
+        let spread = Vec2::new(rng.random_range(-0.4..0.4), rng.random_range(-0.4..0.2));
+        at.translation = (vent + spread * tile).extend(0.022);
+        *smoke = Smoke {
+            age: 0.0,
+            life: rng.random_range(15.0..60.0),
+        };
+    };
+    if puffs.is_empty() {
+        for i in 0..PUFFS {
+            let mut smoke = Smoke {
+                age: 0.0,
+                life: 1.0,
+            };
+            let mut at = Transform::default();
+            start(&mut smoke, &mut at);
+            // Stagger the first generation.
+            smoke.age = smoke.life * i as f32 / PUFFS as f32;
+            commands.spawn((
+                smoke,
+                at,
+                Sprite {
+                    image: halo.0.clone(),
+                    color: Color::NONE,
+                    custom_size: Some(Vec2::ONE),
+                    ..default()
+                },
+                DespawnOnExit(AppState::InGame),
+            ));
+        }
+    }
+    for (mut smoke, mut at, mut sprite) in &mut puffs {
+        smoke.age += dt;
+        let next = at.translation.truncate() + currents.at(at.translation.truncate(), world) * dt;
+        if smoke.age >= smoke.life || grid.is_blocked_at(next, world.x, world.y) {
+            start(&mut smoke, &mut at);
+        } else {
+            at.translation = next.extend(at.translation.z);
+        }
+        let t = smoke.age / smoke.life;
+        // Fresh smoke is dense and dark. It thins as it mixes and spreads.
+        let density = (t * 8.0).min(1.0) * (1.0 - t).powf(1.4);
+        sprite.color = Color::srgba(0.50, 0.44, 0.40, 0.26 * density);
+        sprite.custom_size = Some(tile * (0.18 + 0.75 * t.sqrt()));
+    }
+}
+
+/// Short paths the water would follow, brighter where it moves faster.
+pub(crate) fn draw_streamlines(
+    zones: Res<DebugZones>,
+    settings: Res<Settings>,
+    grid: Res<WorldGrid>,
+    currents: Res<Currents>,
+    mut gizmos: Gizmos,
+) {
+    if !zones.show_currents || !currents.enabled {
+        return;
+    }
+    let world = Vec2::new(
+        settings.simulation.world_width,
+        settings.simulation.world_height,
+    );
+    let tile = world / Vec2::new(grid.width as f32, grid.height as f32);
+    for y in (0..grid.height).step_by(2) {
+        for x in (y / 2 % 2..grid.width).step_by(2) {
+            let mut at = Vec2::new(
+                (x as f32 + 0.5) * tile.x - world.x * 0.5,
+                world.y * 0.5 - (y as f32 + 0.5) * tile.y,
+            );
+            let speed = currents.at(at, world).length();
+            if speed < 0.03 || !grid.tile(x, y).kind.is_water() {
+                continue;
+            }
+            let strength = (speed / 3.0).sqrt().min(1.0);
+            let hue = Vec3::new(0.35, 0.75, 1.0).lerp(Vec3::new(1.0, 0.85, 0.45), strength);
+            for i in 1..=10 {
+                let v = currents.at(at, world).normalize_or_zero();
+                let next = at + v * tile.x * (0.10 + 0.14 * strength);
+                if v == Vec2::ZERO || grid.is_blocked_at(next, world.x, world.y) {
+                    break;
+                }
+                let color = Color::srgba(
+                    hue.x,
+                    hue.y,
+                    hue.z,
+                    0.08 * i as f32 * (0.3 + 0.7 * strength),
+                );
+                gizmos.line_2d(at, next, color);
+                at = next;
+                if i == 10 {
+                    for turn in [2.6, -2.6] {
+                        let barb = Vec2::from_angle(turn).rotate(v) * tile.x * 0.22;
+                        gizmos.line_2d(at, at + barb, color);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::TileKind;
+
+    const DT: f32 = 1.0 / 60.0;
+
+    /// A closed tank with rock on all sides.
+    fn tank(w: usize, h: usize) -> WorldGrid {
+        let mut grid = WorldGrid::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let edge = x == 0 || y == 0 || x == w - 1 || y == h - 1;
+                let tile = grid.tile_mut(x, y);
+                *tile = crate::world::Tile::default_water(0.0);
+                tile.nutrient_regen = 0.0;
+                if edge {
+                    tile.kind = TileKind::Stone;
+                    tile.terrain_flags = crate::world::flags::OBSTACLE;
+                    tile.nutrients = 0.0;
+                }
+            }
+        }
+        grid
+    }
+
+    fn run(grid: &mut WorldGrid, flow: &mut Currents, ticks: usize) {
+        for _ in 0..ticks {
+            grid.flowing_step(DT, flow);
+        }
+    }
+
+    fn worst_gap(flow: &Currents) -> f32 {
+        (0..flow.width * flow.height)
+            .map(|i| flow.excess(i % flow.width, i / flow.width).abs())
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn even_temperature_leaves_water_still() {
+        let mut grid = tank(24, 20);
+        let mut flow = Currents::new(true);
+        run(&mut grid, &mut flow, 600);
+        let fastest = flow
+            .right
+            .iter()
+            .chain(&flow.up)
+            .fold(0.0, |m, v| v.abs().max(m));
+        assert!(fastest < 1e-3, "{fastest}");
+    }
+
+    #[test]
+    fn a_vent_drives_a_plume_and_the_basin_circulates() {
+        let mut grid = tank(41, 30);
+        grid.tile_mut(20, 28).heat_source = 0.5;
+        let mut flow = Currents::new(true);
+        run(&mut grid, &mut flow, 3600);
+        let plume = flow.rise(20, 20);
+        assert!(plume > 0.005, "{plume}");
+        // Water sinks far from the vent, flows in below and out above.
+        assert!(flow.rise(5, 15) < 0.0);
+        let row = |y: usize, x: usize| flow.right[y * 42 + x];
+        assert!(row(27, 15) > 0.0 && row(27, 26) < 0.0);
+        assert!(row(2, 15) < 0.0 && row(2, 26) > 0.0);
+        assert!(worst_gap(&flow) < 1e-3, "{}", worst_gap(&flow));
+        // No flow through rock.
+        for y in 0..30 {
+            for x in 0..41 {
+                if !grid.tile(x, y).kind.is_water() {
+                    let (i, r) = (y * 41 + x, y * 42 + x);
+                    let faces = [
+                        flow.up[i],
+                        flow.up[i + 41],
+                        flow.right[r],
+                        flow.right[r + 1],
+                    ];
+                    assert_eq!(faces, [0.0; 4]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flow_moves_dissolved_matter_without_making_any() {
+        let mut grid = tank(41, 30);
+        grid.tile_mut(20, 28).heat_source = 0.5;
+        let mut flow = Currents::new(true);
+        run(&mut grid, &mut flow, 1800);
+        let concentration = |x: usize, y: usize| if x < 20 { 0.6 } else { 0.1 + y as f32 * 0.01 };
+        let water: Vec<(usize, usize)> =
+            (1..29).flat_map(|y| (1..40).map(move |x| (x, y))).collect();
+        let of = |i: usize| concentration(i % 41, i / 41);
+        let net: f64 = water
+            .iter()
+            .map(|&(x, y)| f64::from(flow.supply(x, y, of)))
+            .sum();
+        let moved: f64 = water
+            .iter()
+            .map(|&(x, y)| f64::from(flow.supply(x, y, of)).abs())
+            .sum();
+        assert!(moved > 0.01 && net.abs() < 1e-4 * moved, "{net} of {moved}");
+        // An even mixture stays even.
+        for (x, y) in water {
+            assert!(flow.supply(x, y, |_| 0.5).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_saved_flow_continues_exactly() {
+        let mut grid = tank(30, 24);
+        grid.tile_mut(9, 22).heat_source = 0.5;
+        let mut flow = Currents::new(true);
+        run(&mut grid, &mut flow, 1003);
+        let text = ron::to_string(&flow).unwrap();
+        let mut loaded: Currents = ron::from_str(&text).unwrap();
+        assert_eq!(loaded, flow);
+        let mut copy = grid.clone();
+        run(&mut grid, &mut flow, 500);
+        run(&mut copy, &mut loaded, 500);
+        assert_eq!(loaded, flow);
+        for (a, b) in grid.export_tiles().2.iter().zip(copy.export_tiles().2) {
+            assert_eq!(a.temperature.to_bits(), b.temperature.to_bits());
+        }
+        // Damaged fields fall back to still water.
+        loaded.up[40] = f32::NAN;
+        run(&mut copy, &mut loaded, 60);
+        assert!(loaded.up.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn loose_things_drift_while_rooted_ones_stay() {
+        use crate::components::Velocity;
+        let mut grid = tank(41, 30);
+        grid.tile_mut(20, 28).heat_source = 0.5;
+        let mut flow = Currents::new(true);
+        run(&mut grid, &mut flow, 3600);
+        let mut settings = Settings::default();
+        settings.simulation.world_width = 41.0 * 20.0;
+        settings.simulation.world_height = 30.0 * 20.0;
+        let world = Vec2::new(820.0, 600.0);
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs_f32(DT));
+        let mut app = App::new();
+        app.insert_resource(grid)
+            .insert_resource(settings)
+            .insert_resource(time)
+            .insert_resource(flow.clone())
+            .add_systems(Update, drift_system);
+        // Above the vent, where the plume rises.
+        let start = Vec2::new(0.0, -80.0);
+        assert!(flow.at(start, world).y > 0.0);
+        let bud = |plant| FoodBud {
+            plant,
+            remaining: 1.0,
+            max_energy: 1.0,
+            base_size: 1.0,
+            is_meat: true,
+            growth_rate: 0.0,
+            attached_node: None,
+            offset_along: 0.0,
+        };
+        let plant = app.world_mut().spawn_empty().id();
+        let animal = app.world_mut().spawn((Creature, Position(start))).id();
+        let microbe = app
+            .world_mut()
+            .spawn((Microbe, Velocity(Vec2::ZERO), Position(start)))
+            .id();
+        let rooted = app
+            .world_mut()
+            .spawn((bud(Some(plant)), Position(start)))
+            .id();
+        let loose = app.world_mut().spawn((bud(None), Position(start))).id();
+        let pressed = Vec2::new(0.0, 279.9);
+        let ceiling = app.world_mut().spawn((Creature, Position(pressed))).id();
+        for _ in 0..600 {
+            app.update();
+        }
+        let place = |e: Entity| app.world().get::<Position>(e).unwrap().0;
+        for e in [animal, microbe, loose] {
+            assert!(place(e).y > start.y + 0.5, "{}", place(e));
+            assert_eq!(place(e), place(animal));
+        }
+        assert_eq!(place(rooted), start);
+        let grid = app.world().resource::<WorldGrid>();
+        assert!(!grid.is_blocked_at(place(ceiling), world.x, world.y));
+        // Without the rule nothing moves.
+        let before = place(animal);
+        app.world_mut().resource_mut::<Currents>().enabled = false;
+        app.update();
+        assert_eq!(app.world().get::<Position>(animal).unwrap().0, before);
+    }
+
+    #[test]
+    fn a_colony_drifts_as_one_raft_and_stops_at_rock() {
+        let mut grid = tank(41, 30);
+        grid.tile_mut(20, 28).heat_source = 0.5;
+        let mut flow = Currents::new(true);
+        run(&mut grid, &mut flow, 3600);
+        let mut settings = Settings::default();
+        settings.simulation.world_width = 820.0;
+        settings.simulation.world_height = 600.0;
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs_f32(DT));
+        let mut app = App::new();
+        app.insert_resource(grid)
+            .insert_resource(settings)
+            .insert_resource(time)
+            .insert_resource(flow)
+            .add_systems(Update, drift_system);
+        let cell = |colony: u64| -> Cell {
+            ron::from_str(&format!(
+                "(id:1,parent:0,root:1,generation:0,colony:{colony},genes:(light:1,uptake:1,\
+                 motor:1,sense:1,divide:1,stick:1),age:0,heading:0.0,memory:0.0)"
+            ))
+            .unwrap()
+        };
+        // One raft is free in the plume. The other already touches the ceiling.
+        let free = [
+            Vec2::new(-30.0, -80.0),
+            Vec2::new(0.0, -80.0),
+            Vec2::new(30.0, -60.0),
+        ];
+        let stuck = [Vec2::new(0.0, 279.9999), Vec2::new(0.0, 200.0)];
+        let mut add = |colony, at: Vec2| {
+            app.world_mut()
+                .spawn((Microbe, cell(colony), Position(at)))
+                .id()
+        };
+        let a = free.map(|at| add(1, at));
+        let b = stuck.map(|at| add(2, at));
+        for _ in 0..600 {
+            app.update();
+        }
+        let place = |e: Entity| app.world().get::<Position>(e).unwrap().0;
+        let moved = place(a[0]) - free[0];
+        assert!(moved.y > 0.5, "{moved}");
+        for (e, start) in a.iter().zip(free) {
+            assert!((place(*e) - start - moved).length() < 1e-2);
+        }
+        let grid = app.world().resource::<WorldGrid>();
+        assert!(!grid.is_blocked_at(place(b[0]), 820.0, 600.0));
+        assert!((place(b[0]) - place(b[1]) - (stuck[0] - stuck[1])).length() < 1e-2);
+    }
+
+    /// Prints what the rule does to a real basin, and what it costs.
+    #[test]
+    #[ignore = "measurement"]
+    fn basin_report() {
+        let seed: u64 = std::env::var("SEED").map_or(42, |v| v.parse().unwrap());
+        {
+            let mut still = crate::world_gen::generate_basin(seed, 120, 120);
+            let mut grid = still.clone();
+            let mut flow = Currents::new(true);
+            let mut worst = 0.0_f32;
+            println!(
+                "seed,minute,mean_speed,p99_speed,max_speed,gap,mean_temp,mean_temp_off,o2,o2_off"
+            );
+            let mut spent = [std::time::Duration::ZERO; 2];
+            for minute in 1..=10 {
+                for _ in 0..3600 {
+                    let t = std::time::Instant::now();
+                    grid.flowing_step(DT, &mut flow);
+                    spent[0] += t.elapsed();
+                    let t = std::time::Instant::now();
+                    still.physics_step(DT);
+                    spent[1] += t.elapsed();
+                }
+                worst = worst.max(worst_gap(&flow));
+                let mut speeds: Vec<f32> = (0..120 * 120)
+                    .filter(|i| grid.tile(i % 120, i / 120).kind.is_water())
+                    .map(|i| {
+                        flow.sample(Vec2::new((i % 120) as f32 + 0.5, (i / 120) as f32 + 0.5))
+                            .length()
+                            * 20.0
+                    })
+                    .collect();
+                speeds.sort_by(f32::total_cmp);
+                let n = speeds.len();
+                let mean = |g: &WorldGrid, of: fn(&crate::world::Tile) -> f32| {
+                    let water = g.export_tiles().2.iter().filter(|t| t.kind.is_water());
+                    water.map(|t| f64::from(of(t))).sum::<f64>() / n as f64
+                };
+                println!(
+                    "{seed},{minute},{:.3},{:.3},{:.3},{worst:.1e},{:.2},{:.2},{:.2},{:.2}",
+                    speeds.iter().sum::<f32>() / n as f32,
+                    speeds[n * 99 / 100],
+                    speeds[n - 1],
+                    mean(&grid, |t| t.temperature),
+                    mean(&still, |t| t.temperature),
+                    mean(&grid, |t| t.oxygen),
+                    mean(&still, |t| t.oxygen),
+                );
+            }
+            let top = (0..120 * 120)
+                .max_by(|a, b| {
+                    flow.rise(a % 120, a / 120)
+                        .total_cmp(&flow.rise(b % 120, b / 120))
+                })
+                .unwrap();
+            println!("fastest rise at tile {},{}", top % 120, top / 120);
+            println!(
+                "per tick: flowing {:?}, vertical only {:?}",
+                spent[0] / 36_000,
+                spent[1] / 36_000
+            );
+        }
+    }
+}

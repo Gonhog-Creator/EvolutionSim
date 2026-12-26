@@ -765,6 +765,7 @@ pub(crate) fn spawn_drift_particles(
 pub(crate) fn drift_particle_system(
     time: Res<Time>,
     settings: Res<Settings>,
+    currents: Option<Res<crate::currents::Currents>>,
     mut query: Query<(&DriftParticle, &mut Transform)>,
 ) {
     let world_w = settings.simulation.world_width;
@@ -774,8 +775,13 @@ pub(crate) fn drift_particle_system(
     let dt = time.delta_secs();
 
     for (particle, mut transform) in query.iter_mut() {
-        transform.translation.x += particle.velocity.x * dt;
-        transform.translation.y += particle.velocity.y * dt;
+        let water = currents.as_ref().map_or(Vec2::ZERO, |c| {
+            c.at(
+                transform.translation.truncate(),
+                Vec2::new(world_w, world_h),
+            )
+        });
+        transform.translation += ((particle.velocity + water) * dt).extend(0.0);
 
         // Wrap around world bounds.
         if transform.translation.x > half_w {

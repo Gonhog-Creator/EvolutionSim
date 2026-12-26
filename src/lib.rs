@@ -9,6 +9,7 @@ pub mod components;
 pub mod config;
 pub mod creature_ai;
 pub mod creature_inspect;
+pub mod currents;
 pub mod genome;
 pub mod jointed;
 pub mod journal;

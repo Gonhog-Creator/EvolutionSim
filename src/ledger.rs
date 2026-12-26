@@ -452,6 +452,36 @@ mod tests {
     }
 
     #[test]
+    fn flowing_water_closes_too() {
+        let mut grid = WorldGrid::new(32, 32);
+        for y in 0..32 {
+            for x in 0..32 {
+                *grid.tile_mut(x, y) = crate::world::Tile::default_water(0.);
+                grid.tile_mut(x, y).nutrients = if x < 16 { 0.6 } else { 0.1 };
+            }
+        }
+        grid.tile_mut(15, 28).heat_source = 2.;
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs_f32(1. / 60.));
+        let mut app = App::new();
+        app.init_resource::<Ledger>()
+            .init_resource::<crate::state::SystemTimings>()
+            .insert_resource(grid)
+            .insert_resource(crate::currents::Currents::new(true))
+            .insert_resource(time)
+            .add_systems(
+                Update,
+                (open, crate::world::step_world_physics, close).chain(),
+            );
+        for _ in 0..1200 {
+            app.update();
+            app.world().resource::<Ledger>().assert_balanced();
+        }
+        let flow = app.world().resource::<crate::currents::Currents>();
+        assert!(flow.rise(15, 24) > 0.005);
+    }
+
+    #[test]
     fn a_missing_posting_is_visible_in_each_pool() {
         for pool in POOLS {
             let mut l = Ledger::default();

@@ -117,7 +117,7 @@ impl LightGrid {
 pub const P_ATM: f32 = 101_325.0; // Pa
 pub const RHO_WATER: f32 = 1025.0; // kg/m³
 pub const G: f32 = 9.806_65; // m/s²
-const ALPHA_THERMAL: f32 = 2.1e-4; // 1/°C thermal expansion coefficient for water
+pub(crate) const ALPHA_THERMAL: f32 = 2.1e-4; // 1/°C thermal expansion coefficient for water
 
 /// Physics tuning constants — match spec defaults
 const D_TEMP: f32 = 0.5; // m²/s thermal diffusivity (boosted for gameplay so hot/cold tiles equalize visibly)
@@ -128,7 +128,7 @@ const D_H2S: f32 = 1.0e-5; // m²/s hydrogen sulfide diffusivity
 const D_CH4: f32 = 1.2e-5; // m²/s methane diffusivity
 const DX: f32 = 1.0; // tile size in metres
 const GAS_TRANSFER_K: f32 = 0.01; // surface reaeration rate
-const CONVECT_DAMPING: f32 = 0.5; // 1/s vertical velocity damping
+pub(crate) const CONVECT_DAMPING: f32 = 0.5; // 1/s vertical velocity damping
 
 /// Tile terrain flags
 pub mod flags {
@@ -325,7 +325,7 @@ pub fn do_saturation(t: f32) -> f32 {
     14.652 - 0.41022 * t + 0.007991 * t * t - 7.7774e-5 * t * t * t
 }
 
-#[derive(Resource)]
+#[derive(Resource, Clone)]
 pub struct WorldGrid {
     pub width: usize,
     pub height: usize,
@@ -637,10 +637,24 @@ impl WorldGrid {
     /// Includes diffusion, convection (buoyancy-driven vertical flow), and advection.
     /// Parallelized with rayon for multi-core tile processing.
     pub fn physics_step(&mut self, dt: f32) {
-        self.measured_step(dt, &mut crate::ledger::Meter::default());
+        self.measured_step(dt, &mut crate::ledger::Meter::default(), None);
     }
 
-    fn measured_step(&mut self, dt: f32, meter: &mut crate::ledger::Meter) {
+    /// `physics_step` with water that circulates.
+    #[cfg(test)]
+    pub(crate) fn flowing_step(&mut self, dt: f32, flow: &mut crate::currents::Currents) {
+        flow.step(self, dt);
+        self.measured_step(dt, &mut crate::ledger::Meter::default(), Some(flow));
+    }
+
+    /// With `flow`, moving water carries heat and chemicals. Without it, a warm
+    /// tile only exchanges with the tiles directly above and below.
+    fn measured_step(
+        &mut self,
+        dt: f32,
+        meter: &mut crate::ledger::Meter,
+        flow: Option<&crate::currents::Currents>,
+    ) {
         use rayon::prelude::*;
 
         self.next.clone_from_slice(&self.tiles);
@@ -649,6 +663,9 @@ impl WorldGrid {
         let h = self.height;
         let dx2 = DX * DX;
         let inv_dx = 1.0 / DX;
+        // The boosted heat diffusion stands in for missing currents. Where water
+        // circulates, heat spreads like nutrients and the flow does the rest.
+        let d_temp = if flow.is_some() { D_NUTRIENTS } else { D_TEMP };
 
         // Parallelize over rows. Each row writes to disjoint indices in self.next,
         // and reads from the immutable self.tiles, so this is safe.
@@ -712,41 +729,52 @@ impl WorldGrid {
                 let t_below = tu;
                 let buoyancy = G * ALPHA_THERMAL * (tt - t_below);
                 let new_w = tw + dt * (buoyancy - CONVECT_DAMPING * tw);
-                let new_w = new_w.clamp(-2.0, 2.0);
+                let mut new_w = new_w.clamp(-2.0, 2.0);
 
                 // ---- Advection: vertical flow carries scalar fields ----
-                let adv_t = if new_w > 0.0 {
+                let mut adv_t = if new_w > 0.0 {
                     new_w * (tu - tt) * inv_dx
                 } else {
                     new_w * (tt - td) * inv_dx
                 };
-                let adv_o = if new_w > 0.0 {
+                let mut adv_o = if new_w > 0.0 {
                     new_w * (ou - to) * inv_dx
                 } else {
                     new_w * (to - od) * inv_dx
                 };
-                let adv_c = if new_w > 0.0 {
+                let mut adv_c = if new_w > 0.0 {
                     new_w * (cu - tc) * inv_dx
                 } else {
                     new_w * (tc - cd) * inv_dx
                 };
-                let adv_n = if new_w > 0.0 {
+                let mut adv_n = if new_w > 0.0 {
                     new_w * (nu - tn) * inv_dx
                 } else {
                     new_w * (tn - nd) * inv_dx
                 };
-                let adv_h = if new_w > 0.0 {
+                let mut adv_h = if new_w > 0.0 {
                     new_w * (hu - th) * inv_dx
                 } else {
                     new_w * (th - hd) * inv_dx
                 };
-                let adv_m = if new_w > 0.0 {
+                let mut adv_m = if new_w > 0.0 {
                     new_w * (mu - tm) * inv_dx
                 } else {
                     new_w * (tm - md) * inv_dx
                 };
 
-                let mut new_temp = tt + dt * (D_TEMP * lap_t + tiles[i].heat_source - adv_t);
+                if let Some(flow) = flow {
+                    let carried = |of: fn(&Tile) -> f32| -flow.supply(x, y, |j| of(&tiles[j]));
+                    adv_t = carried(|t| t.temperature);
+                    adv_o = carried(|t| t.oxygen);
+                    adv_c = carried(|t| t.co2);
+                    adv_h = carried(|t| t.h2s);
+                    adv_m = carried(|t| t.ch4);
+                    adv_n = carried(|t| t.nutrients);
+                    new_w = flow.rise(x, y);
+                }
+
+                let mut new_temp = tt + dt * (d_temp * lap_t + tiles[i].heat_source - adv_t);
                 let sat = do_saturation(new_temp).max(0.001);
                 let new_o2 = (to + dt * (D_O2 * lap_o - adv_o)).clamp(0.0, sat * 1.2);
                 let new_co2 = (tc + dt * (D_CO2 * lap_c - adv_c)).clamp(0.0, 5.0);
@@ -956,6 +984,7 @@ impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SelectedLightBand>()
             .init_resource::<SpectralConfig>()
+            .init_resource::<crate::currents::Currents>()
             .add_systems(OnEnter(AppState::InGame), init_world)
             .add_systems(
                 OnEnter(AppState::InGame),
@@ -971,7 +1000,12 @@ impl Plugin for WorldPlugin {
             )
             .add_systems(
                 FixedUpdate,
-                (step_world_physics, update_light_grid, step_signals)
+                (
+                    step_world_physics,
+                    crate::currents::drift_system,
+                    update_light_grid,
+                    step_signals,
+                )
                     .chain()
                     .in_set(crate::sim::OceanPhase::Water)
                     .run_if(sim_active),
@@ -982,7 +1016,12 @@ impl Plugin for WorldPlugin {
             )
             .add_systems(
                 Update,
-                crate::world_mesh::drift_particle_system.run_if(in_state(AppState::InGame)),
+                (
+                    crate::world_mesh::drift_particle_system,
+                    crate::currents::vent_smoke,
+                    crate::currents::draw_streamlines,
+                )
+                    .run_if(in_state(AppState::InGame)),
             )
             .add_systems(Update, update_sky.run_if(in_state(AppState::InGame)))
             .add_systems(
@@ -1296,7 +1335,7 @@ pub fn init_world(
 }
 
 /// Step the pheromone signal grid: diffuse and decay.
-fn step_signals(
+pub(crate) fn step_signals(
     mut signals: ResMut<SignalGrid>,
     grid: Res<WorldGrid>,
     mut solid_mask: Local<Vec<bool>>,
@@ -1558,9 +1597,15 @@ pub(crate) fn step_world_physics(
     mut grid: ResMut<WorldGrid>,
     time: Res<Time>,
     mut timings: ResMut<crate::state::SystemTimings>,
+    currents: Option<ResMut<crate::currents::Currents>>,
 ) {
     let _start = std::time::Instant::now();
-    grid.measured_step(time.delta_secs(), &mut meter);
+    let dt = time.delta_secs();
+    let mut currents = currents.filter(|c| c.enabled);
+    if let Some(currents) = &mut currents {
+        currents.step(&grid, dt);
+    }
+    grid.measured_step(dt, &mut meter, currents.as_deref());
     timings.record("world_physics", _start.elapsed());
 }
 

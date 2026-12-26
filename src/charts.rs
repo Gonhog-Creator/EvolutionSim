@@ -923,6 +923,10 @@ fn render_layers_tab(
     ui.checkbox(&mut debug_zones.show_plant_zones, "Show Plant Zones");
     ui.checkbox(&mut debug_zones.show_nutrients, "Show Nutrients");
     ui.checkbox(&mut debug_zones.show_temperature, "Show Temperature");
+    ui.checkbox(&mut debug_zones.show_currents, "Show Currents")
+        .on_hover_text(
+            "Paths of moving water. Empty unless this ocean was created with heat-driven currents.",
+        );
     ui.checkbox(&mut debug_zones.show_light, "Show Light");
     ui.add_space(8.0);
 

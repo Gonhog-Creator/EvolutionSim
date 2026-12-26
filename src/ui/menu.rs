@@ -288,6 +288,7 @@ pub struct Survey {
     size: WorldSizePreset,
     jointed: bool,
     real_energy: bool,
+    currents: bool,
     microbes: bool,
     colonies: bool,
     layer: usize,
@@ -352,6 +353,7 @@ pub fn world_gen_screen_system(
     mut scenario: ResMut<crate::state::TestScenarioMode>,
     mut rule: ResMut<crate::jointed::JointedWorld>,
     mut energy: ResMut<crate::budget::RealEnergy>,
+    mut currents: ResMut<crate::currents::Currents>,
     mut living: ResMut<crate::microbes::LivingMicrobes>,
 ) {
     let Ok(ctx) = ctx.ctx_mut() else { return };
@@ -365,6 +367,7 @@ pub fn world_gen_screen_system(
         &mut scenario,
         &mut rule,
         &mut energy,
+        &mut currents,
         &mut living,
     );
 }
@@ -379,6 +382,7 @@ fn draw_survey(
     scenario: &mut crate::state::TestScenarioMode,
     rule: &mut crate::jointed::JointedWorld,
     energy: &mut crate::budget::RealEnergy,
+    currents: &mut crate::currents::Currents,
     living: &mut crate::microbes::LivingMicrobes,
 ) {
     let c = theme::ThemeColors::load();
@@ -426,6 +430,8 @@ fn draw_survey(
                     .on_hover_text("Brains pull muscles on a three-part body, and water resistance moves it. Cannot be changed after the ocean is created.");
                 ui.checkbox(&mut survey.real_energy, "Real energy budget (experimental)")
                     .on_hover_text("Bodies are built from food, and a corpse holds what the animal was made of. Eating never yields more than was eaten. Cannot be changed after the ocean is created.");
+                ui.checkbox(&mut survey.currents, "Heat-driven currents (experimental)")
+                    .on_hover_text("Hot vents push warm water up and draw cool water in. The flow carries heat, gases, nutrients and anything afloat. Cannot be changed after the ocean is created.");
                 ui.checkbox(&mut survey.microbes, "Heritable microbes (experimental)")
                     .on_hover_text("Microbes have genes, pay for what they build, and can evolve to swim. Animals still start with random genes. Cannot be changed after the ocean is created.");
                 ui.add_enabled(
@@ -455,6 +461,7 @@ fn draw_survey(
                     *scenario = crate::state::TestScenarioMode::None;
                     rule.0 = survey.jointed;
                     energy.0 = survey.real_energy;
+                    *currents = crate::currents::Currents::new(survey.currents);
                     *living = crate::microbes::LivingMicrobes::new(survey.microbes);
                     living.colonies = survey.microbes && survey.colonies;
                     next.set(AppState::InGame);
@@ -679,6 +686,7 @@ fn survey_draws_all_sizes_and_layers_without_committing_draft() {
                     &mut settings,
                     &mut survey,
                     &mut scenario,
+                    &mut default(),
                     &mut default(),
                     &mut default(),
                     &mut default(),

@@ -115,6 +115,7 @@ pub struct DebugZones {
     pub show_nutrients: bool,
     pub show_temperature: bool,
     pub show_light: bool,
+    pub show_currents: bool,
 }
 
 /// Debug menu open state.

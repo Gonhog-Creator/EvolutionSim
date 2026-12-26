@@ -48,6 +48,7 @@ impl Plugin for WorldGenPlugin {
         app.init_resource::<WorldGenState>()
             .init_resource::<crate::jointed::JointedWorld>()
             .init_resource::<crate::budget::RealEnergy>()
+            .init_resource::<crate::currents::Currents>()
             .init_resource::<crate::microbes::LivingMicrobes>()
             .init_resource::<SaveFileList>()
             .add_systems(
@@ -57,10 +58,12 @@ impl Plugin for WorldGenPlugin {
                     |mut mode: ResMut<crate::state::TestScenarioMode>,
                      mut rule: ResMut<crate::jointed::JointedWorld>,
                      mut energy: ResMut<crate::budget::RealEnergy>,
+                     mut currents: ResMut<crate::currents::Currents>,
                      mut living: ResMut<crate::microbes::LivingMicrobes>| {
                         *mode = default();
                         *rule = default();
                         *energy = default();
+                        *currents = default();
                         *living = default();
                     },
                 ),

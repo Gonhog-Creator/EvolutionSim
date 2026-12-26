@@ -2,7 +2,9 @@
 //!
 //! Run with: `cargo run --release --bin render_game -- <seconds> <out.png>`
 //! PREVIEW_JOINTED, PREVIEW_ENERGY, PREVIEW_MICROBES and PREVIEW_COLONIES set to 1 turn on the experimental rules.
-//! PREVIEW_ZOOM=0.2 selects the most central animal and shows it at that camera scale.
+//! PREVIEW_CURRENTS=1 adds heat-driven currents, and PREVIEW_CURRENTS=lines also draws them.
+//! PREVIEW_AT=x,y holds the camera on a tile at the scale in PREVIEW_ZOOM.
+//! PREVIEW_ZOOM=0.2 alone selects the most central animal and shows it at that camera scale.
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 use evolution_sim::state::{AppState, Paused, SimSpeed, SimStats};
@@ -51,6 +53,9 @@ fn main() {
             bevy::sprite_render::Material2dPlugin::<world_mesh::TerrainMaterial>::default(),
             lighting::EntityLightPlugin,
         ))
+        .insert_resource(currents::Currents::new(
+            std::env::var_os("PREVIEW_CURRENTS").is_some(),
+        ))
         .insert_resource(jointed::JointedWorld(on("PREVIEW_JOINTED")))
         .insert_resource(budget::RealEnergy(on("PREVIEW_ENERGY")))
         .insert_resource({
@@ -79,6 +84,7 @@ fn ready(until: Res<Until>, stats: Res<SimStats>) -> bool {
 }
 
 fn close_up(
+    settings: Res<config::Settings>,
     mut selected: ResMut<creature_inspect::SelectedCreature>,
     animals: Query<(Entity, &components::Position), With<components::Creature>>,
     mut camera: Single<(&mut Transform, &mut Projection), With<Camera2d>>,
@@ -89,6 +95,18 @@ fn close_up(
     else {
         return;
     };
+    if let Projection::Orthographic(o) = &mut *camera.1 {
+        o.scale = zoom;
+    }
+    let tile: Option<Vec<f32>> = std::env::var("PREVIEW_AT")
+        .ok()
+        .map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect());
+    if let Some([x, y]) = tile.as_deref() {
+        let sim = &settings.simulation;
+        camera.0.translation.x = (x + 0.5) * 20.0 - sim.world_width * 0.5;
+        camera.0.translation.y = sim.world_height * 0.5 - (y + 0.5) * 20.0;
+        return;
+    }
     if !selected.0.is_some_and(|e| animals.contains(e)) {
         selected.0 = animals
             .iter()
@@ -98,17 +116,16 @@ fn close_up(
     if let Some((_, at)) = selected.0.and_then(|e| animals.get(e).ok()) {
         camera.0.translation = at.0.extend(camera.0.translation.z);
     }
-    if let Projection::Orthographic(o) = &mut *camera.1 {
-        o.scale = zoom;
-    }
 }
 
 fn run(
     mut paused: ResMut<Paused>,
     mut speed: ResMut<SimSpeed>,
+    mut zones: ResMut<state::DebugZones>,
     mut welcome: ResMut<ui::onboarding::OnboardingState>,
 ) {
     welcome.show_onboarding = false;
     paused.0 = false;
     speed.0 = 10.0;
+    zones.show_currents = std::env::var("PREVIEW_CURRENTS").as_deref() == Ok("lines");
 }

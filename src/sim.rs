@@ -365,6 +365,10 @@ impl Plugin for SimulationPlugin {
                     load_creature_textures.before(crate::save::load_on_enter),
                     load_plant_textures.before(crate::save::load_on_enter),
                     spawn_initial_microbes.after(crate::world::init_world),
+                    // A new ocean starts paused, and its founders are on screen.
+                    crate::jointed::attach_bodies
+                        .after(spawn_initial_microbes)
+                        .after(crate::save::load_on_enter),
                 ),
             )
             .add_systems(
@@ -3418,6 +3422,7 @@ pub fn spawn_body_plan_segments(
     mut commands: Commands,
     assets: Option<Res<AssetServer>>,
     part_textures: Option<Res<CreaturePartTextures>>,
+    jointed: Option<Res<crate::jointed::JointedWorld>>,
     query: Query<
         (Entity, &CreatureBodyPlan, &CreaturePhenotype, &Sprite),
         (
@@ -3427,6 +3432,10 @@ pub fn spawn_body_plan_segments(
         ),
     >,
 ) {
+    // This marks an animal as finished, so a jointed one would never get its skin.
+    if jointed.is_some_and(|rule| rule.0) {
+        return;
+    }
     // All skin variants share one atlas. Split at the shoulder to preserve
     // the root sprite's gameplay size and stretch only the posterior trunk.
     let atlas = assets.map(|server| server.load::<Image>("creatures/mantles.png"));
@@ -6100,6 +6109,22 @@ mod tests {
             app.world_mut().get::<BodyPlanSpawned>(entity).is_some(),
             "BodyPlanSpawned marker should be inserted after spawn_body_plan_segments runs"
         );
+    }
+
+    /// Drawing can run between a birth and the next step, which adds the body.
+    #[test]
+    fn a_jointed_newborn_is_not_given_the_old_sprite_body() {
+        use bevy::ecs::system::RunSystemOnce;
+        for jointed in [true, false] {
+            let mut world = World::new();
+            world.insert_resource(crate::jointed::JointedWorld(jointed));
+            let mut rng = StdRng::seed_from_u64(42);
+            let genome = Genome::from_rng(&mut rng);
+            let newborn = CreatureBundle::new(Vec2::ZERO, genome, &mut rng, None, 80.0);
+            let newborn = world.spawn(newborn).id();
+            world.run_system_once(spawn_body_plan_segments).unwrap();
+            assert_eq!(world.get::<BodyPlanSpawned>(newborn).is_none(), jointed);
+        }
     }
 
     #[test]
