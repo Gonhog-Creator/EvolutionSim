@@ -78,8 +78,10 @@ pub fn toast_system(mut ctx: EguiContexts, mut toasts: ResMut<Toasts>, time: Res
     let Ok(ctx) = ctx.ctx_mut() else {
         return;
     };
-    let now = time.elapsed_secs();
+    show(ctx, &mut toasts, time.elapsed_secs());
+}
 
+fn show(ctx: &egui::Context, toasts: &mut Toasts, now: f32) {
     // Expire old toasts.
     toasts.items.retain(|t| now - t.created < t.ttl);
     if toasts.items.is_empty() {
@@ -126,13 +128,51 @@ pub fn toast_system(mut ctx: EguiContexts, mut toasts: ResMut<Toasts>, time: Res
                     .corner_radius(6.0)
                     .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(&toast.text)
-                                .color(text_color)
-                                .size(12.0),
+                        // Wrap at a fixed width. The area hugs the screen edge
+                        // and would otherwise offer almost no room.
+                        let text = ui.painter().layout(
+                            toast.text.clone(),
+                            egui::FontId::proportional(12.0),
+                            text_color,
+                            320.0,
                         );
+                        ui.add(egui::Label::new(text).extend());
                     });
                 ui.add_space(6.0);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toasts_stay_wide_when_new_ones_arrive() {
+        let ctx = egui::Context::default();
+        let mut toasts = Toasts::default();
+        for frame in 0..40 {
+            let now = frame as f32 * 0.5;
+            if frame % 4 == 0 {
+                toasts.success(now, "Autosaved to saves/autosave-1.ron");
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1600.0, 900.0),
+                )),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| show(ctx, &mut toasts, now));
+            if frame > 1 {
+                let area = ctx
+                    .memory(|m| m.area_rect(egui::Id::new("toasts")))
+                    .unwrap();
+                assert!(area.width() > 150.0, "frame {frame}: {area:?}");
+                let each = area.height() / toasts.items.len() as f32;
+                assert!(each < 60.0, "frame {frame}: {area:?}");
+                assert!(area.right() <= 1600.0);
+            }
+        }
+    }
 }

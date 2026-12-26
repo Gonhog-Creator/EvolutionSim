@@ -30,7 +30,8 @@ pub struct EntityLightPlugin;
 impl Plugin for EntityLightPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(Material2dPlugin::<PlantMaterial>::default())
-            .add_systems(PostUpdate, light_plants)
+            .add_plugins(Material2dPlugin::<CreatureMaterial>::default())
+            .add_systems(PostUpdate, (light_plants, light_creatures))
             .add_observer(add_bloom)
             .add_observer(soften_glow);
         // Worlds can spawn before any startup schedule, so do not wait for one.
@@ -132,6 +133,72 @@ impl Material2d for PlantMaterial {
     }
 }
 
+/// Skin of jointed animals. The mesh from `pelt.rs` carries what differs
+/// between animals, so all of them share one instance.
+#[derive(AsBindGroup, Debug, Clone, Asset, TypePath)]
+pub struct CreatureMaterial {
+    /// World width, world height, unused, unused.
+    #[uniform(0)]
+    pub info: Vec4,
+    #[texture(1)]
+    #[sampler(2)]
+    pub light: Handle<Image>,
+}
+
+impl Material2d for CreatureMaterial {
+    fn fragment_shader() -> bevy::shader::ShaderRef {
+        "shaders/creature.wgsl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode2d {
+        AlphaMode2d::Blend
+    }
+}
+
+type UnlitSkin = (
+    With<MeshMaterial2d<ColorMaterial>>,
+    With<crate::jointed::JointedSkin>,
+);
+
+/// Move new jointed animals onto the shared skin material.
+#[allow(clippy::type_complexity)]
+fn light_creatures(
+    mut commands: Commands,
+    maps: Option<Res<TerrainMaps>>,
+    settings: Option<Res<Settings>>,
+    mut materials: ResMut<Assets<CreatureMaterial>>,
+    mut shared: Local<Option<(Handle<CreatureMaterial>, (AssetId<Image>, u32))>>,
+    skins: Query<Entity, UnlitSkin>,
+) {
+    let (Some(maps), Some(settings)) = (maps, settings) else {
+        return;
+    };
+    let version = (maps.light.id(), maps.uploads);
+    let build = || CreatureMaterial {
+        info: Vec4::new(
+            settings.simulation.world_width,
+            settings.simulation.world_height,
+            0.0,
+            0.0,
+        ),
+        light: maps.light.clone(),
+    };
+    let (material, built) = shared.get_or_insert_with(|| (materials.add(build()), version));
+    if *built != version {
+        // Replacing the value also refreshes its texture binding.
+        if let Some(material) = materials.get_mut(&*material) {
+            *material = build();
+        }
+        *built = version;
+    }
+    for entity in &skins {
+        commands
+            .entity(entity)
+            .try_remove::<MeshMaterial2d<ColorMaterial>>()
+            .try_insert(MeshMaterial2d(material.clone()));
+    }
+}
+
 /// The shared plant materials and the light map version they were built for.
 struct SharedPlants {
     plain: Handle<PlantMaterial>,
@@ -147,15 +214,10 @@ type PlantPart = (
 );
 type UnlitPlantPart = (
     With<MeshMaterial2d<ColorMaterial>>,
-    Or<(
-        With<StemSegment>,
-        With<PlantBase>,
-        With<FoodBud>,
-        With<crate::jointed::JointedSkin>,
-    )>,
+    Or<(With<StemSegment>, With<PlantBase>, With<FoodBud>)>,
 );
 
-/// Move new plant parts and jointed animals onto the shared lit materials. Without terrain light,
+/// Move new plant parts onto the shared lit materials. Without terrain light,
 /// as in isolated previews, they keep their original material.
 fn light_plants(
     mut commands: Commands,

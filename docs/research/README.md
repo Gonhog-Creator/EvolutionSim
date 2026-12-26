@@ -1,0 +1,33 @@
+# Research folder
+
+Evidence behind the rules of EvolutionSim: what a source says, whether we read it, and what it changes here. Results from our own worlds stay in [experiments](../../experiments) and [ecology](../ecology.md). The [roadmap](../../roadmap.md) decides what gets built.
+
+## Contents
+
+| Page | Use it for |
+|---|---|
+| [Research dossier 01](EvolutionSim_Research_Dossier_01.md) | Broad survey of 25 December 2026: direction, acceptance tests E01 to E20, backlog and 57 sources |
+| [Ecology and evolution notes](ecology-and-evolution.md) | Foraging, reserves, offspring size, competition and digital evolution |
+| [Stroke limits](stroke-limits.md) | How far one stroke moves the jointed swimmer, compared with a worm and with fish |
+| `locomotion.md` | Swimming speeds and forces. Being written for JOINT-3 |
+| `energetics.md` | Cost of living and moving. Being written for JOINT-3 |
+
+Older notes that rest on published work: [origins](../origins.md), [anatomy](../anatomy.md), [cycles](../cycles.md), [vision](../vision.md), [pigmentation](../pigmentation.md) and [scale](../scale.md).
+
+## Adding a source
+
+Put it on the page for its topic. Start a new page only when a question has several sources or its own calculation, and add that page to the table above.
+
+- **Citation:** authors, year, title, venue and a DOI or stable link.
+- **Read:** full text, abstract only, or quoted by another source. Never fill in a number from memory.
+- **Finding:** the result, with units and the conditions it was measured under.
+- **Use here:** the rule, gene or test it bears on, by file name.
+- **Limits:** where the comparison breaks down.
+
+A number that sets a rule in the game also needs its chosen value and the range the source supports.
+
+## Calculations and files
+
+Small calculations go in [experiments](experiments) as one script with its output beside it. State the command at the top, fix the seeds, and check the script against a known result before trusting it.
+
+Link to papers. Keep a copy only if its licence allows redistribution, the file is small, and the page records the source and licence.

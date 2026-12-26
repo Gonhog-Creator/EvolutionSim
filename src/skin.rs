@@ -5,16 +5,61 @@ use bevy_egui::egui::{Color32 as C, Mesh, Painter, Pos2, Shape, Stroke, Vec2};
 const INK: C = C::from_rgb(5, 27, 43);
 const PEARL: C = C::from_rgb(244, 255, 251);
 
-struct Spine {
+pub(crate) struct Spine {
     joints: [Pos2; 4],
     tangent: [Vec2; 4],
     radii: [f32; 4],
 }
 
 impl Spine {
+    pub(crate) fn new(points: [Pos2; 4], scale: f32, widths: [f64; 3], fins: [f64; 3]) -> Self {
+        let [tail, hip, neck, mouth] = points;
+        let [a, b, c] = widths.map(|v| v as f32 * scale);
+        let fins = fins.map(|x| x as f32);
+        Self {
+            joints: points,
+            tangent: [
+                hip - tail,
+                (neck - tail) * 0.5,
+                (mouth - hip) * 0.5,
+                mouth - neck,
+            ],
+            radii: [
+                a * 0.066,
+                a * 0.125 + b * (0.02 + 0.11 * fins[1]),
+                b * (0.20 + 0.105 * fins[2]) + c * 0.06,
+                c * 0.284,
+            ],
+        }
+    }
+
+    /// Root, sweep towards the tail and outward reach of one paired membrane.
+    pub(crate) fn fin(
+        &self,
+        i: usize,
+        sign: f32,
+        size: f32,
+        scale: f32,
+        pattern: f32,
+    ) -> (Pos2, Vec2, Vec2) {
+        let t = [0.12, 1.53, 2.28][i];
+        let (_, normal) = self.section(t);
+        let outward = normal.normalized() * scale;
+        let (sweep, spread) = match i {
+            0 => (0.24 + 0.65 * size, 0.12 + 0.38 * size),
+            1 => (0.30 + 0.48 * size, 0.20 + 0.67 * size),
+            _ => (0.18 + 0.43 * size, 0.22 + 0.60 * size),
+        };
+        (
+            self.at(t, sign * 0.48),
+            outward.rot90() * (sweep * (0.68 + 0.54 * pattern)),
+            outward * (sign * spread * (1.17 - 0.34 * pattern)),
+        )
+    }
+
     // Cubic Hermite interpolation in link coordinates. All markings sample
     // the same curve, so they remain attached as a joint bends.
-    fn section(&self, t: f32) -> (Pos2, Vec2) {
+    pub(crate) fn section(&self, t: f32) -> (Pos2, Vec2) {
         let i = (t as usize).min(2);
         let u = t - i as f32;
         let v = 1. - u;
@@ -31,7 +76,7 @@ impl Spine {
         (center, tangent.normalized().rot90() * (radius * taper))
     }
 
-    fn at(&self, t: f32, side: f32) -> Pos2 {
+    pub(crate) fn at(&self, t: f32, side: f32) -> Pos2 {
         let (center, normal) = self.section(t);
         center + normal * side
     }
@@ -74,34 +119,7 @@ fn fin(mesh: &mut Mesh, root: Pos2, back: Vec2, out: Vec2, color: C, steps: usiz
     }
 }
 
-/// Fins and body for a renderer without a painter, with simple eyes.
-pub(crate) fn flesh(
-    points: [Pos2; 4],
-    scale: f32,
-    color: C,
-    widths: [f64; 3],
-    fins: [f64; 3],
-    pattern: f64,
-    eyes: usize,
-) -> Mesh {
-    let (spine, mut mesh) = body(points, scale, color, widths, fins, pattern);
-    let radius = eye_radius(eyes, scale, widths[2] as f32 * scale);
-    for &(t, side) in eye_sites(eyes) {
-        let eye = spine.at(t, side);
-        for (size, tint) in [(1.4, PEARL), (0.9, INK)] {
-            let hub = mesh.vertices.len() as u32;
-            mesh.colored_vertex(eye, tint);
-            for i in 0..8 {
-                let rim = Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4);
-                mesh.colored_vertex(eye + rim * (radius * size), tint);
-                mesh.add_triangle(hub, hub + 1 + i, hub + 1 + (i + 1) % 8);
-            }
-        }
-    }
-    mesh
-}
-
-fn eye_sites(eyes: usize) -> &'static [(f32, f32)] {
+pub(crate) fn eye_sites(eyes: usize) -> &'static [(f32, f32)] {
     match eyes {
         0 => &[],
         1 => &[(2.69, 0.)],
@@ -111,7 +129,7 @@ fn eye_sites(eyes: usize) -> &'static [(f32, f32)] {
     }
 }
 
-fn eye_radius(eyes: usize, scale: f32, head: f32) -> f32 {
+pub(crate) fn eye_radius(eyes: usize, scale: f32, head: f32) -> f32 {
     ((if eyes >= 3 { 0.086 } else { 0.105 }) * scale)
         .min(head * 0.115)
         .max(0.8)
@@ -125,25 +143,10 @@ fn body(
     fins: [f64; 3],
     pattern: f64,
 ) -> (Spine, Mesh) {
-    let [tail, hip, neck, mouth] = points;
-    let [a, b, c] = widths.map(|v| v as f32 * scale);
-    let fins = fins.map(|x| x as f32);
     let pattern = pattern as f32;
-    let spine = Spine {
-        joints: points,
-        tangent: [
-            hip - tail,
-            (neck - tail) * 0.5,
-            (mouth - hip) * 0.5,
-            mouth - neck,
-        ],
-        radii: [
-            a * 0.066,
-            a * 0.125 + b * (0.02 + 0.11 * fins[1]),
-            b * (0.20 + 0.105 * fins[2]) + c * 0.06,
-            c * 0.284,
-        ],
-    };
+    let spine = Spine::new(points, scale, widths, fins);
+    let fins = fins.map(|x| x as f32);
+
     let steps = if scale < 7. {
         2
     } else if scale < 16. {
@@ -162,27 +165,9 @@ fn body(
         if size == 0. {
             continue;
         }
-        let t = [0.12, 1.53, 2.28][i];
-        let (_, normal) = spine.section(t);
-        let outward = normal.normalized() * scale;
-        let back = outward.rot90();
         for sign in [-1., 1.] {
-            let (sweep, spread) = match i {
-                0 => (0.24 + 0.65 * size, 0.12 + 0.38 * size),
-                1 => (0.30 + 0.48 * size, 0.20 + 0.67 * size),
-                _ => (0.18 + 0.43 * size, 0.22 + 0.60 * size),
-            };
-            let root = spine.at(t, sign * 0.48);
-            let sweep = sweep * (0.68 + 0.54 * pattern);
-            let spread = spread * (1.17 - 0.34 * pattern);
-            fin(
-                &mut mesh,
-                root,
-                back * sweep,
-                outward * sign * spread,
-                color,
-                steps,
-            );
+            let (root, back, out) = spine.fin(i, sign, size, scale, pattern);
+            fin(&mut mesh, root, back, out, color, steps);
             // Lobes share one insertion. Their tips sweep along the link tangent.
             if scale >= 16. && size > 0.4 {
                 for k in 1..=2 {
@@ -195,8 +180,8 @@ fn body(
                     fin(
                         &mut mesh,
                         root,
-                        back * sweep * reach,
-                        outward * sign * spread * (1. - u),
+                        back * reach,
+                        out * (1. - u),
                         color.lerp_to_gamma(INK, 0.17 * k as f32),
                         steps / 2,
                     );

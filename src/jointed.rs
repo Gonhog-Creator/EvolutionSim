@@ -5,9 +5,7 @@
 //! and right muscles, an inherited rhythm alternates them, and water resistance
 //! on each link decides where the body goes. `stroke` holds the water and muscle. Nothing here assigns a velocity
 //! from a brain output. Muscle work and tension are billed to stored energy.
-use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Aabb;
-use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy_egui::egui::{self, Color32};
 use serde::{Deserialize, Serialize};
@@ -458,41 +456,59 @@ pub struct JointedSkin {
     drawn: f64,
 }
 
-/// Resolution of the skin, in drawing units per link.
-const DETAIL: f32 = 15.0;
+/// The visible fins are the extra drag of each link.
+fn fins(gait: &Gait) -> [f64; 3] {
+    gait.widths.map(|w| ((w - 0.9) / 0.55).max(0.0))
+}
 
-fn skin(jointed: &JointedBody, ph: &Phenotype, pattern: f32) -> Mesh {
-    let scale = DETAIL / jointed.unit;
-    let color = pigment(ph.color).to_srgba().to_u8_array();
-    let [r, g, b, _] = color;
-    let flesh = crate::skin::flesh(
-        jointed
-            .joints()
-            .map(|p| egui::pos2(p.x * scale, p.y * scale)),
-        DETAIL,
-        Color32::from_rgb(r, g, b),
-        jointed.gait.widths,
-        // The visible fins are the extra drag of each link.
-        jointed.gait.widths.map(|w| ((w - 0.9) / 0.55).max(0.0)),
-        f64::from(pattern),
-        ph.eye_count.min(2),
-    );
-    let mut positions = Vec::with_capacity(flesh.vertices.len());
-    let mut colors = Vec::with_capacity(flesh.vertices.len());
-    for v in &flesh.vertices {
-        positions.push([v.pos.x / scale, v.pos.y / scale, 0.0]);
-        let [r, g, b, a] = v.color.to_srgba_unmultiplied();
-        colors.push(Color::srgba_u8(r, g, b, a).to_linear().to_f32_array());
-    }
-    let normals = vec![[0.0, 0.0, 1.0]; positions.len()];
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
+fn skin(jointed: &JointedBody, ph: &Phenotype) -> Mesh {
+    crate::pelt::mesh(
+        jointed.joints(),
+        jointed.unit,
+        &crate::pelt::Look {
+            pigments: ph.color,
+            widths: jointed.gait.widths,
+            fins: fins(&jointed.gait),
+            pattern: ph.mark_strength,
+            eyes: ph.eye_count.min(2),
+        },
     )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_indices(Indices::U32(flesh.indices))
+}
+
+/// Paint the current pose into an interface panel, head to the right.
+pub fn draw_portrait(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    body: &JointedBody,
+    ph: &Phenotype,
+) {
+    let level = Vec2::from_angle(-body.body.angles[1] as f32);
+    // Screen coordinates grow downwards.
+    let joints = body
+        .joints()
+        .map(|p| level.rotate(p) / body.unit * Vec2::new(1.0, -1.0));
+    let (low, high) = joints.iter().fold((joints[0], joints[0]), |(lo, hi), p| {
+        (lo.min(*p), hi.max(*p))
+    });
+    // Room for fins and snout around the joints.
+    let size = high - low + Vec2::new(1.9, 1.7);
+    let scale = (rect.width() / size.x).min(rect.height() / size.y);
+    let middle = (low + high) * 0.5;
+    let [r, g, b, _] = pigment(ph.color).to_srgba().to_u8_array();
+    crate::skin::draw(
+        &painter.with_clip_rect(rect),
+        joints.map(|p| {
+            let p = (p - middle) * scale;
+            rect.center() + egui::vec2(p.x, p.y)
+        }),
+        scale,
+        Color32::from_rgb(r, g, b),
+        body.gait.widths,
+        fins(&body.gait),
+        f64::from(ph.mark_strength),
+        ph.eye_count.min(2),
+        false,
+    );
 }
 
 /// Replace the sprite of a new articulated animal with a continuous skin.
@@ -521,7 +537,7 @@ pub fn grow_skins(
                     owner: entity,
                     drawn: jointed.phase,
                 },
-                Mesh2d(meshes.add(skin(jointed, &ph.0, ph.0.mark_strength))),
+                Mesh2d(meshes.add(skin(jointed, &ph.0))),
                 MeshMaterial2d(material.clone()),
                 // Covers every pose, so a stale one is never culled wrongly.
                 Aabb::from_min_max(
@@ -545,7 +561,7 @@ pub fn bend_skins(
             && jointed.phase != mark.drawn
             && let Some(mesh) = meshes.get_mut(mesh)
         {
-            *mesh = skin(jointed, &ph.0, ph.0.mark_strength);
+            *mesh = skin(jointed, &ph.0);
             mark.drawn = jointed.phase;
         }
     }

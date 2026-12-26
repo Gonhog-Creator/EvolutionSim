@@ -18,6 +18,7 @@ pub mod lineage;
 pub mod microbes;
 pub mod neat;
 pub mod neural;
+mod pelt;
 pub mod plant_growth;
 pub mod plants;
 pub mod preview;

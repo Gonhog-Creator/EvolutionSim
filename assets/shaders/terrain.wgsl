@@ -71,6 +71,13 @@ fn landscape(p: vec2<f32>) -> f32 {
     return slope_noise(p) * 0.66 + slope_noise(q) * 0.23 + slope_noise(r) * 0.11;
 }
 
+// Sand-like grain from 0 to 1. Rounded instead of square, with a finer octave
+// that appears only when a pixel can show it.
+fn grain(p: vec2<f32>, pixel: f32) -> f32 {
+    let near = 1.0 - smoothstep(0.004, 0.012, pixel);
+    return mix(noise(p), 0.5 * noise(p * 1.3) + 0.5 * noise(p * 3.7 + 13.0), near);
+}
+
 // Squared distances to the two nearest mineral nuclei and offset to the first.
 fn mineral(p: vec2<f32>) -> vec4<f32> {
     var result = vec4(5.0);
@@ -248,7 +255,8 @@ fn rock(p: vec2<f32>, base: vec3<f32>, pixel: f32) -> vec4<f32> {
     c *= 0.82 + 0.36 * fbm(p * 2.6);
     // Occasional mineral flecks.
     let fleck = jitter(floor(p * 21.0));
-    c += base * 1.3 * step(0.988, fleck.x) * fleck.y;
+    c += base * 1.3 * step(0.988, fleck.x) * fleck.y
+       * (1.0 - smoothstep(0.24, 0.46, length(fract(p * 21.0) - 0.5)));
     return vec4(c, 0.0);
 }
 
@@ -273,7 +281,7 @@ fn sediment(p: vec2<f32>, base: vec3<f32>, pixel: f32) -> vec4<f32> {
     let under = (1.0 - smoothstep(radius, radius + 0.10, length(cell.zw - vec2(0.02, 0.05)))) * there;
     c *= 1.0 - 0.30 * under;
     c = mix(c, base * hue * ball, inside);
-    c *= 0.93 + 0.14 * jitter(floor(p * 30.0)).x;
+    c *= 0.93 + 0.14 * grain(p * 30.0, pixel);
     return vec4(c, 0.0);
 }
 

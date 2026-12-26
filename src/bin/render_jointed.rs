@@ -1,0 +1,52 @@
+//! Jointed ocean animals in even light: random genomes, then one across a stroke.
+use bevy::prelude::*;
+use evolution_sim::components::{Creature, CreaturePhenotype};
+use evolution_sim::config::Settings;
+use evolution_sim::genome::Genome;
+use evolution_sim::jointed::{JointedBody, bend_skins, grow_skins};
+use evolution_sim::preview::{capture_after, preview_app};
+use evolution_sim::world_mesh::TerrainMaps;
+use rand::SeedableRng;
+use rand::rngs::StdRng;
+
+fn main() {
+    let mut app = preview_app("Jointed", 1400, 800, Color::srgb(0.05, 0.30, 0.38));
+    let light = TerrainMaps::even(&mut app.world_mut().resource_mut::<Assets<Image>>());
+    app.insert_resource(Settings::default())
+        .insert_resource(light)
+        .insert_resource(capture_after(60, "test_output/jointed.png"))
+        .add_systems(Startup, populate)
+        .add_systems(Update, (grow_skins, bend_skins))
+        .run();
+}
+
+fn populate(mut commands: Commands) {
+    let mut rng = StdRng::seed_from_u64(11);
+    let genomes: Vec<Genome> = (0..21).map(|_| Genome::from_rng(&mut rng)).collect();
+    for i in 0..30 {
+        // The last row repeats one animal at five moments, then shows game size.
+        let (genome, ticks) = match i {
+            0..20 => (&genomes[i], 40 + i * 7),
+            20..25 => (&genomes[1], 200 + (i - 20) * 8),
+            _ => (&genomes[i - 25], 90),
+        };
+        let mut body = JointedBody::new(genome, 0.35);
+        body.swim_in_place(ticks);
+        let size = if i < 25 { 68.0 } else { 14.0 };
+        let scale = size / body.unit;
+        let (column, row) = (i % 5, (i / 5).min(4));
+        let mut at = Vec2::new((column as f32 - 2.0) * 270.0, (2.0 - row as f32) * 155.0);
+        if i >= 25 {
+            at += Vec2::new(110.0, -45.0);
+        }
+        // Founders are blind. Show the eyes that descendants can evolve.
+        let mut phenotype = genome.decode();
+        phenotype.eye_count = i % 3;
+        commands.spawn((
+            Creature,
+            body,
+            CreaturePhenotype(phenotype),
+            Transform::from_translation(at.extend(1.5)).with_scale(Vec3::splat(scale)),
+        ));
+    }
+}

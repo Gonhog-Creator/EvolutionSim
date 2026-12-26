@@ -2,6 +2,7 @@
 //!
 //! Run with: `cargo run --release --bin render_game -- <seconds> <out.png>`
 //! PREVIEW_JOINTED, PREVIEW_MICROBES and PREVIEW_COLONIES set to 1 turn on the experimental rules.
+//! PREVIEW_ZOOM=0.2 selects the most central animal and shows it at that camera scale.
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 use evolution_sim::state::{AppState, Paused, SimSpeed, SimStats};
@@ -56,6 +57,10 @@ fn main() {
             r.colonies = on("PREVIEW_COLONIES");
             r
         })
+        .add_systems(
+            PostUpdate,
+            close_up.before(bevy::transform::TransformSystems::Propagate),
+        )
         .add_systems(Update, (run, preview::capture_preview.run_if(ready)))
         .run();
 }
@@ -70,6 +75,31 @@ struct Until(f32);
 
 fn ready(until: Res<Until>, stats: Res<SimStats>) -> bool {
     stats.elapsed >= until.0
+}
+
+fn close_up(
+    mut selected: ResMut<creature_inspect::SelectedCreature>,
+    animals: Query<(Entity, &components::Position), With<components::Creature>>,
+    mut camera: Single<(&mut Transform, &mut Projection), With<Camera2d>>,
+) {
+    let Some(zoom) = std::env::var("PREVIEW_ZOOM")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    else {
+        return;
+    };
+    if !selected.0.is_some_and(|e| animals.contains(e)) {
+        selected.0 = animals
+            .iter()
+            .min_by(|a, b| a.1.0.length().total_cmp(&b.1.0.length()))
+            .map(|(e, _)| e);
+    }
+    if let Some((_, at)) = selected.0.and_then(|e| animals.get(e).ok()) {
+        camera.0.translation = at.0.extend(camera.0.translation.z);
+    }
+    if let Projection::Orthographic(o) = &mut *camera.1 {
+        o.scale = zoom;
+    }
 }
 
 fn run(
