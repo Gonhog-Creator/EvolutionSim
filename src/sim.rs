@@ -1,5 +1,6 @@
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
 use bevy::ecs::relationship::Relationship;
+use bevy::ecs::schedule::{ExecutorKind, ScheduleLabel};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use rand::{RngExt, SeedableRng};
@@ -341,6 +342,18 @@ impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         install_speed_clock(app);
         crate::ledger::install(app);
+        // The systems of a step run one after another anyway. Passing each to
+        // another thread cost more than most of them take. Parallel loops
+        // inside a system still use every thread.
+        for step in [
+            FixedPreUpdate.intern(),
+            FixedUpdate.intern(),
+            FixedPostUpdate.intern(),
+        ] {
+            app.edit_schedule(step, |schedule| {
+                schedule.set_executor_kind(ExecutorKind::SingleThreaded);
+            });
+        }
         app.configure_sets(
             FixedUpdate,
             (OceanPhase::Water, OceanPhase::Plants, OceanPhase::Animals).chain(),
@@ -817,7 +830,7 @@ pub fn forage_system(
     mut microbe_query: Query<(Entity, &Position, &mut Energy), (With<Microbe>, Without<Creature>)>,
     mut nearby_buf: Local<Vec<Entity>>,
     mut eating_entities: Local<HashSet<Entity>>,
-    mut all_creatures: Local<Vec<Entity>>,
+    mut all_creatures: Local<Vec<(Entity, bool)>>,
     mut already_eating: Local<HashSet<Entity>>,
 ) {
     let _start = std::time::Instant::now();
@@ -848,9 +861,7 @@ pub fn forage_system(
         let creature_visual = 8.0 * phenotype.0.size;
         let jaw_radius = body_plan.0.jaw_size * creature_visual;
         let eat_radius = jaw_radius.min(creature_visual).max(5.0); // Min 5.0, max creature size
-        spatial.query_nearby_to_vec(pos.0, eat_radius, &mut nearby_buf);
-
-        all_creatures.push(creature_entity);
+        all_creatures.push((creature_entity, eating_opt.is_some()));
 
         let energy_before = energy.current;
         let starving = energy.current < energy.max * 0.3;
@@ -865,6 +876,7 @@ pub fn forage_system(
         } else if !attempting {
             continue;
         }
+        spatial.query_reach_to_vec(pos.0, eat_radius, &mut nearby_buf);
 
         // Audit all eligible sources even when multiple foods overlap.
         let mut sources = 0usize;
@@ -1217,12 +1229,12 @@ pub fn forage_system(
     }
 
     // Manage Eating components: insert on creatures that started eating, remove from those that stopped.
-    for &entity in all_creatures.iter() {
+    for &(entity, was_eating) in all_creatures.iter() {
         if eating_entities.contains(&entity) {
             if !already_eating.contains(&entity) {
                 commands.entity(entity).insert(Eating { elapsed: 0.0 });
             }
-        } else {
+        } else if was_eating {
             commands.entity(entity).remove::<Eating>();
         }
     }
@@ -1932,7 +1944,7 @@ pub fn attack_system(
 
         let critical = energy.current < energy.max * 0.3;
 
-        spatial.query_nearby_to_vec(pos.0, ATTACK_RANGE, &mut nearby_buf);
+        spatial.query_reach_to_vec(pos.0, ATTACK_RANGE, &mut nearby_buf);
         let mut target_entity: Option<Entity> = None;
 
         for &other in nearby_buf.iter() {

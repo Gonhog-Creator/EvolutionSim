@@ -44,7 +44,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | MICROBE-3 | Grazers with small mouths | Limit what an animal can swallow by mouth and colony size, then repeat the colony trial with and without grazers. Later, found animals from a colony's inherited traits instead of a random genome. |
 | FLOW-1 | [Heat-driven currents](docs/research/currents.md) | Opt-in world rule. Vents drive circulation that carries heat, gases, nutrients and everything afloat. Eight paired ten-minute oceans show no effect on life beyond chance. Open: play test, longer trials with more seeds, plants that slow the water. |
 | VISUAL-1 | Lit animals, vent smoke and vector icons | Shipped, now also in the menus, side panels and inspector. Rock hides smoke and drifting motes behind its edges. Open: hand test of the toolbars and menus. |
-| PERF-1 | Water, signals and drift | Done, with bit-identical results. A crowded ocean with currents draws a typical frame in 8.4 ms instead of 16.6. Next are the animal systems: fixed brains, foraging, sensors and memory. |
+| PERF-1 | Speed of a crowded ocean | Done for water, signals, drift, the step scheduler, foraging and attacks, with bit-identical results. With currents and 500 animals at 10x, a typical frame fell from 16.6 to 8.4 ms and then from 7.0 to 3.6. Next: world physics and the visual systems. |
 | ECO-11 | Adaptation experiments | Reverse gradients and transplant clones over at least 16 paired seeds. Compare inherited trait mismatch and offspring within families against controls. Report extinction and immigration. |
 | ECO-12 | Performance and visual checks | Profile fixed updates and rendering separately at 50/200/600 plants and 500/2000/5000 animals. Report achieved counts and caps. Review selection, motion, pod sway, terrain seams and zoom with the [rubric](visual_baselines/RUBRIC.md). |
 | ECO-13 | [Vision](docs/vision.md) and [pigmentation](docs/pigmentation.md) | Compare brightness, two-band and scrambled reflectance with a no-predation control. Keep display colour independent of neural inputs. |
@@ -52,6 +52,28 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**26 December 2026, half of a crowded frame was spent passing work around (PERF-1).**
+
+- **Found by** adding up the timed systems. They came to about 1.0 ms of a 1.5 ms step, and half of the step remained with a single animal.
+- **Cause.** Bevy gave each of the step's many small systems to a thread, although they run strictly one after another. Handing them over cost more than most of them take.
+- **Choice.** The three fixed schedules now run on one thread. Loops inside a system still use every thread. This saves about 0.3 ms a step, more than every other change here together.
+- **Foraging, 135 microseconds a step, now 61. Attacks, 71, now 42.** Both looked through nine cells, 300 units across, for something within 5 to 25 units. They now read only the cells in reach, with 10 units to spare because attacks run after animals have moved. Foraging also no longer tells every animal that is not eating to stop eating.
+- **Senses, 120, now 113. Memory, 100, now 87.** Neighbours that cannot change a reading are skipped before their angle is worked out, and choosing which memory to drop works out each priority once.
+- **Tried and dropped.** A flat grid instead of a hash map for neighbours, and skipping rock probes in open water, saved about 5 microseconds together. That did not justify the code.
+- **Check.** The new `crowd_trial` keeps an ocean at 500 animals and prints a fingerprint of animals, food and water every second. Old and new builds agree on seeds 7, 42 and 314, also with real energy and living microbes switched on for two of them.
+- **Result**, medians of four alternating runs on an RTX 4070 at 1600 by 900, 500 jointed animals at 10x with currents:
+
+| Frame | Before | After |
+|---|---:|---:|
+| Typical | 7.0 ms | 3.6 ms |
+| Slowest 1% | 9.7 ms | 5.0 ms |
+
+- **The before figure is lower than the 8.4 ms below** because the processor was quiet this time and other changes landed in between. Compare only runs taken together.
+
+```sh
+JOINTED=1 CURRENTS=1 SECONDS=10 cargo test --locked --release --lib crowd_trial -- --ignored --nocapture
+```
 
 **26 December 2026, rock hides the smoke behind it (VISUAL-1).**
 

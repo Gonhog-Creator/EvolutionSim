@@ -322,19 +322,15 @@ impl CreatureMemory {
             return;
         }
         if category.len() >= max_per_category {
-            // Evict the entry with the lowest effective priority.
-            if let Some(idx) = category
-                .iter()
-                .enumerate()
-                .min_by(|a, b| {
-                    a.1.effective_priority()
-                        .partial_cmp(&b.1.effective_priority())
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .map(|(idx, _)| idx)
-            {
-                category.swap_remove(idx);
+            // Evict the first entry with the lowest effective priority.
+            let (mut weakest, mut least) = (0, f32::INFINITY);
+            for (i, kept) in category.iter().enumerate() {
+                let priority = kept.effective_priority();
+                if priority < least {
+                    (weakest, least) = (i, priority);
+                }
             }
+            category.swap_remove(weakest);
         }
         category.push(entry);
     }

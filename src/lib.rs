@@ -9,6 +9,8 @@ pub mod components;
 pub mod config;
 pub mod creature_ai;
 pub mod creature_inspect;
+#[cfg(test)]
+mod crowd_trial;
 pub mod currents;
 pub mod genome;
 pub mod jointed;

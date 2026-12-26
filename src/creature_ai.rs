@@ -282,6 +282,25 @@ pub fn sensor_system(
                     continue;
                 }
                 let dist = dist_sq.sqrt();
+                // Skip what cannot change a reading, before working out its angle:
+                // food this animal does not eat, and anything farther than what
+                // every eye already sees. An eye never sees nearer than `nearest`.
+                let edible = entry.food_fraction > 0.0
+                    && if entry.is_meat {
+                        can_eat_meat
+                    } else {
+                        can_eat_plants
+                    };
+                let eyes = 0..eye_count;
+                let beyond = |seen: &[f32; 2]| eyes.clone().all(|i| dist >= seen[i]);
+                let matters = if entry.is_creature {
+                    !beyond(&eye_creature_dist) || can_eat_meat && !beyond(&eye_food_dist)
+                } else {
+                    edible && (!beyond(&eye_food_dist) || entry.is_meat && dist < nearest_meat_dist)
+                };
+                if !matters {
+                    continue;
+                }
                 let angle = delta.y.atan2(delta.x);
                 let rel_angle = wrap_angle(angle - facing_angle);
 
@@ -766,7 +785,7 @@ pub fn neural_attack_system(
             continue;
         }
 
-        spatial.query_nearby_to_vec(pos.0, NEURAL_ATTACK_RANGE, &mut nearby_buf);
+        spatial.query_reach_to_vec(pos.0, NEURAL_ATTACK_RANGE, &mut nearby_buf);
 
         let mut attacked = false;
         for &other in nearby_buf.iter() {

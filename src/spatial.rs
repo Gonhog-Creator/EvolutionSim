@@ -88,6 +88,26 @@ impl SpatialHash {
         }
     }
 
+    /// Everything that may lie within `reach` of a point, in the same order as
+    /// `query_nearby_to_vec`, from as few cells as possible. Callers must check
+    /// the distance, because whole cells are returned. Animals move up to one
+    /// step after the cells are filled, which `SLACK` allows for.
+    pub fn query_reach_to_vec(&self, pos: Vec2, reach: f32, out: &mut Vec<Entity>) {
+        /// Far more than anything moves in one step.
+        const SLACK: f32 = 10.0;
+        out.clear();
+        let extent = Vec2::splat(reach + SLACK);
+        let (left, top) = self.world_to_cell(pos - extent);
+        let (right, bottom) = self.world_to_cell(pos + extent);
+        for y in top..=bottom {
+            for x in left..=right {
+                if let Some(entities) = self.buckets.get(&(x, y)) {
+                    out.extend_from_slice(entities);
+                }
+            }
+        }
+    }
+
     /// Same as `query_nearby` but writes into an existing buffer to avoid allocation.
     pub fn query_nearby_to_vec(&self, pos: Vec2, radius: f32, out: &mut Vec<Entity>) {
         out.clear();
@@ -308,6 +328,35 @@ pub fn rebuild_spatial_hash(
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    proptest! {
+        /// The narrow search finds what the wide one does, in the same order,
+        /// even when everything has moved a little since the cells were filled.
+        #[test]
+        fn reach_search_matches_the_wide_one(
+            things in proptest::collection::vec(
+                ((-300.0f32..300.0, -300.0f32..300.0), (-7.0f32..7.0, -7.0f32..7.0)),
+                1..80,
+            ),
+            at in (-300.0f32..300.0, -300.0f32..300.0),
+            reach in 5.0f32..25.0,
+        ) {
+            let mut hash = SpatialHash::new(100.0);
+            let mut now = HashMap::new();
+            for (i, (p, step)) in things.iter().enumerate() {
+                let entity = Entity::from_raw_u32(i as u32).unwrap();
+                hash.insert(entity, Vec2::from(*p));
+                now.insert(entity, Vec2::from(*p) + Vec2::from(*step));
+            }
+            let at = Vec2::from(at);
+            let (mut wide, mut narrow) = (Vec::new(), Vec::new());
+            hash.query_nearby_to_vec(at, reach, &mut wide);
+            hash.query_reach_to_vec(at, reach, &mut narrow);
+            wide.retain(|e| now[e].distance(at) <= reach);
+            narrow.retain(|e| now[e].distance(at) <= reach);
+            prop_assert_eq!(wide, narrow);
+        }
+    }
 
     proptest! {
         /// Entities inserted at random positions are all returned by a query
