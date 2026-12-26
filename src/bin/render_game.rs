@@ -6,6 +6,7 @@
 //! PREVIEW_AT=x,y holds the camera on a tile at the scale in PREVIEW_ZOOM.
 //! PREVIEW_ZOOM=0.2 alone selects the most central animal and shows it at that camera scale.
 //! PREVIEW_CROWD=500 keeps that many animals alive and prints frame times without vsync.
+//! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers the right panel.
 //! PREVIEW_SPEED=1 sets the simulation speed, 10 by default.
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
@@ -213,7 +214,15 @@ fn run(
     mut speed: ResMut<SimSpeed>,
     mut zones: ResMut<state::DebugZones>,
     mut welcome: ResMut<ui::onboarding::OnboardingState>,
+    mut layout: ResMut<ui::layout::UiLayout>,
+    mut menu: ResMut<state::PauseMenuOpen>,
 ) {
+    let panel = std::env::var("PREVIEW_PANEL").unwrap_or_default();
+    menu.0 = panel == "pause";
+    if panel == "layers" {
+        layout.right_panel_open = true;
+        layout.right_tab = ui::layout::RightTab::Layers;
+    }
     welcome.show_onboarding = false;
     paused.0 = false;
     speed.0 = std::env::var("PREVIEW_SPEED").map_or(10.0, |v| v.parse().unwrap());

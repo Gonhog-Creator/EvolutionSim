@@ -17,6 +17,7 @@ use crate::charts::{
 use crate::components::*;
 use crate::creature_inspect::{FollowSelected, NeuralNetData, SelectedCreature, SelectedFood};
 use crate::genome::{SpeciesId, derive_diet, genetic_complexity};
+use crate::ui::icons::{self, Icon};
 use crate::ui::layout::UiLayout;
 use crate::ui::theme;
 
@@ -282,7 +283,7 @@ fn draw_creature(
     ui.add_space(4.0);
 
     // ── Vitals ──
-    theme::section_header(ui, "Vitals");
+    theme::icon_header(ui, Icon::Heart, "Vitals");
     stat_bar(
         ui,
         "Energy",
@@ -307,7 +308,7 @@ fn draw_creature(
     ui.add_space(4.0);
 
     // ── Diet / lineage ──
-    theme::section_header(ui, "Genome");
+    theme::icon_header(ui, Icon::Genome, "Genome");
     stat_row(ui, "Diet", &format!("{:?}", derive_diet(ph.food_mask)));
     stat_row(
         ui,
@@ -329,7 +330,7 @@ fn draw_creature(
         } else {
             "Follow (F)"
         };
-        if ui.button(follow_label).clicked() {
+        if icons::button(ui, Icon::Follow, follow_label, follow_label, follow.0).clicked() {
             follow.0 = !follow.0;
         }
     });
@@ -356,7 +357,7 @@ fn draw_creature(
     ui.add_space(4.0);
 
     // ── Traits ──
-    theme::section_header(ui, "Traits");
+    theme::icon_header(ui, Icon::Traits, "Traits");
     stat_bar(
         ui,
         "Speed",
@@ -392,7 +393,7 @@ fn draw_creature(
     ui.add_space(4.0);
 
     // ── Brain graph (from NeuralNetData snapshot) ──
-    theme::section_header(ui, "Brain");
+    theme::icon_header(ui, Icon::Brain, "Brain");
     draw_brain_stats(ui, brain, nn_data);
     if nn_data.valid {
         if let Some(ref g) = nn_data.neat_genome {

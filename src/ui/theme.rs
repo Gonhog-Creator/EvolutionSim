@@ -8,6 +8,8 @@
 
 use bevy_egui::egui;
 
+use super::icons::{self, Icon};
+
 /// Parsed theme colors from `palette.yaml`, converted to egui Color32.
 #[derive(Debug, Clone, Copy)]
 pub struct ThemeColors {
@@ -212,6 +214,17 @@ pub fn retro_button(ui: &mut egui::Ui, label: &str, min_size: egui::Vec2) -> egu
     retro_button_fill(ui, label, min_size, None)
 }
 
+/// A `retro_button` with an icon at its left end.
+pub fn menu_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    min_size: egui::Vec2,
+) -> egui::Response {
+    let button = retro_button(ui, label, min_size);
+    icons::on_button(ui, button, icon)
+}
+
 /// Like `retro_button` but with an explicit fill color (e.g. green "Generate").
 pub fn retro_button_fill(
     ui: &mut egui::Ui,
@@ -250,6 +263,23 @@ pub fn section_header(ui: &mut egui::Ui, label: &str) {
             .color(colors.accent)
             .size(14.0),
     );
+    ui.separator();
+}
+
+/// A section header with an icon before the label.
+pub fn icon_header(ui: &mut egui::Ui, icon: Icon, label: &str) {
+    let colors = ThemeColors::load();
+    ui.add_space(SPACING[0]);
+    ui.horizontal(|ui| {
+        icons::show(ui, icon, colors.accent);
+        ui.label(
+            egui::RichText::new(label)
+                .strong()
+                .monospace()
+                .color(colors.accent)
+                .size(14.0),
+        );
+    });
     ui.separator();
 }
 

@@ -31,7 +31,7 @@ fn ui_gallery_system(mut ctx: EguiContexts) {
         theme::section_header(ui, "Icons");
         let ink = theme::ThemeColors::load().text;
         for side in [15.0_f32, 44.0] {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 for icon in icons::Icon::ALL {
                     let room = egui::Vec2::splat(side.max(24.0));
                     let (rect, _) = ui.allocate_exact_size(room, egui::Sense::hover());

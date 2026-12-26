@@ -12,6 +12,7 @@ use bevy_egui::{EguiContexts, egui};
 
 use crate::config::Settings;
 use crate::state::AppState;
+use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 use crate::world_gen::{SaveFileList, WorldGenState, format_datetime, random_seed};
 
@@ -147,14 +148,13 @@ pub fn main_menu_system(
                 );
                 ui.add_space(28.);
                 if let Some(f) = list.files.first() {
-                    if theme::retro_button_fill(
+                    let resume = theme::retro_button_fill(
                         ui,
                         "CONTINUE",
                         egui::vec2(240., 44.),
                         Some(egui::Color32::from_rgb(24, 91, 92)),
-                    )
-                    .clicked()
-                    {
+                    );
+                    if icons::on_button(ui, resume, Icon::Play).clicked() {
                         open_world(&mut pending, &mut next_state, &f.path);
                     }
                     ui.weak(format!("{}   ·   {}", f.name, format_datetime(f.modified)));
@@ -164,11 +164,15 @@ pub fn main_menu_system(
                     ui.colored_label(colors.danger, err);
                 }
 
-                if theme::retro_button(ui, "NEW OCEAN", egui::vec2(240.0, 38.0)).clicked() {
+                if theme::menu_button(ui, Icon::NewOcean, "NEW OCEAN", egui::vec2(240.0, 38.0))
+                    .clicked()
+                {
                     next_state.set(AppState::WorldGen);
                 }
                 ui.add_space(10.0);
-                if theme::retro_button(ui, "OCEAN ARCHIVE", egui::vec2(240.0, 38.0)).clicked() {
+                if theme::menu_button(ui, Icon::Archive, "OCEAN ARCHIVE", egui::vec2(240.0, 38.0))
+                    .clicked()
+                {
                     // Ctrl/Cmd+click opens the test-scenarios menu (dev feature).
                     if keyboard.pressed(KeyCode::ControlLeft)
                         || keyboard.pressed(KeyCode::ControlRight)
@@ -181,7 +185,7 @@ pub fn main_menu_system(
                     }
                 }
                 ui.add_space(10.0);
-                if theme::retro_button(ui, "SWIMMER LAB", egui::vec2(240., 38.))
+                if theme::menu_button(ui, Icon::Lab, "SWIMMER LAB", egui::vec2(240., 38.))
                     .on_hover_text(
                         "Explore joint-powered swimming in a separate experimental tank.",
                     )
@@ -190,7 +194,7 @@ pub fn main_menu_system(
                     next_state.set(AppState::Lab);
                 }
                 ui.add_space(10.);
-                if theme::retro_button(ui, "QUIT", egui::vec2(240.0, 38.0)).clicked() {
+                if theme::menu_button(ui, Icon::Leave, "QUIT", egui::vec2(240.0, 38.0)).clicked() {
                     exit.write(AppExit::Success);
                 }
             });

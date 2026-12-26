@@ -11,6 +11,7 @@ use bevy_egui::{EguiContexts, egui};
 
 use crate::save::{SaveDialogState, SaveRequest};
 use crate::state::{AppState, PauseMenuOpen, Paused};
+use crate::ui::icons::Icon;
 use crate::ui::settings::SettingsState;
 use crate::ui::theme;
 
@@ -37,26 +38,29 @@ pub fn pause_menu_system(
         ui.set_min_width(220.0);
         ui.vertical_centered(|ui| {
             ui.add_space(8.0);
-            if theme::retro_button(ui, "RESUME", egui::vec2(180.0, 32.0)).clicked() {
+            if theme::menu_button(ui, Icon::Play, "RESUME", egui::vec2(180.0, 32.0)).clicked() {
                 paused.0 = false;
                 menu_open.0 = false;
             }
             ui.add_space(4.0);
-            if theme::retro_button(ui, "SAVE", egui::vec2(180.0, 32.0)).clicked() {
+            if theme::menu_button(ui, Icon::Save, "SAVE", egui::vec2(180.0, 32.0)).clicked() {
                 save_dialog.open = true;
                 save_dialog.quit_after = false;
                 save_dialog.name.clear();
                 save_dialog.replace = false;
             }
             ui.add_space(4.0);
-            if theme::retro_button(ui, "SAVE & RETURN", egui::vec2(180.0, 32.0)).clicked() {
+            if theme::menu_button(ui, Icon::Home, "SAVE & RETURN", egui::vec2(180.0, 32.0))
+                .clicked()
+            {
                 save_dialog.open = true;
                 save_dialog.quit_after = true;
                 save_dialog.name.clear();
                 save_dialog.replace = false;
             }
             ui.add_space(4.0);
-            if theme::retro_button(ui, "SETTINGS", egui::vec2(180.0, 32.0)).clicked() {
+            if theme::menu_button(ui, Icon::Settings, "SETTINGS", egui::vec2(180.0, 32.0)).clicked()
+            {
                 settings.open = true;
             }
             ui.add_space(4.0);
@@ -74,7 +78,9 @@ pub fn pause_menu_system(
                 if ui.button("Cancel").clicked() {
                     *discard = false;
                 }
-            } else if theme::retro_button(ui, "MAIN MENU", egui::vec2(180.0, 32.0)).clicked() {
+            } else if theme::menu_button(ui, Icon::Leave, "MAIN MENU", egui::vec2(180.0, 32.0))
+                .clicked()
+            {
                 *discard = true;
             }
         });

@@ -41,7 +41,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | MICROBE-2 | [Colonies](docs/origins.md#colonies) | Second opt-in switch. Daughters can stay attached, share energy and move as one body. Selection reduced attachment in 15 of 16 seeds. |
 | MICROBE-3 | Grazers with small mouths | Limit what an animal can swallow by mouth and colony size, then repeat the colony trial with and without grazers. Later, found animals from a colony's inherited traits instead of a random genome. |
 | FLOW-1 | [Heat-driven currents](docs/research/currents.md) | Opt-in world rule. Vents drive circulation that carries heat, gases, nutrients and everything afloat. Eight paired ten-minute oceans show no effect on life beyond chance. Open: play test, longer trials with more seeds, plants that slow the water. |
-| VISUAL-1 | Lit animals, vent smoke and vector toolbar icons | Shipped. Open: icons in menus and side panels, smoke over rock edges, hand test of the new toolbar. |
+| VISUAL-1 | Lit animals, vent smoke and vector icons | Shipped, now also in the menus, side panels and inspector. Open: smoke over rock edges, hand test of the toolbars and menus. |
 | PERF-1 | Water, signals and drift | Done, with bit-identical results. A crowded ocean with currents draws a typical frame in 8.4 ms instead of 16.6. Next are the animal systems: fixed brains, foraging, sensors and memory. |
 | ECO-11 | Adaptation experiments | Reverse gradients and transplant clones over at least 16 paired seeds. Compare inherited trait mismatch and offspring within families against controls. Report extinction and immigration. |
 | ECO-12 | Performance and visual checks | Profile fixed updates and rendering separately at 50/200/600 plants and 500/2000/5000 animals. Report achieved counts and caps. Review selection, motion, pod sway, terrain seams and zoom with the [rubric](visual_baselines/RUBRIC.md). |
@@ -50,6 +50,19 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**26 December 2026, menus and panels use the toolbar's icons (VISUAL-1).**
+
+- **Why.** The toolbar had icons, but the main menu, pause menu, right panel and inspector sections were text only. The same picture now means the same thing on every screen.
+- **Choice.** Icons are drawn from lines and shapes, not image files, so they stay sharp at any interface scale and take the theme's colours. The two tab bars now share one list, so their order and pictures cannot drift apart.
+- **Layout.** The right panel opens 40 points wider, because its close button no longer fitted beside the tabs.
+- **Cost.** Working out an icon's shapes takes about 0.2 microseconds, and a screen shows about 20. The simulation is not touched.
+- **Not tested by hand:** clicking through the menus. They were checked in rendered pictures only.
+
+```sh
+PREVIEW_PANEL=pause cargo run --locked --release --bin render_game -- 20 pause.png
+PREVIEW_PANEL=layers cargo run --locked --release --bin render_game -- 20 layers.png
+```
 
 **26 December 2026, currents doubled the frame time of a crowded ocean, and no longer do (PERF-1).**
 

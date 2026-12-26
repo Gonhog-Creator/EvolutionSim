@@ -802,15 +802,16 @@ fn charts_window_system(
 
     egui::SidePanel::right("analytics_panel")
         .resizable(true)
-        .default_width(460.0)
+        .default_width(500.0)
         .show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                use crate::ui::layout::RightTab;
-                ui.selectable_value(&mut p.layout.right_tab, RightTab::Analytics, "Charts");
-                ui.selectable_value(&mut p.layout.right_tab, RightTab::Families, "Families");
-                ui.selectable_value(&mut p.layout.right_tab, RightTab::Journal, "Journal");
-                ui.selectable_value(&mut p.layout.right_tab, RightTab::Layers, "Layers");
-                ui.selectable_value(&mut p.layout.right_tab, RightTab::Tools, "Tools");
+                use crate::ui::{icons, layout::RightTab};
+                for (tab, icon, label) in RightTab::ALL {
+                    let on = p.layout.right_tab == tab;
+                    if icons::button(ui, icon, label, label, on).clicked() {
+                        p.layout.right_tab = tab;
+                    }
+                }
                 if ui.small_button("×").on_hover_text("Close panel").clicked() {
                     p.open.0 = false;
                     p.layout.right_panel_open = false;

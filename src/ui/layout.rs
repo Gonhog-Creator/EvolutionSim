@@ -33,6 +33,17 @@ pub enum RightTab {
     Tools,
 }
 
+impl RightTab {
+    /// Every tab in the order the toolbars show them.
+    pub const ALL: [(Self, Icon, &'static str); 5] = [
+        (Self::Journal, Icon::Journal, "Journal"),
+        (Self::Families, Icon::Family, "Families"),
+        (Self::Analytics, Icon::Chart, "Charts"),
+        (Self::Layers, Icon::Layers, "Layers"),
+        (Self::Tools, Icon::Tools, "Tools"),
+    ];
+}
+
 impl UiLayout {
     pub fn toggle_panel(&mut self, tab: RightTab, charts: &mut crate::charts::ChartsOpen) {
         let visible = !self.watch && self.right_tab == tab && (self.right_panel_open || charts.0);
@@ -127,13 +138,7 @@ pub fn layout_shell_system(
             if icons::button(ui, Icon::Inspect, "Inspector", "Inspector", open).clicked() {
                 layout.left_panel_open = !open;
             }
-            for (tab, icon, label) in [
-                (RightTab::Journal, Icon::Journal, "Journal"),
-                (RightTab::Families, Icon::Family, "Families"),
-                (RightTab::Analytics, Icon::Chart, "Charts"),
-                (RightTab::Layers, Icon::Layers, "Layers"),
-                (RightTab::Tools, Icon::Tools, "Tools"),
-            ] {
+            for (tab, icon, label) in RightTab::ALL {
                 let selected = layout.right_tab == tab && (layout.right_panel_open || charts.0);
                 if icons::button(ui, icon, label, label, selected).clicked() {
                     layout.toggle_panel(tab, &mut charts);
