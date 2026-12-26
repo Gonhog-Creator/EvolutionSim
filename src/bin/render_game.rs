@@ -1,6 +1,7 @@
 //! The complete game with its interface after a stretch of live simulation.
 //!
 //! Run with: `cargo run --release --bin render_game -- <seconds> <out.png>`
+//! PREVIEW_JOINTED, PREVIEW_MICROBES and PREVIEW_COLONIES set to 1 turn on the experimental rules.
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 use evolution_sim::state::{AppState, Paused, SimSpeed, SimStats};
@@ -49,8 +50,18 @@ fn main() {
             bevy::sprite_render::Material2dPlugin::<world_mesh::TerrainMaterial>::default(),
             lighting::EntityLightPlugin,
         ))
+        .insert_resource(jointed::JointedWorld(on("PREVIEW_JOINTED")))
+        .insert_resource({
+            let mut r = microbes::LivingMicrobes::new(on("PREVIEW_MICROBES"));
+            r.colonies = on("PREVIEW_COLONIES");
+            r
+        })
         .add_systems(Update, (run, preview::capture_preview.run_if(ready)))
         .run();
+}
+
+fn on(name: &str) -> bool {
+    std::env::var(name).as_deref() == Ok("1")
 }
 
 /// Simulated seconds to reach before the screenshot.
