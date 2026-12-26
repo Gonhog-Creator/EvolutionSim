@@ -49,6 +49,7 @@ fn main() {
         .init_resource::<analytics::AnalyticsData>()
         .insert_resource(preview::capture_after(90, out))
         .insert_resource(Until(seconds))
+        .init_resource::<Timed>()
         .add_plugins((
             camera::CameraPlugin,
             world::WorldPlugin,
@@ -80,6 +81,10 @@ fn main() {
         .add_systems(Update, (keep_crowd, time_frames).run_if(|| crowd() > 0))
         .run();
 }
+
+/// Whether the frame times have been printed.
+#[derive(Resource, Default)]
+struct Timed(bool);
 
 fn crowd() -> usize {
     std::env::var("PREVIEW_CROWD").map_or(0, |v| v.parse().unwrap())
@@ -123,13 +128,19 @@ fn time_frames(
     stats: Res<SimStats>,
     animals: Query<&ViewVisibility, With<components::Creature>>,
     skins: Query<&ViewVisibility, With<jointed::JointedSkin>>,
+    mut timings: ResMut<state::SystemTimings>,
     mut frames: Local<Vec<f32>>,
+    mut timed: ResMut<Timed>,
 ) {
     if stats.elapsed < 5.0 || frames.len() == 600 {
         return;
     }
+    if frames.is_empty() {
+        timings.take_accumulated();
+    }
     frames.push(time.delta_secs() * 1000.0);
     if frames.len() == 600 {
+        timed.0 = true;
         frames.sort_by(f32::total_cmp);
         println!(
             "frames,{} animals,{} skins on screen,median {:.2} ms,p95 {:.2} ms,p99 {:.2} ms",
@@ -139,6 +150,13 @@ fn time_frames(
             frames[570],
             frames[594]
         );
+        // Mean cost of each system per run, dearest first.
+        let mut costs: Vec<_> = timings.take_accumulated().into_iter().collect();
+        costs.sort_by_key(|(_, cost)| std::cmp::Reverse(cost.sum / cost.count.max(1)));
+        for (name, cost) in costs.iter().take(20) {
+            let mean = cost.sum.as_secs_f64() * 1e6 / f64::from(cost.count);
+            println!("cost,{name},{mean:.1} us");
+        }
     }
 }
 
@@ -150,8 +168,9 @@ fn on(name: &str) -> bool {
 #[derive(Resource)]
 struct Until(f32);
 
-fn ready(until: Res<Until>, stats: Res<SimStats>) -> bool {
-    stats.elapsed >= until.0
+fn ready(until: Res<Until>, stats: Res<SimStats>, timed: Res<Timed>) -> bool {
+    // A slow run must still report, or only the fast ones would be seen.
+    stats.elapsed >= until.0 && (timed.0 || crowd() == 0)
 }
 
 fn close_up(

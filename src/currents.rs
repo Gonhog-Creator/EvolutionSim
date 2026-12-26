@@ -16,7 +16,7 @@ use crate::components::{Corpse, Creature, FoodBud, Microbe, Position, Spore, Ste
 use crate::config::Settings;
 use crate::jointed::JointedBody;
 use crate::microbes::Cell;
-use crate::state::{AppState, DebugZones, Paused, SimSpeed};
+use crate::state::{AppState, DebugZones, Paused, SimSpeed, SystemTimings};
 use crate::world::{ALPHA_THERMAL, CONVECT_DAMPING, G, WorldGrid, flags};
 
 /// Real size of a tile. A size 1 animal is 14.4 of a tile's 20 world units long
@@ -27,6 +27,8 @@ const EVERY: u32 = 6;
 /// Over-relaxation of the pressure solve.
 const RELAX: f32 = 1.85;
 const SWEEPS: usize = 60;
+/// Fewest rows worth handing to another thread.
+const ROWS: usize = 15;
 /// Largest net flow left in a tile, in tile volumes per second.
 const TOLERANCE: f32 = 2e-5;
 /// Tiles per second. Keeps transport stable, far above speeds seen in play.
@@ -46,6 +48,97 @@ pub struct Currents {
     /// for the next solve. Saved so a reload continues exactly.
     pressure: Vec<f32>,
     ticks: u32,
+    #[serde(skip)]
+    plan: Plan,
+}
+
+/// Which tiles hold water, worked out once and reused until rock changes.
+#[derive(Debug, Default, Clone)]
+struct Plan {
+    open: Vec<bool>,
+    /// Open tiles of each checkerboard colour, in reading order.
+    colours: [Vec<Site>; 2],
+    old_right: Vec<f32>,
+    old_up: Vec<f32>,
+}
+
+/// Derived from the grid, so it says nothing about whether two flows agree.
+impl PartialEq for Plan {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// An open tile with at least one open side.
+#[derive(Debug, Clone, Copy)]
+struct Site {
+    tile: u32,
+    /// Index of its left face.
+    face: u32,
+    /// One over the number of open sides.
+    share: f32,
+    /// 1 for an open side and 0 for a closed one: left, right, top, bottom.
+    sides: [f32; 4],
+}
+
+impl Plan {
+    /// Returns whether rock or water changed.
+    fn fit(&mut self, grid: &WorldGrid) -> bool {
+        let (w, h) = (grid.width, grid.height);
+        let tiles = grid.export_tiles().2;
+        let same = self.open.len() == tiles.len()
+            && self
+                .open
+                .iter()
+                .zip(tiles)
+                .all(|(open, t)| *open == t.kind.is_water());
+        if same {
+            return false;
+        }
+        self.open = tiles.iter().map(|t| t.kind.is_water()).collect();
+        self.colours = default();
+        for i in (0..w * h).filter(|i| self.open[*i]) {
+            let (x, y) = (i % w, i / w);
+            let sides = [
+                x > 0 && self.open[i - 1],
+                x + 1 < w && self.open[i + 1],
+                y > 0 && self.open[i - w],
+                y + 1 < h && self.open[i + w],
+            ]
+            .map(|open| f32::from(u8::from(open)));
+            let count: f32 = sides.iter().sum();
+            if count > 0.0 {
+                self.colours[(x + y) % 2].push(Site {
+                    tile: i as u32,
+                    face: (y * (w + 1) + x) as u32,
+                    share: 1.0 / count,
+                    sides,
+                });
+            }
+        }
+        true
+    }
+}
+
+/// Bilinear value of a field with `across` columns at a point between samples.
+#[inline]
+fn blend(field: &[f32], across: usize, rows: usize, p: Vec2) -> f32 {
+    let p = p.clamp(Vec2::ZERO, Vec2::new(across as f32, rows as f32) - 1.0);
+    let (x, y) = (p.x as usize, p.y as usize);
+    let (x1, y1) = ((x + 1).min(across - 1), (y + 1).min(rows - 1));
+    let f = p.fract();
+    let get = |x: usize, y: usize| field[y * across + x];
+    let top = get(x, y) + (get(x1, y) - get(x, y)) * f.x;
+    let bottom = get(x, y1) + (get(x1, y1) - get(x, y1)) * f.x;
+    top + (bottom - top) * f.y
+}
+
+/// The same halfway between four samples.
+#[inline]
+fn middle(a: f32, b: f32, c: f32, d: f32) -> f32 {
+    let top = a + (b - a) * 0.5;
+    let bottom = c + (d - c) * 0.5;
+    top + (bottom - top) * 0.5
 }
 
 impl Currents {
@@ -76,6 +169,7 @@ impl Currents {
                 up: vec![0.0; w * (h + 1)],
                 pressure: vec![0.0; w * h],
                 ticks: 0,
+                plan: default(),
             };
         }
     }
@@ -90,81 +184,86 @@ impl Currents {
     }
 
     fn solve(&mut self, grid: &WorldGrid, dt: f32) {
+        use rayon::prelude::*;
         let (w, h) = (self.width, self.height);
-        let (_, _, tiles) = grid.export_tiles();
-        let open: Vec<bool> = tiles.iter().map(|t| t.kind.is_water()).collect();
+        let tiles = grid.export_tiles().2;
+        let mut plan = std::mem::take(&mut self.plan);
+        if plan.fit(grid) {
+            for (push, open) in self.pressure.iter_mut().zip(&plan.open) {
+                *push *= f32::from(u8::from(*open));
+            }
+        }
+        plan.old_right.clone_from(&self.right);
+        plan.old_up.clone_from(&self.up);
+        let (open, right, up) = (&plan.open, &plan.old_right, &plan.old_up);
+        // Start from the last answer, which is nearly right.
+        let pressure = &self.pressure;
 
         // Water carries its own motion. Trace each face back to where its
         // water came from, then push it with buoyancy and slow it with drag.
-        let old = self.clone();
         let keep = 1.0 / (1.0 + CONVECT_DAMPING * dt);
-        for y in 0..h {
-            for x in 0..=w {
-                let i = y * (w + 1) + x;
-                self.right[i] = if x > 0 && x < w && open[y * w + x - 1] && open[y * w + x] {
-                    let at = Vec2::new(x as f32, y as f32 + 0.5);
-                    old.sample(at - down(old.sample(at)) * dt).x * keep
+        let across = |(y, row): (usize, &mut [f32])| {
+            for (x, face) in row.iter_mut().enumerate() {
+                *face = if x > 0 && x < w && open[y * w + x - 1] && open[y * w + x] {
+                    let above = y * w + x - 1;
+                    let rise = middle(up[above], up[above + 1], up[above + w], up[above + w + 1]);
+                    let speed = Vec2::new(right[y * (w + 1) + x], rise);
+                    let at = Vec2::new(x as f32, y as f32 + 0.5) - down(speed) * dt;
+                    (blend(right, w + 1, h, at - Vec2::new(0.0, 0.5)) * keep + pressure[above])
+                        - pressure[above + 1]
                 } else {
                     0.0
                 };
             }
-        }
-        for y in 0..=h {
-            for x in 0..w {
+        };
+        let climb = |(y, row): (usize, &mut [f32])| {
+            for (x, face) in row.iter_mut().enumerate() {
                 let i = y * w + x;
-                self.up[i] = if y > 0 && y < h && open[i - w] && open[i] {
-                    let at = Vec2::new(x as f32 + 0.5, y as f32);
+                *face = if y > 0 && y < h && open[i - w] && open[i] {
+                    let left = (y - 1) * (w + 1) + x;
+                    let side = middle(
+                        right[left],
+                        right[left + 1],
+                        right[left + w + 1],
+                        right[left + w + 2],
+                    );
+                    let at =
+                        Vec2::new(x as f32 + 0.5, y as f32) - down(Vec2::new(side, up[i])) * dt;
                     // Only differences along a level matter. Whatever a whole
                     // level shares is balanced by pressure in the solve below.
                     let warmth = 0.5 * (tiles[i].temperature + tiles[i - w].temperature);
                     let lift = G * ALPHA_THERMAL * (warmth - 4.0) / TILE_METRES;
-                    (old.sample(at - down(old.sample(at)) * dt).y + dt * lift) * keep
+                    ((blend(up, w, h + 1, at - Vec2::new(0.5, 0.0)) + dt * lift) * keep
+                        - pressure[i - w])
+                        + pressure[i]
                 } else {
                     0.0
                 };
             }
-        }
+        };
+        // Each face reads only the old flow, so rows can go to any thread.
+        self.right
+            .par_chunks_mut(w + 1)
+            .enumerate()
+            .with_min_len(ROWS)
+            .for_each(across);
+        self.up
+            .par_chunks_mut(w)
+            .enumerate()
+            .with_min_len(ROWS)
+            .for_each(climb);
 
         // Find the pressure that leaves no net flow in any tile. Neighbours
         // always have the opposite colour, so the order cannot matter.
-        let doors: Vec<f32> = (0..w * h)
-            .map(|i| {
-                let (x, y) = (i % w, i / w);
-                let n = u8::from(x > 0 && open[i - 1])
-                    + u8::from(x + 1 < w && open[i + 1])
-                    + u8::from(y > 0 && open[i - w])
-                    + u8::from(y + 1 < h && open[i + w]);
-                if open[i] && n > 0 {
-                    1.0 / f32::from(n)
-                } else {
-                    0.0
-                }
-            })
-            .collect();
-        // Start from the last answer, which is nearly right.
-        for (i, push) in old.pressure.iter().enumerate() {
-            if doors[i] == 0.0 {
-                self.pressure[i] = 0.0;
-            } else {
-                self.spread(i % w, i / w, *push, &open);
-            }
-        }
         for _ in 0..SWEEPS {
             let mut worst = 0.0_f32;
-            for colour in 0..2 {
-                for y in 0..h {
-                    for x in (((y + colour) % 2)..w).step_by(2) {
-                        let i = y * w + x;
-                        if doors[i] == 0.0 {
-                            continue;
-                        }
-                        let excess = self.excess(x, y);
-                        worst = worst.max(excess.abs());
-                        let push = excess * doors[i] * RELAX;
-                        self.pressure[i] += push;
-                        self.spread(x, y, push, &open);
-                    }
-                }
+            for site in plan.colours.iter().flatten() {
+                let (i, face) = (site.tile as usize, site.face as usize);
+                let excess = self.right[face] - self.right[face + 1] + self.up[i + w] - self.up[i];
+                worst = worst.max(excess.abs());
+                let push = excess * site.share * RELAX;
+                self.pressure[i] += push;
+                self.spread(site, push);
             }
             if worst < TOLERANCE {
                 break;
@@ -173,51 +272,54 @@ impl Currents {
         for v in self.right.iter_mut().chain(&mut self.up) {
             *v = v.clamp(-LIMIT, LIMIT);
         }
+        self.plan = plan;
     }
 
     /// Push water out of a tile through every open side.
-    fn spread(&mut self, x: usize, y: usize, push: f32, open: &[bool]) {
-        let (w, h) = (self.width, self.height);
-        let i = y * w + x;
-        let row = y * (w + 1) + x;
-        if x > 0 && open[i - 1] {
-            self.right[row] -= push;
-        }
-        if x + 1 < w && open[i + 1] {
-            self.right[row + 1] += push;
-        }
-        if y > 0 && open[i - w] {
-            self.up[i] += push;
-        }
-        if y + 1 < h && open[i + w] {
-            self.up[i + w] -= push;
-        }
+    #[inline]
+    fn spread(&mut self, site: &Site, push: f32) {
+        let (i, face) = (site.tile as usize, site.face as usize);
+        self.right[face] -= push * site.sides[0];
+        self.right[face + 1] += push * site.sides[1];
+        self.up[i] += push * site.sides[2];
+        self.up[i + self.width] -= push * site.sides[3];
     }
 
     /// Water entering a tile minus water leaving it, in volumes per second.
+    #[cfg(test)]
     fn excess(&self, x: usize, y: usize) -> f32 {
         let (i, row) = (y * self.width + x, y * (self.width + 1) + x);
         self.right[row] - self.right[row + 1] + self.up[i + self.width] - self.up[i]
     }
 
-    /// Rate at which the flow changes a dissolved amount in one tile. Each face
-    /// carries the concentration of the tile it leaves, so nothing is created.
-    pub(crate) fn supply(&self, x: usize, y: usize, amount: impl Fn(usize) -> f32) -> f32 {
-        let w = self.width;
+    /// Speed into a tile through its left, right, top and bottom face, and the
+    /// tile each stream comes from. Water that leaves carries what the tile
+    /// itself holds, so nothing is created on the way.
+    #[inline]
+    pub(crate) fn sources(&self, x: usize, y: usize) -> ([f32; 4], [usize; 4]) {
+        let (w, h) = (self.width, self.height);
         let (i, row) = (y * w + x, y * (w + 1) + x);
-        let here = amount(i);
-        // Speed into this tile, and the tile on the other side of that face.
-        let face = |speed: f32, other: Option<usize>| {
-            if speed > 0.0 {
-                speed * other.map_or(here, &amount)
-            } else {
-                speed * here
-            }
-        };
-        face(self.right[row], (x > 0).then(|| i - 1))
-            + face(-self.right[row + 1], (x + 1 < w).then(|| i + 1))
-            + face(-self.up[i], (y > 0).then(|| i.wrapping_sub(w)))
-            + face(self.up[i + w], (y + 1 < self.height).then(|| i + w))
+        let speed = [
+            self.right[row],
+            -self.right[row + 1],
+            -self.up[i],
+            self.up[i + w],
+        ];
+        let from = |speed: f32, there: bool, j: usize| if speed > 0.0 && there { j } else { i };
+        let from = [
+            from(speed[0], x > 0, i.wrapping_sub(1)),
+            from(speed[1], x + 1 < w, i + 1),
+            from(speed[2], y > 0, i.wrapping_sub(w)),
+            from(speed[3], y + 1 < h, i + w),
+        ];
+        (speed, from)
+    }
+
+    /// Rate at which the flow changes a dissolved amount in one tile.
+    #[cfg(test)]
+    fn supply(&self, x: usize, y: usize, amount: impl Fn(usize) -> f32) -> f32 {
+        let (speed, from) = self.sources(x, y);
+        (0..4).map(|side| speed[side] * amount(from[side])).sum()
     }
 
     /// Upward speed in the middle of a tile.
@@ -229,16 +331,6 @@ impl Currents {
     /// Smooth velocity in tiles per second, right and up, at a point measured
     /// in tiles from the top left corner.
     fn sample(&self, at: Vec2) -> Vec2 {
-        let blend = |field: &[f32], across: usize, rows: usize, p: Vec2| {
-            let p = p.clamp(Vec2::ZERO, Vec2::new(across as f32, rows as f32) - 1.0);
-            let (x, y) = (p.x as usize, p.y as usize);
-            let (x1, y1) = ((x + 1).min(across - 1), (y + 1).min(rows - 1));
-            let f = p.fract();
-            let get = |x: usize, y: usize| field[y * across + x];
-            let top = get(x, y) + (get(x1, y) - get(x, y)) * f.x;
-            let bottom = get(x, y1) + (get(x1, y1) - get(x, y1)) * f.x;
-            top + (bottom - top) * f.y
-        };
         let (w, h) = (self.width, self.height);
         Vec2::new(
             blend(&self.right, w + 1, h, at - Vec2::new(0.0, 0.5)),
@@ -288,7 +380,9 @@ pub(crate) fn drift_system(
         (Afloat, Without<StemSegment>),
     >,
     mut colonies: Local<BTreeMap<u64, (Vec2, f32, [bool; 2])>>,
+    timings: Option<ResMut<SystemTimings>>,
 ) {
+    let begun = std::time::Instant::now();
     let Some(currents) = currents.filter(|c| c.enabled) else {
         return;
     };
@@ -299,6 +393,13 @@ pub(crate) fn drift_system(
     );
     let half = world * 0.5;
     let wall = |p: Vec2| p.clamp(-half, half) != p || grid.is_blocked_at(p, world.x, world.y);
+    // Everything that decides whether a point is in a wall.
+    let tile_of = |p: Vec2| {
+        (
+            grid.world_to_tile(p, world.x, world.y),
+            p.clamp(-half, half) == p,
+        )
+    };
     let colony = |cell: Option<&Cell>| cell.map(|c| c.colony).filter(|id| *id != 0);
 
     // A colony is one rigid raft, carried by the average flow around it.
@@ -332,17 +433,30 @@ pub(crate) fn drift_system(
             continue;
         }
         let step = currents.at(pos.0, world) * dt;
-        let hits = |p: Vec2| body.map_or_else(|| wall(p), |b| b.touches(pos.0, p, wall));
+        if step == Vec2::ZERO {
+            continue;
+        }
+        let shape = body.map(JointedBody::joints);
+        // A long body stops when another of its points would enter rock.
+        // Points that stay in their tile, nearly all of them, need no look.
+        let enters = |from: Vec2, to: Vec2| tile_of(from) != tile_of(to) && wall(to) && !wall(from);
+        let hits = |from: Vec2, to: Vec2| match &shape {
+            Some(points) => points.iter().any(|p| enters(from + *p, to + *p)),
+            None => wall(to),
+        };
         // Slide along walls, one axis at a time.
         let mut next = pos.0;
         for part in [Vec2::new(step.x, 0.0), Vec2::new(0.0, step.y)] {
-            if !hits(next + part) {
+            if !hits(next, next + part) {
                 next += part;
             }
         }
         if next != pos.0 {
             pos.0 = next;
         }
+    }
+    if let Some(mut timings) = timings {
+        timings.record("drift", begun.elapsed());
     }
 }
 
@@ -445,7 +559,9 @@ pub(crate) fn vent_smoke(
     mut vents: Local<Vec<Vec2>>,
     mut atlas: Local<Option<Handle<Image>>>,
     mut random: Local<Option<StdRng>>,
+    mut timings: ResMut<SystemTimings>,
 ) {
+    let begun = std::time::Instant::now();
     let Some(mut images) = images.filter(|_| currents.enabled) else {
         return;
     };
@@ -540,6 +656,7 @@ pub(crate) fn vent_smoke(
         sprite.color = Color::srgba(tint.x, tint.y, tint.z, 0.60 * density);
         sprite.custom_size = Some(tile * smoke.girth * (0.28 + 1.05 * t.sqrt()));
     }
+    timings.record("vent_smoke", begun.elapsed());
 }
 
 /// Short paths the water would follow, brighter where it moves faster.
@@ -601,6 +718,179 @@ mod tests {
     use crate::world::TileKind;
 
     const DT: f32 = 1.0 / 60.0;
+
+    /// The first, unhurried solver. The fast one must match it to the bit.
+    impl Currents {
+        fn plain_solve(&mut self, grid: &WorldGrid, dt: f32) {
+            let (w, h) = (self.width, self.height);
+            let (_, _, tiles) = grid.export_tiles();
+            let open: Vec<bool> = tiles.iter().map(|t| t.kind.is_water()).collect();
+
+            // Water carries its own motion. Trace each face back to where its
+            // water came from, then push it with buoyancy and slow it with drag.
+            let old = self.clone();
+            let keep = 1.0 / (1.0 + CONVECT_DAMPING * dt);
+            for y in 0..h {
+                for x in 0..=w {
+                    let i = y * (w + 1) + x;
+                    self.right[i] = if x > 0 && x < w && open[y * w + x - 1] && open[y * w + x] {
+                        let at = Vec2::new(x as f32, y as f32 + 0.5);
+                        old.sample(at - down(old.sample(at)) * dt).x * keep
+                    } else {
+                        0.0
+                    };
+                }
+            }
+            for y in 0..=h {
+                for x in 0..w {
+                    let i = y * w + x;
+                    self.up[i] = if y > 0 && y < h && open[i - w] && open[i] {
+                        let at = Vec2::new(x as f32 + 0.5, y as f32);
+                        // Only differences along a level matter. Whatever a whole
+                        // level shares is balanced by pressure in the solve below.
+                        let warmth = 0.5 * (tiles[i].temperature + tiles[i - w].temperature);
+                        let lift = G * ALPHA_THERMAL * (warmth - 4.0) / TILE_METRES;
+                        (old.sample(at - down(old.sample(at)) * dt).y + dt * lift) * keep
+                    } else {
+                        0.0
+                    };
+                }
+            }
+
+            // Find the pressure that leaves no net flow in any tile. Neighbours
+            // always have the opposite colour, so the order cannot matter.
+            let doors: Vec<f32> = (0..w * h)
+                .map(|i| {
+                    let (x, y) = (i % w, i / w);
+                    let n = u8::from(x > 0 && open[i - 1])
+                        + u8::from(x + 1 < w && open[i + 1])
+                        + u8::from(y > 0 && open[i - w])
+                        + u8::from(y + 1 < h && open[i + w]);
+                    if open[i] && n > 0 {
+                        1.0 / f32::from(n)
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            // Start from the last answer, which is nearly right.
+            for (i, push) in old.pressure.iter().enumerate() {
+                if doors[i] == 0.0 {
+                    self.pressure[i] = 0.0;
+                } else {
+                    self.plain_spread(i % w, i / w, *push, &open);
+                }
+            }
+            for _ in 0..SWEEPS {
+                let mut worst = 0.0_f32;
+                for colour in 0..2 {
+                    for y in 0..h {
+                        for x in (((y + colour) % 2)..w).step_by(2) {
+                            let i = y * w + x;
+                            if doors[i] == 0.0 {
+                                continue;
+                            }
+                            let excess = self.excess(x, y);
+                            worst = worst.max(excess.abs());
+                            let push = excess * doors[i] * RELAX;
+                            self.pressure[i] += push;
+                            self.plain_spread(x, y, push, &open);
+                        }
+                    }
+                }
+                if worst < TOLERANCE {
+                    break;
+                }
+            }
+            for v in self.right.iter_mut().chain(&mut self.up) {
+                *v = v.clamp(-LIMIT, LIMIT);
+            }
+        }
+
+        /// Push water out of a tile through every open side.
+        fn plain_spread(&mut self, x: usize, y: usize, push: f32, open: &[bool]) {
+            let (w, h) = (self.width, self.height);
+            let i = y * w + x;
+            let row = y * (w + 1) + x;
+            if x > 0 && open[i - 1] {
+                self.right[row] -= push;
+            }
+            if x + 1 < w && open[i + 1] {
+                self.right[row + 1] += push;
+            }
+            if y > 0 && open[i - w] {
+                self.up[i] += push;
+            }
+            if y + 1 < h && open[i + w] {
+                self.up[i + w] -= push;
+            }
+        }
+    }
+
+    #[test]
+    fn the_fast_solver_matches_the_plain_one_exactly() {
+        for seed in [42, 7, 314] {
+            let mut grid = crate::world_gen::generate_basin(seed, 120, 120);
+            let mut fast = Currents::new(true);
+            fast.fit(&grid);
+            let mut plain = fast.clone();
+            for round in 0..40 {
+                // Rock can be painted while the water moves.
+                if round == 20 {
+                    grid.tile_mut(60, 60).kind = TileKind::Stone;
+                    grid.tile_mut(30, 70).kind = TileKind::Stone;
+                }
+                fast.solve(&grid, DT * EVERY as f32);
+                plain.plain_solve(&grid, DT * EVERY as f32);
+                let bits = |f: &Currents| -> Vec<u32> {
+                    let all = f.right.iter().chain(&f.up).chain(&f.pressure);
+                    // Closed faces may differ in the sign of zero.
+                    all.map(|v| (v + 0.0).to_bits()).collect()
+                };
+                let same = bits(&fast) == bits(&plain);
+                assert!(same, "seed {seed}, round {round}");
+            }
+        }
+    }
+
+    /// Cost of each part of the water, and of the signal grid.
+    #[test]
+    #[ignore = "measurement"]
+    fn water_costs() {
+        let mut grid = crate::world_gen::generate_basin(42, 120, 120);
+        let mut flow = Currents::new(true);
+        run(&mut grid, &mut flow, 1200);
+        let mut signals = crate::world::SignalGrid::new(120, 120);
+        for i in 0..200 {
+            signals.emit(i * 37 % 120, i * 53 % 120, 1.0);
+        }
+        let solid: Vec<bool> = grid
+            .export_tiles()
+            .2
+            .iter()
+            .map(|t| t.kind.is_solid())
+            .collect();
+        let dt = DT * EVERY as f32;
+        let time = |name: &str, work: &mut dyn FnMut()| {
+            let mut spent: Vec<_> = (0..2000)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    work();
+                    t.elapsed()
+                })
+                .collect();
+            spent.sort();
+            println!("cost,{name},median {:?},p95 {:?}", spent[1000], spent[1900]);
+        };
+        let mut other = flow.clone();
+        time("solve, plain", &mut || other.plain_solve(&grid, dt));
+        let mut other = flow.clone();
+        time("solve", &mut || other.solve(&grid, dt));
+        time("signals", &mut || signals.step(&solid));
+        let mut still = grid.clone();
+        time("water, vertical only", &mut || still.physics_step(DT));
+        time("water, flowing", &mut || grid.flowing_step(DT, &mut flow));
+    }
 
     /// A closed tank with rock on all sides.
     fn tank(w: usize, h: usize) -> WorldGrid {

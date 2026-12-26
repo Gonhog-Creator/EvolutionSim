@@ -40,6 +40,9 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | MICROBE-1 | [Heritable microbes](docs/origins.md#heritable-microbes-in-the-main-ocean) | Opt-in world rule. Cells inherit a budget, pay for it and split their energy. Sixteen paired chambers show a response to selection, and 40-minute reefs still found animals. Open: play test. |
 | MICROBE-2 | [Colonies](docs/origins.md#colonies) | Second opt-in switch. Daughters can stay attached, share energy and move as one body. Selection reduced attachment in 15 of 16 seeds. |
 | MICROBE-3 | Grazers with small mouths | Limit what an animal can swallow by mouth and colony size, then repeat the colony trial with and without grazers. Later, found animals from a colony's inherited traits instead of a random genome. |
+| FLOW-1 | [Heat-driven currents](docs/research/currents.md) | Opt-in world rule. Vents drive circulation that carries heat, gases, nutrients and everything afloat. Eight paired ten-minute oceans show no effect on life beyond chance. Open: play test, longer trials with more seeds, plants that slow the water. |
+| VISUAL-1 | Lit animals, vent smoke and vector toolbar icons | Shipped. Open: icons in menus and side panels, smoke over rock edges, hand test of the new toolbar. |
+| PERF-1 | Water, signals and drift | Done, with bit-identical results. A crowded ocean with currents draws a typical frame in 8.4 ms instead of 16.6. Next are the animal systems: fixed brains, foraging, sensors and memory. |
 | ECO-11 | Adaptation experiments | Reverse gradients and transplant clones over at least 16 paired seeds. Compare inherited trait mismatch and offspring within families against controls. Report extinction and immigration. |
 | ECO-12 | Performance and visual checks | Profile fixed updates and rendering separately at 50/200/600 plants and 500/2000/5000 animals. Report achieved counts and caps. Review selection, motion, pod sway, terrain seams and zoom with the [rubric](visual_baselines/RUBRIC.md). |
 | ECO-13 | [Vision](docs/vision.md) and [pigmentation](docs/pigmentation.md) | Compare brightness, two-band and scrambled reflectance with a no-predation control. Keep display colour independent of neural inputs. |
@@ -47,6 +50,29 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**26 December 2026, currents doubled the frame time of a crowded ocean, and no longer do (PERF-1).**
+
+- **Found by** a crowd mode in the game preview: 500 jointed animals at 10x speed, with the mean cost of every system. At 10x the game runs 600 ticks a second, so each tick saved also shortens the frames that wait for it.
+- **Rule for this work: not one bit may change.** The old solver and the plain signal rule stay in the tests as references. Whole oceans from three seeds, three minutes each, print the same rows as before.
+- **Signals, 60 to 150 microseconds a tick, now 28 in the same crowd.** Each row of 120 tiles was handed to a thread, which cost more than the sums. One thread with vector code does the grid in 10 when run alone.
+- **Currents solver, 374 microseconds a solve, now 196.** It interpolated four values where two are enough, and tested for rock on every visit. Open tiles are now listed once and reused until rock changes.
+- **Water step.** Six substances each looked up the same four neighbours. They are now found once, and rows go to threads eight at a time.
+- **Drift, 109 microseconds a tick, now 82.** A body's points are worked out once, and rock is looked up only for a point that enters another tile.
+- **Result**, medians of alternating runs on an RTX 4070 at 1600 by 900:
+
+| 500 animals, 10x | Runs of each | Typical frame before | After | Slowest 1% before | After |
+|---|---:|---:|---:|---:|---:|
+| With currents | 5 | 16.6 ms | 8.4 ms | 41.0 ms | 11.4 ms |
+| Without | 3 | 8.1 ms | 6.7 ms | 12.2 ms | 9.9 ms |
+
+- **Caution.** Other work ran on the machine at times. One run in each build had hitches over 100 ms, so their cause is still open. An early version of this benchmark dropped runs that were too slow to finish. It now always reports.
+- **Next.** In the same crowd fixed brains take 209 microseconds a tick, foraging 124, sensors 111 and memory 92. They wait until the steering work in those files has landed.
+
+```sh
+PREVIEW_CROWD=500 PREVIEW_JOINTED=1 PREVIEW_CURRENTS=1 PREVIEW_SPEED=10 cargo run --locked --release --bin render_game -- 20 out.png
+cargo test --locked --release --lib water_costs -- --ignored --nocapture
+```
 
 **26 December 2026, generated oceans starved for reasons that were not ecological (JOINT-4, ENERGY-1).**
 
@@ -324,7 +350,7 @@ Goal: one framework, one theme, a Factorio/ONI-density layout: top bar, left/rig
 - [ ] Environmental intervention tools: nutrient bloom, heat vent, cold snap, meteor (god-hand), exposed in Tools tab.
 - [ ] Map editor: promote tile painter to a first-class mode with biome painting, vent/heat placement, save/load custom maps as `.map.ron`.
 - [ ] Creature editor / engineering mode.
-- [ ] Horizontal currents / advection (also drives spore drift and particles).
+- [x] Horizontal currents / advection (also drives spore drift and particles). Shipped as FLOW-1, opt-in.
 - [ ] Salinity + osmoregulation.
 - [ ] Chemical building blocks per tile (sulfide, methane, iron) feeding chemosynthesis.
 - [ ] Sound/atmosphere: ambient loops per biome, UI clicks, event stingers (bevy_audio already linked).

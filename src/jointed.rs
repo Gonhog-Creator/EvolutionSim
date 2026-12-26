@@ -189,14 +189,8 @@ impl JointedBody {
     }
 
     /// Tail tip, two hinges and mouth, relative to the center of mass.
-    fn joints(&self) -> [Vec2; 4] {
+    pub(crate) fn joints(&self) -> [Vec2; 4] {
         points(&self.body, self.unit)
-    }
-
-    /// Whether moving this pose would push another body point into rock.
-    pub(crate) fn touches(&self, from: Vec2, to: Vec2, blocked: impl Fn(Vec2) -> bool) -> bool {
-        let shape = self.joints();
-        contacts(&shape, to, &blocked) & !contacts(&shape, from, &blocked) != 0
     }
 
     pub fn mouth(&self) -> Vec2 {

@@ -662,8 +662,6 @@ impl WorldGrid {
     ) {
         use rayon::prelude::*;
 
-        self.next.clone_from_slice(&self.tiles);
-
         let w = self.width;
         let h = self.height;
         let dx2 = DX * DX;
@@ -672,22 +670,20 @@ impl WorldGrid {
         // circulates, heat spreads like nutrients and the flow does the rest.
         let d_temp = if flow.is_some() { D_NUTRIENTS } else { D_TEMP };
 
-        // Parallelize over rows. Each row writes to disjoint indices in self.next,
-        // and reads from the immutable self.tiles, so this is safe.
+        // Rows go to threads a few at a time, because a single row is too little
+        // work to be worth handing over.
         let tiles = &self.tiles;
-        // SAFETY: Cast pointer to usize so it is Send-safe, then cast back inside each thread.
-        // Each thread only writes to indices in its assigned row (disjoint ranges).
-        let next_ptr: usize = self.next.as_mut_ptr() as usize;
+        let next = self.next.par_chunks_exact_mut(w).with_min_len(8);
 
         let rows = meter.enabled().then(|| {
             (0..h)
                 .map(|_| std::sync::OnceLock::new())
                 .collect::<Vec<_>>()
         });
-        (0..h).into_par_iter().for_each(|y| {
+        next.enumerate().for_each(|(y, next)| {
             let mut water = crate::ledger::Water::default();
-            let next = next_ptr as *mut Tile;
-            for x in 0..w {
+            next.clone_from_slice(&tiles[y * w..][..w]);
+            for (x, n) in next.iter_mut().enumerate() {
                 let i = y * w + x;
 
                 if tiles[i].terrain_flags & flags::OBSTACLE != 0 {
@@ -742,48 +738,43 @@ impl WorldGrid {
                 let new_w = tw + dt * (buoyancy - CONVECT_DAMPING * tw);
                 let mut new_w = new_w.clamp(-2.0, 2.0);
 
-                // ---- Advection: vertical flow carries scalar fields ----
-                let mut adv_t = if new_w > 0.0 {
-                    new_w * (tu - tt) * inv_dx
-                } else {
-                    new_w * (tt - td) * inv_dx
-                };
-                let mut adv_o = if new_w > 0.0 {
-                    new_w * (ou - to) * inv_dx
-                } else {
-                    new_w * (to - od) * inv_dx
-                };
-                let mut adv_c = if new_w > 0.0 {
-                    new_w * (cu - tc) * inv_dx
-                } else {
-                    new_w * (tc - cd) * inv_dx
-                };
-                let mut adv_n = if new_w > 0.0 {
-                    new_w * (nu - tn) * inv_dx
-                } else {
-                    new_w * (tn - nd) * inv_dx
-                };
-                let mut adv_h = if new_w > 0.0 {
-                    new_w * (hu - th) * inv_dx
-                } else {
-                    new_w * (th - hd) * inv_dx
-                };
-                let mut adv_m = if new_w > 0.0 {
-                    new_w * (mu - tm) * inv_dx
-                } else {
-                    new_w * (tm - md) * inv_dx
-                };
-
-                if let Some(flow) = flow {
-                    let carried = |of: fn(&Tile) -> f32| -flow.supply(x, y, |j| of(&tiles[j]));
-                    adv_t = carried(|t| t.temperature);
-                    adv_o = carried(|t| t.oxygen);
-                    adv_c = carried(|t| t.co2);
-                    adv_h = carried(|t| t.h2s);
-                    adv_m = carried(|t| t.ch4);
-                    adv_n = carried(|t| t.nutrients);
+                // ---- Advection: moving water carries scalar fields ----
+                let [adv_t, adv_o, adv_c, adv_h, adv_m, adv_n] = if let Some(flow) = flow {
                     new_w = flow.rise(x, y);
-                }
+                    // Each side brings what the tile upstream of it holds.
+                    let (speed, from) = flow.sources(x, y);
+                    let from = from.map(|j| &tiles[j]);
+                    let carried = |of: fn(&Tile) -> f32| {
+                        -(speed[0] * of(from[0])
+                            + speed[1] * of(from[1])
+                            + speed[2] * of(from[2])
+                            + speed[3] * of(from[3]))
+                    };
+                    [
+                        carried(|t| t.temperature),
+                        carried(|t| t.oxygen),
+                        carried(|t| t.co2),
+                        carried(|t| t.h2s),
+                        carried(|t| t.ch4),
+                        carried(|t| t.nutrients),
+                    ]
+                } else {
+                    let lift = |here: f32, above: f32, below: f32| {
+                        if new_w > 0.0 {
+                            new_w * (below - here) * inv_dx
+                        } else {
+                            new_w * (here - above) * inv_dx
+                        }
+                    };
+                    [
+                        lift(tt, td, tu),
+                        lift(to, od, ou),
+                        lift(tc, cd, cu),
+                        lift(th, hd, hu),
+                        lift(tm, md, mu),
+                        lift(tn, nd, nu),
+                    ]
+                };
 
                 let mut new_temp = tt + dt * (d_temp * lap_t + tiles[i].heat_source - adv_t);
                 let sat = do_saturation(new_temp).max(0.001);
@@ -846,24 +837,22 @@ impl WorldGrid {
                 let p_hydro = P_ATM + rho_local * G * tiles[i].depth;
                 let p_dyn = -RHO_WATER * G * new_w * 0.1;
 
-                // SAFETY: Each thread writes to disjoint indices in its row.
-                unsafe {
-                    let n = next.add(i);
-                    (*n).temperature = new_temp;
-                    (*n).oxygen = new_o2;
-                    (*n).co2 = new_co2;
-                    (*n).h2s = new_h2s;
-                    (*n).ch4 = new_ch4;
-                    (*n).vertical_velocity = new_w;
-                    (*n).pressure = p_hydro + p_dyn;
-                    (*n).dynamic_pressure = p_dyn;
+                {
+                    n.temperature = new_temp;
+                    n.oxygen = new_o2;
+                    n.co2 = new_co2;
+                    n.h2s = new_h2s;
+                    n.ch4 = new_ch4;
+                    n.vertical_velocity = new_w;
+                    n.pressure = p_hydro + p_dyn;
+                    n.dynamic_pressure = p_dyn;
                     // Nutrients only exist in the water column; clamp them to zero on
                     // air, solid, and magma tiles so the surface never shows nutrients.
                     if tiles[i].kind.is_water() {
-                        (*n).nutrients = new_nutrients;
+                        n.nutrients = new_nutrients;
                     } else {
-                        (*n).nutrients = 0.0;
-                        (*n).nutrient_regen = 0.0;
+                        n.nutrients = 0.0;
+                        n.nutrient_regen = 0.0;
                     }
                 }
             }
@@ -939,52 +928,52 @@ impl SignalGrid {
     /// Diffuse and decay all signal cells by one step.
     /// `solid_mask` marks tiles where signals should not propagate (obstacles).
     pub fn step(&mut self, solid_mask: &[bool]) {
-        use rayon::prelude::*;
-
-        let w = self.width;
-        let h = self.height;
+        // One thread, whole rows and no branches: the compiler turns this into
+        // vector code, and handing rows to threads cost more than the sums.
+        let (w, h) = (self.width, self.height);
         let cells = &self.cells;
-
-        // Process row-by-row in parallel using par_chunks_mut on the next buffer.
-        self.next
-            .par_chunks_mut(w)
-            .enumerate()
-            .for_each(|(y, row)| {
-                for (x, row_val) in row.iter_mut().enumerate().take(w) {
-                    let i = y * w + x;
-
-                    // Don't propagate signals into solid tiles.
-                    if solid_mask[i] {
-                        *row_val = 0.0;
-                        continue;
-                    }
-
-                    let c = cells[i];
-                    let left = if x > 0 && !solid_mask[i - 1] {
-                        cells[i - 1]
-                    } else {
-                        c
-                    };
-                    let right = if x + 1 < w && !solid_mask[i + 1] {
-                        cells[i + 1]
-                    } else {
-                        c
-                    };
-                    let down = if y > 0 && !solid_mask[i - w] {
-                        cells[i - w]
-                    } else {
-                        c
-                    };
-                    let up = if y + 1 < h && !solid_mask[i + w] {
-                        cells[i + w]
-                    } else {
-                        c
-                    };
-                    let lap = (left + right + down + up - 4.0 * c) * SIGNAL_DIFFUSE;
-                    *row_val = ((c + lap) * SIGNAL_DECAY).max(0.0);
-                }
-            });
-
+        let level = |c: f32, solid: bool, near: [(f32, bool); 4]| {
+            // Past an edge, or into rock, a tile sees its own level.
+            let [left, right, down, up] = near.map(|(v, solid)| if solid { c } else { v });
+            let lap = (left + right + down + up - 4.0 * c) * SIGNAL_DIFFUSE;
+            let level = ((c + lap) * SIGNAL_DECAY).max(0.0);
+            // Traces too faint for an ordinary float are slow and mean nothing.
+            if solid || level < f32::MIN_POSITIVE {
+                0.0
+            } else {
+                level
+            }
+        };
+        for (y, out) in self.next.chunks_exact_mut(w).enumerate() {
+            let row = |y: usize| (&cells[y * w..][..w], &solid_mask[y * w..][..w]);
+            let (mid, solid) = row(y);
+            let (below, below_solid) = row(y.saturating_sub(1));
+            let (above, above_solid) = row((y + 1).min(h - 1));
+            for x in [0, w - 1] {
+                let (l, r) = (x.saturating_sub(1), (x + 1).min(w - 1));
+                let near = [
+                    (mid[l], solid[l]),
+                    (mid[r], solid[r]),
+                    (below[x], below_solid[x]),
+                    (above[x], above_solid[x]),
+                ];
+                out[x] = level(mid[x], solid[x], near);
+            }
+            // Equal lengths let the compiler drop every bounds check.
+            let n = w.saturating_sub(2);
+            if n == 0 {
+                continue;
+            }
+            let out = &mut out[1..][..n];
+            let (l, c, r) = (&mid[..n], &mid[1..][..n], &mid[2..][..n]);
+            let (sl, sc, sr) = (&solid[..n], &solid[1..][..n], &solid[2..][..n]);
+            let (d, sd) = (&below[1..][..n], &below_solid[1..][..n]);
+            let (u, su) = (&above[1..][..n], &above_solid[1..][..n]);
+            for x in 0..n {
+                let near = [(l[x], sl[x]), (r[x], sr[x]), (d[x], sd[x]), (u[x], su[x])];
+                out[x] = level(c[x], sc[x], near);
+            }
+        }
         std::mem::swap(&mut self.cells, &mut self.next);
     }
 }
@@ -1634,6 +1623,35 @@ pub(crate) fn step_world_physics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signals_spread_exactly_as_the_plain_rule_says() {
+        for (w, h) in [(1, 1), (2, 3), (3, 1), (41, 30)] {
+            let solid: Vec<bool> = (0..w * h).map(|i| i % 7 == 3).collect();
+            let mut signals = SignalGrid::new(w, h);
+            for i in (0..w * h).step_by(5) {
+                signals.emit(i % w, i / w, 0.1 + i as f32 / 97.0);
+            }
+            for _ in 0..200 {
+                let old = signals.cells.clone();
+                let near = |i: usize, there: bool, j: usize| {
+                    if there && !solid[j] { old[j] } else { old[i] }
+                };
+                signals.step(&solid);
+                for i in 0..w * h {
+                    let (x, y) = (i % w, i / w);
+                    let sum = near(i, x > 0, i.wrapping_sub(1))
+                        + near(i, x + 1 < w, i + 1)
+                        + near(i, y > 0, i.wrapping_sub(w))
+                        + near(i, y + 1 < h, i + w);
+                    let lap = (sum - 4.0 * old[i]) * SIGNAL_DIFFUSE;
+                    let plain = ((old[i] + lap) * SIGNAL_DECAY).max(0.0);
+                    let plain = if solid[i] { 0.0 } else { plain };
+                    assert_eq!(signals.cells[i].to_bits(), plain.to_bits(), "{w}x{h} {i}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_clock_agrees_with_the_sun() {
