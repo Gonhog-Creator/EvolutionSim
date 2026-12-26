@@ -32,15 +32,15 @@ Keep the Rust desktop app, map, tools, existing brain implementations and regres
 |---|---|
 | Body | Three links and two hinges. Twelve previously unused genome bytes set link lengths, widths, hinge stiffness, muscle strengths, lag and rhythm frequency. They mutate and cross over at birth. |
 | Muscles | An inherited rhythm alternates the left and right muscles. The two brain motor outputs set the tension on each side. An output of 0 gives half tension, and -1 relaxes that side completely. |
-| Movement | Water resistance on each link moves the body. No brain output or remembered target sets speed or heading. Buoyancy uses the ordinary force. |
-| Energy | Muscle work and tension are charged, scaled by body area. The two prices keep the lab's ratio to basal upkeep. The ordinary drag charge does not apply. |
+| Movement | [Real water](research/locomotion.md) at a 4 cm scale moves the body: crossflow and skin drag, and the water carried along. No brain output or remembered target sets speed or heading. Buoyancy uses the ordinary force. |
+| Energy | Muscle work and tension are charged at a price converted from joules and measured fish metabolism. The ordinary drag charge does not apply. |
 | Contact | No joint, mouth or tail tip may enter rock. Contact only removes motion, with sliding friction of 0.5. |
 | Feeding and attacks | Reach is measured from the mouth instead of the body center. |
 | Senses | Facing follows the head. The clock input reports the stroke and the turn input reports head rotation. |
 
 Friction is needed. Without it, a relaxed body pressed against the floor crept sideways for free, because angled links turn a downward push into travel. `walls_stop_every_body_point_and_add_no_motion` found this.
 
-**Thirty ten-minute reefs.** These are the six reference and 24 held-out seeds, with the same founders and habitat for both rules. No price or speed was tuned to these results. [Rows](../experiments/reef/jointed/results.csv).
+**First version: thirty ten-minute reefs.** These rows and the two results below used the lab's simple water and a muscle too weak for its rhythm. The new stroke comes after them. These are the six reference and 24 held-out seeds, with the same founders and habitat for both rules. No price or speed was tuned to these results. [Rows](../experiments/reef/jointed/results.csv).
 
 | Total over 30 seeds | Ordinary | Jointed | Seeds up / down |
 |---|---:|---:|---:|
@@ -67,9 +67,36 @@ Heritable beat scrambled in 11 of 23 usable seeds, with a sign-test p of 1.0. Ne
 
 Two follow-ups asked whether [faster founders leave more descendants](../experiments/reef/jointed/founders.py). They did not, with food everywhere (p 0.17) or with food in patches that can be emptied (p 0.95). Smaller founders did better with food everywhere (p 0.002), whether or not they swam with their own gait.
 
-**The bodies are too slow for swimming to pay.** Of 1,536 random founders, a typical one covers 0.6 world units per second and needs about half a minute to cross a tile. The fastest covers about 3. A typical stroke moves the body about 3% of its length, while fish commonly manage half a body length or more. The energy audit points the same way: over 90% of the reef's nutrient inflow was lost because the water was already full. Fix the stroke before repeating this test.
+**The first bodies were too slow for swimming to pay.** Of 1,536 random founders, a typical one covers 0.6 world units per second and needs about half a minute to cross a tile. The fastest covers about 3. A typical stroke moves the body about 3% of its length, while fish commonly manage half a body length or more. The energy audit points the same way: over 90% of the reef's nutrient inflow was lost because the water was already full.
 
-**Limits.** All bodies have three links of equal mass, whatever their length. Animals do not collide with each other. Juveniles use adult mechanics and only look smaller. Larger animals swim proportionally faster because the model has no size-dependent time scale. Contact checks cover the four body points, not the skin between them. The brain feels its stroke and head rotation, but not each hinge. Fin and tail genes from the ordinary body plan have no effect on swimming.
+**New water and muscle.** The stroke now follows [published measurements](research/locomotion.md). The best bodies swim like slow eels, about one body length per second for half of upkeep. A typical founder moves four times further per stroke. The same 30 seeds, ten minutes each, with old and [real energy budgets](research/energetics.md). [Rows](../experiments/reef/jointed/water_and_energy.csv).
+
+| Total over 30 seeds | Ordinary, old energy | Ordinary, real energy | Jointed, old energy | Jointed, real energy |
+|---|---:|---:|---:|---:|
+| Living animals | 5,382 | 2,576 | 7,811 | 5,741 |
+| Original roots left of 1,920 | 101 | 51 | 168 | 142 |
+| Offspring | 13,290 | 8,297 | 16,222 | 12,437 |
+| Deaths from starvation | 9,767 | 9,843 | 9,091 | 7,883 |
+| Deaths from age | 453 | 229 | 1,160 | 807 |
+| New founders from microbes | 424 | 2,433 | 20 | 92 |
+
+Jointed animals went from 1,569 with the first stroke to 7,811, and now outnumber ordinary ones. Many reefs sit at the cap of 300, so these totals understate the difference. Real energy lowers living animals in both kinds of world (6 seeds up and 20 down for ordinary, 5 and 15 for jointed). In ordinary worlds it also brings six times as many new founders, which hides the loss of older families. Prefer it together with jointed swimmers.
+
+**Swimming still did not adapt.** The JOINT-2 trial was repeated with the same seeds, arms, measure and test. [Rows](../experiments/reef/jointed/adaptation_water.csv).
+
+| Forward speed in still water, links per second | Founders | After 30 minutes |
+|---|---:|---:|
+| Heritable | 0.016 | 0.007 |
+| No gait mutation | 0.016 | -0.009 |
+| Scrambled gait | 0.016 | 0.229 |
+
+Heritable beat scrambled in 8 of 23 usable seeds, p 0.21. By then each reef descends from one to six founders, so a few families set each average. The scrambled gain is that kind of luck, because those animals never use their own gait. The cost of swimming fell in every arm, including the controls, so that is not adaptation of the stroke either. Runs passed about 13 generations and most sat at the population cap.
+
+So slow bodies were not the whole reason. The next suspect is the habitat. In three audited jointed reefs, 94 to 95% of the nutrient inflow was still lost at the ceiling, so food is nearly everywhere and an animal gains little by travelling.
+
+The founder follow-ups gave one weak hint. With food everywhere, founders with a faster forward stroke left living families slightly more often (p 0.018). The scrambled control, where such a link can only be chance, gave p 0.018 and 0.04 for two other traits, and patchy food did not repeat it (p 0.41). Treat it as unproven.
+
+**Limits.** All bodies have three links of equal mass, whatever their length. Animals do not collide with each other. Juveniles use adult mechanics and only look smaller. Three stiff links cannot carry a full body wave, which probably keeps the best stroke below that of real eels. Contact checks cover the four body points, not the skin between them. The brain feels its stroke and head rotation, but not each hinge. Fin and tail genes from the ordinary body plan have no effect on swimming.
 
 ## Decisions about biology
 

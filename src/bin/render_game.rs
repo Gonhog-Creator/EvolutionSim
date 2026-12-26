@@ -1,7 +1,7 @@
 //! The complete game with its interface after a stretch of live simulation.
 //!
 //! Run with: `cargo run --release --bin render_game -- <seconds> <out.png>`
-//! PREVIEW_JOINTED, PREVIEW_MICROBES and PREVIEW_COLONIES set to 1 turn on the experimental rules.
+//! PREVIEW_JOINTED, PREVIEW_ENERGY, PREVIEW_MICROBES and PREVIEW_COLONIES set to 1 turn on the experimental rules.
 //! PREVIEW_ZOOM=0.2 selects the most central animal and shows it at that camera scale.
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
@@ -52,6 +52,7 @@ fn main() {
             lighting::EntityLightPlugin,
         ))
         .insert_resource(jointed::JointedWorld(on("PREVIEW_JOINTED")))
+        .insert_resource(budget::RealEnergy(on("PREVIEW_ENERGY")))
         .insert_resource({
             let mut r = microbes::LivingMicrobes::new(on("PREVIEW_MICROBES"));
             r.colonies = on("PREVIEW_COLONIES");
