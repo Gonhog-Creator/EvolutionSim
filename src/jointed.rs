@@ -1,9 +1,9 @@
-//! Articulated animals in the main ocean, using the Swimmer Lab mechanics.
+//! Articulated animals in the main ocean, built like the Swimmer Lab body.
 //!
 //! A world picks one movement rule when it is created. Under `JointedWorld`
 //! every animal is a three-link body. Its brain sets the tension of the left
 //! and right muscles, an inherited rhythm alternates them, and water resistance
-//! on each link decides where the body goes. Nothing here assigns a velocity
+//! on each link decides where the body goes. `stroke` holds the water and muscle. Nothing here assigns a velocity
 //! from a brain output. Muscle work and tension are billed to stored energy.
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Aabb;
@@ -23,6 +23,7 @@ use crate::genome::{Genome, Phenotype};
 use crate::lab::Swimmer;
 use crate::lineage::Lineage;
 use crate::state::SystemTimings;
+use crate::stroke::{self, Water};
 use crate::world::WorldGrid;
 
 /// Movement rule of the current world. Saved, and off in older saves.
@@ -33,12 +34,19 @@ const SUBSTEPS: usize = 2;
 const DT: f64 = crate::lab::SWIMMER_DT;
 /// World length of one reference link, as a share of the adult body width.
 const LINK: f32 = 0.6;
-/// The lab charges 0.00017 per unit of work and 0.0002 per unit of tension
-/// against upkeep of 0.007 per second. Desktop upkeep averages 0.275 per second
-/// at size 1, so both prices are scaled by the same ratio.
-const UPKEEP_RATIO: f64 = 0.275 / 0.007;
-const WORK_COST: f64 = 0.00017 * UPKEEP_RATIO;
-const TENSION_COST: f64 = 0.0002 * UPKEEP_RATIO;
+/// Body width in world units of the 4 cm animal that `stroke` calls size 1.
+const REFERENCE: f32 = 8.0;
+/// Energy per unit of muscle work at size 1. The unit is 2.98e-8 J. Muscle
+/// turns a fifth of its fuel into work. A resting fish of this mass, 0.50 g,
+/// uses 2.9e-4 W, which stands for the desktop upkeep of 0.275 per second.
+/// The full derivation is in `docs/research/locomotion.md`.
+const WORK_COST: f64 = 2.98e-8 / 0.2 * (0.275 / 2.9e-4);
+/// Energy per unit of torque held for a second, in the lab's ratio to work.
+const TENSION_COST: f64 = WORK_COST * 0.0002 / 0.00017;
+/// How the work price grows with body size. Joules grow as length to the
+/// fifth power. Real upkeep grows as length to the 2.25 and desktop upkeep as
+/// size to the 0.75, so this keeps swimming in proportion to upkeep.
+const WORK_SCALE: f64 = 5.0 - 2.25 + 0.75;
 /// Sliding friction between skin and rock.
 const FRICTION: f64 = 0.5;
 /// Head rotation, in radians per second, reported to the brain as a full turn.
@@ -63,16 +71,16 @@ impl Gait {
             lengths: [g[0], g[1], g[2]].map(|v| map(v, 0.72, 1.35)),
             widths: [g[3], g[4], g[5]].map(|v| map(v, 0.65, 1.45)),
             stiffness: [g[6], g[7]].map(|v| map(v, 0.75, 1.30)),
-            strength: [g[8], g[9]].map(|v| v * 8.0),
+            strength: [g[8], g[9]].map(|v| v * 200.0),
             // 256 steps around the circle, so mutation can wrap.
             lag: g[10] * 255.0 / 256.0 * TAU,
-            frequency: map(g[11], 0.5, 2.0),
+            frequency: map(g[11], 0.5, 4.0),
         }
     }
 
-    /// Torque at each hinge. The rhythm pulls the left muscle on one half of
+    /// Effort at each hinge. The rhythm pulls the left muscle on one half of
     /// the stroke and the right muscle on the other.
-    fn torque(&self, phase: f64, left: f64, right: f64) -> [f64; 2] {
+    fn effort(&self, phase: f64, left: f64, right: f64) -> [f64; 2] {
         let pull = |angle: f64| {
             let wave = angle.sin();
             wave * if wave > 0.0 { left } else { right }
@@ -99,6 +107,9 @@ pub struct JointedBody {
     pub phase: f64,
     /// World units per reference link.
     pub unit: f32,
+    water: Water,
+    /// Energy per unit of work for this body size.
+    price: f64,
 }
 
 /// Saved state. The skeleton is decoded again from the genome.
@@ -114,7 +125,11 @@ pub struct Pose {
 impl JointedBody {
     pub fn new(genome: &Genome, heading: f64) -> Self {
         let gait = Gait::decode(genome);
+        let width = (8.0 * genome.decode().size).clamp(4.0, 24.0);
+        let size = f64::from(width / REFERENCE);
         Self {
+            water: Water::around(size),
+            price: size.powf(WORK_SCALE),
             body: Swimmer {
                 angles: [heading; 3],
                 lengths: gait.lengths,
@@ -124,7 +139,7 @@ impl JointedBody {
             },
             gait,
             phase: 0.0,
-            unit: (8.0 * genome.decode().size).clamp(4.0, 24.0) * LINK,
+            unit: width * LINK,
         }
     }
 
@@ -140,7 +155,7 @@ impl JointedBody {
     #[cfg(test)]
     pub(crate) fn with_gait_of(&self, genome: &Genome) -> Self {
         let mut body = Self::new(genome, self.body.angles[2]);
-        body.unit = self.unit;
+        (body.unit, body.water, body.price) = (self.unit, self.water, self.price);
         body
     }
 
@@ -208,17 +223,18 @@ impl JointedBody {
         (self.body.omega[2] / FULL_TURN).clamp(-1.0, 1.0) as f32
     }
 
-    /// Run the muscles for one tick. Returns the energy spent per unit of
-    /// squared body size.
+    /// Run the muscles for one tick. Returns the energy spent.
     fn stroke(&mut self, left: f64, right: f64) -> f64 {
         let mut cost = 0.0;
+        let turn = TAU * self.gait.frequency * DT;
         for _ in 0..SUBSTEPS {
-            let torque = self.gait.torque(self.phase, left, right);
-            self.phase = (self.phase + TAU * self.gait.frequency * DT) % TAU;
-            cost += WORK_COST * self.body.step(torque)
-                + TENSION_COST * DT * (torque[0].abs() + torque[1].abs());
+            let effort =
+                [0.0, 0.5].map(|part| self.gait.effort(self.phase + part * turn, left, right));
+            let [work, held] = stroke::step(&mut self.body, &self.water, effort, DT);
+            self.phase = (self.phase + turn) % TAU;
+            cost += WORK_COST * work + TENSION_COST * held;
         }
-        cost
+        cost * self.price
     }
 }
 
@@ -238,7 +254,7 @@ fn points(body: &Swimmer, unit: f32) -> [Vec2; 4] {
 pub struct SwimTrial {
     /// Links per second toward the head. Negative means tail first.
     pub speed: f64,
-    /// Energy per second for a body of size 1.
+    /// Energy per second at the body's own size.
     pub cost: f64,
     /// Head rotation in radians per second when only the left side pulls.
     pub turn: f64,
@@ -356,8 +372,7 @@ pub(crate) fn swim_system(
                 lift,
                 |p| grid.is_blocked_at(p, w, h),
             );
-            // Muscle mass follows body area.
-            energy.current -= cost as f32 * ph.0.size * ph.0.size;
+            energy.current -= cost as f32;
             pos.0 = pos.0.clamp(Vec2::new(-w, -h) * 0.5, Vec2::new(w, h) * 0.5);
             vel.0 = Vec2::new(jointed.body.vx as f32, jointed.body.vy as f32) * jointed.unit;
         });
@@ -579,9 +594,15 @@ mod tests {
         assert_eq!(run(&mut still, RELAXED, 600), (Vec2::ZERO, 0.0));
         let mut moving = JointedBody::new(&genome(), 0.7);
         run(&mut moving, [1.0; 2], 300);
-        assert!(moving.body.vx.hypot(moving.body.vy) > 0.01);
-        assert_eq!(run(&mut moving, RELAXED, 1200).1, 0.0);
-        assert!(moving.body.vx.hypot(moving.body.vy) < 1e-4);
+        // Water this thin lets a body glide, so it slows for a long time.
+        let mut speed = moving.body.vx.hypot(moving.body.vy);
+        assert!(speed > 0.01);
+        for _ in 0..4 {
+            assert_eq!(run(&mut moving, RELAXED, 1200).1, 0.0);
+            let now = moving.body.vx.hypot(moving.body.vy);
+            assert!(now < 0.8 * speed, "{speed} to {now}");
+            speed = now;
+        }
     }
 
     #[test]
@@ -683,5 +704,84 @@ mod tests {
         let mut damaged = a.pose();
         damaged.omega[1] = f64::NAN;
         assert!(JointedBody::from_save(&genome(), damaged).is_none());
+    }
+
+    /// What random founders do, and what the best body of this kind can do.
+    /// Prints speed in body lengths per second and per stroke, and power as a
+    /// multiple of upkeep. Run with `-- --ignored --nocapture stroke_survey`.
+    #[test]
+    #[ignore = "measurement"]
+    fn stroke_survey() {
+        use rand::RngExt;
+        let measure = |g: [u8; 12]| {
+            let mut genome = genome();
+            genome.set_gait_bytes(g);
+            let gait = Gait::decode(&genome);
+            let mut trial = SwimTrial::run(&genome);
+            let body = JointedBody::new(&genome, 0.0);
+            trial.cost /= body.price;
+            let speed = trial.speed / gait.lengths.iter().sum::<f64>();
+            [
+                speed,
+                speed / gait.frequency,
+                trial.cost / 0.275,
+                gait.frequency,
+            ]
+        };
+        let mut rng = StdRng::seed_from_u64(9);
+        println!("kind,speed,stride,power,hz");
+        for _ in 0..1536 {
+            let [v, s, p, f] = measure(rng.random());
+            println!("founder,{v:.4},{s:.4},{p:.4},{f:.3}");
+        }
+        // Differential evolution, several goals, each in its own thread.
+        let measure = &measure;
+        std::thread::scope(|scope| {
+            for (n, name) in ["stride", "speed", "transport"].into_iter().enumerate() {
+                for seed in 0..3u64 {
+                    scope.spawn(move || {
+                        let score = |m: [f64; 4]| match n {
+                            0 => m[1],
+                            1 => m[0],
+                            _ => m[0] / (1.0 + m[2]),
+                        };
+                        let mut rng = StdRng::seed_from_u64(seed);
+                        let mut pool: Vec<([u8; 12], [f64; 4])> = (0..48)
+                            .map(|_| {
+                                let g = rng.random();
+                                (g, measure(g))
+                            })
+                            .collect();
+                        for _ in 0..60 {
+                            for i in 0..pool.len() {
+                                let [a, b, c] =
+                                    [0; 3].map(|_| pool[rng.random_range(0..pool.len())].0);
+                                let mut g = pool[i].0;
+                                for k in 0..12 {
+                                    if rng.random_bool(0.8) {
+                                        let v = f64::from(a[k])
+                                            + 0.6 * (f64::from(b[k]) - f64::from(c[k]));
+                                        g[k] = if k == 10 {
+                                            v.rem_euclid(256.0) as u8
+                                        } else {
+                                            v.clamp(0.0, 255.0) as u8
+                                        };
+                                    }
+                                }
+                                let m = measure(g);
+                                if score(m) > score(pool[i].1) {
+                                    pool[i] = (g, m);
+                                }
+                            }
+                        }
+                        let (g, [v, s, p, f]) = pool
+                            .into_iter()
+                            .max_by(|a, b| score(a.1).total_cmp(&score(b.1)))
+                            .unwrap();
+                        println!("best {name},{v:.4},{s:.4},{p:.4},{f:.3},{g:?}");
+                    });
+                }
+            }
+        });
     }
 }
