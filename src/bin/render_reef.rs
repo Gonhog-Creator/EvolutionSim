@@ -7,6 +7,7 @@ use evolution_sim::components::{
 };
 use evolution_sim::config::Settings;
 use evolution_sim::genome::Genome;
+use evolution_sim::jointed::{JointedBody, bend_skins, grow_skins};
 use evolution_sim::plants::{PreviewGrowthStage, RngWrapper, dress_stems, spawn_plant_preview};
 use evolution_sim::preview::{capture_after, preview_app};
 use evolution_sim::sim::spawn_body_plan_segments;
@@ -47,7 +48,15 @@ fn main() {
             Startup,
             (spawn_terrain_meshes, spawn_sky_and_border, populate).chain(),
         )
-        .add_systems(Update, (spawn_body_plan_segments, dress_stems))
+        .add_systems(
+            Update,
+            (
+                spawn_body_plan_segments,
+                grow_skins,
+                bend_skins,
+                dress_stems,
+            ),
+        )
         .run();
 }
 
@@ -69,6 +78,8 @@ fn populate(
             settings.simulation.world_height * 0.5 - (y as f32 + 0.5) * tile,
         )
     };
+    // PREVIEW_JOINTED=1 shows articulated animals instead.
+    let jointed = std::env::var_os("PREVIEW_JOINTED").is_some();
     let mut rng = StdRng::seed_from_u64(9);
     for (index, (biome, species)) in VIEWS.into_iter().enumerate() {
         let open = |x: usize, y: usize| {
@@ -115,6 +126,17 @@ fn populate(
             }
             let genome = Genome::from_rng(&mut rng);
             let phenotype = genome.decode();
+            if jointed {
+                let mut body = JointedBody::new(&genome, i as f64 * 0.7 - 1.0);
+                body.swim_in_place(40 + i * 7);
+                commands.spawn((
+                    Creature,
+                    body,
+                    CreaturePhenotype(phenotype),
+                    Transform::from_translation(to_world(x, y).extend(1.5)),
+                ));
+                continue;
+            }
             let [r, g, b] = phenotype.color;
             commands.spawn((
                 Creature,

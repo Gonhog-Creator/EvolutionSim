@@ -2,16 +2,19 @@
 //!
 //! Presentation only. Sprites are tinted in the render world, after
 //! extraction, because saves and body-part spawning read `Sprite::color`.
-use bevy::asset::AssetId;
+use bevy::asset::{AssetId, RenderAssetUsages};
+use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 use bevy::reflect::TypePath;
-use bevy::render::render_resource::AsBindGroup;
+use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
 use bevy::sprite_render::{
     AlphaMode2d, ExtractedSprites, Material2d, Material2dPlugin, SpriteSystems,
 };
 
-use crate::components::{CreaturePartTextures, FoodBud, PlantBase, PlantSpecies, StemSegment};
+use crate::components::{
+    CreaturePartTextures, FoodBud, PlantBase, PlantGlow, PlantSpecies, StemSegment,
+};
 use crate::config::Settings;
 use crate::world::WorldGrid;
 use crate::world_mesh::TerrainMaps;
@@ -27,7 +30,11 @@ pub struct EntityLightPlugin;
 impl Plugin for EntityLightPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(Material2dPlugin::<PlantMaterial>::default())
-            .add_systems(PostUpdate, light_plants);
+            .add_systems(PostUpdate, light_plants)
+            .add_observer(add_bloom)
+            .add_observer(soften_glow);
+        // Worlds can spawn before any startup schedule, so do not wait for one.
+        app.init_resource::<Halo>();
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.init_resource::<SpriteLight>().add_systems(
                 ExtractSchedule,
@@ -36,6 +43,71 @@ impl Plugin for EntityLightPlugin {
                     .after(SpriteSystems::ExtractSprites),
             );
         }
+    }
+}
+
+/// Let lava, crystals and light organs spill onto their surroundings. Only
+/// colours brighter than white bloom, so lit rock and animals stay crisp.
+fn add_bloom(camera: On<Add, Camera2d>, mut commands: Commands) {
+    commands.entity(camera.entity).insert((
+        bevy::render::view::Hdr,
+        Bloom {
+            intensity: 0.30,
+            low_frequency_boost: 0.55,
+            prefilter: BloomPrefilter {
+                threshold: 0.95,
+                threshold_softness: 0.25,
+            },
+            composite_mode: BloomCompositeMode::Additive,
+            ..Bloom::NATURAL
+        },
+    ));
+}
+
+/// Soft round falloff shared by all glow sprites.
+#[derive(Resource)]
+struct Halo(Handle<Image>);
+
+fn halo_image() -> Image {
+    const SIZE: u32 = 64;
+    let data = (0..SIZE * SIZE)
+        .flat_map(|i| {
+            let p = Vec2::new((i % SIZE) as f32, (i / SIZE) as f32) + 0.5;
+            let r = (p / SIZE as f32 * 2.0 - 1.0).length().min(1.0);
+            let fade = (1.0 - r * r).powi(3);
+            [255, 255, 255, (fade * 255.0).round() as u8]
+        })
+        .collect();
+    Image::new(
+        Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
+}
+
+impl FromWorld for Halo {
+    fn from_world(world: &mut World) -> Self {
+        let image = halo_image();
+        Self(world.resource_mut::<Assets<Image>>().add(image))
+    }
+}
+
+/// Glow sprites are spawned as plain colour, which would draw a square.
+fn soften_glow(
+    glow: On<Add, PlantGlow>,
+    halo: Res<Halo>,
+    mut sprites: Query<&mut Sprite, With<PlantGlow>>,
+) {
+    if let Ok(mut sprite) = sprites.get_mut(glow.entity) {
+        sprite.image = halo.0.clone();
+        // The falloff hides most of the sprite, so let it reach further.
+        sprite.custom_size = sprite.custom_size.map(|size| size * 2.4);
     }
 }
 
@@ -75,10 +147,15 @@ type PlantPart = (
 );
 type UnlitPlantPart = (
     With<MeshMaterial2d<ColorMaterial>>,
-    Or<(With<StemSegment>, With<PlantBase>, With<FoodBud>)>,
+    Or<(
+        With<StemSegment>,
+        With<PlantBase>,
+        With<FoodBud>,
+        With<crate::jointed::JointedSkin>,
+    )>,
 );
 
-/// Move new plant parts onto the shared lit materials. Without terrain light,
+/// Move new plant parts and jointed animals onto the shared lit materials. Without terrain light,
 /// as in isolated previews, they keep their original material.
 fn light_plants(
     mut commands: Commands,
@@ -168,6 +245,7 @@ fn extract_light(
     grid: Extract<Option<Res<WorldGrid>>>,
     settings: Extract<Option<Res<Settings>>>,
     organs: Extract<Option<Res<CreaturePartTextures>>>,
+    halo: Extract<Option<Res<Halo>>>,
 ) {
     let (Some(maps), Some(grid), Some(settings)) = (&*maps, &*grid, &*settings) else {
         field.version = None;
@@ -196,6 +274,9 @@ fn extract_light(
         field
             .glowing
             .extend([organs.gland.id(), organs.glow_spot.id()]);
+    }
+    if let Some(halo) = &*halo {
+        field.glowing.push(halo.0.id());
     }
 }
 
@@ -263,6 +344,35 @@ mod tests {
         for z in [0.02, 0.4, 0.5, 1.0] {
             assert!(is_lit_layer(z));
         }
+    }
+
+    #[test]
+    fn plant_glow_is_round_and_fades_out_before_its_edge() {
+        let halo = halo_image();
+        let alpha = |x: u32, y: u32| halo.get_color_at(x, y).unwrap().alpha();
+        assert!(alpha(32, 32) > 0.95);
+        for (x, y) in [(0, 0), (63, 0), (0, 32), (63, 32), (32, 0)] {
+            assert!(alpha(x, y) < 0.01);
+        }
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_resource::<Halo>()
+            .add_observer(soften_glow);
+        let plant = Entity::PLACEHOLDER;
+        let glow = app
+            .world_mut()
+            .spawn((
+                PlantGlow { plant },
+                Sprite::from_color(Color::WHITE, Vec2::ONE),
+            ))
+            .id();
+        let expected = app.world().resource::<Halo>().0.id();
+        assert_eq!(
+            app.world().get::<Sprite>(glow).unwrap().image.id(),
+            expected
+        );
     }
 
     #[test]

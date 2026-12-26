@@ -4,13 +4,16 @@ use evolution_sim::components::{FoodTextures, PlantSpecies, PlantTextures};
 use evolution_sim::config::Settings;
 use evolution_sim::plants::{PreviewGrowthStage, RngWrapper, spawn_plant_preview};
 use evolution_sim::preview::{capture_after, preview_app};
+use evolution_sim::world_mesh::TerrainMaps;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 fn main() {
     let settings = Settings::default();
     let mut app = preview_app("Plant Preview", 1920, 1080, Color::srgb(0.02, 0.05, 0.10));
+    let light = TerrainMaps::even(&mut app.world_mut().resource_mut::<Assets<Image>>());
     app.insert_resource(settings)
+        .insert_resource(light)
         .insert_resource(capture_after(50, "test_output/plants.png"))
         .add_systems(Update, evolution_sim::plants::dress_stems)
         .add_systems(Startup, (spawn_plants, frame_plants).chain())

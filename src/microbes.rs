@@ -1,0 +1,1073 @@
+//! Heritable microbes, an opt-in rule for a whole ocean.
+//!
+//! The simple microbes in `sim::microbe_system` are a food background: they
+//! pay no upkeep and have no genes. Under `LivingMicrobes` every cell carries
+//! genes, pays for what it builds, and splits its own energy between two
+//! daughters. Nothing scores a cell. A family grows if its members collect
+//! more than they spend before something kills them.
+//!
+//! With `colonies` on, a sixth gene makes daughters stay attached. Attached
+//! cells share energy and move as one body whose push is the sum of theirs and
+//! whose drag grows with its radius. Any gain or loss follows from that.
+//!
+//! Random numbers come from the world seed, the cell's ID and its age, never
+//! from `SimRng`. A cell's luck is then independent of entity order, and a
+//! loaded ocean continues exactly.
+use crate::{
+    components::*,
+    config::Settings,
+    sim::pulse_rank,
+    state::SimStats,
+    world::{LightGrid, WorldGrid},
+};
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+/// Shared with the simple microbes: living cells stop dividing at this count.
+pub const CELL_CAP: usize = 500;
+/// Energy per second from one unit of light if the whole budget harvests it.
+const LIGHT_YIELD: f32 = 0.1;
+/// Share of a tile's nutrients an all-uptake cell takes per second.
+const UPTAKE: f32 = 0.2;
+/// Energy per unit of tile nutrients. Animals grazing a tile get the same.
+const NUTRIENT_YIELD: f32 = 12.0;
+/// Energy per second spent on staying alive.
+const UPKEEP: f32 = 0.05;
+/// Extra energy per second for running an all-motor cell.
+const MOTOR_COST: f32 = 0.2;
+/// World units per second of an all-motor cell.
+const MOTOR_SPEED: f32 = 60.0;
+/// Budget weight every cell spends on parts that earn nothing.
+const HOUSEKEEPING: f32 = 64.0;
+/// Turns per second with no sensory signal.
+const TUMBLE_RATE: f32 = 0.5;
+/// How strongly an all-sensor cell reacts to a relative change in income.
+/// Crossing a few percent of a gradient is enough to matter, as in bacteria.
+const SENSE_GAIN: f32 = 400.0;
+/// Seconds of income a cell remembers.
+const MEMORY: f32 = 2.0;
+/// Chance per second of dying from causes outside the model.
+const HAZARD: f32 = 1.0 / 400.0;
+/// Random drift in world units per square root of a second.
+const DRIFT: f32 = 1.5;
+/// Chance that one gene changes at a division, and the largest change.
+const MUTATION: f32 = 0.05;
+const MUTATION_STEP: f32 = 24.0;
+/// Extra energy per second for the glue of a cell that always stays attached.
+const GLUE_COST: f32 = 0.01;
+/// Chance per second that a cell without glue lets go of its colony. Cells
+/// divide every few hundred seconds, so this must be slow to matter.
+const LET_GO: f32 = 0.005;
+/// Share of the gap to its colony's mean energy a cell closes per second.
+const SHARE_RATE: f32 = 0.2;
+/// World units between a daughter and its mother.
+const SPACING: f32 = 3.0;
+pub const MAX_ENERGY: f32 = 60.0;
+
+/// World rule. Off by default, chosen when an ocean is created.
+#[derive(Resource, Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LivingMicrobes {
+    pub enabled: bool,
+    /// Daughters may stay attached.
+    #[serde(default)]
+    pub colonies: bool,
+    next_id: u64,
+    seed: u64,
+    pub arrivals: u64,
+    pub divisions: u64,
+    /// Ran out of energy, whether unfed or grazed.
+    pub starved: u64,
+    pub accidents: u64,
+    /// Divisions refused because `CELL_CAP` was reached.
+    pub refused: u64,
+    /// Experimental control: cells run on the genes of an unrelated random
+    /// cell, while their own genes still mutate and pass on.
+    #[cfg(test)]
+    #[serde(skip)]
+    scrambled: bool,
+    /// Control for colonies: attachment follows a random gene at each
+    /// generation instead of the inherited one.
+    #[cfg(test)]
+    #[serde(skip)]
+    stick_scrambled: bool,
+}
+
+impl LivingMicrobes {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            ..default()
+        }
+    }
+
+    fn expressed(&self, cell: &Cell) -> Build {
+        #[cfg(test)]
+        if self.scrambled {
+            let mut luck = Luck::new(self.seed, cell.id, cell.generation, 4);
+            return Genes::random(&mut luck, self.colonies).build();
+        }
+        #[cfg(test)]
+        if self.stick_scrambled {
+            let mut build = cell.genes.build();
+            build.stick = Luck::new(self.seed, cell.id, cell.generation, 5).next();
+            return build;
+        }
+        cell.genes.build()
+    }
+
+    fn id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+}
+
+/// Four budget weights, a division size and glue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Genes {
+    pub light: u8,
+    pub uptake: u8,
+    pub motor: u8,
+    pub sense: u8,
+    pub divide: u8,
+    /// Chance that daughters stay attached. Always 0 without colonies.
+    #[serde(default)]
+    pub stick: u8,
+}
+
+/// What the genes build. The four shares and housekeeping add up to one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Build {
+    pub light: f32,
+    pub uptake: f32,
+    pub motor: f32,
+    pub sense: f32,
+    /// Energy at which the cell splits.
+    pub divide: f32,
+    /// Chance of staying attached at a division.
+    pub stick: f32,
+}
+
+impl Genes {
+    pub fn build(&self) -> Build {
+        let [light, uptake, motor, sense] =
+            [self.light, self.uptake, self.motor, self.sense].map(f32::from);
+        let total = light + uptake + motor + sense + HOUSEKEEPING;
+        Build {
+            light: light / total,
+            uptake: uptake / total,
+            motor: motor / total,
+            sense: sense / total,
+            divide: 20.0 + f32::from(self.divide) / 255.0 * 35.0,
+            stick: f32::from(self.stick) / 255.0,
+        }
+    }
+
+    fn random(luck: &mut Luck, colonies: bool) -> Self {
+        let mut byte = || (luck.next() * 256.0) as u8;
+        Self {
+            light: byte(),
+            uptake: byte(),
+            motor: byte(),
+            sense: byte(),
+            divide: byte(),
+            stick: if colonies { byte() } else { 0 },
+        }
+    }
+
+    fn mutated(self, luck: &mut Luck, colonies: bool) -> Self {
+        let mut change = |gene: u8| {
+            if luck.next() < MUTATION {
+                let delta = (luck.next() * 2.0 - 1.0) * MUTATION_STEP;
+                (f32::from(gene) + delta).round().clamp(0.0, 255.0) as u8
+            } else {
+                gene
+            }
+        };
+        Self {
+            light: change(self.light),
+            uptake: change(self.uptake),
+            motor: change(self.motor),
+            sense: change(self.sense),
+            divide: change(self.divide),
+            stick: if colonies { change(self.stick) } else { 0 },
+        }
+    }
+
+    pub fn kind(&self) -> MicrobeType {
+        if self.light >= self.uptake {
+            MicrobeType::Photosynthetic
+        } else {
+            MicrobeType::Nutrient
+        }
+    }
+
+    fn color(&self) -> Color {
+        let b = self.build();
+        let feeding = (b.light + b.uptake).max(1e-3);
+        let green = b.light / feeding;
+        // Motile cells are paler.
+        let pale = b.motor * 0.6;
+        let mix = |orange: f32, leaf: f32| {
+            let base = orange + (leaf - orange) * green;
+            base + (1.0 - base) * pale
+        };
+        Color::srgb(mix(0.85, 0.2), mix(0.55, 0.8), mix(0.15, 0.2))
+    }
+}
+
+/// A cell's heritable and remembered state. Everything here is saved.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Cell {
+    pub id: u64,
+    pub parent: u64,
+    /// ID of the arrival this family descends from.
+    pub root: u64,
+    pub generation: u32,
+    /// Cells with the same number are attached. 0 is a cell on its own.
+    #[serde(default)]
+    pub colony: u64,
+    pub genes: Genes,
+    /// Ticks since this cell formed.
+    pub age: u32,
+    heading: f32,
+    /// Running average of income per second.
+    memory: f32,
+}
+
+impl Cell {
+    /// A damaged record is dropped, and the microbe counts as a new arrival.
+    pub(crate) fn from_save(cell: Option<Self>) -> Option<Self> {
+        cell.filter(|c| c.heading.is_finite() && c.memory.is_finite())
+    }
+}
+
+/// Numbers in [0, 1) fixed by a seed, a cell and a moment.
+struct Luck(u64);
+
+impl Luck {
+    fn new(seed: u64, id: u64, age: u32, salt: u64) -> Self {
+        let place = pulse_rank(seed ^ pulse_rank(id.wrapping_mul(0x9e37_79b9_7f4a_7c15)));
+        Self(pulse_rank(place ^ (u64::from(age) << 8) ^ salt))
+    }
+
+    fn next(&mut self) -> f32 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        (pulse_rank(self.0) >> 40) as f32 / (1u64 << 24) as f32
+    }
+}
+
+const STEP: u64 = 1;
+const BIRTH: u64 = 2;
+const SPLIT: u64 = 3;
+
+/// Turns per second. Rising income postpones a turn and falling income
+/// hastens it. The cell knows its own income now and recently, and no place.
+fn tumble_rate(sense: f32, income: f32, memory: f32) -> f32 {
+    let change = (income - memory) / (income + memory).max(1e-4);
+    TUMBLE_RATE * (-SENSE_GAIN * sense * change).clamp(-3.0, 3.0).exp()
+}
+
+fn image(kind: MicrobeType, textures: &CreatureTextures) -> Handle<Image> {
+    match kind {
+        MicrobeType::Nutrient => textures.microbe_chemotroph.clone(),
+        MicrobeType::Photosynthetic => textures.microbe_phototroph.clone(),
+    }
+}
+
+/// The bundle every living cell is spawned or restored with.
+pub(crate) fn cell_bundle(
+    cell: Cell,
+    pos: Vec2,
+    velocity: Vec2,
+    energy: f32,
+    image: Handle<Image>,
+) -> impl Bundle {
+    let kind = cell.genes.kind();
+    (
+        Microbe,
+        kind,
+        cell,
+        Position(pos),
+        Velocity(velocity),
+        Energy {
+            current: energy,
+            max: MAX_ENERGY,
+        },
+        Sprite {
+            image,
+            color: cell.genes.color(),
+            custom_size: Some(Vec2::splat(3.0)),
+            ..default()
+        },
+        Transform::from_translation(pos.extend(0.5)),
+        BoundingBox {
+            half_w: 1.5,
+            half_h: 1.5,
+        },
+        DespawnOnExit(crate::state::AppState::InGame),
+    )
+}
+
+/// Give genes to microbes placed by the shared arrival rules. Weights are
+/// random except that the larger feeding weight suits the arrival's site.
+#[allow(clippy::type_complexity)]
+pub(crate) fn attach_cells(
+    mut commands: Commands,
+    rule: Option<ResMut<LivingMicrobes>>,
+    settings: Res<Settings>,
+    textures: Res<CreatureTextures>,
+    arrivals: Query<
+        (Entity, &MicrobeType, &Position, &Velocity, &Energy),
+        (With<Microbe>, Without<Cell>),
+    >,
+) {
+    let Some(mut rule) = rule.filter(|r| r.enabled) else {
+        return;
+    };
+    for (entity, kind, pos, vel, energy) in &arrivals {
+        if rule.next_id == 0 {
+            rule.seed = settings.simulation.seed;
+        }
+        let id = rule.id();
+        rule.arrivals += 1;
+        let mut luck = Luck::new(rule.seed, id, 0, BIRTH);
+        let mut genes = Genes::random(&mut luck, rule.colonies);
+        if genes.kind() != *kind {
+            std::mem::swap(&mut genes.light, &mut genes.uptake);
+        }
+        let cell = Cell {
+            id,
+            parent: 0,
+            root: id,
+            generation: 0,
+            colony: 0,
+            genes,
+            age: 0,
+            heading: luck.next() * std::f32::consts::TAU,
+            memory: 0.0,
+        };
+        commands.entity(entity).insert(cell_bundle(
+            cell,
+            pos.0,
+            vel.0,
+            energy.current,
+            image(cell.genes.kind(), &textures),
+        ));
+    }
+}
+
+/// What the members of one colony do together during a tick.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Body {
+    count: u32,
+    energy: f32,
+    push: Vec2,
+    kick: Vec2,
+    step: Vec2,
+    blocked: [bool; 2],
+}
+
+type CellParts = (
+    Entity,
+    &'static mut Cell,
+    &'static mut Position,
+    &'static mut Velocity,
+    &'static mut Energy,
+    &'static mut MicrobeType,
+    &'static mut Sprite,
+);
+
+/// Carry each colony along rigidly. Pushes add up as vectors, so members that
+/// disagree cancel. Drag grows with radius, and the radius of a flat patch
+/// with the square root of its cell count. A lone cell's rules are the case of
+/// one member. A wall that stops one member stops them all.
+fn move_bodies(
+    cells: &mut Query<CellParts>,
+    bodies: &mut HashMap<u64, Body>,
+    grid: &WorldGrid,
+    size: Vec2,
+    dt: f32,
+) {
+    if bodies.is_empty() {
+        return;
+    }
+    for body in bodies.values_mut() {
+        let count = body.count as f32;
+        body.push /= count.sqrt();
+        // The kicks of n cells add up to a kick of size sqrt(n). A patch
+        // diffuses as one over its radius, so its kick is n^(-1/4).
+        let kick = body.kick * count.powf(-0.75);
+        body.step = body.push * dt + kick * DRIFT * dt.sqrt();
+    }
+    let half = size / 2.0;
+    for (_, cell, pos, ..) in cells.iter() {
+        if let Some(body) = bodies.get_mut(&cell.colony) {
+            for (axis, step) in [Vec2::X, Vec2::Y].into_iter().enumerate() {
+                let next = pos.0 + body.step * step;
+                body.blocked[axis] |=
+                    next.clamp(-half, half) != next || grid.is_blocked_at(next, size.x, size.y);
+            }
+        }
+    }
+    for (_, mut cell, mut pos, mut vel, ..) in cells.iter_mut() {
+        if let Some(body) = bodies.get(&cell.colony) {
+            vel.0 = body.push;
+            let free = body.blocked.map(|b| f32::from(u8::from(!b)));
+            pos.0 += body.step * Vec2::from_array(free);
+            if body.blocked[0] || body.blocked[1] {
+                // Every member turns away by the same angle.
+                cell.heading = (cell.heading + 2.4) % std::f32::consts::TAU;
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(crate) fn living_microbe_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    settings: Res<Settings>,
+    rule: Option<ResMut<LivingMicrobes>>,
+    light: Res<LightGrid>,
+    textures: Res<CreatureTextures>,
+    mut grid: ResMut<WorldGrid>,
+    mut stats: ResMut<SimStats>,
+    mut cells: Query<CellParts>,
+    mut crowd: Local<HashMap<(usize, usize), u32>>,
+    mut ready: Local<Vec<(u64, Entity)>>,
+    mut bodies: Local<HashMap<u64, Body>>,
+) {
+    let Some(mut rule) = rule.filter(|r| r.enabled) else {
+        return;
+    };
+    let dt = time.delta_secs();
+    let (width, height) = (
+        settings.simulation.world_width,
+        settings.simulation.world_height,
+    );
+    let half = Vec2::new(width, height) / 2.0;
+    crowd.clear();
+    bodies.clear();
+    for (_, cell, pos, _, energy, ..) in &cells {
+        if cell.colony != 0 {
+            let body = bodies.entry(cell.colony).or_default();
+            body.count += 1;
+            body.energy += energy.current;
+        }
+        *crowd
+            .entry(grid.world_to_tile(pos.0, width, height))
+            .or_default() += 1;
+    }
+    ready.clear();
+    let mut living = 0;
+    for (entity, mut cell, mut pos, mut vel, mut energy, _, _) in &mut cells {
+        let build = rule.expressed(&cell);
+        let mut luck = Luck::new(rule.seed, cell.id, cell.age, STEP);
+        cell.age += 1;
+        let (tx, ty) = grid.world_to_tile(pos.0, width, height);
+        let sharing = crowd.get(&(tx, ty)).copied().unwrap_or(1).max(1);
+
+        let start = energy.current;
+        // Neighbors in a tile split its light. Nutrients run out by themselves.
+        let bright: f32 = light.light(tx, ty).spectrum.bands.iter().sum();
+        let tile = grid.tile_mut(tx, ty);
+        let taken = tile.nutrients * (build.uptake * UPTAKE * dt).min(1.0);
+        tile.nutrients -= taken;
+        let income =
+            build.light * bright * LIGHT_YIELD / sharing as f32 + taken * NUTRIENT_YIELD / dt;
+        let glue = GLUE_COST * build.stick;
+        energy.current += (income - UPKEEP - MOTOR_COST * build.motor - glue) * dt;
+        // Every member closes the same share of its gap to the mean, so what
+        // one gives the others receive.
+        if let Some(body) = bodies.get(&cell.colony) {
+            let mean = body.energy / body.count as f32;
+            energy.current += (mean - start) * (SHARE_RATE * dt).min(1.0);
+        }
+        energy.current = energy.current.min(energy.max);
+        if energy.current <= 0.0 || luck.next() < HAZARD * dt {
+            if energy.current <= 0.0 {
+                rule.starved += 1;
+            } else {
+                rule.accidents += 1;
+            }
+            commands.entity(entity).despawn();
+            continue;
+        }
+        living += 1;
+
+        if cell.age == 1 {
+            cell.memory = income;
+        }
+        if luck.next() < tumble_rate(build.sense, income, cell.memory) * dt {
+            cell.heading = luck.next() * std::f32::consts::TAU;
+        }
+        cell.memory += (income - cell.memory) * (dt / MEMORY).min(1.0);
+
+        let swim = Vec2::from_angle(cell.heading) * MOTOR_SPEED * build.motor;
+        let kick = Vec2::new(luck.next() - 0.5, luck.next() - 0.5) * 12f32.sqrt();
+        let step = swim * dt + kick * DRIFT * dt.sqrt();
+        // A body of cells moves after all of them have pushed.
+        if let Some(body) = bodies.get_mut(&cell.colony) {
+            body.push += swim;
+            body.kick += kick;
+            if luck.next() < LET_GO * (1.0 - build.stick) * dt {
+                cell.colony = 0;
+            }
+        } else {
+            vel.0 = swim;
+            for step in [Vec2::new(step.x, 0.0), Vec2::new(0.0, step.y)] {
+                let next = (pos.0 + step).clamp(-half, half);
+                if grid.is_blocked_at(next, width, height) {
+                    // Bumping into something also turns the cell.
+                    cell.heading = luck.next() * std::f32::consts::TAU;
+                } else {
+                    pos.0 = next;
+                }
+            }
+        }
+        if energy.current >= build.divide {
+            ready.push((Luck::new(rule.seed, cell.id, cell.age, SPLIT).0, entity));
+        }
+    }
+
+    move_bodies(&mut cells, &mut bodies, &grid, Vec2::new(width, height), dt);
+
+    // When few places are free, lots decide who divides, not entity order.
+    let room = CELL_CAP.saturating_sub(living);
+    ready.sort_unstable();
+    rule.refused += ready.len().saturating_sub(room) as u64;
+    for &(rank, entity) in ready.iter().take(room) {
+        let Ok((_, mut cell, pos, vel, mut energy, mut kind, mut sprite)) = cells.get_mut(entity)
+        else {
+            continue;
+        };
+        let mut luck = Luck(rank);
+        energy.current /= 2.0;
+        let stick = rule.expressed(&cell).stick;
+        let mut daughter = Cell {
+            id: rule.id(),
+            parent: cell.id,
+            root: cell.root,
+            generation: cell.generation + 1,
+            colony: 0,
+            genes: cell.genes.mutated(&mut luck, rule.colonies),
+            age: 0,
+            heading: luck.next() * std::f32::consts::TAU,
+            memory: 0.0,
+        };
+        // Both halves are new cells. The one that keeps the ID also mutates.
+        cell.genes = cell.genes.mutated(&mut luck, rule.colonies);
+        cell.generation += 1;
+        *kind = cell.genes.kind();
+        sprite.color = cell.genes.color();
+        sprite.image = image(*kind, &textures);
+        let mut place = pos.0;
+        if rule.colonies && luck.next() < stick {
+            if cell.colony == 0 {
+                cell.colony = rule.id();
+            }
+            daughter.colony = cell.colony;
+            let beside = pos.0 + Vec2::from_angle(luck.next() * std::f32::consts::TAU) * SPACING;
+            let inside = beside.clamp(-half, half) == beside;
+            if inside && !grid.is_blocked_at(beside, width, height) {
+                place = beside;
+            }
+        }
+        commands.spawn(cell_bundle(
+            daughter,
+            place,
+            vel.0,
+            energy.current,
+            image(daughter.genes.kind(), &textures),
+        ));
+        rule.divisions += 1;
+        stats.biogenesis += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::flags;
+
+    const DT: f32 = 1.0 / 60.0;
+
+    fn genes(light: u8, uptake: u8, motor: u8, sense: u8) -> Genes {
+        Genes {
+            light,
+            uptake,
+            motor,
+            sense,
+            divide: 255,
+            stick: 0,
+        }
+    }
+
+    /// A square of open, dark, empty water with rows of air above it.
+    fn chamber(side: usize, seed: u64) -> App {
+        let mut settings = Settings::default();
+        settings.simulation.seed = seed;
+        settings.simulation.world_tiles_width = side;
+        settings.simulation.world_tiles_height = side;
+        settings.simulation.world_width = side as f32 * 20.0;
+        settings.simulation.world_height = side as f32 * 20.0;
+        let mut app = App::new();
+        app.insert_resource(settings)
+            .insert_resource(WorldGrid::new(side, side))
+            .insert_resource(LightGrid::new(side, side))
+            .insert_resource(LivingMicrobes::new(true))
+            .insert_resource(CreatureTextures {
+                body: default(),
+                segment: default(),
+                tail: default(),
+                fin: default(),
+                microbe: default(),
+                microbe_phototroph: default(),
+                microbe_chemotroph: default(),
+            })
+            .init_resource::<SimStats>()
+            .insert_resource(Time::<()>::default())
+            .add_systems(First, |mut time: ResMut<Time>| {
+                time.advance_by(std::time::Duration::from_secs_f32(DT))
+            })
+            .add_systems(Update, (attach_cells, living_microbe_system).chain());
+        app
+    }
+
+    fn put(app: &mut App, id: u64, pos: Vec2, energy: f32, genes: Genes) -> Entity {
+        app.world_mut().resource_mut::<LivingMicrobes>().next_id = 1_000_000;
+        let cell = Cell {
+            id,
+            parent: 0,
+            root: id,
+            generation: 0,
+            colony: 0,
+            genes,
+            age: 0,
+            heading: id as f32 * 2.4,
+            memory: 0.0,
+        };
+        app.world_mut()
+            .spawn(cell_bundle(cell, pos, Vec2::ZERO, energy, default()))
+            .id()
+    }
+
+    fn cells(app: &mut App) -> Vec<(Cell, Vec2, f32)> {
+        let world = app.world_mut();
+        let mut all: Vec<_> = world
+            .query::<(&Cell, &Position, &Energy)>()
+            .iter(world)
+            .map(|(cell, pos, energy)| (*cell, pos.0, energy.current))
+            .collect();
+        all.sort_by_key(|(cell, ..)| cell.id);
+        all
+    }
+
+    #[test]
+    fn budget_shares_and_costs_add_up() {
+        let build = genes(100, 50, 200, 30).build();
+        let spent = build.light + build.uptake + build.motor + build.sense;
+        assert!((spent + HOUSEKEEPING / 444.0 - 1.0).abs() < 1e-6);
+        // A dark, empty chamber only takes energy away, at the stated rate.
+        let mut app = chamber(20, 1);
+        put(&mut app, 1, Vec2::ZERO, 30.0, genes(100, 50, 200, 30));
+        for _ in 0..600 {
+            app.update();
+        }
+        let expected = 30.0 - 10.0 * (UPKEEP + MOTOR_COST * build.motor);
+        assert!((cells(&mut app)[0].2 - expected).abs() < 1e-3);
+    }
+
+    #[test]
+    fn eating_moves_nutrients_and_division_creates_no_energy() {
+        let mut app = chamber(20, 1);
+        for y in 10..20 {
+            for x in 0..20 {
+                app.world_mut()
+                    .resource_mut::<WorldGrid>()
+                    .tile_mut(x, y)
+                    .nutrients = 0.5;
+            }
+        }
+        let stock = |app: &App| -> f64 {
+            let grid = app.world().resource::<WorldGrid>();
+            grid.export_tiles()
+                .2
+                .iter()
+                .map(|t| f64::from(t.nutrients * NUTRIENT_YIELD))
+                .sum()
+        };
+        let start = stock(&app) + 54.0;
+        put(
+            &mut app,
+            1,
+            Vec2::new(0.0, -100.0),
+            54.0,
+            genes(0, 192, 0, 0),
+        );
+        let mut upkeep = 0.0;
+        for _ in 0..1200 {
+            app.update();
+            upkeep += f64::from(UPKEEP * DT) * cells(&mut app).len() as f64;
+        }
+        let rule = app.world().resource::<LivingMicrobes>();
+        assert_eq!(rule.starved + rule.accidents, 0);
+        assert!(rule.divisions > 0);
+        let held: f64 = cells(&mut app).iter().map(|c| f64::from(c.2)).sum();
+        let residual = stock(&app) + held + upkeep - start;
+        // Daughters born on a tick pay their first upkeep on the next.
+        assert!(residual.abs() < 0.02, "{residual}");
+    }
+
+    #[test]
+    fn passive_drift_matches_its_diffusion_law() {
+        let mut app = chamber(100, 7);
+        for id in 1..=400 {
+            put(&mut app, id, Vec2::ZERO, 50.0, genes(0, 0, 0, 0));
+        }
+        for _ in 0..1200 {
+            app.update();
+        }
+        let all = cells(&mut app);
+        let mean: Vec2 = all.iter().map(|c| c.1).sum::<Vec2>() / all.len() as f32;
+        let square = all.iter().map(|c| c.1.length_squared()).sum::<f32>() / all.len() as f32;
+        let expected = 2.0 * DRIFT * DRIFT * 20.0;
+        assert!(mean.length() < 1.5, "{mean}");
+        assert!((square / expected - 1.0).abs() < 0.2, "{square} {expected}");
+    }
+
+    fn attached(app: &mut App, spots: &[(Vec2, f32, f32)], genes: Genes) {
+        app.world_mut().resource_mut::<LivingMicrobes>().colonies = true;
+        for (i, &(pos, energy, heading)) in spots.iter().enumerate() {
+            let entity = put(app, i as u64 + 1, pos, energy, genes);
+            let mut cell = app.world_mut().get_mut::<Cell>(entity).unwrap();
+            cell.colony = 77;
+            cell.heading = heading;
+        }
+    }
+
+    #[test]
+    fn attached_cells_share_energy_without_creating_any() {
+        let glued = Genes {
+            stick: 255,
+            ..genes(0, 0, 0, 0)
+        };
+        let mut app = chamber(20, 1);
+        let spots = [10.0, 20.0, 45.0].map(|e| (Vec2::new(e / 10.0, 0.0), e, 0.0));
+        attached(&mut app, &spots, glued);
+        for _ in 0..1200 {
+            app.update();
+        }
+        let all = cells(&mut app);
+        assert_eq!(all.len(), 3);
+        let expected = 25.0 - 20.0 * (UPKEEP + GLUE_COST);
+        let mean = all.iter().map(|c| c.2).sum::<f32>() / 3.0;
+        assert!((mean - expected).abs() < 1e-2, "{mean} {expected}");
+        // Four time constants close all but a few percent of the gap.
+        assert!(all.iter().all(|c| (c.2 - mean).abs() < 0.6), "{all:?}");
+    }
+
+    #[test]
+    fn a_colony_moves_rigidly_by_the_sum_of_its_pushes() {
+        let glued = Genes {
+            stick: 255,
+            ..genes(0, 0, 192, 0)
+        };
+        let speed = MOTOR_SPEED * 0.75;
+        let run = |headings: &[f32]| {
+            let mut app = chamber(100, 1);
+            let spots: Vec<_> = headings
+                .iter()
+                .enumerate()
+                .map(|(i, &h)| (Vec2::new(i as f32 * 3.0, 0.0), 30.0, h))
+                .collect();
+            attached(&mut app, &spots, glued);
+            app.update();
+            let all = cells(&mut app);
+            for (cell, spot) in all.iter().zip(&spots) {
+                let moved = (cell.1 - spot.0) - (all[0].1 - spots[0].0);
+                assert!(moved.length() < 1e-4, "{moved}");
+            }
+            let world = app.world_mut();
+            world.query::<&Velocity>().iter(world).next().unwrap().0
+        };
+        // Four cells pulling together beat the drag of twice the radius.
+        assert!((run(&[0.0; 4]).x / speed - 2.0).abs() < 1e-3);
+        // Cells that pull apart go nowhere.
+        let pi = std::f32::consts::PI;
+        assert!(run(&[0.0, pi, 0.0, pi]).length() < 1e-3);
+        assert!((run(&[0.0]).x / speed - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_wall_stops_a_whole_colony_and_no_cell_enters_rock() {
+        let glued = Genes {
+            stick: 255,
+            ..genes(0, 0, 192, 0)
+        };
+        let mut app = chamber(40, 1);
+        for y in 0..40 {
+            app.world_mut()
+                .resource_mut::<WorldGrid>()
+                .tile_mut(25, y)
+                .kind = crate::world::TileKind::Stone;
+        }
+        let spots: Vec<_> = (0..12)
+            .map(|i| (Vec2::new(70.0 + i as f32 * 2.0, 0.0), 40.0, 0.0))
+            .collect();
+        attached(&mut app, &spots, glued);
+        for _ in 0..1200 {
+            app.update();
+            let all = cells(&mut app);
+            let grid = app.world().resource::<WorldGrid>();
+            assert!(all.iter().all(|c| !grid.is_blocked_at(c.1, 800.0, 800.0)));
+            for pair in all.windows(2) {
+                let apart = (pair[1].0.id - pair[0].0.id) as f32 * 2.0;
+                assert!((pair[1].1 - pair[0].1).distance(Vec2::new(apart, 0.0)) < 0.05);
+            }
+        }
+    }
+
+    #[test]
+    fn glue_decides_whether_daughters_stay_and_the_switch_can_be_off() {
+        for (colonies, stick) in [(true, 255), (true, 0), (false, 255)] {
+            let mut app = chamber(40, 4);
+            app.world_mut().resource_mut::<LivingMicrobes>().colonies = colonies;
+            let gene = Genes {
+                stick,
+                ..genes(0, 0, 0, 0)
+            };
+            for id in 1..=20 {
+                put(&mut app, id, Vec2::new(id as f32 * 10.0, 0.0), 58.0, gene);
+            }
+            app.update();
+            app.update();
+            let all = cells(&mut app);
+            assert_eq!(all.len(), 40);
+            let joined = all.iter().filter(|c| c.0.colony != 0).count();
+            assert_eq!(joined, if colonies && stick > 0 { 40 } else { 0 });
+        }
+    }
+
+    /// Mean horizontal position after a minute in light that grows to the right.
+    fn climb(genes: Genes) -> f32 {
+        let mut app = chamber(100, 3);
+        for y in 0..100 {
+            for x in 0..100 {
+                let mut light = app.world_mut().resource_mut::<LightGrid>();
+                let i = light.idx(x, y);
+                light.levels[i].spectrum.bands[0] = x as f32 / 20.0;
+            }
+        }
+        // Drop the crowding term by spreading cells one to a tile.
+        for id in 0..200u64 {
+            let at = Vec2::new(0.0, 700.0 - id as f32 * 7.0);
+            put(&mut app, id + 1, at, 30.0, genes);
+        }
+        for _ in 0..3600 {
+            app.update();
+        }
+        let all = cells(&mut app);
+        all.iter().map(|c| c.1.x).sum::<f32>() / all.len() as f32
+    }
+
+    #[test]
+    fn sensing_its_own_income_carries_a_cell_uphill() {
+        let blind = climb(genes(60, 0, 130, 0));
+        let sensing = climb(genes(60, 0, 130, 60));
+        let still = climb(genes(60, 0, 0, 60));
+        assert!(sensing > blind + 100.0, "{sensing} {blind}");
+        assert!(still.abs() < 20.0, "{still}");
+    }
+
+    #[test]
+    fn births_do_not_depend_on_entity_order_when_places_are_short() {
+        let run = |reverse: bool| {
+            let mut app = chamber(100, 5);
+            let mut ids: Vec<u64> = (1..=495).collect();
+            if reverse {
+                ids.reverse();
+            }
+            for id in ids {
+                let at = Vec2::new((id % 90) as f32 * 20.0 - 900.0, 0.0);
+                put(&mut app, id, at, 59.0, genes(0, 0, 0, 0));
+            }
+            app.update();
+            app.update();
+            let rule = app.world().resource::<LivingMicrobes>().clone();
+            assert!(rule.refused > 0);
+            let all = cells(&mut app);
+            assert_eq!(all.len(), CELL_CAP);
+            all.iter().map(|c| (c.0.id, c.0.parent)).collect::<Vec<_>>()
+        };
+        assert_eq!(run(false), run(true));
+    }
+
+    #[test]
+    fn arrivals_get_genes_that_suit_their_site_and_the_rule_can_be_off() {
+        for enabled in [true, false] {
+            let mut app = chamber(20, 9);
+            app.insert_resource(LivingMicrobes::new(enabled));
+            for kind in [MicrobeType::Nutrient, MicrobeType::Photosynthetic] {
+                app.world_mut().spawn((
+                    Microbe,
+                    kind,
+                    Position(Vec2::ZERO),
+                    Velocity(Vec2::ZERO),
+                    Energy {
+                        current: 30.0,
+                        max: MAX_ENERGY,
+                    },
+                ));
+            }
+            app.update();
+            let found = cells(&mut app);
+            assert_eq!(found.len(), if enabled { 2 } else { 0 });
+            if enabled {
+                assert_eq!(found[0].0.genes.kind(), MicrobeType::Nutrient);
+                assert_eq!(found[1].0.genes.kind(), MicrobeType::Photosynthetic);
+                assert_ne!(found[0].0.root, found[1].0.root);
+            }
+        }
+    }
+
+    /// Lit water over nutrient-rich vents, closed to arrivals.
+    ///
+    /// MICROBE_SEEDS=1,2 MICROBE_MINUTES=60 MICROBE_CONTROL=inherit|scrambled
+    /// MICROBE_COLONIES=1 lets daughters stay attached. MICROBE_CONTROL=stick
+    /// then scrambles attachment alone.
+    #[test]
+    #[ignore = "longitudinal chamber, see docs/ecology.md"]
+    fn microbe_trial() {
+        let var = |name: &str, default: &str| std::env::var(name).unwrap_or(default.into());
+        let minutes: usize = var("MICROBE_MINUTES", "30").parse().unwrap();
+        let control = var("MICROBE_CONTROL", "inherit");
+        assert!(["inherit", "scrambled", "stick"].contains(&control.as_str()));
+        let colonies = var("MICROBE_COLONIES", "0") == "1";
+        println!(
+            "microbe,seed,minute,cells,roots,generation,light,uptake,motor,sense,divide,light_top,light_bottom,energy,starved,accidents,divisions,refused,stick,attached,mean_colony,largest_colony"
+        );
+        for seed in var("MICROBE_SEEDS", "1").split(',') {
+            let seed: u64 = seed.parse().unwrap();
+            let side = 60;
+            let mut app = chamber(side, seed);
+            let mut rule = app.world_mut().resource_mut::<LivingMicrobes>();
+            rule.scrambled = control == "scrambled";
+            rule.stick_scrambled = control == "stick";
+            rule.colonies = colonies;
+            app.add_systems(
+                PreUpdate,
+                |mut light: ResMut<LightGrid>,
+                 mut grid: ResMut<WorldGrid>,
+                 mut stats: ResMut<SimStats>| {
+                    stats.elapsed += DT;
+                    crate::world::march_light(&mut light, &grid, stats.elapsed);
+                    for y in 0..60 {
+                        for x in 0..60 {
+                            let tile = grid.tile_mut(x, y);
+                            let regen = tile.nutrient_regen;
+                            tile.nutrients = (tile.nutrients + regen * DT).min(1.0);
+                        }
+                    }
+                },
+            );
+            {
+                let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+                for y in 0..side {
+                    for x in 0..side {
+                        let tile = grid.tile_mut(x, y);
+                        if !tile.kind.is_water() {
+                            continue;
+                        }
+                        // Two vents, fading over about six tiles.
+                        let near = [15.0, 45.0]
+                            .map(|v: f32| (x as f32 - v).hypot(y as f32 - 58.0))
+                            .into_iter()
+                            .fold(f32::MAX, f32::min);
+                        let strength = (-near / 6.0).exp();
+                        tile.nutrient_regen = 0.0002 + 0.012 * strength;
+                        tile.nutrients = 0.04 + 0.8 * strength;
+                        if near < 2.0 {
+                            tile.terrain_flags |= flags::VENT;
+                        }
+                    }
+                }
+            }
+            for i in 0..120u64 {
+                let mut luck = Luck::new(seed, i, 0, 99);
+                let top = i < 60;
+                let x = luck.next() * 1160.0 - 580.0;
+                let y = luck.next() * 200.0 + if top { 280.0 } else { -580.0 };
+                let kind = if top {
+                    MicrobeType::Photosynthetic
+                } else {
+                    MicrobeType::Nutrient
+                };
+                app.world_mut().spawn((
+                    Microbe,
+                    kind,
+                    Position(Vec2::new(x, y)),
+                    Velocity(Vec2::ZERO),
+                    Energy {
+                        current: 30.0,
+                        max: MAX_ENERGY,
+                    },
+                ));
+            }
+            app.update();
+            for minute in 0..=minutes {
+                if minute > 0 {
+                    for _ in 0..3600 {
+                        app.update();
+                    }
+                }
+                if minute % 10 != 0 && minute != minutes {
+                    continue;
+                }
+                let all = cells(&mut app);
+                let mean = |f: &dyn Fn(&(Cell, Vec2, f32)) -> f32, keep: &dyn Fn(f32) -> bool| {
+                    let kept: Vec<f32> = all.iter().filter(|c| keep(c.1.y)).map(f).collect();
+                    kept.iter().sum::<f32>() / kept.len() as f32
+                };
+                let gene = |f: fn(Build) -> f32| mean(&|c| f(c.0.genes.build()), &|_| true);
+                let balance = |c: &(Cell, Vec2, f32)| {
+                    let b = c.0.genes.build();
+                    b.light / (b.light + b.uptake).max(1e-6)
+                };
+                let mut roots: Vec<_> = all.iter().map(|c| c.0.root).collect();
+                roots.sort_unstable();
+                roots.dedup();
+                let mut sizes: HashMap<u64, usize> = HashMap::new();
+                for cell in all.iter().filter(|c| c.0.colony != 0) {
+                    *sizes.entry(cell.0.colony).or_default() += 1;
+                }
+                sizes.retain(|_, n| *n > 1);
+                let attached: usize = sizes.values().sum();
+                let rule = app.world().resource::<LivingMicrobes>();
+                println!(
+                    "microbe,{seed},{minute},{},{},{:.1},{:.4},{:.4},{:.4},{:.4},{:.2},{:.3},{:.3},{:.2},{},{},{},{},{:.4},{:.4},{:.2},{}",
+                    all.len(),
+                    roots.len(),
+                    mean(&|c| c.0.generation as f32, &|_| true),
+                    gene(|b| b.light),
+                    gene(|b| b.uptake),
+                    gene(|b| b.motor),
+                    gene(|b| b.sense),
+                    gene(|b| b.divide),
+                    mean(&balance, &|y| y > 0.0),
+                    mean(&balance, &|y| y <= 0.0),
+                    mean(&|c| c.2, &|_| true),
+                    rule.starved,
+                    rule.accidents,
+                    rule.divisions,
+                    rule.refused,
+                    gene(|b| b.stick),
+                    attached as f32 / all.len() as f32,
+                    all.len() as f32 / (sizes.len() + all.len() - attached) as f32,
+                    sizes.values().max().unwrap_or(&1),
+                );
+            }
+        }
+    }
+}

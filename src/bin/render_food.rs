@@ -27,10 +27,10 @@ fn spawn_food(mut commands: Commands, food: Res<FoodTextures>, creatures: Res<Cr
         );
         spawn_sprite(
             &mut commands,
-            food.meat.clone(),
+            food.meat_decay[index].clone(),
             Vec2::new(x, 40.0),
-            120.0 - 45.0 * (1.0 - level),
-            Color::srgb(0.3 + 0.55 * level, 0.12 + 0.16 * level, 0.1),
+            120.0,
+            Color::srgb(0.95, 0.40, 0.32),
         );
     }
 
@@ -44,20 +44,23 @@ fn spawn_food(mut commands: Commands, food: Res<FoodTextures>, creatures: Res<Cr
         let position = Vec2::new(-510.0, -250.0) + Vec2::from_angle(angle) * 115.0;
         spawn_sprite(
             &mut commands,
-            food.plant.clone(),
+            food.spore.clone(),
             position,
             26.0,
             Color::srgba(0.5, 0.95, 0.7, 0.8),
         );
     }
 
-    for (index, color) in [Color::srgb(0.85, 0.55, 0.15), Color::srgb(0.2, 0.8, 0.2)]
-        .into_iter()
-        .enumerate()
+    for (index, (texture, color)) in [
+        (&creatures.microbe_chemotroph, Color::srgb(0.85, 0.55, 0.15)),
+        (&creatures.microbe_phototroph, Color::srgb(0.2, 0.8, 0.2)),
+    ]
+    .into_iter()
+    .enumerate()
     {
         spawn_sprite(
             &mut commands,
-            creatures.microbe.clone(),
+            texture.clone(),
             Vec2::new(100.0 + index as f32 * 320.0, -250.0),
             150.0,
             color,

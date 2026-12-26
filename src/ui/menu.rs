@@ -286,6 +286,9 @@ impl WorldSizePreset {
 #[derive(Default)]
 pub struct Survey {
     size: WorldSizePreset,
+    jointed: bool,
+    microbes: bool,
+    colonies: bool,
     layer: usize,
     preview: Option<(
         u64,
@@ -338,6 +341,7 @@ fn survey_texture(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn world_gen_screen_system(
     mut ctx: EguiContexts,
     mut next: ResMut<NextState<AppState>>,
@@ -345,6 +349,8 @@ pub fn world_gen_screen_system(
     mut settings: ResMut<Settings>,
     mut survey: Local<Survey>,
     mut scenario: ResMut<crate::state::TestScenarioMode>,
+    mut rule: ResMut<crate::jointed::JointedWorld>,
+    mut living: ResMut<crate::microbes::LivingMicrobes>,
 ) {
     let Ok(ctx) = ctx.ctx_mut() else { return };
     theme::apply_theme(ctx);
@@ -355,9 +361,12 @@ pub fn world_gen_screen_system(
         &mut settings,
         &mut survey,
         &mut scenario,
+        &mut rule,
+        &mut living,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_survey(
     ctx: &egui::Context,
     next: &mut NextState<AppState>,
@@ -365,6 +374,8 @@ fn draw_survey(
     settings: &mut Settings,
     survey: &mut Survey,
     scenario: &mut crate::state::TestScenarioMode,
+    rule: &mut crate::jointed::JointedWorld,
+    living: &mut crate::microbes::LivingMicrobes,
 ) {
     let c = theme::ThemeColors::load();
     egui::SidePanel::left("survey-controls")
@@ -405,6 +416,17 @@ fn draw_survey(
                         format!("{name}   ·   {w} × {h} tiles"),
                     );
                 }
+                ui.add_space(16.);
+                ui.strong("Experiments");
+                ui.checkbox(&mut survey.jointed, "Jointed swimmers (experimental)")
+                    .on_hover_text("Brains pull muscles on a three-part body, and water resistance moves it. Cannot be changed after the ocean is created.");
+                ui.checkbox(&mut survey.microbes, "Heritable microbes (experimental)")
+                    .on_hover_text("Microbes have genes, pay for what they build, and can evolve to swim. Animals still start with random genes. Cannot be changed after the ocean is created.");
+                ui.add_enabled(
+                    survey.microbes,
+                    egui::Checkbox::new(&mut survey.colonies, "Microbes can form colonies"),
+                )
+                .on_hover_text("An inherited trait makes daughter cells stay attached. Attached cells share energy and move together.");
                 ui.add_space(20.);
                 ui.label("Hover over the survey to inspect a tile. The world starts paused.");
                 ui.add_space(12.);
@@ -425,6 +447,9 @@ fn draw_survey(
                     cfg.world_width = w as f32 * 20.;
                     cfg.world_height = h as f32 * 20.;
                     *scenario = crate::state::TestScenarioMode::None;
+                    rule.0 = survey.jointed;
+                    *living = crate::microbes::LivingMicrobes::new(survey.microbes);
+                    living.colonies = survey.microbes && survey.colonies;
                     next.set(AppState::InGame);
                 }
                 if ui.button("Back to home").clicked() {
@@ -647,6 +672,8 @@ fn survey_draws_all_sizes_and_layers_without_committing_draft() {
                     &mut settings,
                     &mut survey,
                     &mut scenario,
+                    &mut default(),
+                    &mut default(),
                 );
             });
             assert!(!output.shapes.is_empty());

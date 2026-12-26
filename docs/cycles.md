@@ -76,3 +76,183 @@ A high daytime reading can hide a net oxygen loss across the day. The test suite
 At the cursor, show the strongest current limit and the last day's minimum oxygen. Expand to show actual additions, withdrawals, unmet requests and exchanged gases. A small timeline should connect the first local bloom, accumulation of dead matter and a later oxygen minimum. Mark that sequence as an observation. Let a player replay without the nutrient addition to test the proposed cause.
 
 For an overnight report, save extrema and process totals per habitat, plus a few event snapshots. Retain minute-by-minute detail only for pinned locations. Include the model version, seed, edits and ledger drift alongside any claim about an emerging niche.
+
+## LEDGER-1 · Desktop energy and nutrients
+
+This audit covers the desktop rules at `1bf3755` with measurement hooks. Locations below refer to the instrumented sources under `src/`. The standalone patch above has different units and equations.
+
+### What a balance means
+
+Insert `Ledger::default()` with `SimulationPlugin` to observe active fixed ticks. Read `flows`, `start`, `end` and `residual` after FixedPostUpdate. `totals` and `peak` retain cumulative signed postings and maximum absolute tick errors in constant space. There is no saved ledger or RNG draw. Startup, restores and out-of-tick edits set opening stock. They are outside the tick equation.
+
+For each pool, residual = measured end − (measured start + inputs − losses). Sum stored f32 values in f64 and require **|residual| ≤ 0.0000001 game units per pool per tick**. This allows summation noise on stocks of tens of thousands. The runner fails on nonfinite values or larger errors with tick, pool, stocks and postings. It never posts the residual. Changes use actual f32 debits and credits. Where an expression is split, record its local rounding separately. Parallel drag and muscle charges use three live-reserve sums around the two ordered systems. Water uses row totals merged in grid order.
+
+The seven stocks are live creatures, microbes, edible plant buds, meat, corpses, spore values and tile nutrients. Root and stem growth has no energy account. Spores carry a lifetime parameter labelled energy, tracked separately from harvestable food. Ignore decorative leaves and the stale Energy component on corpses. A transfer can cross units. Closing these accounts does **not** imply conservation of energy or elements. In particular, unexplained credits below are measured even when the residual is zero.
+
+### Source inventory
+
+**Opening stocks and boundaries**
+
+| Location | Classification and effect |
+|---|---|
+| world.rs:290,310,516 · biomes.rs:472,613,740,813,909 | Loss when clearing terrain, otherwise zero initialization. |
+| biomes.rs:148,642–643,980–981,1013,1041 · test_scenarios.rs:92–152,192–193 | External input. Biome stock, enrichment to at least 0.85 and regeneration settings, or scenario presets. |
+| sim.rs:578,597 | Loss of half the selected tile's nutrients and external input of 30 per initial desktop microbe. |
+| sim.rs:3859–3860,3877,3892 · plants.rs:1913 | External input in the reef fixture. Water starts at 0.65, 64 imported animals get 85% of capacity, 32 microbes get 30 each, and preview buds start full. |
+| plants.rs:663,1721–1730,2100 | External input of the minimum bud reserve on kelp creation. Decorative 1 is inedible. Test buds start empty. |
+| save.rs:601,638–645,665,722,958,997,1822–1829,1878,1912,2063,2103 | Transfer across restore boundaries for tiles, animals, buds including meat, microbes and spores. Loss risk for in-flight corpses, cleared without a corresponding corpse record. No reload in these trials. |
+
+**Production and water**
+
+| Location | Classification and effect |
+|---|---|
+| world.rs:774–785,824–827,1557–1564 | External input from regeneration, transfer by diffusion and advection, loss above 1 and on nonwater reset, unexplained gain at the zero floor. Any net transport imbalance remains visible. |
+| sim.rs:4363–4385 | External input in reef_trial replaces desktop transport. Add regen × dt and lose excess over 1. |
+| plants.rs:2770–2803,2845–2864 | External input from light and chemical energy into buds. Transfer of 0.02 nutrients per growth unit, also limited by CO₂, donors, room and demand. Glow reduces demand. Only the light share supplies oxygen. |
+| plants.rs:2491,2761–2762,2943,3156,3180 | New buds and depleted removals carry zero. Stress death loses attached bud stock. Drip is an external nutrient input without a plant debit, capped at 1. |
+| plants.rs:3447,3495,3508,3549–3598,3744 | Unexplained spore endowment without a parent debit. Loss on expiry, collision or settlement. Germinated kelp gets a new minimum bud grant. Drift removes expired spores before the chained germination age test. |
+| sim.rs:2050–2077,2115,2172–2173,2243 | Transfer from tile to microbe at 1 for 1 up to room. Photosynthesis is external input, excess over 60 is lost. Cloning transfers 20 from parent to clone. Depleted removal normally carries zero. |
+| sim.rs:2344–2373,2426,2436,2442–2461 | Transfer of the source microbe's charge on successful founding, subject to newborn capacity. Respawn separately loses half a tile and grants **30 external energy** per success. |
+
+**Consumption, costs and death**
+
+| Location | Classification and effect |
+|---|---|
+| sim.rs:938–978,1035–1053,1107–1125,32,42 | Transfers from buds/meat at 1×, microbes at 3× and tiles at 12× before diet. The extra 2× microbial energy is unexplained. Tile units have no unique energy conversion. Plant waste returns 0.006 nutrients per unassimilated unit in water. |
+| sim.rs:948–957,1039–1049,1111–1121,978,1053,1125 | Unexplained gain from preferred diet efficiency 1 + 0.4 × specialization. Loss for rejected fractions and overflow at twice capacity. Intake statistics precede the cap. |
+| sim.rs:659,1291,1806,1873 · creature_ai.rs:644,718 | Losses from ordinary drag, metabolism, healing, charged attacks even on a miss, signals and neural attacks. |
+| jointed.rs:40–41,205–211,311 | Loss from substep work plus absolute torque integrated over time, scaled by size squared. Replaces drag. |
+| sim.rs:1552–1573,1762–1770 · components.rs:1014,1029 | Transfer of maternal endowment and loss of 25% overhead. Newborns lose excess above their own maximum. Count payments and births independently. |
+| sim.rs:58,2556–2571 | Transfer of positive reserve to corpse. Unexplained extra from MEAT_ENERGY_MULTIPLIER = 4 and a minimum of 15. Starvation yields zero. Removing negative balances cancels debt, an unexplained positive adjustment. |
+| sim.rs:2661–2689,2714,2736–2760,2769,2788–2808 | Transfer of full corpse reserve to meat plus unexplained extra 0.005 nutrients per unit. If ≤5 or meat cap binds, lose corpse stock. Discard and meat expiry each return 0.01 nutrients per remaining unit in water. Excess deposits over 1 are lost. |
+
+The reef animal ceiling is 300. Other gates are 500 microbes (sim.rs:129), 200 meat entities (components.rs:943) and 600 plants (plants.rs:3353). These gates check population counts and can affect admissions. No mutation or rate changes were made.
+
+### Paired ten-minute reefs
+
+Run from the repository root in PowerShell with the optional trial modes (closed, supplemental, trace and budget) unset. Use the same release target for both runs.
+
+```powershell
+$env:REEF_LEDGER = '1'
+$env:REEF_SEEDS = '42,777,2026'
+$env:REEF_MINUTES = '10'
+Remove-Item Env:REEF_JOINTED -ErrorAction SilentlyContinue
+cargo test --release --locked --lib reef_trial -- --ignored --nocapture
+$env:REEF_JOINTED = '1'
+cargo test --release --locked --lib reef_trial -- --ignored --nocapture
+```
+
+Each run advances 36,000 ticks at 60 Hz. The trial emits `flow,seed,pool,cause,amount` and `balance,seed,pool,open,close,peak`. Existing reef food and nutrients columns are cumulative animal intake statistics. They cannot serve as closing inventories.
+
+All **216,000 ticks** passed all seven balances, with maximum absolute residual **3.64 × 10⁻¹²** from f64 summation order. Every final row matched [the paired baseline](../experiments/reef/jointed/results.csv) outside mean and p95 timing. No golden files were regenerated.
+
+- **Tile feeding dominated animal income.** Across the three ordinary reefs it supplied 131,784 energy before diet, versus 24,791 jointed. Diet bonuses added 41,412 and 7,680 respectively across all meals. The matched endowments paid to offspring are internal turnover.
+- **Largest animal costs.** Ordinary drag took 44,699, followed by both attacks combined at 36,295. Jointed attacks took 11,846 combined, signals 11,714, metabolism 9,058 and muscles 6,898. Populations and exposure times differ. These totals cannot establish the relative efficiency of movement models.
+- **Water saturation dominated nutrient accounting.** Each run requested 142,560 units of regeneration. The ceiling rejected 93.2% across ordinary reefs and 95.0% across jointed reefs. The largest actual withdrawals were animal grazing in ordinary reefs and microbial uptake in jointed reefs.
+- **Respawn supplied more stored microbial energy than light.** Every run received 299 grants × 30 = 8,970. Across three runs per mode, light supplied about 4,374 ordinary and 3,405 jointed after capacity loss. The tile fee was only 442 and 443 nutrient units respectively across three seeds. A respawn is distinct from the subsequent conversion of a microbe to an animal founder.
+- **Small debits accumulate rounding differences.** Ordinary microbial uptake credited 9.60 more than the corresponding tile withdrawals, jointed 10.85 more. The same f32 amount is added and subtracted at different magnitudes. Rounded field additions contributed another 65.03 and 66.48 nutrient units. These are measured changes to stored stocks, separate from unexplained per-tick residuals.
+
+The first table shows living animals, surviving original roots and cumulative microbial founders, then animal energy magnitudes. Attack costs combine both paths. Motion means ordinary drag or jointed muscle charges. Animal cap is overflow lost.
+
+| Run | Alive | Roots | New founders | Base tile | Diet bonus | Attack costs | Signals | Metabolism | Motion | Animal cap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary 42 | 300 | 8 | 0 | 86,216.4 | 28,459.9 | 24,127.0 | 7,432.5 | 19,560.1 | 27,625.5 | 6,306.8 |
+| Ordinary 777 | 34 | 2 | 16 | 7,312.4 | 2,146.4 | 2,336.0 | 3,532.0 | 1,832.6 | 4,982.9 | 51.4 |
+| Ordinary 2026 | 300 | 1 | 3 | 38,255.7 | 10,805.2 | 9,832.0 | 4,481.5 | 2,184.4 | 12,090.3 | 328.3 |
+| Jointed 42 | 25 | 9 | 1 | 6,309.2 | 1,838.5 | 3,412.0 | 4,223.5 | 2,499.4 | 1,472.4 | 48.3 |
+| Jointed 777 | 24 | 6 | 9 | 5,898.0 | 1,594.1 | 2,748.0 | 3,406.5 | 3,321.4 | 1,535.9 | 0.0 |
+| Jointed 2026 | 51 | 7 | 0 | 12,583.6 | 4,247.3 | 5,686.0 | 4,084.0 | 3,237.2 | 3,889.5 | 0.0 |
+
+The first three amounts below are nutrient units. The remaining columns are microbial and bud energy, spore values and excess corpse energy above the transferred reserve. The ceiling and cap columns show rejected amounts.
+
+| Run | Water ceiling | Tile forage | Microbial uptake (tile) | Microbial light | Microbial cap | Bud light | Bud chemical | Spore grants | Corpse extra |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary 42 | 129,696.3 | 7,184.7 | 1,797.1 | 25,821.9 | 24,119.2 | 81.0 | 343.1 | 10,269.0 | 2,010.6 |
+| Ordinary 777 | 135,595.5 | 609.4 | 1,748.7 | 10,655.6 | 9,392.4 | 150.8 | 986.8 | 10,842.8 | 904.0 |
+| Ordinary 2026 | 133,315.0 | 3,188.0 | 1,787.1 | 14,415.7 | 13,008.1 | 135.5 | 721.2 | 8,327.1 | 1,570.0 |
+| Jointed 42 | 135,612.1 | 525.8 | 1,832.2 | 27,151.6 | 25,537.0 | 79.1 | 317.9 | 7,831.0 | 2,185.4 |
+| Jointed 777 | 135,618.3 | 491.5 | 1,842.2 | 4,469.9 | 3,869.9 | 143.0 | 856.4 | 10,743.3 | 2,240.1 |
+| Jointed 2026 | 135,118.2 | 1,048.6 | 1,851.1 | 12,648.5 | 11,458.1 | 149.9 | 596.7 | 7,473.2 | 2,525.7 |
+
+**Three-seed totals by pathway** in each mode. Positive inputs and negative debits retain their signs. Gross animal meals precede diet adjustments. The microbe cap mostly rejects potential light income. Paired internal transfers appear on both sides of their respective pools. Rows below 0.05 in both modes are omitted here and included in reconciliation.
+
+| Pool and cause | Ordinary | Jointed |
+| --- | ---: | ---: |
+| Animal attack | -15,680.0 | -5,976.0 |
+| Animal buds | 1,539.0 | 998.5 |
+| Animal capacity | -6,686.4 | -48.3 |
+| Animal death | -1,494.9 | -2,309.4 |
+| Animal debt removed | 930.4 | 360.7 |
+| Animal diet bonus | 41,411.5 | 7,679.9 |
+| Animal diet penalty | -2,026.3 | -2,035.3 |
+| Animal drag | -44,698.7 | 0.0 |
+| Animal founder | 634.3 | 344.5 |
+| Animal healing | -5,861.2 | -2,176.2 |
+| Animal meal rounding | 0.1 | 0.1 |
+| Animal meat | 145.4 | 99.2 |
+| Animal metabolism | -23,577.1 | -9,057.9 |
+| Animal microbes | 1,495.4 | 964.6 |
+| Animal muscles | 0.0 | -6,897.8 |
+| Animal neural attack | -20,615.0 | -5,870.0 |
+| Animal offspring | 43,234.6 | 19,479.0 |
+| Animal overhead | -10,808.6 | -4,869.8 |
+| Animal parent | -43,234.6 | -19,479.0 |
+| Animal signal | -15,446.0 | -11,714.0 |
+| Animal tiles | 131,784.5 | 24,790.8 |
+| Bud chemical growth | 2,051.1 | 1,771.0 |
+| Bud grazing | -1,539.0 | -998.5 |
+| Bud photosynthesis | 367.3 | 372.0 |
+| Carcass meat | -5,979.4 | -9,260.6 |
+| Carcass minimum | 0.0 | 23.1 |
+| Carcass multiplier | 4,484.6 | 6,928.1 |
+| Carcass reserve | 1,494.9 | 2,309.4 |
+| Meat carcass | 5,979.4 | 9,260.6 |
+| Meat decay | -2,916.6 | -8,933.9 |
+| Meat grazing | -145.4 | -99.2 |
+| Microbial capacity | -46,519.6 | -40,865.1 |
+| Microbial clone | 1,420.0 | 1,200.0 |
+| Microbial founder | -634.3 | -344.5 |
+| Microbial grazing | -498.5 | -321.5 |
+| Microbial parent | -1,420.0 | -1,200.0 |
+| Microbial photosynthesis | 50,893.2 | 44,270.1 |
+| Microbial respawn | 26,910.0 | 26,910.0 |
+| Microbial uptake | 5,342.5 | 5,536.4 |
+| Nutrient capacity | -49.2 | -119.0 |
+| Nutrient carcass bonus | 29.9 | 46.3 |
+| Nutrient forage | -10,982.0 | -2,065.9 |
+| Nutrient grazer waste | 3.1 | 1.8 |
+| Nutrient meat decay | 29.2 | 89.3 |
+| Nutrient microbial uptake | -5,332.9 | -5,525.5 |
+| Nutrient plant drip | 7.7 | 8.2 |
+| Nutrient plant uptake | -48.4 | -42.9 |
+| Nutrient regeneration | 427,680.0 | 427,680.0 |
+| Nutrient respawn fee | -442.2 | -443.1 |
+| Nutrient water ceiling | -398,606.8 | -406,348.6 |
+| Nutrient water rounding | 65.0 | 66.5 |
+| Spores emission | 29,438.9 | 26,047.5 |
+| Spores expiry | -29,407.2 | -26,047.5 |
+
+**Reconciliation** across all six runs. Opening and closing columns sum the six inventories. The last column is the worst absolute residual on any single tick. Sums below are displayed to two decimal places.
+
+| Pool | Open | Credits | Debits | Close | Max error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Animal | 37,864.16 | 275,892.64 | 260,562.53 | 53,194.27 | 3.64e-12 |
+| Microbial | 5,760.00 | 162,482.14 | 91,803.51 | 76,438.64 | 3.64e-12 |
+| Bud | 4,096.63 | 4,561.51 | 2,537.56 | 6,120.58 | 2.27e-13 |
+| Meat | 0.00 | 15,240.00 | 12,095.07 | 3,144.94 | 0 |
+| Carcass | 0.00 | 15,240.00 | 15,240.00 | 0.00 | 0 |
+| Spores | 0.00 | 55,486.43 | 55,454.69 | 31.75 | 0 |
+| Nutrient | 51,480.00 | 855,707.05 | 830,006.51 | 77,180.54 | 0 |
+
+### Verification
+
+The Windows release checks used one temporary Cargo target. Formatting, locked all-target/all-feature Clippy with warnings denied, 285 library tests, the integration test, all five ignored tests (both soak settings at three minutes) and the 12 standalone ocean tests passed. The golden regression read the existing fixtures. The desktop schedule test compared audited 10× playback against unaudited fixed ticks. A separate desktop water check compared every nutrient value bit for bit with observation disabled. The reef fixture exercises simplified regeneration only. These headless measurements do not cover interactive edits or save continuity across a pending corpse.
+
+### Owner decisions in priority order
+
+1. **Define the nutrient unit and its food value.** Separate dissolved building material from edible organic food. Decide how much regeneration can reach consumers before tuning movement costs.
+2. **Budget diet and microbial conversions.** Fund specialization benefits from the ingested amount and specify a consistent conversion for 3× microbe intake. Compare with an efficiency ceiling of 1.
+3. **Fund microbial arrivals explicitly.** Keep recruitment visible, compare a finite local charge with the fixed grant, and report lineage persistence separately from immigration.
+4. **Settle death once.** Decide whether tissue should fund the 4× multiplier and minimum. Allocate one reserve among meat, dissolved returns and loss, handle overspending, and carry pending corpses through restore.
+5. **Resolve spore semantics.** Separate lifetime from calories or charge a parent reserve. Test the expiry and germination boundary before assigning energy to new buds.
+6. **Reduce numerical drift.** Test higher-precision storage or a stored remainder for small exchanges and measure drift again before changing tolerances.

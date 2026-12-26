@@ -637,6 +637,10 @@ impl WorldGrid {
     /// Includes diffusion, convection (buoyancy-driven vertical flow), and advection.
     /// Parallelized with rayon for multi-core tile processing.
     pub fn physics_step(&mut self, dt: f32) {
+        self.measured_step(dt, &mut crate::ledger::Meter::default());
+    }
+
+    fn measured_step(&mut self, dt: f32, meter: &mut crate::ledger::Meter) {
         use rayon::prelude::*;
 
         self.next.clone_from_slice(&self.tiles);
@@ -653,7 +657,13 @@ impl WorldGrid {
         // Each thread only writes to indices in its assigned row (disjoint ranges).
         let next_ptr: usize = self.next.as_mut_ptr() as usize;
 
+        let rows = meter.enabled().then(|| {
+            (0..h)
+                .map(|_| std::sync::OnceLock::new())
+                .collect::<Vec<_>>()
+        });
         (0..h).into_par_iter().for_each(|y| {
+            let mut water = crate::ledger::Water::default();
             let next = next_ptr as *mut Tile;
             for x in 0..w {
                 let i = y * w + x;
@@ -761,9 +771,21 @@ impl WorldGrid {
                 };
                 let new_co2 = (new_co2 - dt * co2_outgassing).clamp(0.0, 5.0);
 
-                let new_nutrients = (tn
-                    + dt * (D_NUTRIENTS * lap_n + tiles[i].nutrient_regen - adv_n))
-                    .clamp(0.0, 1.0);
+                let raw_nutrients =
+                    tn + dt * (D_NUTRIENTS * lap_n + tiles[i].nutrient_regen - adv_n);
+                let new_nutrients = raw_nutrients.clamp(0., 1.);
+                if rows.is_some() {
+                    if tiles[i].kind.is_water() {
+                        water.add(
+                            tn,
+                            dt * tiles[i].nutrient_regen,
+                            dt * (D_NUTRIENTS * lap_n - adv_n),
+                            raw_nutrients,
+                        );
+                    } else {
+                        water.reset -= tn as f64;
+                    }
+                }
 
                 // Chemical emission at vents (H2S at hot vents, CH4 at cold seeps)
                 let h2s_emission = if tiles[i].terrain_flags & (flags::VENT | flags::HOT_VENT) != 0
@@ -806,7 +828,15 @@ impl WorldGrid {
                     }
                 }
             }
+            if let Some(rows) = &rows {
+                rows[y].get_or_init(|| water);
+            }
         });
+        if let Some(rows) = rows {
+            for row in rows {
+                meter.water(row.into_inner().unwrap());
+            }
+        }
 
         std::mem::swap(&mut self.tiles, &mut self.next);
     }
@@ -1523,13 +1553,14 @@ fn shimmer_water_tiles(time: Res<Time>, mut query: Query<(&mut Sprite, &Transfor
     }
 }
 
-fn step_world_physics(
+pub(crate) fn step_world_physics(
+    mut meter: crate::ledger::Meter,
     mut grid: ResMut<WorldGrid>,
     time: Res<Time>,
     mut timings: ResMut<crate::state::SystemTimings>,
 ) {
     let _start = std::time::Instant::now();
-    grid.physics_step(time.delta_secs());
+    grid.measured_step(time.delta_secs(), &mut meter);
     timings.record("world_physics", _start.elapsed());
 }
 

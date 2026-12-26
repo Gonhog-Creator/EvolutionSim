@@ -59,6 +59,57 @@ For a rate `λ` per simulated second, the chance of at least one event in an int
 
 On return, show **new arrivals**, **families with surviving grandchildren**, **extinct branches** and **first observed changes** separately. Mark censored families that appeared too late to assess. Keep a short trail around each first occurrence and the conditions preceding it. Calling a phenotype successful requires survival or reproduction evidence beyond its first appearance.
 
+## Heritable microbes in the main ocean
+
+**Choose "Heritable microbes (experimental)" when creating an ocean.** It is off by default, fixed for that world and stored in its save. The simple microbes have no upkeep and no genes, so nothing about them can be selected. Under this rule every microbe carries five genes. Code is in [microbes.rs](../src/microbes.rs).
+
+| Topic | Rule |
+|---|---|
+| Budget | Four genes divide one budget between catching light, absorbing nutrients, swimming and sensing. A fixed part pays for housekeeping, so more of one means less of the others. |
+| Income | Cells in a tile share its light. Nutrients are taken out of the tile and yield 12 energy per unit, the same as for grazing animals. |
+| Costs | Upkeep is 0.05 energy per second. An all-motor cell would pay 0.2 more. A cell with no energy dies. |
+| Division | The fifth gene sets the energy at which a cell splits in half. Both halves keep half the energy and can mutate. |
+| Movement | Passive drift, plus swimming in a straight line with random turns. |
+| Sensing | A cell compares its income now with its income over the last two seconds, and turns sooner when it falls. It never reads where food is. |
+| Accidents | Every cell has a fixed 1 in 400 chance per second of dying. This stands in for causes the model leaves out. |
+| Chance | Luck comes from the world seed, the cell's ID and its age. Who divides when places are short does not depend on entity order, and a loaded ocean continues exactly. |
+
+**Do they respond to selection?** Sixteen closed chambers with lit water over two nutrient vents ran for an hour each. In the control, cells live on the genes of an unrelated random cell while their own genes mutate and pass on. The primary measure, the share of the budget spent on absorbing nutrients, was fixed after two pilot seeds and before these seeds ran. [Runner](../experiments/microbes/selection.py), [rows](../experiments/microbes/selection.csv).
+
+| Mean after 60 minutes | Start | Heritable | Control | Seeds up / down against control |
+|---|---:|---:|---:|---:|
+| **Absorbing share** | 0.217 | 0.462 | 0.279 | 16 / 0 |
+| Light share | 0.222 | 0.144 | 0.152 | 8 / 8 |
+| Swimming share | 0.219 | 0.166 | 0.210 | 3 / 13 |
+| Sensing share | 0.222 | 0.075 | 0.243 | 0 / 16 |
+| Energy at division | 35.0 | 23.9 | 36.3 | 0 / 16 |
+| Living cells | 153 | 338 | 274 | 14 / 2 |
+| Deaths from lack of energy | 0 | 21 | 364 | 0 / 16 |
+
+The primary difference has a sign-test p of 0.00003. The population settled below the cap of 500, and no division was refused. So inherited differences changed which lineages survived, and in the same direction every time. Smaller division is partly built in, because the model has no minimum cost for a daughter. The control's own absorbing share also rose. Its first cells were given genes that suit their site, so good sites carried those genes along.
+
+**Sensing lost ground.** It works in a steady gradient, as `sensing_its_own_income_carries_a_cell_uphill` shows. In this chamber it did not repay its share of the budget. This result covers one habitat and one set of prices.
+
+**In a full reef.** Three ten-minute seeds stayed populated with either kind of microbe, and new animals were still founded. Three seeds are too few to compare the two. Four more seeds of each kind ran for 40 minutes, and all eight stayed populated. Lineages that divide early did not stop animals from being founded: arrivals ended at 29, 0, 7 and 1, against 23, 10, 21 and 53 with simple microbes.
+
+**Limits.** An animal founded by a microbe still gets a random genome, so evolved microbes do not yet become evolved animals. Founding needs 30 energy, and lineages that divide early rarely hold that much. New random cells keep arriving in the game, with 30 energy each from outside the model. Light growth needs no nutrients. Dead cells leave nothing behind.
+
+### Colonies
+
+**"Microbes can form colonies" is a second switch on the same screen.** It adds a sixth gene, glue, which sets how often daughters stay attached. Attached cells share energy and move as one body. Its push is the sum of its members' pushes, so members that disagree cancel out. Its drag grows with its radius. Glue costs up to 0.01 energy per second, and cells with little glue sometimes let go.
+
+**Here, selection worked against attachment.** The same chambers ran with 16 new seeds. In the control only attachment was scrambled, and every other gene worked as inherited. The primary measure, the mean glue gene, was fixed before these seeds ran. [Rows](../experiments/microbes/colonies.csv).
+
+| Mean after 60 minutes | Start | Inherited glue | Control | Seeds up / down against control |
+|---|---:|---:|---:|---:|
+| **Glue gene** | 0.498 | 0.263 | 0.475 | 1 / 15 |
+| Share of cells attached | 0.226 | 0.124 | 0.260 | 2 / 14 |
+| Largest colony, cells | 2.0 | 2.3 | 2.6 | 2 / 8 |
+
+The primary difference has a sign-test p of 0.0005. Attached cells compete for the same tile and pay for glue. Nothing in the chamber hunts single cells, so staying together bought too little. This matches the plan to let simple forms remain successful. A rate was changed once, after pilots: cells first let go so quickly that pairs broke up long before their next division.
+
+A fair next test is a grazer that can only swallow small prey. In the main ocean, animals still eat attached and single cells alike. Cells in a colony may overlap, because only the distance to the mother is set at birth.
+
 ## Acceptance experiments
 
 | Setup | Expected evidence |

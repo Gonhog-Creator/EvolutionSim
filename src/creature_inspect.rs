@@ -128,6 +128,7 @@ fn creature_click_system(
             &BoundingBox,
             &Transform,
             Option<&CreatureBodyPlan>,
+            Option<&crate::jointed::JointedBody>,
         ),
         Or<(With<Creature>, With<Microbe>)>,
     >,
@@ -164,8 +165,13 @@ fn creature_click_system(
         };
         // Find the closest creature within its bounding box.
         let mut best: Option<(Entity, f32)> = None;
-        for (entity, pos, bbox, tr, plan) in creature_query.iter() {
-            if let Some(dist) = pick_distance(world_pos - pos.0, bbox, tr, plan, pad)
+        for (entity, pos, bbox, tr, plan, jointed) in creature_query.iter() {
+            let delta = world_pos - pos.0;
+            let hit = match jointed {
+                Some(body) => body.pick_distance(delta / tr.scale.x, pad / tr.scale.x),
+                None => pick_distance(delta, bbox, tr, plan, pad),
+            };
+            if let Some(dist) = hit
                 && best.is_none_or(|(_, d)| dist < d)
             {
                 best = Some((entity, dist));
@@ -420,6 +426,7 @@ fn creature_hover_system(
             &SpeciesId,
             &Transform,
             Option<&CreatureBodyPlan>,
+            Option<&crate::jointed::JointedBody>,
         ),
         Or<(With<Creature>, With<Microbe>)>,
     >,
@@ -451,12 +458,17 @@ fn creature_hover_system(
     };
     // Find closest creature under cursor.
     let mut hovered: Option<(Entity, f32)> = None;
-    for (entity, pos, bbox, _, _, _, tr, plan) in creature_query.iter() {
+    for (entity, pos, bbox, _, _, _, tr, plan, jointed) in creature_query.iter() {
         // Skip the selected creature — the inspector already shows it.
         if selected.0 == Some(entity) {
             continue;
         }
-        if let Some(dist) = pick_distance(world_pos - pos.0, bbox, tr, plan, pad)
+        let delta = world_pos - pos.0;
+        let hit = match jointed {
+            Some(body) => body.pick_distance(delta / tr.scale.x, pad / tr.scale.x),
+            None => pick_distance(delta, bbox, tr, plan, pad),
+        };
+        if let Some(dist) = hit
             && hovered.is_none_or(|(_, d)| dist < d)
         {
             hovered = Some((entity, dist));
@@ -466,7 +478,7 @@ fn creature_hover_system(
     let Some((entity, _)) = hovered else {
         return;
     };
-    let Ok((_, pos, _, energy, health, species_id, _, _)) = creature_query.get(entity) else {
+    let Ok((_, pos, _, energy, health, species_id, ..)) = creature_query.get(entity) else {
         return;
     };
 

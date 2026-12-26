@@ -17,6 +17,7 @@ use crate::creature_ai::{
 };
 use crate::creature_inspect::SelectionRing;
 use crate::genome::{FoodType, Genome, MutationParams, SpeciesId};
+use crate::ledger::{Meter, Pool::*};
 use crate::neat::{
     BrainLevelUnlock, InnovationTracker, NEAT_COMPATIBILITY_THRESHOLD, NeatGenome, NeatSpeciation,
 };
@@ -60,7 +61,7 @@ const MAX_AGE: f32 = 450.0;
 /// Movement drag coefficient — larger/faster creatures burn more energy.
 const DRAG_COEFF: f32 = 0.025;
 /// Buoyancy force strength — controls how strongly buoyancy affects vertical drift.
-const BUOYANCY_FORCE: f32 = 15.0;
+pub(crate) const BUOYANCY_FORCE: f32 = 15.0;
 /// Neural mutation rate — probability each weight is perturbed during reproduction.
 const NEURAL_MUTATION_RATE: f32 = 0.12;
 /// Neural mutation sigma — standard deviation of Gaussian perturbation.
@@ -163,11 +164,27 @@ const PHOTOSYNTHESIS_RATE: f32 = 0.8;
 pub struct MicrobeLocal {
     nearby_buf: Vec<Entity>,
     biome_counts: HashMap<Biome, usize>,
-    respawn_accum: f32,
 }
 
-/// Read-only environmental resources grouped to keep microbe_system under the
-/// 16-element SystemParam tuple limit.
+/// Fractional microbes owed by the respawn rule in `microbe_system`. It decides
+/// when respawn draws from `SimRng`, so saves must carry it.
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq)]
+pub struct MicrobeRespawnTimer(pub f32);
+
+impl MicrobeRespawnTimer {
+    /// Timer from a save. A damaged value restarts at zero, since NaN would
+    /// stop respawn for good. Large values are legitimate: the timer keeps
+    /// growing while no tile can support a microbe.
+    pub(crate) fn from_save(value: f32) -> Self {
+        if value.is_finite() && value >= 0.0 {
+            Self(value)
+        } else {
+            warn!("load: resetting invalid microbe respawn timer {value}");
+            Self::default()
+        }
+    }
+}
+
 #[derive(Resource)]
 struct ClosedFounders;
 
@@ -185,9 +202,9 @@ const SUPPLEMENTAL_RADIUS: f32 = 150.0;
 /// a charged microbe excluded from ordinary founding by the biome
 /// population rule and admits at most one as a founder. An ordinary
 /// founding inside the preceding `SUPPLEMENTAL_VETO_TICKS` suppresses the
-/// check. The desktop never inserts this resource; tests and the reef
-/// harness do. State is cloneable and serializable so experiments can carry
-/// the pulse clock and veto across capture and restore.
+/// check. The desktop never enables this rule; tests and the reef harness do.
+/// Saves carry the pulse clock and veto, so loading a save made with the rule
+/// keeps it on, and loading any other save or starting a new world turns it off.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SupplementalFounding {
     /// `microbe_system` updates run while the resource is present.
@@ -209,11 +226,23 @@ impl SupplementalFounding {
             period_ticks: 3600,
         }
     }
+
+    /// State from a save. A zero period would divide by zero in the pulse
+    /// check, so a damaged record turns the rule off.
+    pub(crate) fn from_save(saved: Option<Self>) -> Option<Self> {
+        saved.filter(|supp| {
+            let valid = supp.period_ticks > 0;
+            if !valid {
+                warn!("load: ignoring supplemental founding with a zero period");
+            }
+            valid
+        })
+    }
 }
 
 /// SplitMix64 finalizer. Ranks supplemental candidates deterministically
 /// without advancing the simulation RNG.
-fn pulse_rank(value: u64) -> u64 {
+pub(crate) fn pulse_rank(value: u64) -> u64 {
     let a = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
     let b = (a ^ (a >> 27)).wrapping_mul(0x94d049bb133111eb);
     b ^ (b >> 31)
@@ -250,8 +279,11 @@ fn supplemental_blocked(
             .any(|q| q.distance_squared(spawn_pos) <= radius_sq)
 }
 
+/// Resources grouped to keep microbe_system under the 16-element SystemParam
+/// tuple limit.
 #[derive(SystemParam)]
 pub struct MicrobeEnv<'w> {
+    respawn: ResMut<'w, MicrobeRespawnTimer>,
     closed: Option<Res<'w, ClosedFounders>>,
     trial: Option<ResMut<'w, SupplementalFounding>>,
     light_grid: Res<'w, LightGrid>,
@@ -307,6 +339,7 @@ pub struct SimulationPlugin;
 impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         install_speed_clock(app);
+        crate::ledger::install(app);
         app.configure_sets(
             FixedUpdate,
             (OceanPhase::Water, OceanPhase::Plants, OceanPhase::Animals).chain(),
@@ -319,6 +352,9 @@ impl Plugin for SimulationPlugin {
             .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
             .init_resource::<InnovationTracker>()
             .init_resource::<NeatSpeciation>()
+            .init_resource::<MicrobeRespawnTimer>()
+            .init_resource::<crate::jointed::JointedWorld>()
+            .init_resource::<crate::microbes::LivingMicrobes>()
             .insert_resource(crate::neat::BrainLevelUnlock::default_progression())
             .add_systems(
                 OnEnter(AppState::InGame),
@@ -334,6 +370,7 @@ impl Plugin for SimulationPlugin {
                 (
                     // Sense and act on the same beginning-of-step neighborhood.
                     (
+                        crate::jointed::attach_bodies,
                         rebuild_spatial_hash,
                         sensor_system,
                         neural_ai_system,
@@ -344,6 +381,7 @@ impl Plugin for SimulationPlugin {
                         signal_emission_system,
                         forage_system,
                         movement_system,
+                        crate::jointed::swim_system,
                     )
                         .chain(),
                     // Resolve costs before paying for birth. Flush removals before counting.
@@ -355,7 +393,12 @@ impl Plugin for SimulationPlugin {
                         neural_attack_system,
                         reproduction_system,
                         death_system,
-                        microbe_system,
+                        (
+                            crate::microbes::attach_cells,
+                            crate::microbes::living_microbe_system,
+                            microbe_system,
+                        )
+                            .chain(),
                         corpse_system,
                         meat_fall_system,
                         meat_decay_system,
@@ -372,7 +415,11 @@ impl Plugin for SimulationPlugin {
                 Update,
                 (
                     sync_transforms,
-                    spawn_body_plan_segments,
+                    (
+                        crate::jointed::grow_skins,
+                        crate::jointed::bend_skins,
+                        spawn_body_plan_segments,
+                    ),
                     spawn_food_cluster_nodes,
                     food_cluster_render_system,
                     food_shrink_system,
@@ -471,6 +518,8 @@ pub(crate) fn spawn_initial_microbes(
     }
     *analytics = default();
     *stats = default();
+    commands.insert_resource(MicrobeRespawnTimer::default());
+    commands.remove_resource::<SupplementalFounding>();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let w = settings.simulation.world_tiles_width;
@@ -584,7 +633,7 @@ pub fn movement_system(
             &mut Energy,
             &CreaturePhenotype,
         ),
-        With<Creature>,
+        (With<Creature>, Without<crate::jointed::JointedBody>),
     >,
     mut timings: ResMut<SystemTimings>,
 ) {
@@ -728,6 +777,7 @@ pub struct FamilyAuditRecord {
 }
 
 pub fn forage_system(
+    mut meter: Meter,
     mut commands: Commands,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
@@ -747,6 +797,7 @@ pub fn forage_system(
             &NeuralActions,
             &crate::lineage::Lineage,
             Option<&mut Eating>,
+            Option<&crate::jointed::JointedBody>,
         ),
         With<Creature>,
     >,
@@ -783,8 +834,11 @@ pub fn forage_system(
         actions,
         line,
         eating_opt,
+        jointed,
     ) in creature_forage.iter_mut()
     {
+        // A jointed animal eats where its mouth is.
+        let pos = &Position(jointed.map_or(pos.0, |j| pos.0 + j.mouth()));
         let creature_visual = 8.0 * phenotype.0.size;
         let jaw_radius = body_plan.0.jaw_size * creature_visual;
         let eat_radius = jaw_radius.min(creature_visual).max(5.0); // Min 5.0, max creature size
@@ -886,7 +940,14 @@ pub fn forage_system(
                     let creature_visual = 8.0 * phenotype.0.size;
                     let size_ratio = (creature_visual / bud.base_size).clamp(0.1, 2.0);
                     let drain = (EAT_RATE * size_ratio * eat_effort * dt).min(bud.remaining);
+                    let before = bud.remaining;
                     bud.remaining -= drain;
+                    meter.change(
+                        if bud.is_meat { Meat } else { Bud },
+                        "grazing",
+                        before,
+                        bud.remaining,
+                    );
                     ate_this_frame = true;
 
                     // Efficiency modifier based on dietary lock.
@@ -908,9 +969,18 @@ pub fn forage_system(
                         let (x, y) = grid.world_to_tile(bud_pos.0, world_width, world_height);
                         let tile = grid.tile_mut(x, y);
                         if tile.kind.is_water() {
+                            let before = tile.nutrients;
                             tile.nutrients = (tile.nutrients + (drain - gained) * 0.006).min(1.);
+                            meter.credit(
+                                Nutrient,
+                                "grazer waste",
+                                before,
+                                before + (drain - gained) * 0.006,
+                                tile.nutrients,
+                            );
                         }
                     }
+                    meter.meal(if bud.is_meat { Meat } else { Bud }, &energy, drain, gained);
                     energy.current = (energy.current + gained).min(energy.max * 2.0);
                     if bud.is_meat {
                         stats.meat_eaten += gained;
@@ -967,7 +1037,9 @@ pub fn forage_system(
                         let consumed =
                             (NUTRIENT_DRAIN * dt * phenotype.0.metabolism * 5.0 * eat_effort)
                                 .min(microbe_energy.current);
+                        let before = microbe_energy.current;
                         microbe_energy.current -= consumed;
+                        meter.change(Microbial, "grazing", before, microbe_energy.current);
                         ate_this_frame = true;
 
                         let efficiency = if microbe_outside_mask {
@@ -983,6 +1055,7 @@ pub fn forage_system(
                         };
 
                         let gained = consumed * FORAGE_RATE * efficiency;
+                        meter.meal(Microbial, &energy, consumed * FORAGE_RATE, gained);
                         energy.current = (energy.current + gained).min(energy.max * 2.0);
                         stats.nutrients_eaten += gained;
                         gained_nutrient += gained;
@@ -1036,7 +1109,9 @@ pub fn forage_system(
                     }
                     let consumed =
                         (NUTRIENT_DRAIN * dt * phenotype.0.metabolism).min(tile.nutrients);
+                    let before = tile.nutrients;
                     tile.nutrients -= consumed;
+                    meter.change(Nutrient, "forage", before, tile.nutrients);
                     ate_this_frame = true;
 
                     let efficiency = if nutrient_outside_mask {
@@ -1052,6 +1127,7 @@ pub fn forage_system(
                     };
 
                     let gained = consumed * TILE_FORAGE_RATE * efficiency;
+                    meter.meal(Nutrient, &energy, consumed * TILE_FORAGE_RATE, gained);
                     energy.current = (energy.current + gained).min(energy.max * 2.0);
                     stats.nutrients_eaten += gained;
                     gained_nutrient += gained;
@@ -1137,6 +1213,7 @@ pub fn forage_system(
 }
 
 pub fn metabolism_system(
+    mut meter: Meter,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
     settings: Res<Settings>,
@@ -1216,7 +1293,9 @@ pub fn metabolism_system(
         // average intake at ~1.07x maintenance — below any real animal's
         // scope for growth.
         let cost = total_metabolism * thermo_mult * o2_mult * pressure_mult * dt * 0.10;
+        let before = energy.current;
         energy.current -= cost;
+        meter.change(Animal, "metabolism", before, energy.current);
 
         // Respiration: produce CO2 proportional to metabolic cost
         let co2_production = cost * 0.1; // 10% of metabolic cost becomes CO2
@@ -1384,6 +1463,7 @@ impl ReproductionSnapshot {
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn reproduction_system(
+    mut meter: Meter,
     mut commands: Commands,
     mut rng: ResMut<SimRng>,
     settings: Res<Settings>,
@@ -1394,7 +1474,10 @@ pub fn reproduction_system(
     mut audit: Option<ResMut<FamilyAudit>>,
     mut timings: ResMut<SystemTimings>,
     mut tracker: ResMut<InnovationTracker>,
-    level_unlock: Res<BrainLevelUnlock>,
+    (level_unlock, jointed_world): (
+        Res<BrainLevelUnlock>,
+        Option<Res<crate::jointed::JointedWorld>>,
+    ),
     mut queries: ParamSet<(
         Query<
             (
@@ -1489,7 +1572,11 @@ pub fn reproduction_system(
                 continue;
             }
 
+            let before = energy.current;
             energy.current -= cost;
+            meter.change(Animal, "parent", endowment, 0.);
+            meter.change(Animal, "overhead", cost, endowment);
+            meter.rounding(Animal, before, -cost);
 
             // Try sexual reproduction: find a nearby fit mate.
             let mate_radius = space * 3.0;
@@ -1548,7 +1635,7 @@ pub fn reproduction_system(
         // Body genome crossover only depends on whether a mate was found,
         // regardless of either creature's brain type.
         let mate_snapshot = action.mate_entity.and_then(|m| parent_query.get(m).ok());
-        let child_genome = if let Some((_, _, _, mate_genome, _, _)) = &mate_snapshot {
+        let mut child_genome = if let Some((_, _, _, mate_genome, _, _)) = &mate_snapshot {
             parent_genome.0.crossover_and_mutate(
                 &mate_genome.0,
                 &mut rng.0,
@@ -1559,6 +1646,9 @@ pub fn reproduction_system(
                 .0
                 .mutate(&mut rng.0, MutationParams::default())
         };
+        if jointed_world.as_ref().is_some_and(|w| w.0) {
+            child_genome.mutate_gait(&mut rng.0, MutationParams::default());
+        }
 
         // Brain reproduction: a Neat parent crosses over with a compatible
         // NEAT mate when Level 4 is unlocked (asexual mutation otherwise); a
@@ -1683,6 +1773,7 @@ pub fn reproduction_system(
             action.endowment,
         );
         let birth_energy = child_bundle.energy.current;
+        meter.credit(Animal, "offspring", 0., action.endowment, birth_energy);
         commands
             .spawn((
                 CreatureBundle {
@@ -1707,6 +1798,7 @@ pub fn reproduction_system(
 }
 
 pub fn health_regen_system(
+    mut meter: Meter,
     time: Res<Time>,
     mut query: Query<(&mut Health, &mut Energy, &CreaturePhenotype), With<Creature>>,
 ) {
@@ -1716,7 +1808,9 @@ pub fn health_regen_system(
             let regen = phenotype.0.regeneration * dt;
             health.current = (health.current + regen).min(health.max);
             // Regeneration costs a small amount of energy (healing takes resources).
+            let before = energy.current;
             energy.current -= regen * 0.5;
+            meter.change(Animal, "healing", before, energy.current);
         }
     }
 }
@@ -1729,6 +1823,7 @@ fn same_species(a: &crate::genome::SpeciesId, b: &crate::genome::SpeciesId) -> b
 }
 
 pub fn attack_system(
+    mut meter: Meter,
     time: Res<Time>,
     spatial: Res<SpatialHash>,
     mut attacker_query: Query<
@@ -1740,6 +1835,7 @@ pub fn attack_system(
             &mut AttackState,
             &SpeciesId,
             &JuvenileState,
+            Option<&crate::jointed::JointedBody>,
         ),
         With<Creature>,
     >,
@@ -1760,13 +1856,14 @@ pub fn attack_system(
     let dt = time.delta_secs();
 
     // Advance cooldowns for all creatures.
-    for (_, _, _, _, mut state, _, _) in attacker_query.iter_mut() {
+    for (_, _, _, _, mut state, ..) in attacker_query.iter_mut() {
         state.cooldown_elapsed += dt;
     }
 
-    for (entity, pos, phenotype, mut energy, mut state, species_id, attacker_juv) in
+    for (entity, pos, phenotype, mut energy, mut state, species_id, attacker_juv, jointed) in
         attacker_query.iter_mut()
     {
+        let pos = &Position(jointed.map_or(pos.0, |j| pos.0 + j.mouth()));
         // Only creatures that can eat meat attack other creatures.
         if phenotype.0.food_mask & FoodType::Meat.mask() == 0 {
             continue;
@@ -1778,7 +1875,9 @@ pub fn attack_system(
 
             if state.charge_elapsed >= phenotype.0.attack_speed {
                 // Attack animation finishes — pay cost even on miss.
+                let before = energy.current;
                 energy.current -= ATTACK_COST;
+                meter.change(Animal, "attack", before, energy.current);
                 state.charge_elapsed = 0.0;
                 state.charge_target = None;
                 state.cooldown_elapsed = 0.0;
@@ -1883,6 +1982,7 @@ fn founder_fallback_position(
 }
 
 pub fn microbe_system(
+    mut meter: Meter,
     mut commands: Commands,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
@@ -1903,6 +2003,7 @@ pub fn microbe_system(
             &mut Position,
             &mut Velocity,
             &mut Energy,
+            Has<crate::microbes::Cell>,
         ),
         (With<Microbe>, Without<Creature>, Without<FoodBud>),
     >,
@@ -1911,8 +2012,8 @@ pub fn microbe_system(
     let MicrobeLocal {
         nearby_buf,
         biome_counts,
-        respawn_accum,
     } = &mut *local;
+    let respawn_accum = &mut env.respawn.0;
     let _start = std::time::Instant::now();
     let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
@@ -1944,62 +2045,87 @@ pub fn microbe_system(
         false
     };
 
-    for (entity, microbe_type, mut pos, mut vel, mut energy) in query.iter_mut() {
+    for (entity, microbe_type, mut pos, mut vel, mut energy, living) in query.iter_mut() {
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
         let tile_biome;
         {
             let tile = grid.tile_mut(tx, ty);
             tile_biome = tile.biome;
-            // Energy gain depends on microbe metabolic strategy.
+            // Energy gain depends on microbe metabolic strategy. Living cells
+            // feed, move, divide and die in `microbes.rs`.
             match microbe_type {
+                _ if living => {}
                 MicrobeType::Nutrient => {
                     let absorbed = (tile.nutrients * MICROBE_ABSORB_RATE * dt)
                         .min(tile.nutrients)
                         .min((energy.max - energy.current).max(0.0));
+                    let before = tile.nutrients;
                     tile.nutrients -= absorbed;
+                    meter.change(Nutrient, "microbial uptake", before, tile.nutrients);
+                    let before = energy.current;
                     energy.current = (energy.current + absorbed).min(energy.max);
+                    meter.credit(
+                        Microbial,
+                        "uptake",
+                        before,
+                        before + absorbed,
+                        energy.current,
+                    );
                 }
                 MicrobeType::Photosynthetic => {
                     let light: f32 = env.light_grid.light(tx, ty).spectrum.bands.iter().sum();
                     let gained = light * PHOTOSYNTHESIS_RATE * dt;
+                    let before = energy.current;
                     energy.current = (energy.current + gained).min(energy.max);
+                    meter.credit(
+                        Microbial,
+                        "photosynthesis",
+                        before,
+                        before + gained,
+                        energy.current,
+                    );
                 }
             }
         }
 
-        // Brownian motion: small random drift.
-        vel.0.x += rng.0.random_range(-1.0..1.0) * MICROBE_DRIFT * dt;
-        vel.0.y += rng.0.random_range(-1.0..1.0) * MICROBE_DRIFT * dt;
-        // Damp velocity to prevent runaway drift.
-        vel.0 *= 0.95;
+        if !living {
+            // Brownian motion: small random drift.
+            vel.0.x += rng.0.random_range(-1.0..1.0) * MICROBE_DRIFT * dt;
+            vel.0.y += rng.0.random_range(-1.0..1.0) * MICROBE_DRIFT * dt;
+            // Damp velocity to prevent runaway drift.
+            vel.0 *= 0.95;
 
-        // Resolve each axis independently so microbes slide along solid walls.
-        let half_w = world_width / 2.0;
-        let half_h = world_height / 2.0;
-        let try_x = Vec2::new(pos.0.x + vel.0.x * dt, pos.0.y);
-        if grid.is_blocked_at(try_x, world_width, world_height) {
-            vel.0.x = 0.0;
-        } else {
-            pos.0.x = try_x.x;
-        }
-        let try_y = Vec2::new(pos.0.x, pos.0.y + vel.0.y * dt);
-        if grid.is_blocked_at(try_y, world_width, world_height) {
-            vel.0.y = 0.0;
-        } else {
-            pos.0.y = try_y.y;
-        }
+            // Resolve each axis independently so microbes slide along solid walls.
+            let half_w = world_width / 2.0;
+            let half_h = world_height / 2.0;
+            let try_x = Vec2::new(pos.0.x + vel.0.x * dt, pos.0.y);
+            if grid.is_blocked_at(try_x, world_width, world_height) {
+                vel.0.x = 0.0;
+            } else {
+                pos.0.x = try_x.x;
+            }
+            let try_y = Vec2::new(pos.0.x, pos.0.y + vel.0.y * dt);
+            if grid.is_blocked_at(try_y, world_width, world_height) {
+                vel.0.y = 0.0;
+            } else {
+                pos.0.y = try_y.y;
+            }
 
-        // World-bound safety net.
-        pos.0.x = pos.0.x.clamp(-half_w, half_w);
-        pos.0.y = pos.0.y.clamp(-half_h, half_h);
+            // World-bound safety net.
+            pos.0.x = pos.0.x.clamp(-half_w, half_w);
+            pos.0.y = pos.0.y.clamp(-half_h, half_h);
+        }
 
         // Clone if energy is high enough and not too crowded.
-        if energy.current >= MICROBE_CLONE_THRESHOLD
+        if !living
+            && energy.current >= MICROBE_CLONE_THRESHOLD
             && population + clone_positions.len() < MICROBE_MAX_POPULATION
         {
             env.spatial.query_nearby_to_vec(pos.0, 20.0, nearby_buf);
             if nearby_buf.len() < 5 {
+                let before = energy.current;
                 energy.current -= MICROBE_CLONE_COST;
+                meter.change(Microbial, "parent", before, energy.current);
                 clone_positions.push((pos.0, *microbe_type));
             }
         }
@@ -2055,14 +2181,15 @@ pub fn microbe_system(
 
         // Despawn if energy depleted.
         if energy.current <= 0.0 {
+            meter.change(Microbial, "depletion", energy.current, 0.);
             commands.entity(entity).try_despawn();
         }
     }
 
     // Spawn clones at collected positions.
     // Pick at most one supplemental candidate per pulse, ranked by a hash of
-    // the world seed, tick and entity id so selection never touches the
-    // simulation RNG. `pop` counts living creatures; pending ordinary
+    // the world seed, tick and position so selection never touches the
+    // simulation RNG. Entity ids would not do: a load reassigns them. `pop` counts living creatures; pending ordinary
     // arrivals in evolve_positions count against the cap as well.
     let mut supplemental = None;
     let mut pulse_occupied: Vec<Vec2> = Vec::new();
@@ -2076,9 +2203,11 @@ pub fn microbe_system(
         && let Some(supp) = env.trial.as_deref()
     {
         let key = pulse_rank(supp.rank_seed ^ pulse_rank(supp.tick as u64));
-        if let Some(&(entity, pos, microbe_type, charge)) = pulse_candidates
-            .iter()
-            .min_by_key(|(e, _, _, _)| (pulse_rank(key ^ e.to_bits()), e.to_bits()))
+        if let Some(&(entity, pos, microbe_type, charge)) =
+            pulse_candidates.iter().min_by_key(|(_, pos, _, _)| {
+                let place = (u64::from(pos.x.to_bits()) << 32) | u64::from(pos.y.to_bits());
+                (pulse_rank(key ^ place), place)
+            })
         {
             let mut nearby_creatures = 0u32;
             let mut nearby_plants = 0u32;
@@ -2116,6 +2245,7 @@ pub fn microbe_system(
             MicrobeType::Nutrient => creature_textures.microbe_chemotroph.clone(),
             MicrobeType::Photosynthetic => creature_textures.microbe_phototroph.clone(),
         };
+        meter.change(Microbial, "clone", 0., MICROBE_CLONE_COST);
         commands.spawn((
             Microbe,
             microbe_type,
@@ -2149,9 +2279,15 @@ pub fn microbe_system(
     //   ~5% carnivore / ~30% omnivore / ~65% herbivore by default
     //   up to ~30% carnivore / ~40% omnivore when surrounded by many creatures.
     // Photosynthetic microbes bias toward plant-eating; nutrient microbes bias toward nutrient-eating.
+    let mut admitted = 0;
     for (microbe_entity, pos, microbe_type, nearby_creatures, nearby_plants, microbe_charge) in
         evolve_positions
     {
+        // Counts founders already placed this tick. The microbe survives, and
+        // no genome is drawn, so an open cap leaves the random stream as is.
+        if pop + admitted >= settings.simulation.population_cap {
+            continue;
+        }
         if grid.is_blocked_at(pos, world_width, world_height) {
             continue;
         }
@@ -2217,6 +2353,7 @@ pub fn microbe_system(
         // holds at most 60 of the 72+ a creature needs), which is the real
         // ecological cost of emerging from the microbial loop; the rebalanced
         // grazing economy lets them feed their way to full funding.
+        meter.change(Microbial, "founder", microbe_charge, 0.);
         commands.entity(microbe_entity).try_despawn();
         let species = analytics.register_birth(stats.elapsed, &genome, &phenotype, None);
         commands.spawn((
@@ -2230,20 +2367,27 @@ pub fn microbe_system(
                 if !local_addition && let Some(supp) = env.trial.as_deref_mut() {
                     supp.last_regular = Some(supp.tick);
                 }
-                CreatureBundle {
-                    lineage,
-                    ..CreatureBundle::new(
-                        spawn_pos,
-                        genome,
-                        &mut rng.0,
-                        Some(species),
-                        microbe_charge,
-                    )
-                }
+
+                let founder = CreatureBundle::new(
+                    spawn_pos,
+                    genome,
+                    &mut rng.0,
+                    Some(species),
+                    microbe_charge,
+                );
+                meter.credit(
+                    Animal,
+                    "founder",
+                    0.,
+                    microbe_charge,
+                    founder.energy.current,
+                );
+                CreatureBundle { lineage, ..founder }
             },
             DespawnOnExit(AppState::InGame),
         ));
         stats.births += 1;
+        admitted += 1;
         log.push(
             stats.elapsed,
             &format!(
@@ -2285,16 +2429,29 @@ pub fn microbe_system(
                     && tile.nutrients >= MICROBE_SPAWN_PHOTO_NUTRIENT_THRESHOLD
                     && light >= MICROBE_SPAWN_LIGHT_THRESHOLD
                 {
+                    meter.change(
+                        Nutrient,
+                        "respawn fee",
+                        tile.nutrients,
+                        tile.nutrients * 0.5,
+                    );
                     grid.tile_mut(tx, ty).nutrients *= 0.5;
                     Some(MicrobeType::Photosynthetic)
                 } else if tile.kind.is_water() && tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD
                 {
+                    meter.change(
+                        Nutrient,
+                        "respawn fee",
+                        tile.nutrients,
+                        tile.nutrients * 0.5,
+                    );
                     grid.tile_mut(tx, ty).nutrients *= 0.5;
                     Some(MicrobeType::Nutrient)
                 } else {
                     None
                 };
                 if let Some(mt) = microbe_type {
+                    meter.change(Microbial, "respawn", 0., 30.);
                     let pos = Vec2::new(
                         (tx as f32 + 0.5) * tile_w - half_w,
                         half_h - (ty as f32 + 0.5) * tile_h,
@@ -2348,6 +2505,7 @@ pub fn microbe_system(
 }
 
 pub fn death_system(
+    mut meter: Meter,
     mut commands: Commands,
     mut stats: ResMut<SimStats>,
     mut log: ResMut<SimLog>,
@@ -2412,6 +2570,11 @@ pub fn death_system(
             } else {
                 (energy.current * MEAT_ENERGY_MULTIPLIER).max(15.0)
             };
+            meter.death(
+                energy.current,
+                energy.current.max(0.) * MEAT_ENERGY_MULTIPLIER,
+                meat_energy,
+            );
             let creature_visual = 8.0 * phenotype.0.size;
 
             commands.entity(entity).remove::<Creature>().insert(Corpse {
@@ -2462,6 +2625,7 @@ pub fn meat_fall_system(
 
 /// Corpses sink slowly if large, float if small. After decay time, convert to meat.
 pub fn corpse_system(
+    mut meter: Meter,
     mut commands: Commands,
     time: Res<Time>,
     settings: Res<Settings>,
@@ -2519,7 +2683,15 @@ pub fn corpse_system(
                 let tile = grid.tile_mut(tx, ty);
                 if tile.kind.is_water() {
                     let deposit = corpse.meat_energy * DECOMPOSITION_NUTRIENT_FRACTION * 0.5 / 50.0;
+                    let before = tile.nutrients;
                     tile.nutrients = (tile.nutrients + deposit).min(1.0);
+                    meter.credit(
+                        Nutrient,
+                        "carcass bonus",
+                        before,
+                        before + deposit,
+                        tile.nutrients,
+                    );
                 }
             }
 
@@ -2573,6 +2745,8 @@ pub fn corpse_system(
                     DespawnOnExit(AppState::InGame),
                 ));
             }
+            meter.change(Carcass, "meat", meat_energy, 0.);
+            meter.change(Meat, "carcass", 0., meat_energy);
             commands.entity(entity).try_despawn();
         } else if corpse.elapsed >= CORPSE_DECAY_TIME {
             // Too little energy to spawn meat, or meat cap reached — just despawn.
@@ -2583,10 +2757,19 @@ pub fn corpse_system(
                     let tile = grid.tile_mut(tx, ty);
                     if tile.kind.is_water() {
                         let deposit = corpse.meat_energy * DECOMPOSITION_NUTRIENT_FRACTION / 50.0;
+                        let before = tile.nutrients;
                         tile.nutrients = (tile.nutrients + deposit).min(1.0);
+                        meter.credit(
+                            Nutrient,
+                            "carcass decay",
+                            before,
+                            before + deposit,
+                            tile.nutrients,
+                        );
                     }
                 }
             }
+            meter.change(Carcass, "discard", corpse.meat_energy, 0.);
             commands.entity(entity).try_despawn();
         }
     }
@@ -2601,6 +2784,7 @@ pub const DECOMPOSITION_NUTRIENT_FRACTION: f32 = 0.5;
 /// On despawn, deposit a fraction of any remaining energy as nutrients into
 /// the underlying tile so uneaten carcasses fertilise the ecosystem.
 pub fn meat_decay_system(
+    mut meter: Meter,
     mut commands: Commands,
     time: Res<Time>,
     settings: Res<Settings>,
@@ -2620,10 +2804,19 @@ pub fn meat_decay_system(
                     let tile = grid.tile_mut(tx, ty);
                     if tile.kind.is_water() {
                         let deposit = bud.remaining * DECOMPOSITION_NUTRIENT_FRACTION / 50.0;
+                        let before = tile.nutrients;
                         tile.nutrients = (tile.nutrients + deposit).min(1.0);
+                        meter.credit(
+                            Nutrient,
+                            "meat decay",
+                            before,
+                            before + deposit,
+                            tile.nutrients,
+                        );
                     }
                 }
             }
+            meter.change(Meat, "decay", bud.remaining, 0.);
             commands.entity(entity).try_despawn();
         }
     }
@@ -2944,7 +3137,12 @@ pub fn stats_system(
 /// Skips plant stems so their sway offset isn't overwritten.
 fn sync_transforms(
     mut query: Query<
-        (&Position, &Velocity, &mut Transform),
+        (
+            &Position,
+            &Velocity,
+            &mut Transform,
+            Has<crate::jointed::JointedBody>,
+        ),
         (
             Without<StemSegment>,
             Without<FoodBud>,
@@ -2955,9 +3153,13 @@ fn sync_transforms(
     mut timings: ResMut<crate::state::SystemTimings>,
 ) {
     let _start = std::time::Instant::now();
-    for (pos, vel, mut transform) in query.iter_mut() {
+    for (pos, vel, mut transform, jointed) in query.iter_mut() {
         transform.translation.x = pos.0.x;
         transform.translation.y = pos.0.y;
+        if jointed {
+            // The skin already holds the world angle of every link.
+            continue;
+        }
         // Face movement direction; segments/tail trail behind.
         let speed = vel.0.length();
         if speed > 0.01 {
@@ -3186,7 +3388,11 @@ pub fn spawn_body_plan_segments(
     part_textures: Option<Res<CreaturePartTextures>>,
     query: Query<
         (Entity, &CreatureBodyPlan, &CreaturePhenotype, &Sprite),
-        (With<Creature>, Without<BodyPlanSpawned>),
+        (
+            With<Creature>,
+            Without<BodyPlanSpawned>,
+            Without<crate::jointed::JointedBody>,
+        ),
     >,
 ) {
     // All skin variants share one atlas. Split at the shoulder to preserve
@@ -3404,6 +3610,7 @@ mod tests {
             .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))
             .init_resource::<InnovationTracker>()
             .init_resource::<NeatSpeciation>()
+            .init_resource::<MicrobeRespawnTimer>()
             .init_resource::<BrainLevelUnlock>()
             .insert_resource(WorldGrid::new(120, 120))
             .insert_resource(LightGrid::new(120, 120))
@@ -3536,6 +3743,157 @@ mod tests {
         }
     }
 
+    /// Gait bytes by animal ID, for the frozen control.
+    #[derive(Resource, Default)]
+    struct GaitRecords(HashMap<u64, [u8; 12]>);
+
+    /// Undo gait mutations at birth but keep crossover: each byte becomes the
+    /// parental value closest to the one drawn.
+    fn freeze_gaits(
+        mut records: ResMut<GaitRecords>,
+        mut young: Query<(&crate::lineage::Lineage, &mut CreatureGenome), Added<CreatureGenome>>,
+    ) {
+        for (line, mut genome) in &mut young {
+            let mut bytes = genome.0.gait_bytes();
+            let parents: Vec<_> = [line.parent, line.mate]
+                .iter()
+                .filter_map(|id| records.0.get(id).copied())
+                .collect();
+            for (i, byte) in bytes.iter_mut().enumerate() {
+                if let Some(old) = parents
+                    .iter()
+                    .map(|p| p[i])
+                    .min_by_key(|old| old.abs_diff(*byte))
+                {
+                    *byte = old;
+                }
+            }
+            genome.0.set_gait_bytes(bytes);
+            records.0.insert(line.id, bytes);
+        }
+    }
+
+    /// Give each animal the random gait of an unrelated genome. Its own gait
+    /// genes still mutate and pass on, but nothing can select them.
+    fn scramble_gaits(
+        mut young: Query<
+            (&crate::lineage::Lineage, &mut crate::jointed::JointedBody),
+            Added<crate::jointed::JointedBody>,
+        >,
+    ) {
+        for (line, mut body) in &mut young {
+            let mut rng = StdRng::seed_from_u64(pulse_rank(line.id));
+            *body = body.with_gait_of(&Genome::from_rng(&mut rng));
+        }
+    }
+
+    fn control_gaits(app: &mut App, control: &str) {
+        use crate::jointed::attach_bodies;
+        let set = OceanPhase::Animals;
+        match control {
+            "" | "heritable" => {}
+            "frozen" => {
+                app.init_resource::<GaitRecords>()
+                    .add_systems(FixedUpdate, freeze_gaits.before(attach_bodies).in_set(set));
+            }
+            "scrambled" => {
+                app.add_systems(
+                    FixedUpdate,
+                    scramble_gaits
+                        .after(attach_bodies)
+                        .before(rebuild_spatial_hash)
+                        .in_set(set),
+                );
+            }
+            other => panic!("unknown REEF_GAIT {other}"),
+        }
+    }
+
+    /// Still-water performance of every living animal's own genes.
+    fn print_swimmers(app: &mut App, seed: u64, minute: usize) {
+        use rayon::prelude::*;
+        let world = app.world_mut();
+        let mut animals: Vec<_> = world
+            .query_filtered::<(&crate::lineage::Lineage, &CreatureGenome), With<Creature>>()
+            .iter(world)
+            .map(|(line, genome)| (*line, genome.0.clone()))
+            .collect();
+        animals.sort_unstable_by_key(|(line, _)| line.id);
+        let rows: Vec<_> = animals
+            .par_iter()
+            .map(|(line, genome)| {
+                let t = crate::jointed::SwimTrial::run(genome);
+                let genes = genome.gait_bytes().map(|b| b.to_string()).join(" ");
+                format!(
+                    "swim,{seed},{minute},{},{},{},{:.5},{:.5},{:.5},{:.3},{genes}",
+                    line.id,
+                    line.root,
+                    line.generation,
+                    t.speed,
+                    t.cost,
+                    t.turn,
+                    genome.decode().size
+                )
+            })
+            .collect();
+        for row in rows {
+            println!("{row}");
+        }
+    }
+
+    #[test]
+    fn gait_controls_break_mutation_and_expression_separately() {
+        use crate::jointed::{JointedBody, JointedWorld, attach_bodies};
+        for control in ["heritable", "frozen", "scrambled"] {
+            let mut app = App::new();
+            app.insert_resource(JointedWorld(true))
+                .insert_resource(Settings::default())
+                .insert_resource(WorldGrid::new(120, 120))
+                .insert_resource(SpatialHash::new(SPATIAL_CELL_SIZE))
+                .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
+                .init_resource::<SystemTimings>()
+                .add_systems(FixedUpdate, (attach_bodies, rebuild_spatial_hash).chain());
+            control_gaits(&mut app, control);
+            let parent = Genome::from_rng(&mut StdRng::seed_from_u64(5));
+            let mut child = parent.clone();
+            let mut bytes = parent.gait_bytes();
+            bytes[0] = bytes[0].wrapping_add(20);
+            child.set_gait_bytes(bytes);
+            let spawn = |app: &mut App, genome: &Genome, id, parent| {
+                let line = crate::lineage::Lineage {
+                    id,
+                    root: 1,
+                    parent,
+                    ..default()
+                };
+                let entity = app
+                    .world_mut()
+                    .spawn((
+                        Creature,
+                        Position(Vec2::ZERO),
+                        CreatureGenome(genome.clone()),
+                        line,
+                    ))
+                    .id();
+                app.world_mut().run_schedule(FixedUpdate);
+                let genes = app
+                    .world()
+                    .get::<CreatureGenome>(entity)
+                    .unwrap()
+                    .0
+                    .gait_bytes();
+                (genes, app.world().get::<JointedBody>(entity).unwrap().gait)
+            };
+            let (old, _) = spawn(&mut app, &parent, 1, 0);
+            let (young, gait) = spawn(&mut app, &child, 2, 1);
+            assert_eq!(old, parent.gait_bytes(), "{control}");
+            let inherited = if control == "frozen" { &parent } else { &child };
+            assert_eq!(young, inherited.gait_bytes(), "{control}");
+            let own = JointedBody::new(inherited, 0.0).gait;
+            assert_eq!(gait == own, control != "scrambled", "{control}");
+        }
+    }
+
     #[test]
     #[ignore = "longitudinal chamber, see docs/ecology.md"]
     fn reef_trial() {
@@ -3655,6 +4013,7 @@ mod tests {
                 .resource_mut::<Settings>()
                 .simulation
                 .population_cap = 300;
+            let patchy = std::env::var("REEF_PATCHY").as_deref() == Ok("1");
             let mut grid = app.world_mut().resource_mut::<WorldGrid>();
             for y in 0..120 {
                 for x in 0..120 {
@@ -3663,6 +4022,14 @@ mod tests {
                         t.temperature = if x < 60 { 12. } else { 26. };
                         t.nutrients = 0.65;
                         t.nutrient_regen = 0.018;
+                        // Patches three tiles wide with bare gaps between.
+                        // Total inflow is a quarter of the usual, so a grazed
+                        // patch takes about a minute to refill.
+                        if patchy {
+                            let rich = x % 6 < 3 && y % 6 < 3;
+                            t.nutrients = if rich { 1.0 } else { 0.0 };
+                            t.nutrient_regen = if rich { 0.018 } else { 0.0 };
+                        }
                         t.co2 = 3.;
                         if y >= 60 {
                             t.h2s = 3.;
@@ -3700,6 +4067,25 @@ mod tests {
             if std::env::var("REEF_CLOSED").as_deref() == Ok("1") {
                 app.insert_resource(ClosedFounders);
             }
+            if std::env::var("REEF_LEDGER").as_deref() == Ok("1") {
+                app.init_resource::<crate::ledger::Ledger>();
+            }
+            if std::env::var("REEF_JOINTED").as_deref() == Ok("1") {
+                app.insert_resource(crate::jointed::JointedWorld(true));
+            }
+            if std::env::var("REEF_MICROBES").as_deref() == Ok("1") {
+                app.insert_resource(crate::microbes::LivingMicrobes::new(true));
+            }
+            control_gaits(
+                &mut app,
+                std::env::var("REEF_GAIT").as_deref().unwrap_or(""),
+            );
+            let swim_every = std::env::var("REEF_SWIM")
+                .ok()
+                .map(|v| v.parse::<usize>().unwrap());
+            if swim_every.is_some() {
+                print_swimmers(&mut app, seed, 0);
+            }
             if std::env::var("REEF_SUPPLEMENTAL").as_deref() == Ok("1") {
                 app.insert_resource(SupplementalFounding::new(seed));
             }
@@ -3712,6 +4098,9 @@ mod tests {
                 for _ in 0..3600 {
                     let now = Instant::now();
                     app.update();
+                    if let Some(l) = app.world().get_resource::<crate::ledger::Ledger>() {
+                        l.assert_balanced();
+                    }
                     times.push(now.elapsed().as_micros());
                     if trace {
                         use std::hash::{DefaultHasher, Hash, Hasher};
@@ -3753,6 +4142,9 @@ mod tests {
                     }
                 }
                 times.sort_unstable();
+                if swim_every.is_some_and(|n| minute % n == 0) {
+                    print_swimmers(&mut app, seed, minute);
+                }
                 let world = app.world_mut();
                 let mut roots = std::collections::BTreeSet::new();
                 let mut n = 0;
@@ -3799,6 +4191,10 @@ mod tests {
                     stats.age_deaths,
                     stats.combat_deaths
                 );
+            }
+            if let Some(l) = app.world().get_resource::<crate::ledger::Ledger>() {
+                assert_eq!(l.tick, minutes as u64 * 3600);
+                l.report(seed);
             }
             let mut living_generation: BTreeMap<u64, u32> = BTreeMap::new();
             let mut line_query = app
@@ -4069,6 +4465,13 @@ mod tests {
                 })
                 .init_resource::<CreaturePartTextures>()
                 .add_systems(FixedLast, record_tick);
+            // Compare audited ticks to the unaudited baseline, including batched frames.
+            if speed == 10. {
+                app.init_resource::<crate::ledger::Ledger>()
+                    .add_systems(FixedLast, |l: Res<crate::ledger::Ledger>| {
+                        l.assert_balanced()
+                    });
+            }
             for i in 0..4 {
                 let creature = spawn_creature(&mut app, Vec2::new(i as f32 * 150., 0.), 96.);
                 let lineage = app
@@ -4096,6 +4499,10 @@ mod tests {
                 }
             }
             let history = app.world_mut().remove_resource::<History>().unwrap().0;
+            if let Some(l) = app.world().get_resource::<crate::ledger::Ledger>() {
+                assert_eq!(l.tick, history.len() as u64);
+                assert!(l.totals[&(Animal, "metabolism")] < 0.);
+            }
             if speed == 3. {
                 let journal = &app.world().resource::<AnalyticsData>().journal;
                 let marked = journal.bookmark.unwrap().seconds;
@@ -4141,7 +4548,8 @@ mod tests {
     }
 
     /// Simplified nutrient regen for tests (real game uses physics_step in world.rs).
-    fn test_nutrient_regen(mut grid: ResMut<WorldGrid>, time: Res<Time>) {
+    fn test_nutrient_regen(mut meter: Meter, mut grid: ResMut<WorldGrid>, time: Res<Time>) {
+        let mut water = crate::ledger::Water::default();
         let dt = time.delta_secs();
         let w = grid.width;
         let h = grid.height;
@@ -4149,10 +4557,20 @@ mod tests {
             for x in 0..w {
                 let tile = grid.tile_mut(x, y);
                 if !tile.kind.is_solid() && tile.nutrient_regen > 0.0 {
+                    let old = tile.nutrients;
                     tile.nutrients = (tile.nutrients + tile.nutrient_regen * dt).min(1.0);
+                    if meter.enabled() {
+                        water.add(
+                            old,
+                            tile.nutrient_regen * dt,
+                            0.,
+                            old + tile.nutrient_regen * dt,
+                        );
+                    }
                 }
             }
         }
+        meter.water(water);
     }
 
     /// Advance the simulation by `steps` ticks.
@@ -6485,6 +6903,550 @@ mod tests {
         }
     }
 
+    // ── Founding window scene (ECO-10C) ──
+    // experiments/reef/persistence/gap_tests.py copies this block, up to the
+    // end marker, into the patched pilot so both use the same scene.
+
+    /// Run only microbe_system on a crowded west (20 stationary animals, so
+    /// ordinary founding is blocked) and an empty east. Nutrients start at zero
+    /// to prevent microbial respawn. Each update is one fixed tick.
+    fn founding_scene() -> App {
+        let mut app = test_app();
+        app.add_schedule(Schedule::new(Update));
+        app.add_systems(Update, (rebuild_spatial_hash, microbe_system).chain());
+        {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            for y in 0..grid.height {
+                for x in 0..grid.width {
+                    let tile = grid.tile_mut(x, y);
+                    tile.nutrients = 0.0;
+                    tile.biome = if x < 60 {
+                        Biome::KelpForest
+                    } else {
+                        Biome::OpenOcean
+                    };
+                }
+            }
+        }
+        add_crowd(&mut app);
+        app
+    }
+
+    fn add_crowd(app: &mut App) {
+        let crowd = scene_pos(app, (50, 60));
+        for _ in 0..EVOLUTION_POP_THRESHOLD {
+            app.world_mut().spawn((Creature, Position(crowd)));
+        }
+    }
+
+    fn scene_pos(app: &App, (x, y): (usize, usize)) -> Vec2 {
+        tile_center(app.world().resource::<WorldGrid>(), x, y, 2400.0, 2400.0)
+    }
+
+    /// Add a charged phototroph and an RNG state whose first founding roll
+    /// succeeds. It must be the first microbe visited in the next update.
+    fn add_ordinary(app: &mut App, tile: (usize, usize)) -> Entity {
+        assert_eq!(
+            app.world_mut()
+                .query::<&Microbe>()
+                .iter(app.world())
+                .count(),
+            0
+        );
+        let rng = (0..)
+            .map(ChaCha8Rng::seed_from_u64)
+            .find(|rng| {
+                let mut rng = rng.clone();
+                // Two drift draws precede the founding roll.
+                for _ in 0..2 {
+                    let _: f32 = rng.random_range(-1.0..1.0);
+                }
+                rng.random_range(0.0f32..1.0) < MICROBE_EVOLUTION_RATE / 60.0 * 0.9
+            })
+            .unwrap();
+        app.insert_resource(SimRng(rng));
+        let pos = scene_pos(app, tile);
+        spawn_microbe(app, pos, MicrobeType::Photosynthetic, 35.0)
+    }
+
+    /// Add a charged chemotroph on a rich tile in the crowded biome, the only
+    /// kind of microbe the pilot may use for a supplemental founder.
+    fn add_candidate(app: &mut App, tile: (usize, usize)) -> Entity {
+        set_nutrients(app, tile, 1.0);
+        let pos = scene_pos(app, tile);
+        spawn_microbe(app, pos, MicrobeType::Nutrient, 35.0)
+    }
+
+    fn set_nutrients(app: &mut App, (x, y): (usize, usize), amount: f32) {
+        app.world_mut()
+            .resource_mut::<WorldGrid>()
+            .tile_mut(x, y)
+            .nutrients = amount;
+    }
+
+    fn advance(app: &mut App, ticks: usize) {
+        for _ in 0..ticks {
+            app.update();
+        }
+    }
+
+    /// Cumulative (ordinary, supplemental) founders, told apart by source type.
+    fn founders(app: &App) -> (u64, u64) {
+        let families = &app.world().resource::<AnalyticsData>().families;
+        (families.photo, families.chemo)
+    }
+
+    /// Set the eight tiles around `tile`, closing or opening a one-tile pocket.
+    fn surround(app: &mut App, (x, y): (usize, usize), kind: crate::world::TileKind) {
+        let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+        for ny in y - 1..=y + 1 {
+            for nx in x - 1..=x + 1 {
+                if (nx, ny) != (x, y) {
+                    grid.tile_mut(nx, ny).kind = kind;
+                }
+            }
+        }
+    }
+
+    /// Open water just inside the east edge of `tile`. In a closed pocket every
+    /// placement here fails for a founder with a half-width of 8 or more.
+    fn pocket_pos(app: &App, tile: (usize, usize)) -> Vec2 {
+        scene_pos(app, tile) + Vec2::new(9.9, 0.0)
+    }
+
+    /// RNG state that gives the next update's first microbe a founder too large
+    /// for a closed pocket. Ordinary founding also draws a roll, which succeeds.
+    fn large_founder_rng(ordinary: bool) -> SimRng {
+        let rng = (0..)
+            .map(ChaCha8Rng::seed_from_u64)
+            .find(|rng| {
+                let mut rng = rng.clone();
+                for _ in 0..2 {
+                    let _: f32 = rng.random_range(-1.0..1.0);
+                }
+                (!ordinary || rng.random_range(0.0f32..1.0) < MICROBE_EVOLUTION_RATE / 60.0 * 0.9)
+                    && Genome::from_rng(&mut rng).decode().size >= 2.1
+            })
+            .unwrap();
+        SimRng(rng)
+    }
+
+    /// The source survives with at least its 35 starting energy, any gain came
+    /// from its own tile, and no founder or birth was recorded.
+    fn assert_source_intact(app: &App, source: Entity, tile: (usize, usize), nutrients: f32) {
+        assert!(app.world().get::<Microbe>(source).is_some(), "source lost");
+        let energy = app.world().get::<Energy>(source).unwrap().current;
+        let left = app
+            .world()
+            .resource::<WorldGrid>()
+            .tile(tile.0, tile.1)
+            .nutrients;
+        assert!(energy >= 35.0, "source debited to {energy}");
+        assert!(
+            (energy + left - 35.0 - nutrients).abs() < 1e-4,
+            "{energy} + {left}"
+        );
+        assert_eq!(founders(app), (0, 0));
+        assert_eq!(app.world().resource::<SimStats>().births, 0);
+    }
+
+    /// Energy of the only funded animal. The scene's crowd has no energy.
+    fn founder_energy(app: &mut App) -> f32 {
+        app.world_mut()
+            .query_filtered::<&Energy, With<Creature>>()
+            .single(app.world())
+            .unwrap()
+            .current
+    }
+
+    /// Exact generator state, including the position in the stream.
+    fn rng_state(app: &App) -> String {
+        ron::to_string(app.world().resource::<SimRng>()).unwrap()
+    }
+
+    /// Serialize `from` and restore it into `into`. The crowd is bare markers
+    /// that saves omit, so it is added again.
+    fn transfer(from: &mut App, into: &mut App) {
+        let saved = ron::to_string(&crate::save::save_world(from.world_mut())).unwrap();
+        crate::save::load_world(into.world_mut(), ron::from_str(&saved).unwrap());
+        add_crowd(into);
+    }
+
+    /// Position, velocity, type and energy of the only microbe.
+    fn only_source(app: &mut App) -> (Vec2, Vec2, MicrobeType, f32) {
+        let (pos, vel, kind, energy) = app
+            .world_mut()
+            .query_filtered::<(&Position, &Velocity, &MicrobeType, &Energy), With<Microbe>>()
+            .single(app.world())
+            .unwrap();
+        (pos.0, vel.0, *kind, energy.current)
+    }
+
+    fn set_cap(app: &mut App, cap: usize) {
+        app.world_mut()
+            .resource_mut::<Settings>()
+            .simulation
+            .population_cap = cap;
+    }
+
+    /// Every living animal, including the scene's crowd.
+    fn animals(app: &mut App) -> usize {
+        app.world_mut()
+            .query::<&Creature>()
+            .iter(app.world())
+            .count()
+    }
+
+    /// Run reproduction before microbes, as the game does, and add an animal
+    /// in the crowded biome that can give birth once it has enough energy.
+    fn add_mother(app: &mut App, energy: f32) -> Entity {
+        app.add_systems(
+            Update,
+            reproduction_system
+                .after(rebuild_spatial_hash)
+                .before(microbe_system),
+        );
+        let pos = scene_pos(app, (30, 20));
+        spawn_creature(app, pos, energy)
+    }
+    // ── End founding window scene ──
+
+    #[test]
+    fn default_founding_has_no_veto_window() {
+        // An ordinary arrival never delays another ordinary arrival.
+        let mut app = founding_scene();
+        advance(&mut app, 1799);
+        for (i, y) in [40, 60, 80].into_iter().enumerate() {
+            let source = add_ordinary(&mut app, (100, y));
+            advance(&mut app, 1);
+            assert_eq!(founders(&app), (i as u64 + 1, 0));
+            assert!(app.world().get::<Microbe>(source).is_none());
+        }
+    }
+
+    #[test]
+    fn default_founding_never_supplements_a_crowded_biome() {
+        // Cover both pilot check ticks (1800 and 5400), with and without an
+        // ordinary arrival in the preceding minute.
+        for ordinary in [false, true] {
+            let mut app = founding_scene();
+            advance(&mut app, 1700);
+            if ordinary {
+                add_ordinary(&mut app, (100, 60));
+            }
+            advance(&mut app, 99);
+            let source = add_candidate(&mut app, (20, 60));
+            advance(&mut app, 1);
+            set_nutrients(&mut app, (20, 60), 0.0);
+            advance(&mut app, 3599);
+            set_nutrients(&mut app, (20, 60), 1.0);
+            advance(&mut app, 1);
+            assert_eq!(founders(&app), (u64::from(ordinary), 0));
+            assert!(app.world().get::<Microbe>(source).is_some());
+        }
+    }
+
+    /// One successful ordinary roll for a large founder in a pocket.
+    fn ordinary_in_pocket(closed: bool) -> (App, Entity) {
+        let mut app = founding_scene();
+        if closed {
+            surround(&mut app, (100, 60), crate::world::TileKind::Stone);
+        }
+        let pos = pocket_pos(&app, (100, 60));
+        let source = spawn_microbe(&mut app, pos, MicrobeType::Photosynthetic, 35.0);
+        app.insert_resource(large_founder_rng(true));
+        advance(&mut app, 1);
+        (app, source)
+    }
+
+    #[test]
+    fn default_founding_failed_placement_keeps_source_for_retry() {
+        // Without walls the same roll and genome succeed, so placement is the
+        // only reason the closed pocket fails.
+        let (open, source) = ordinary_in_pocket(false);
+        assert_eq!(founders(&open), (1, 0));
+        assert!(open.world().get::<Microbe>(source).is_none());
+
+        let (mut app, source) = ordinary_in_pocket(true);
+        assert_source_intact(&app, source, (100, 60), 0.0);
+
+        surround(&mut app, (100, 60), crate::world::TileKind::Water);
+        app.insert_resource(large_founder_rng(true));
+        advance(&mut app, 1);
+        assert_eq!(founders(&app), (1, 0));
+        assert!(app.world().get::<Microbe>(source).is_none());
+        assert!((founder_energy(&mut app) - 35.0).abs() < 1e-4);
+    }
+
+    /// KNOWN GAP (ECO-10C): microbe_system skips a failed placement without
+    /// logging it. Remove should_panic once failures are reported.
+    #[test]
+    #[should_panic(expected = "failed placement left no log entry")]
+    fn default_founding_failed_placement_is_logged() {
+        let (app, source) = ordinary_in_pocket(true);
+        assert_source_intact(&app, source, (100, 60), 0.0);
+        assert!(
+            !app.world().resource::<SimLog>().entries.is_empty(),
+            "failed placement left no log entry"
+        );
+    }
+
+    #[test]
+    fn default_founding_pending_source_resumes_identically_after_load() {
+        // A charged source waits in a closed pocket, then space opens.
+        let (mut app, _) = ordinary_in_pocket(true);
+        app.insert_resource(large_founder_rng(true));
+        let mut loaded = founding_scene();
+        transfer(&mut app, &mut loaded);
+        assert_eq!(only_source(&mut app), only_source(&mut loaded));
+        assert_eq!(rng_state(&app), rng_state(&loaded));
+
+        let mut outcomes = [app, loaded].map(|mut app| {
+            surround(&mut app, (100, 60), crate::world::TileKind::Water);
+            advance(&mut app, 1);
+            assert_eq!(founders(&app), (1, 0));
+            let (genome, pos, energy) = app
+                .world_mut()
+                .query::<(&CreatureGenome, &Position, &Energy)>()
+                .single(app.world())
+                .unwrap();
+            let founder = (genome.0.bytes, pos.0, energy.current);
+            (founder, rng_state(&app))
+        });
+        let [original, restored] = &mut outcomes;
+        assert_eq!(original, restored);
+    }
+
+    #[test]
+    fn default_founding_rng_stream_continues_after_load() {
+        let mut app = founding_scene();
+        let pos = scene_pos(&app, (20, 60));
+        spawn_microbe(&mut app, pos, MicrobeType::Nutrient, 35.0);
+        advance(&mut app, 100);
+        let timer = *app.world().resource::<MicrobeRespawnTimer>();
+        assert!(timer.0 > 0.0 && timer.0 < 1.0, "{timer:?}");
+        let mut loaded = founding_scene();
+        // The control restarts the timer, as loads did before it was saved.
+        let mut restarted = founding_scene();
+        for into in [&mut loaded, &mut restarted] {
+            transfer(&mut app, into);
+            assert_eq!(rng_state(&app), rng_state(into));
+            assert_eq!(*into.world().resource::<MicrobeRespawnTimer>(), timer);
+        }
+        restarted.insert_resource(MicrobeRespawnTimer::default());
+        for tick in 101..=140 {
+            advance(&mut app, 1);
+            advance(&mut loaded, 1);
+            advance(&mut restarted, 1);
+            assert!(
+                rng_state(&app) == rng_state(&loaded),
+                "respawn timer lost on load, tick {tick}"
+            );
+            assert_eq!(
+                app.world().resource::<MicrobeRespawnTimer>(),
+                loaded.world().resource::<MicrobeRespawnTimer>()
+            );
+        }
+        assert!(
+            rng_state(&app) != rng_state(&restarted),
+            "the window must include a respawn draw"
+        );
+    }
+
+    #[test]
+    fn supplemental_founding_picks_the_same_source_after_load() {
+        // A load reassigns entity IDs. With several qualified sources, every
+        // seed must still choose the one the uninterrupted run chooses.
+        for seed in 0..8 {
+            let mut app = founding_scene();
+            app.insert_resource(SupplementalFounding {
+                tick: 1700,
+                last_regular: None,
+                rank_seed: seed,
+                period_ticks: 3600,
+            });
+            let sources: Vec<Entity> = [10, 30, 50, 70, 90, 110]
+                .map(|y| add_candidate(&mut app, (20, y)))
+                .into();
+            advance(&mut app, 50);
+            // Entity slots taken before the load shift every restored ID.
+            let mut loaded = founding_scene();
+            for _ in 0..7 {
+                loaded.world_mut().spawn_empty();
+            }
+            transfer(&mut app, &mut loaded);
+            let restored: Vec<Entity> = loaded
+                .world_mut()
+                .query_filtered::<Entity, With<Microbe>>()
+                .iter(loaded.world())
+                .collect();
+            assert_eq!(restored.len(), sources.len());
+            assert_ne!(restored, sources, "the load must change the IDs");
+
+            let [original, restored] = [app, loaded].map(|mut app| {
+                advance(&mut app, 49);
+                assert_eq!(founders(&app), (0, 0), "before the check");
+                advance(&mut app, 1);
+                assert_eq!(founders(&app), (0, 1), "at the check");
+                let founder = app
+                    .world_mut()
+                    .query::<(&CreatureGenome, &Position, &Energy)>()
+                    .single(app.world())
+                    .map(|(genome, pos, energy)| (genome.0.bytes, pos.0, energy.current))
+                    .unwrap();
+                let state = app.world().resource::<SupplementalFounding>().clone();
+                (founder, state, rng_state(&app))
+            });
+            assert!(original == restored, "seed {seed}: a different source won");
+        }
+    }
+
+    #[test]
+    fn default_founding_waiting_source_draws_no_extra_rng() {
+        // Below 30 energy a microbe cannot found. A charged one waiting in a
+        // full biome must leave the same stream, including respawn attempts.
+        let run = |tile, energy| {
+            let mut app = founding_scene();
+            let pos = scene_pos(&app, tile);
+            spawn_microbe(&mut app, pos, MicrobeType::Nutrient, energy);
+            (0..300)
+                .map(|_| {
+                    advance(&mut app, 1);
+                    assert_eq!(founders(&app), (0, 0));
+                    rng_state(&app)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(run((20, 60), 35.0) == run((20, 60), 20.0));
+        // Control: where there is room, eligibility costs a roll at once.
+        assert!(run((100, 60), 35.0)[0] != run((100, 60), 20.0)[0]);
+    }
+
+    /// Two ordinary founding rolls that succeed in the same tick.
+    fn two_ordinary_arrivals(cap: usize) -> App {
+        let mut app = founding_scene();
+        set_cap(&mut app, cap);
+        for y in [40, 80] {
+            let pos = scene_pos(&app, (100, y));
+            spawn_microbe(&mut app, pos, MicrobeType::Photosynthetic, 35.0);
+        }
+        let rng = (0..)
+            .map(ChaCha8Rng::seed_from_u64)
+            .find(|rng| {
+                let mut rng = rng.clone();
+                // Each microbe draws two drifts and then its founding roll.
+                (0..2).all(|_| {
+                    for _ in 0..2 {
+                        let _: f32 = rng.random_range(-1.0..1.0);
+                    }
+                    rng.random_range(0.0f32..1.0) < MICROBE_EVOLUTION_RATE / 60.0 * 0.9
+                })
+            })
+            .unwrap();
+        app.insert_resource(SimRng(rng));
+        advance(&mut app, 1);
+        assert_eq!(founders(&app).1, 0);
+        app
+    }
+
+    #[test]
+    fn default_founding_capacity_allows_arrivals_up_to_the_cap() {
+        let mut app = founding_scene();
+        set_cap(&mut app, 21);
+        add_ordinary(&mut app, (100, 60));
+        advance(&mut app, 1);
+        assert_eq!((founders(&app), animals(&mut app)), ((1, 0), 21));
+
+        // Simultaneous arrivals have no shared per-tick allowance.
+        let mut app = two_ordinary_arrivals(22);
+        assert_eq!((founders(&app), animals(&mut app)), ((2, 0), 22));
+    }
+
+    #[test]
+    fn default_founding_capacity_used_by_founder_blocks_next_birth() {
+        for (cap, births) in [(22, 0), (23, 1)] {
+            let mut app = founding_scene();
+            set_cap(&mut app, cap);
+            let mother = add_mother(&mut app, 0.0);
+            add_ordinary(&mut app, (100, 60));
+            advance(&mut app, 1);
+            assert_eq!((founders(&app), animals(&mut app)), ((1, 0), 22));
+
+            app.world_mut().get_mut::<Energy>(mother).unwrap().current = 1000.0;
+            advance(&mut app, 1);
+            assert_eq!(animals(&mut app), 22 + births);
+            let energy = app.world().get::<Energy>(mother).unwrap().current;
+            assert_eq!(energy < 1000.0, births == 1, "cap {cap}: {energy}");
+        }
+    }
+
+    #[test]
+    fn default_founding_capacity_holds_at_a_full_cap() {
+        let mut app = founding_scene();
+        set_cap(&mut app, 20);
+        let source = add_ordinary(&mut app, (100, 60));
+        advance(&mut app, 1);
+        assert_eq!((founders(&app), animals(&mut app)), ((0, 0), 20));
+        // A blocked founding keeps its microbe.
+        assert!(app.world().get::<Microbe>(source).is_some());
+    }
+
+    #[test]
+    fn default_founding_capacity_holds_for_simultaneous_arrivals() {
+        let mut app = two_ordinary_arrivals(21);
+        assert_eq!((founders(&app), animals(&mut app)), ((1, 0), 21));
+    }
+
+    #[test]
+    fn jointed_worlds_give_newborns_an_inherited_body_that_swims() {
+        use crate::jointed::{JointedBody, JointedWorld, attach_bodies, swim_system};
+        for enabled in [false, true] {
+            let mut app = founding_scene();
+            app.insert_resource(JointedWorld(enabled)).add_systems(
+                Update,
+                (
+                    attach_bodies.before(rebuild_spatial_hash),
+                    swim_system.after(movement_system),
+                ),
+            );
+            set_cap(&mut app, 22);
+            let mother = add_mother(&mut app, 0.0);
+            advance(&mut app, 1);
+            app.world_mut().get_mut::<Energy>(mother).unwrap().current = 1000.0;
+            let before: Vec<Entity> = living(&mut app);
+            advance(&mut app, 1);
+            let child = *living(&mut app)
+                .iter()
+                .find(|e| !before.contains(e))
+                .unwrap();
+            advance(&mut app, 1);
+            let bodies = [mother, child].map(|e| app.world().get::<JointedBody>(e).cloned());
+            if !enabled {
+                assert!(bodies.iter().all(Option::is_none));
+                continue;
+            }
+            let [parent, young] = bodies.map(Option::unwrap);
+            for i in 0..3 {
+                let drift = (parent.gait.lengths[i] - young.gait.lengths[i]).abs();
+                // Mutations are at most 30 of 256 steps, or one flipped bit.
+                assert!(drift < 0.4, "{drift}");
+            }
+            assert_ne!(parent.gait, young.gait);
+            let start = app.world().get::<Position>(child).unwrap().0;
+            let work = young.body.work;
+            advance(&mut app, 60);
+            let now = app.world().get::<JointedBody>(child).unwrap();
+            assert!(now.body.work > work);
+            assert_ne!(app.world().get::<Position>(child).unwrap().0, start);
+        }
+    }
+
+    fn living(app: &mut App) -> Vec<Entity> {
+        let world = app.world_mut();
+        let mut query = world.query_filtered::<Entity, With<Creature>>();
+        query.iter(world).collect()
+    }
+
     #[test]
     fn saturated_nutrient_microbe_does_not_drain_tile() {
         let mut app = test_app();
@@ -6741,6 +7703,23 @@ mod tests {
             for tx in 0..grid.width {
                 assert_eq!(grid.tile(tx, ty).nutrients, 1.0, "tiles untouched");
             }
+        }
+    }
+
+    #[test]
+    fn new_world_resets_founding_state_and_loaded_world_keeps_it() {
+        for (loaded, expected) in [(false, 0.0), (true, 3.5)] {
+            let mut app = seeding_app(loaded);
+            app.insert_resource(MicrobeRespawnTimer(3.5));
+            app.insert_resource(SupplementalFounding::new(1));
+            app.update();
+            let timer = app.world().resource::<MicrobeRespawnTimer>().0;
+            assert_eq!(timer, expected, "loaded: {loaded}");
+            assert_eq!(
+                app.world().contains_resource::<SupplementalFounding>(),
+                loaded,
+                "an experiment must not leak into a new world"
+            );
         }
     }
 

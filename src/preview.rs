@@ -168,7 +168,7 @@ fn load_preview_assets(mut commands: Commands, asset_server: Res<AssetServer>) {
     });
 }
 
-fn capture_preview(
+pub fn capture_preview(
     mut commands: Commands,
     time: Res<Time<Real>>,
     capture: Option<ResMut<PreviewCapture>>,
