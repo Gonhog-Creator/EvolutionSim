@@ -25,7 +25,7 @@
 
 In a generated ocean, seed 42, 30 seconds: 192 of 9,102 points sampled on stems lay in rock without the contact rule, and none with it. Leaf tips can still brush rock, because leaves are part of the stem's drawing and only fold sideways. Sway costs 30 microseconds a tick with 280 segments, against 17 before. Full-grown plants move every second tick to keep it there.
 
-Not modelled: growth does not cost the plant energy, plants do not bend with the currents, and plants do not touch each other or animals.
+Not modelled: growth does not cost the plant energy, plants do not bend with the currents ([almost none stand in one](../roadmap.md#progress-and-reasoning)), and plants do not touch each other or animals.
 
 ## Milestone 1 • One position for every organ
 

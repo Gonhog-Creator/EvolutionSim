@@ -36,7 +36,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-5 | [Why travel does not pay](docs/ocean.md#jointed-swimmers-in-the-main-ocean) | Done. A good stroke and good steering are worth little apart and 3.6 times the young together. Mirrored brain halves and a sense for the slope of dissolved food make a good stroke pay by itself. Swimming still did not adapt in 30 minutes, 12 of 24 oceans, p 1.0. |
 | JOINT-6 | [Does steering evolve when given time?](docs/research/energetics.md#newcomers-hide-how-few-families-last) | Diagnosed. Brains and strokes are inherited well (correlation 0.8 and 0.96 without a mate). Selection on stroke is weak beside luck, because few animals breed and two thirds of all animals are newcomers. Raise the number of resident animals through the food web first, then repeat the trial. |
 | ECO-14 | Let animals reach the food that is there | Animals cannot sense microbes, which take about 30 to 60% of all dissolved food, and about nine tenths of carcasses rot uneaten. Real oceans feed animals through both. Also give mating a species barrier: nearly half of all matings are between unrelated families, and their young keep almost nothing of either parent's steering. |
-| PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Open: growth should cost the plant energy, and plants should bend with the currents. |
+| PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Open: growth should cost the plant energy. Bending with the currents waits for water that moves away from vents, see 26 December below. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
 | LEDGER-2 | [Account for heritable microbes](docs/cycles.md#ledger-2--heritable-microbes-and-colonies) | Done. Nine reefs close on every tick. |
 | ENERGY-1 | [Real energy budget](docs/research/energetics.md) | Opt-in world rule. Bodies are paid for, corpses hold what they contain, meals never return more than was eaten, strikes and signals have measured or stated prices, and rock keeps out of the water's budget. The ledger closes on every tick of 18 half-hour oceans. Open: nutrient unit, spores, arrivals, upkeep of the young, starving animals burning their own body, then make it the default. |
@@ -45,7 +45,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | MICROBE-3 | Grazers with small mouths | Limit what an animal can swallow by mouth and colony size, then repeat the colony trial with and without grazers. Later, found animals from a colony's inherited traits instead of a random genome. |
 | FLOW-1 | [Heat-driven currents](docs/research/currents.md) | Opt-in world rule. Vents drive circulation that carries heat, gases, nutrients and everything afloat. Eight paired ten-minute oceans show no effect on life beyond chance. Open: play test, longer trials with more seeds, plants that slow the water. |
 | VISUAL-1 | Lit animals, vent smoke and vector icons | Shipped, now also in the menus, side panels and inspector. Rock hides smoke and drifting motes behind its edges. Open: hand test of the toolbars and menus. |
-| PERF-1 | Speed of a crowded ocean | Done for water, signals, drift, the step scheduler, foraging and attacks, with bit-identical results. With currents and 500 animals at 10x, a typical frame fell from 16.6 to 8.4 ms and then from 7.0 to 3.6. Next: world physics and the visual systems. |
+| PERF-1 | Speed of a crowded ocean | Done for water, signals, drift, the step scheduler, foraging and attacks, with bit-identical results. With currents and 500 animals at 10x, a typical frame fell from 16.6 to 8.4 ms and then from 7.0 to 3.6. Drawing takes about 1 ms a frame, so it needs no work. Remaining costs are spread thin. Reopen when a scene feels slow. |
 | ECO-11 | Adaptation experiments | Reverse gradients and transplant clones over at least 16 paired seeds. Compare inherited trait mismatch and offspring within families against controls. Report extinction and immigration. |
 | ECO-12 | Performance and visual checks | Profile fixed updates and rendering separately at 50/200/600 plants and 500/2000/5000 animals. Report achieved counts and caps. Review selection, motion, pod sway, terrain seams and zoom with the [rubric](visual_baselines/RUBRIC.md). |
 | ECO-13 | [Vision](docs/vision.md) and [pigmentation](docs/pigmentation.md) | Compare brightness, two-band and scrambled reflectance with a no-predation control. Keep display colour independent of neural inputs. |
@@ -53,6 +53,27 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**26 December 2026, plants do not bend with the currents, because almost none stand in one (PLANT-1, FLOW-1).**
+
+- **Measured** at every stem segment after two minutes, currents on, seeds 7, 42 and 314:
+
+| Plant | Median speed, units a second | Fastest |
+|---|---:|---:|
+| Kelp | 0.00 in all three | 0.4 to 2.2 |
+| Glowfern | 0.00 in all three | 0.01 to 0.18 |
+| Tubeworm | 0.61 to 0.95 | 1.6 to 2.9 |
+
+- **At this scale** a world unit is 2.8 mm, so the fastest of these is 8 mm a second. Tubeworms feel most of it, and their tubes are rigid.
+- **Choice.** Not built. An honest bend would not be seen, and a visible one would be invented.
+- **What would change this.** Vents are the only thing that moves water. In real seas wind and tides move far more. A tide or surge would reach kelp, spores and swimmers everywhere, but it is a new world rule and needs an owner decision.
+
+**26 December 2026, what is left to speed up (PERF-1).**
+
+- **Drift, 85 microseconds a step, now 38,** with 500 animals. Each thing moves only itself, so threads share the work. The state fingerprint is identical.
+- **Drawing is cheap.** A whole frame at 1x takes about 1 ms with 500 animals. At 10x a typical 3.4 ms frame holds about two steps of 1.1 ms each. Tuning the drawing systems would not be noticed.
+- **Water step.** Handing threads 8 rows at a time was already the best of 8, 20 and 30.
+- **Seen once.** One of two 10x runs had a slowest 1% of 27 ms instead of 5. The cause of such rare hitches is still open.
 
 **26 December 2026, half of a crowded frame was spent passing work around (PERF-1).**
 

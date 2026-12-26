@@ -423,38 +423,43 @@ pub(crate) fn drift_system(
         }
     }
 
-    for (mut pos, body, cell, bud) in &mut afloat {
-        if bud.is_some_and(|b| b.plant.is_some()) {
-            continue;
-        }
-        if let Some(raft) = colony(cell).and_then(|id| colonies.get(&id)) {
-            let free = raft.2.map(|blocked| f32::from(u8::from(!blocked)));
-            pos.0 += raft.0 * Vec2::from_array(free);
-            continue;
-        }
-        let step = currents.at(pos.0, world) * dt;
-        if step == Vec2::ZERO {
-            continue;
-        }
-        let shape = body.map(JointedBody::joints);
-        // A long body stops when another of its points would enter rock.
-        // Points that stay in their tile, nearly all of them, need no look.
-        let enters = |from: Vec2, to: Vec2| tile_of(from) != tile_of(to) && wall(to) && !wall(from);
-        let hits = |from: Vec2, to: Vec2| match &shape {
-            Some(points) => points.iter().any(|p| enters(from + *p, to + *p)),
-            None => wall(to),
-        };
-        // Slide along walls, one axis at a time.
-        let mut next = pos.0;
-        for part in [Vec2::new(step.x, 0.0), Vec2::new(0.0, step.y)] {
-            if !hits(next, next + part) {
-                next += part;
+    // Each thing moves only itself.
+    let colonies = &*colonies;
+    afloat
+        .par_iter_mut()
+        .for_each(|(mut pos, body, cell, bud)| {
+            if bud.is_some_and(|b| b.plant.is_some()) {
+                return;
             }
-        }
-        if next != pos.0 {
-            pos.0 = next;
-        }
-    }
+            if let Some(raft) = colony(cell).and_then(|id| colonies.get(&id)) {
+                let free = raft.2.map(|blocked| f32::from(u8::from(!blocked)));
+                pos.0 += raft.0 * Vec2::from_array(free);
+                return;
+            }
+            let step = currents.at(pos.0, world) * dt;
+            if step == Vec2::ZERO {
+                return;
+            }
+            let shape = body.map(JointedBody::joints);
+            // A long body stops when another of its points would enter rock.
+            // Points that stay in their tile, nearly all of them, need no look.
+            let enters =
+                |from: Vec2, to: Vec2| tile_of(from) != tile_of(to) && wall(to) && !wall(from);
+            let hits = |from: Vec2, to: Vec2| match &shape {
+                Some(points) => points.iter().any(|p| enters(from + *p, to + *p)),
+                None => wall(to),
+            };
+            // Slide along walls, one axis at a time.
+            let mut next = pos.0;
+            for part in [Vec2::new(step.x, 0.0), Vec2::new(0.0, step.y)] {
+                if !hits(next, next + part) {
+                    next += part;
+                }
+            }
+            if next != pos.0 {
+                pos.0 = next;
+            }
+        });
     if let Some(mut timings) = timings {
         timings.record("drift", begun.elapsed());
     }
