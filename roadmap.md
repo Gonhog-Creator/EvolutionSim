@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/carcasses` | ECO-15, dead animals keep their bodies | `carcass.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/steady-stems` | PLANT-1, stems that jump beside rock | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, `sway_stems` in `plants.rs` |
+| Claude, water and visuals | `agent/steady-stems` | PLANT-1, then FLOW-3, kelp that slows the water | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, `sway_stems` in `plants.rs` |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -66,6 +66,20 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**26 December 2026, stems no longer flick beside rock (PLANT-1).**
+
+| Turns over 0.1 radians in one tick, full-grown segments, two minutes | Seed 42 | Seed 7 | Seed 314 |
+|---|---:|---:|---:|
+| Before | 504 | 564 | 138 |
+| After | 1 | 20 | 5 |
+
+- **Cause.** A stem swaying past rock carried its outer segments to places where they no longer fit. Each then took the nearest gap, which changed from one tick to the next.
+- **Tried and dropped.** Finding on every tick how far the plant can bend made it worse, 546 and 1,860 in seeds 42 and 7, and put stems in rock. The room opens and closes as the plant moves.
+- **Choice.** Each plant has one fixed share of its full movement, small enough that nothing gets stuck. It follows from saved things only, so a loaded ocean finds the same.
+- **Price.** Plants wedged between rocks sway less. In three oceans 109 of 132 keep full sway and 9 stand still. In seed 42 with a tide it is 29 and 6 of 44.
+- **Speed.** Nothing once a plant is grown. Each change of shape costs about 0.05 ms, or 0.2 ms with currents. The first tick of an ocean with a tide took 13 ms on a busy machine.
+- **Changes every ocean.** Food buds sit on stems, so runs from before and after do not match tick for tick. Golden files did not change.
+
 **26 December 2026, sealed water has no tide (FLOW-2).**
 
 - **Question from the owner:** should pockets of water encased in stone have tides? No, and the first version gave them one. The strongest tide ran in a sealed cavern in the middle of the map.
@@ -74,7 +88,7 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **For play.** Open seas are restless, caverns are calm, and vent chambers have currents of their own. Digging and walling change which is which.
 - **It cost the headline.** With tides only where they belong, food from the water and births no longer differ beyond chance. The 52% and 46% in the entry below came from tides in caverns, before ECO-14.
 - **Speed.** 0.03 to 0.09 ms more per tick than currents alone.
-- **Stems that jump, measured.** About ten full-grown segments an ocean flick 1 to 5 times a second beside rock, with or without a tide. Being fixed separately.
+- **Stems that jump, measured.** About ten full-grown segments an ocean flick 1 to 5 times a second beside rock, with or without a tide. Fixed in the entry above.
 
 **26 December 2026, tides move the water everywhere, and plants lean with it (FLOW-2, PLANT-1).**
 

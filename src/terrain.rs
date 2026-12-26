@@ -33,6 +33,18 @@ impl<'a> Rock<'a> {
         }
     }
 
+    /// Distance of every tile to rock in tiles, which tells when rock changed.
+    pub fn rings(&self) -> &[u8] {
+        self.rings
+    }
+
+    /// World position of the middle of tile `i`.
+    pub fn middle(&self, i: usize) -> Vec2 {
+        let at = Vec2::new((i % self.grid.width) as f32, (i / self.grid.width) as f32) + 0.5;
+        let at = at * self.tile;
+        Vec2::new(at.x - self.half.x, self.half.y - at.y)
+    }
+
     /// The point in tiles from the top left corner, y down like the grid.
     fn tiles(&self, at: Vec2) -> Vec2 {
         Vec2::new(at.x + self.half.x, self.half.y - at.y) * self.per_unit

@@ -3503,6 +3503,176 @@ fn lean_back(wanted: f32, home: f32, fits: impl Fn(f32) -> bool) -> Option<f32> 
     Some(wanted + turn * free)
 }
 
+/// What one segment asks for this tick.
+#[derive(Default, Clone, Copy)]
+struct Reach {
+    bend: f32,
+    /// How easily it bends, 0 for a rigid one.
+    give: f32,
+    length: f32,
+    /// How far leaves stick out past the tip and to the side, in lengths.
+    ahead: f32,
+    side: f32,
+}
+
+/// Angle and tip of every segment of one plant.
+#[derive(Default)]
+struct Pose {
+    reach: Vec<Reach>,
+    angles: Vec<f32>,
+    tips: Vec<Vec2>,
+}
+
+impl Pose {
+    /// Ask every segment to follow the swell and the current.
+    fn ask(&mut self, skeleton: &StemSkeleton, swell: f32, lean: f32) {
+        for (i, node) in skeleton.nodes.iter().enumerate().skip(1) {
+            let reach = &mut self.reach[i];
+            // Depth makes tips sway more while the base stays nearly rigid.
+            let depth_factor = (node.depth as f32 * 0.6).min(2.5);
+            let amp = 0.042 * reach.give * depth_factor;
+            let phase = swell - node.depth as f32 * 0.45 + (i % 3) as f32 * 0.2;
+            let primary = phase.sin() * amp;
+            let secondary = (phase * 1.7 + 1.3).sin() * amp * 0.35;
+            // Joints share the lean and children inherit it, so it cannot pile up.
+            let share = if node.depth <= LEAN_JOINTS { 1. } else { 0. };
+            reach.bend = primary + secondary + lean * reach.give * share / LEAN_JOINTS as f32;
+        }
+    }
+
+    /// Bend a plant by `share` of what its segments ask for. A segment that
+    /// meets rock leans back toward the place it grew at. Where its stem has
+    /// carried it so far that there is no room even there, `look` returns false.
+    /// Otherwise it takes the nearest angle that fits.
+    fn walk(
+        &mut self,
+        root: Vec2,
+        skeleton: &StemSkeleton,
+        rock: Option<&Rock>,
+        grown: &mut Option<Vec<Vec2>>,
+        share: f32,
+        look: bool,
+    ) -> bool {
+        self.angles[0] = 0.;
+        self.tips[0] = root;
+        for (i, node) in skeleton.nodes.iter().enumerate().skip(1) {
+            let parent = node.parent.unwrap_or(0);
+            let (reach, base) = (self.reach[i], self.tips[parent]);
+            let mut angle = self.angles[parent] + node.local_angle + reach.bend * share;
+            let room = reach.length * (1. + reach.ahead.max(reach.side)) + node.thickness;
+            if let Some(rock) = rock
+                && reach.length > 0.
+                && !rock.open(base, room)
+            {
+                let fits = |base, angle, bare| {
+                    let (wide, ahead) = if bare {
+                        (0., 0.)
+                    } else {
+                        (node.thickness, reach.ahead)
+                    };
+                    stem_fits(rock, base, angle, reach.length, wide, ahead)
+                };
+                if !fits(base, angle, false) {
+                    let grown = grown
+                        .get_or_insert_with(|| compute_node_world_transforms(root, skeleton).0);
+                    let first = (grown[i] - grown[parent]).to_angle();
+                    let home = (grown[i] - base).to_angle();
+                    // Where it grew squeezed, it is enough that the bare stem fits.
+                    let bare = !fits(grown[parent], first, false);
+                    if bare && fits(base, angle, true) {
+                        // Nothing to do.
+                    } else if look && !fits(base, home, bare) {
+                        if fits(grown[parent], first, bare) {
+                            return false;
+                        }
+                        angle = home;
+                    } else {
+                        angle = lean_back(angle, home, |angle| fits(base, angle, bare))
+                            .or_else(|| lean_back(angle, home, |angle| fits(base, angle, true)))
+                            .unwrap_or(home);
+                    }
+                }
+            }
+            self.angles[i] = angle;
+            self.tips[i] = base + Vec2::from_angle(angle) * reach.length;
+        }
+        true
+    }
+
+    /// Largest share of its full movement that a plant can make without any part
+    /// getting stuck beside rock. Found by trying swells and currents once it is
+    /// full grown. Were stuck segments to look for room on their own at each
+    /// moment, they would jump from one gap to another.
+    fn room_to_sway(
+        &mut self,
+        root: Vec2,
+        skeleton: &StemSkeleton,
+        rock: &Rock,
+        flows: bool,
+    ) -> f32 {
+        let mut grown = None;
+        for (reach, node) in self.reach.iter_mut().zip(&skeleton.nodes) {
+            reach.length = node.length;
+        }
+        let leans: &[f32] = if flows {
+            &[0., -1., 1., -0.5, 0.5]
+        } else {
+            &[0.]
+        };
+        let mut share = 1.;
+        for lean in leans {
+            for k in 0..24 {
+                self.ask(skeleton, k as f32 * 0.83, lean * MOST_LEAN);
+                while !self.walk(root, skeleton, Some(rock), &mut grown, share, true) {
+                    share -= 0.125;
+                    if share <= 0. {
+                        return 0.;
+                    }
+                }
+            }
+        }
+        share
+    }
+}
+
+#[derive(Default)]
+struct Room {
+    /// Stands for the lengths and angles of all segments.
+    shape: u64,
+    root: Vec2,
+    reach: f32,
+    share: f32,
+}
+
+/// How far each plant can move, kept until rock near it changes. It follows from
+/// saved things only, so a loaded ocean finds the same.
+#[derive(Default)]
+struct Rooms {
+    share: bevy::ecs::entity::EntityHashMap<Room>,
+    rings: Vec<u8>,
+}
+
+impl Rooms {
+    fn forget_where_rock_changed(&mut self, rock: &Rock) {
+        if self.rings == rock.rings() {
+            return;
+        }
+        if self.rings.len() == rock.rings().len() {
+            let changed = (0..self.rings.len()).filter(|i| self.rings[*i] != rock.rings()[*i]);
+            let changed: Vec<Vec2> = changed.map(|i| rock.middle(i)).collect();
+            self.share.retain(|_, room| {
+                // Leaves stick out a little past the last tip.
+                let far = room.reach * 1.5 + 40.;
+                changed.iter().all(|at| at.distance(room.root) > far)
+            });
+        } else {
+            self.share.clear();
+        }
+        self.rings.clear();
+        self.rings.extend_from_slice(rock.rings());
+    }
+}
+
 /// Joints from the root that share the lean of a plant in a current.
 const LEAN_JOINTS: usize = 5;
 /// Most a fully flexible plant leans, in radians. Beyond this it lies flat and
@@ -3533,7 +3703,7 @@ fn sway_stems(
         Option<Res<Settings>>,
         Option<Res<Currents>>,
     ),
-    mut scratch: Local<(Vec<f32>, Vec<Vec2>)>,
+    (mut pose, mut rooms): (Local<Pose>, Local<Rooms>),
     mut attached: Local<bevy::ecs::entity::EntityHashMap<Vec<Entity>>>,
     time: Res<Time>,
     mut timings: ResMut<SystemTimings>,
@@ -3584,6 +3754,10 @@ fn sway_stems(
         .as_ref()
         .filter(|currents| currents.enabled)
         .zip(settings.as_ref());
+    rooms.share.retain(|plant, _| plant_query.contains(*plant));
+    if let Some(rock) = &rock {
+        rooms.forget_where_rock_changed(rock);
+    }
 
     for (plant_entity, root_pos, phenotype, orientation, skeleton, node_entities, species) in
         plant_query.iter()
@@ -3595,8 +3769,6 @@ fn sway_stems(
         }
         let dt = if still { 2. * dt } else { dt };
         let species = species.copied().unwrap_or(PlantSpecies::Kelp);
-        // Where each segment grew, worked out only if this plant meets rock.
-        let mut grown: Option<Vec<Vec2>> = None;
         let p = &phenotype.0;
         if skeleton.nodes.is_empty() || node_entities.0.len() != skeleton.nodes.len() {
             continue;
@@ -3604,13 +3776,12 @@ fn sway_stems(
 
         // Compute a bend angle for every node. Each segment accumulates its
         // parent's angle, so branches sway independently as a chain.
-        // The walk writes every child after its parent. Reuse capacity across
-        // plants and ticks, and reset only the root before each traversal.
-        let (world_angles, world_pos) = &mut *scratch;
-        world_angles.resize(skeleton.nodes.len(), 0.);
-        world_pos.resize(skeleton.nodes.len(), Vec2::ZERO);
-        world_angles[0] = 0.;
-        world_pos[0] = root_pos.0;
+        // Reuse capacity across plants and ticks.
+        let count = skeleton.nodes.len();
+        pose.reach.clear();
+        pose.reach.resize(count, Reach::default());
+        pose.angles.resize(count, 0.);
+        pose.tips.resize(count, Vec2::ZERO);
         let flexibility = p.flexibility.clamp(0.0, 1.0);
         // A swell moves neighbours together and reaches the tips last.
         let swell = t * 1.1 - root_pos.0.x * 0.012 + orientation.base_angle * 0.5;
@@ -3622,35 +3793,41 @@ fn sway_stems(
             let at = |height: f32| currents.at(root_pos.0 + up * height, world);
             current_lean(up, 0.5 * (at(40.) + at(100.)))
         });
-        let mut stems = params.p0();
-        for (i, node) in skeleton.nodes.iter().enumerate().skip(1) {
-            let parent = node.parent.unwrap_or(0);
-            // Depth makes tips sway more while the base stays nearly rigid.
-            let depth_factor = (node.depth as f32 * 0.6).min(2.5);
-            let give = match species {
+        for (reach, node) in pose.reach.iter_mut().zip(&skeleton.nodes) {
+            reach.give = match species {
                 PlantSpecies::Stalactite => 0.,
                 PlantSpecies::Tubeworm if !node.is_tip => 0.,
                 _ => flexibility,
             };
-            let amp = 0.042 * give * depth_factor;
-            let phase = swell - node.depth as f32 * 0.45 + (i % 3) as f32 * 0.2;
-            let primary = phase.sin() * amp;
-            let secondary = (phase * 1.7 + 1.3).sin() * amp * 0.35;
-            // Joints share the lean and children inherit it, so it cannot pile up.
-            let share = if node.depth <= LEAN_JOINTS { 1. } else { 0. };
-            let bend = primary + secondary + lean * give * share / LEAN_JOINTS as f32;
-            let mut world_angle = world_angles[parent] + node.local_angle + bend;
-            let segment_entity = node_entities.0[i];
-            if segment_entity == Entity::PLACEHOLDER {
-                world_angles[i] = world_angle;
-                world_pos[i] = world_pos[parent];
+            (reach.ahead, reach.side) = leaf_reach(species, p.branch_spread, node.is_tip);
+        }
+        let share = rock.as_ref().map_or(1., |rock| {
+            // Segments shorten and turn while they grow around rock.
+            let shape = skeleton.nodes.iter().fold(0_u64, |shape, node| {
+                let node =
+                    u64::from(node.length.to_bits()) << 32 | u64::from(node.local_angle.to_bits());
+                (shape.rotate_left(5) ^ node).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            });
+            let room = rooms.share.entry(plant_entity).or_default();
+            if room.shape != shape {
+                *room = Room {
+                    shape,
+                    root: root_pos.0,
+                    reach: skeleton.nodes.iter().map(|n| n.length).sum(),
+                    share: pose.room_to_sway(root_pos.0, skeleton, rock, flow.is_some()),
+                };
+            }
+            room.share
+        });
+        pose.ask(skeleton, swell, lean);
+        let mut stems = params.p0();
+        for (i, node) in skeleton.nodes.iter().enumerate().skip(1) {
+            pose.reach[i].length = 0.;
+            if node_entities.0[i] == Entity::PLACEHOLDER {
                 continue;
             }
-            let base = world_pos[parent];
-            let (ahead, side) = leaf_reach(species, p.branch_spread, node.is_tip);
-            let Ok((_, mut transform, mut growth)) = stems.get_mut(segment_entity) else {
-                world_angles[i] = world_angle;
-                world_pos[i] = base + Vec2::from_angle(world_angle) * node.length;
+            let Ok((_, mut transform, mut growth)) = stems.get_mut(node_entities.0[i]) else {
+                pose.reach[i].length = node.length;
                 continue;
             };
             let mut progress = StemGrowth::MATURE;
@@ -3663,43 +3840,33 @@ fn sway_stems(
                 progress = growth.progress;
             }
             let grown_share = progress.min(1.);
-            let length = node.length * grown_share;
-            let mature = progress / StemGrowth::MATURE;
-            let refresh = (beat / 2 + i).is_multiple_of(LEAF_REST) || mature < 1.;
-            if let Some(rock) = &rock
-                && !rock.open(base, length * (1. + ahead.max(side)) + node.thickness)
-            {
-                let fits = |angle| stem_fits(rock, base, angle, length, node.thickness, ahead);
-                if !fits(world_angle) {
-                    let home = grown.get_or_insert_with(|| {
-                        compute_node_world_transforms(root_pos.0, skeleton).0
-                    })[i];
-                    let home = (home - base).to_angle();
-                    // Squeezed tight, it is enough that the bare stem fits.
-                    let bare = |angle| stem_fits(rock, base, angle, length, 0., 0.);
-                    world_angle = lean_back(world_angle, home, fits)
-                        .or_else(|| lean_back(world_angle, home, bare))
-                        .unwrap_or(home);
-                }
-                if refresh {
-                    let along = Vec2::from_angle(world_angle) * length;
-                    let room = (side * length).max(0.1);
-                    let gap = rock
-                        .gap(base + along * 0.5, room)
-                        .min(rock.gap(base + along, room));
-                    // Leaves press against the stem where rock is in the way.
-                    transform.scale.y = (0.25 + 0.75 * mature) * (gap / room).clamp(0.15, 1.);
-                }
-            } else if refresh {
-                transform.scale.y = 0.25 + 0.75 * mature;
-            }
-            world_angles[i] = world_angle;
-            world_pos[i] = base + Vec2::from_angle(world_angle) * length;
-            let mid = base.lerp(world_pos[i], 0.5);
-            transform.translation.x = mid.x;
-            transform.translation.y = mid.y;
-            transform.rotation = Quat::from_rotation_z(world_angle);
+            pose.reach[i].length = node.length * grown_share;
             transform.scale.x = grown_share.max(0.01);
+        }
+        let rock = rock.as_ref();
+        pose.walk(root_pos.0, skeleton, rock, &mut None, share, false);
+        for (i, node) in skeleton.nodes.iter().enumerate().skip(1) {
+            let Ok((_, mut transform, growth)) = stems.get_mut(node_entities.0[i]) else {
+                continue;
+            };
+            let (base, tip) = (pose.tips[node.parent.unwrap_or(0)], pose.tips[i]);
+            let Reach { length, side, .. } = pose.reach[i];
+            transform.translation.x = 0.5 * (base.x + tip.x);
+            transform.translation.y = 0.5 * (base.y + tip.y);
+            transform.rotation = Quat::from_rotation_z(pose.angles[i]);
+            let mature = growth.map_or(1., |g| g.progress / StemGrowth::MATURE);
+            if (beat / 2 + i).is_multiple_of(LEAF_REST) || mature < 1. {
+                // Leaves press against the stem where rock is in the way.
+                let room = (side * length).max(0.1);
+                let gap = rock.map_or(room, |rock| {
+                    if rock.open(base, length + room) {
+                        return room;
+                    }
+                    let middle = base.lerp(tip, 0.5);
+                    rock.gap(middle, room).min(rock.gap(tip, room))
+                });
+                transform.scale.y = (0.25 + 0.75 * mature) * (gap / room).clamp(0.15, 1.);
+            }
         }
 
         // Move attached buds.
@@ -3721,11 +3888,11 @@ fn sway_stems(
             let parent = node.parent.unwrap_or(0);
             // Sample the same growing, bent span as the mesh, including its ancestors.
             let attachment =
-                world_pos[parent].lerp(world_pos[node_idx], bud.offset_along.clamp(0., 1.));
+                pose.tips[parent].lerp(pose.tips[node_idx], bud.offset_along.clamp(0., 1.));
             pos.0 = attachment;
             transform.translation.x = attachment.x;
             transform.translation.y = attachment.y;
-            transform.rotation = Quat::from_rotation_z(world_angles[node_idx]);
+            transform.rotation = Quat::from_rotation_z(pose.angles[node_idx]);
         }
     }
 
@@ -4835,9 +5002,19 @@ mod tests {
     fn assert_stems_stay_out_of_rock(mut app: App) {
         let sim = &app.world().resource::<Settings>().simulation;
         let world_size = Vec2::new(sim.world_width, sim.world_height);
-        let (mut looks, mut inside) = (0, 0);
+        let (mut looks, mut inside, mut jumps) = (0, 0, 0);
+        let mut last = bevy::ecs::entity::EntityHashMap::default();
         for tick in 0..1800 {
             app.update();
+            // A full-grown segment beside rock must not flick to another gap.
+            let world = app.world_mut();
+            let mut stems = world.query::<(Entity, &Transform, &StemGrowth)>();
+            for (stem, pose, growth) in stems.iter(world) {
+                if growth.progress >= StemGrowth::MATURE {
+                    let old = last.insert(stem, pose.rotation).unwrap_or(pose.rotation);
+                    jumps += usize::from(old.angle_between(pose.rotation) > 0.1);
+                }
+            }
             if tick % 60 != 0 {
                 continue;
             }
@@ -4856,6 +5033,7 @@ mod tests {
             }
         }
         assert!(looks > 5_000 && inside == 0, "{inside} of {looks}");
+        assert!(last.len() > 100 && jumps < 10, "{jumps} jumps");
     }
 
     #[test]
