@@ -802,4 +802,171 @@ mod tests {
             );
         }
     }
+
+    /// A generated ocean filled the way the game fills it, with its real water.
+    /// CURRENTS, JOINTED and ENERGY set to 1 turn on rules. Prints one row a
+    /// minute, then what happened to nutrients and how far life moved.
+    #[test]
+    #[ignore = "measurement"]
+    fn currents_trial() {
+        use crate::analytics::AnalyticsData;
+        use crate::components::{CreaturePartTextures, CreatureTextures, FoodTextures, Plant};
+        use crate::ledger::{Ledger, Pool};
+        use crate::lineage::Lineage;
+        use crate::sim::{OceanPhase, SimRng, SimulationPlugin};
+        use crate::state::{SimLog, SimStats, SystemTimings};
+        use crate::world::{LightGrid, SignalGrid};
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::time::{TimePlugin, TimeUpdateStrategy};
+        use rand_chacha::ChaCha8Rng;
+        use std::time::Duration;
+        let on = |name: &str| std::env::var(name).as_deref() == Ok("1");
+        let number = |name: &str, other: u64| {
+            std::env::var(name).map_or(other, |v| v.parse::<u64>().unwrap())
+        };
+        let (seed, minutes) = (number("SEED", 42), number("MINUTES", 10));
+        let rule = u8::from(on("CURRENTS"));
+        let mut settings = Settings::default();
+        settings.simulation.seed = seed;
+        let sim = &settings.simulation;
+        let (w, h) = (sim.world_tiles_width, sim.world_tiles_height);
+        let world = Vec2::new(sim.world_width, sim.world_height);
+        let mut app = App::new();
+        app.add_plugins((TimePlugin, SimulationPlugin, crate::plants::PlantsPlugin))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
+            .insert_resource(Time::<Fixed>::from_hz(60.0))
+            .insert_resource(State::new(AppState::InGame))
+            .insert_resource(crate::world_gen::generate_basin(seed, w, h))
+            .insert_resource(LightGrid::new(w, h))
+            .insert_resource(SignalGrid::new(w, h))
+            .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))
+            .insert_resource(settings)
+            .insert_resource(SimSpeed(1.0))
+            .insert_resource(Currents::new(on("CURRENTS")))
+            .insert_resource(crate::jointed::JointedWorld(on("JOINTED")))
+            .insert_resource(crate::budget::RealEnergy(on("ENERGY")))
+            .insert_resource(FoodTextures {
+                plant: default(),
+                meat: default(),
+                meat_decay: default(),
+                spore: default(),
+            })
+            .insert_resource(CreatureTextures {
+                body: default(),
+                segment: default(),
+                tail: default(),
+                fin: default(),
+                microbe: default(),
+                microbe_phototroph: default(),
+                microbe_chemotroph: default(),
+            })
+            .init_resource::<CreaturePartTextures>()
+            .init_resource::<crate::components::PlantTextures>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<ColorMaterial>>()
+            .init_resource::<Paused>()
+            .init_resource::<SystemTimings>()
+            .init_resource::<AnalyticsData>()
+            .init_resource::<SimStats>()
+            .init_resource::<SimLog>()
+            .init_resource::<Ledger>()
+            .init_resource::<crate::state::PerformanceMetrics>()
+            .init_resource::<crate::state::TestScenarioMode>()
+            .init_resource::<crate::save::LoadedFromSave>()
+            .add_systems(
+                FixedUpdate,
+                (
+                    crate::world::step_world_physics,
+                    drift_system,
+                    crate::world::update_light_grid,
+                    crate::world::step_signals,
+                )
+                    .chain()
+                    .in_set(OceanPhase::Water),
+            );
+        app.world_mut()
+            .run_system_once(crate::sim::spawn_initial_microbes)
+            .unwrap();
+        app.world_mut()
+            .run_system_once(crate::plants::spawn_plants)
+            .unwrap();
+        app.update();
+        let tick = app.world().resource::<Time<Fixed>>().timestep();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(tick));
+
+        // Where each animal and spore was first and last seen, and for how long.
+        type Track = (Vec2, Vec2, u32);
+        let mut animals = BTreeMap::<u64, Track>::new();
+        let mut spores = BTreeMap::<u64, Track>::new();
+        let (mut carried, mut looks) = (0.0, 0.0_f64);
+        println!(
+            "row,currents,seed,minute,animals,families,births,deepest,deaths,starved,plants,food,nutrients"
+        );
+        for minute in 1..=minutes {
+            for second in 0..60 {
+                for _ in 0..60 {
+                    app.update();
+                    app.world().resource::<Ledger>().assert_balanced();
+                }
+                let world_mut = app.world_mut();
+                let flow = world_mut.resource::<Currents>().clone();
+                let mut query = world_mut.query_filtered::<(&Lineage, &Position), With<Creature>>();
+                for (line, at) in query.iter(world_mut) {
+                    let track = animals.entry(line.id).or_insert((at.0, at.0, 0));
+                    (track.1, track.2) = (at.0, track.2 + 1);
+                    if second % 10 == 0 {
+                        carried += f64::from(flow.at(at.0, world).length());
+                        looks += 1.0;
+                    }
+                }
+                let mut query = world_mut.query_filtered::<(Entity, &Position), With<Spore>>();
+                for (e, at) in query.iter(world_mut) {
+                    let track = spores.entry(e.to_bits()).or_insert((at.0, at.0, 0));
+                    (track.1, track.2) = (at.0, track.2 + 1);
+                }
+            }
+            let world_mut = app.world_mut();
+            let mut query = world_mut.query_filtered::<&Lineage, With<Creature>>();
+            let roots: Vec<u64> = query.iter(world_mut).map(|l| l.root).collect();
+            let distinct = roots
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+            let plants = world_mut.query::<&Plant>().iter(world_mut).count();
+            let stats = world_mut.resource::<SimStats>();
+            let f = &world_mut.resource::<AnalyticsData>().families;
+            println!(
+                "row,{rule},{seed},{minute},{},{distinct},{},{},{},{},{plants},{:.1},{:.1}",
+                roots.len(),
+                f.descendants,
+                f.deepest,
+                stats.deaths,
+                stats.starvation_deaths,
+                stats.food_eaten,
+                stats.nutrients_eaten
+            );
+        }
+        let ledger = app.world().resource::<Ledger>();
+        let flow = |cause| ledger.totals.get(&(Pool::Nutrient, cause)).copied();
+        let regrown = flow("regeneration").unwrap_or(0.0);
+        let lost = -flow("water ceiling").unwrap_or(0.0);
+        let travel = |tracks: &BTreeMap<u64, Track>, least: u32| {
+            let far: Vec<f32> = tracks
+                .values()
+                .filter(|t| t.2 >= least)
+                .map(|t| t.0.distance(t.1))
+                .collect();
+            (far.iter().sum::<f32>() / far.len().max(1) as f32, far.len())
+        };
+        let (animal, n) = travel(&animals, 60);
+        let (spore, m) = travel(&spores, 5);
+        println!(
+            "end,currents,seed,regeneration,ceiling,share,animal_travel,animals,spore_travel,spores,water_speed_at_animals"
+        );
+        println!(
+            "end,{rule},{seed},{regrown:.1},{lost:.1},{:.4},{animal:.1},{n},{spore:.1},{m},{:.3}",
+            lost / regrown,
+            carried / looks.max(1.0)
+        );
+    }
 }

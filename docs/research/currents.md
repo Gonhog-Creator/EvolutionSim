@@ -44,6 +44,31 @@ Hydrothermal plumes move larvae between vents. A study at the Juan de Fuca Ridge
 
 Questions worth a paired trial: do spores and microbes settle further from their parents, do families near vents mix more, and does swimming against the flow start to pay?
 
+## First ecology trial
+
+Eight generated 120 by 120 oceans, each run for ten simulated minutes with currents off and on. Jointed swimmers and the real energy budget were on in both. The oceans are filled the way the game fills them. Every tick closed the matter ledger. Rows: [results.csv](../../experiments/reef/currents/results.csv).
+
+**No effect on life was large enough to separate from chance.**
+
+| Mean of 8 seeds | Off | On | Difference, 95% interval |
+|---|---:|---:|---:|
+| Animals alive | 51.5 | 49.8 | -1.8 ± 5.4 |
+| Births | 57.8 | 53.0 | -4.8 ± 9.0 |
+| Energy eaten from nutrients | 5,609 | 6,265 | +656 ± 678 |
+| Animal distance from first sighting | 72.4 | 78.6 | +6.2 ± 13.9 |
+| Spore distance from first sighting | 3.75 | 4.28 | +0.5 ± 0.8 |
+
+Distances are in world units, for animals seen for at least 60 seconds and spores for 5. Income from nutrients is the first thing to test again, with more seeds. The water around an average animal moves only 0.22 units per second, which may explain the weak effects.
+
+Two results do not depend on currents:
+
+- **Most animals are not born, they are founded.** With currents off, about 413 animals died per ocean, 391 of them from hunger, against 58 births. Microbes turning into new animals made up the rest. The deepest family reached 2 to 4 generations. A steady head count therefore hides lineages that keep dying out.
+- **Nutrients are scarce here, unlike in the test reef.** The tile ceiling rejected 0 to 6% of regeneration with currents off, under 1% on average, and at most 0.06% with them on. The test reef loses about 95%. Conclusions about food in that tank do not carry over to a generated ocean.
+
+```sh
+SEED=42 CURRENTS=1 JOINTED=1 ENERGY=1 MINUTES=10 cargo test --locked --release --lib currents_trial -- --ignored --nocapture
+```
+
 ## Limits
 
 - No wind, waves, tides or salt. Heat is the only thing that moves water.
@@ -51,4 +76,4 @@ Questions worth a paired trial: do spores and microbes settle further from their
 - The flow carries a body but does not turn or bend it.
 - Transport also blurs sharp edges a little, as any first-order scheme does.
 - Basins warm slightly, because vents add heat faster than rock removes it. The longest check was 30 minutes.
-- No ecology trial has been run yet.
+- The ecology trial is only ten minutes long, too short for selection.

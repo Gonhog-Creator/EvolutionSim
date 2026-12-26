@@ -419,7 +419,7 @@ pub(crate) fn build_fan_l_system(
 /// For every biome, gathers the tiles flagged `BIOME_PLANT_ZONE` and spawns
 /// up to `MAX_PLANTS_PER_BIOME` plants — picking species randomly from
 /// `biome.plants()` with `biome.plant_density()` probability per zone tile.
-fn spawn_plants(
+pub(crate) fn spawn_plants(
     mut commands: Commands,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
