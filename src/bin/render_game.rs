@@ -6,6 +6,7 @@
 //! PREVIEW_TIDE=1 adds a tide to those currents.
 //! PREVIEW_AT=x,y holds the camera on a tile at the scale in PREVIEW_ZOOM.
 //! PREVIEW_ZOOM=0.2 alone selects the most central animal and shows it at that camera scale.
+//! PREVIEW_CARCASS=0.5 follows the dead body with nearest that share of its flesh left.
 //! PREVIEW_CROWD=500 keeps that many animals alive and prints frame times without vsync.
 //! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers the right panel.
 //! PREVIEW_SPEED=1 sets the simulation speed, 10 by default.
@@ -180,6 +181,7 @@ fn close_up(
     settings: Res<config::Settings>,
     mut selected: ResMut<creature_inspect::SelectedCreature>,
     animals: Query<(Entity, &components::Position), With<components::Creature>>,
+    dead: Query<(&components::Position, &components::FoodBud), With<carcass::Carcass>>,
     mut camera: Single<(&mut Transform, &mut Projection), With<Camera2d>>,
 ) {
     let Some(zoom) = std::env::var("PREVIEW_ZOOM")
@@ -198,6 +200,15 @@ fn close_up(
         let sim = &settings.simulation;
         camera.0.translation.x = (x + 0.5) * 20.0 - sim.world_width * 0.5;
         camera.0.translation.y = sim.world_height * 0.5 - (y + 0.5) * 20.0;
+        return;
+    }
+    let share = std::env::var("PREVIEW_CARCASS").ok();
+    if let Some(share) = share.and_then(|v| v.parse::<f32>().ok()) {
+        let off = |bud: &components::FoodBud| (bud.fraction() - share).abs();
+        if let Some((at, bud)) = dead.iter().min_by(|a, b| off(a.1).total_cmp(&off(b.1))) {
+            camera.0.translation = at.0.extend(camera.0.translation.z);
+            println!("carcass,{:.2},{}", bud.fraction(), at.0);
+        }
         return;
     }
     if !selected.0.is_some_and(|e| animals.contains(e)) {

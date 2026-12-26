@@ -420,7 +420,7 @@ impl Plugin for SimulationPlugin {
                             microbe_system,
                         )
                             .chain(),
-                        corpse_system,
+                        (corpse_system, crate::carcass::carcass_system).chain(),
                         meat_fall_system,
                         meat_decay_system,
                         neat_speciation_system,
@@ -822,13 +822,16 @@ pub fn forage_system(
         ),
         With<Creature>,
     >,
-    mut bud_query: Query<(
-        Entity,
-        &Position,
-        &mut FoodBud,
-        Option<&FoodCluster>,
-        Option<&Inedible>,
-    )>,
+    (mut bud_query, mut carcasses): (
+        Query<(
+            Entity,
+            &Position,
+            &mut FoodBud,
+            Option<&FoodCluster>,
+            Option<&Inedible>,
+        )>,
+        Query<(&mut crate::carcass::Carcass, &crate::jointed::JointedBody)>,
+    ),
     mut microbe_query: Query<(Entity, &Position, &mut Energy), (With<Microbe>, Without<Creature>)>,
     mut nearby_buf: Local<Vec<Entity>>,
     mut eating_entities: Local<HashSet<Entity>>,
@@ -839,6 +842,10 @@ pub fn forage_system(
     let dt = time.delta_secs();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
+
+    // A mouth can reach the limb of a carcass whose middle is farther away.
+    let limbs = carcasses.iter().map(|(_, body)| body.span());
+    let limbs = limbs.fold(0.0, f32::max);
 
     // Collect creature entities that are eating this frame for Eating component management.
     eating_entities.clear();
@@ -878,7 +885,7 @@ pub fn forage_system(
         } else if !attempting {
             continue;
         }
-        spatial.query_reach_to_vec(pos.0, eat_radius, &mut nearby_buf);
+        spatial.query_reach_to_vec(pos.0, eat_radius + limbs, &mut nearby_buf);
 
         // Audit all eligible sources even when multiple foods overlap.
         let mut sources = 0usize;
@@ -914,7 +921,11 @@ pub fn forage_system(
                 if bud.remaining <= 0.0 {
                     continue;
                 }
-                let dist = pos.0.distance(bud_pos.0);
+                let mut carcass = carcasses.get_mut(bud_entity).ok();
+                let limb = carcass
+                    .as_ref()
+                    .and_then(|(flesh, body)| flesh.nearest(body, pos.0 - bud_pos.0));
+                let dist = limb.map_or(pos.0.distance(bud_pos.0), |(dist, _)| dist);
                 if dist < eat_radius {
                     let food_type = if bud.is_meat {
                         FoodType::Meat
@@ -972,10 +983,16 @@ pub fn forage_system(
                         1.0
                     };
                     let [haste, kept] = budget.bite(efficiency, bud.is_meat);
-                    let drain =
+                    let mut drain =
                         (EAT_RATE * size_ratio * eat_effort * dt * haste).min(bud.remaining);
                     let before = bud.remaining;
-                    bud.remaining -= drain;
+                    if let (Some((flesh, _)), Some((_, i))) = (&mut carcass, limb) {
+                        drain = drain.min(flesh.flesh[i]);
+                        flesh.flesh[i] -= drain;
+                        bud.remaining = flesh.left();
+                    } else {
+                        bud.remaining -= drain;
+                    }
                     meter.change(
                         if bud.is_meat { Meat } else { Bud },
                         "grazing",
@@ -2573,12 +2590,14 @@ pub fn death_system(
             &SpeciesId,
             &crate::lineage::Lineage,
             &JuvenileState,
+            Option<&crate::jointed::JointedBody>,
         ),
         With<Creature>,
     >,
 ) {
     let _start = std::time::Instant::now();
-    for (entity, energy, age, health, phenotype, species_id, line, growth) in query.iter() {
+    for (entity, energy, age, health, phenotype, species_id, line, growth, jointed) in query.iter()
+    {
         if energy.current <= 0.0 || age.0 >= MAX_AGE || health.current <= 0.0 {
             analytics.families.death(*line, stats.elapsed);
             let reason = if health.current <= 0.0 {
@@ -2631,11 +2650,26 @@ pub fn death_system(
             meter.death(energy.current, body, scaled, meat_energy);
             let creature_visual = 8.0 * phenotype.0.size;
 
-            commands.entity(entity).remove::<Creature>().insert(Corpse {
-                elapsed: 0.0,
-                creature_size: creature_visual,
-                meat_energy,
-            });
+            if let Some(body) = jointed
+                && meat_energy > 0.0
+            {
+                // A jointed body is itself the food. It has no sprite, so
+                // saves do not count it among loose buds as well.
+                let carcass =
+                    crate::carcass::Carcass::new(body, meat_energy, growth.mature_factor());
+                meter.change(Carcass, "meat", meat_energy, 0.);
+                meter.change(Meat, "carcass", 0., carcass.left());
+                commands
+                    .entity(entity)
+                    .remove::<(Creature, Sprite)>()
+                    .insert((carcass, carcass.food(creature_visual)));
+            } else {
+                commands.entity(entity).remove::<Creature>().insert(Corpse {
+                    elapsed: 0.0,
+                    creature_size: creature_visual,
+                    meat_energy,
+                });
+            }
 
             analytics.register_death(stats.elapsed, *species_id);
             stats.deaths += 1;
@@ -3213,7 +3247,7 @@ fn sync_transforms(
         ),
         (
             Without<StemSegment>,
-            Without<FoodBud>,
+            Or<(Without<FoodBud>, With<crate::carcass::Carcass>)>,
             Without<SelectionRing>,
             Without<DriftParticle>,
         ),
@@ -5058,6 +5092,36 @@ pub(crate) mod tests {
         assert!((rec.food_nutrient - rec.food_microbe).abs() < 1e-5);
         assert_eq!(rec.ingestions, 1);
         assert!(rec.energy_credited > 0.0);
+    }
+
+    /// A mouth at the tail of a long body eats the tail, and only the tail.
+    #[test]
+    fn a_carcass_is_eaten_limb_by_limb() {
+        let (mut app, eater) = forage_setup(false, 1.0, 20.0, crate::genome::FOOD_MEAT, 0.0);
+        app.insert_resource(crate::budget::RealEnergy(true));
+        let genome = Genome::from_rng(&mut StdRng::seed_from_u64(3));
+        let body = crate::jointed::JointedBody::new(&genome, 0.0);
+        let carcass = crate::carcass::Carcass::new(&body, 50.0, 1.0);
+        let tail = body.joints()[0];
+        let dead = app
+            .world_mut()
+            .spawn((
+                carcass,
+                carcass.food(8.0),
+                body,
+                Position(-tail),
+                Velocity(Vec2::ZERO),
+            ))
+            .id();
+        step(&mut app, 5);
+        let left = app
+            .world()
+            .get::<crate::carcass::Carcass>(dead)
+            .unwrap()
+            .shares();
+        assert!(left[0] < 0.95, "{left:?}");
+        assert!(left[1] > 0.99 && left[2] > 0.99, "{left:?}");
+        assert!(app.world().get::<Energy>(eater).unwrap().current > 20.0);
     }
 
     /// A real mouth takes in a microbe as fast as any other solid food.

@@ -11,6 +11,7 @@ use bevy_egui::egui::{self, Color32};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;
 
+use crate::carcass::Carcass;
 use crate::components::{
     BodyPlanSpawned, Creature, CreatureGenome, CreaturePhenotype, Energy, Position, Velocity,
     pigment,
@@ -210,6 +211,48 @@ impl JointedBody {
             .fold(f32::INFINITY, f32::min);
         let reach = self.unit * 0.4 + pad;
         (nearest <= reach * reach).then_some(nearest)
+    }
+
+    /// Distance of a point, relative to the center of mass, from the skin of
+    /// each link. Zero inside.
+    pub fn link_distances(&self, point: Vec2) -> [f32; 3] {
+        let joints = self.joints();
+        std::array::from_fn(|i| {
+            let along = joints[i + 1] - joints[i];
+            let t = (point - joints[i]).dot(along) / along.length_squared();
+            let axis = point.distance(joints[i] + along * t.clamp(0.0, 1.0));
+            // The lab draws and drags a link of width 1 as 0.3 links thick.
+            (axis - self.gait.widths[i] as f32 * 0.15 * self.unit).max(0.0)
+        })
+    }
+
+    /// Farthest point of the skeleton from the center of mass.
+    pub fn span(&self) -> f32 {
+        self.joints()
+            .into_iter()
+            .map(Vec2::length)
+            .fold(0.0, f32::max)
+    }
+
+    /// Move for one tick without muscles, pulled down by `sink` in world units
+    /// per second. Returns the speed.
+    pub(crate) fn fall(
+        &mut self,
+        pos: &mut Vec2,
+        sink: f32,
+        blocked: impl Fn(Vec2) -> bool,
+    ) -> Vec2 {
+        swim(pos, self, [-1.0; 2], -sink, blocked);
+        if self.body.vy == 0.0 {
+            // Held up from below, a leaning rod topples: 3g/2L times the cosine
+            // of its angle, with L = 3 links. Walls stop links as usual.
+            let pull = f64::from(sink / self.unit) * 0.5;
+            for i in 0..3 {
+                let (sin, cos) = self.body.angles[i].sin_cos();
+                self.body.omega[i] -= pull * cos * sin.signum();
+            }
+        }
+        Vec2::new(self.body.vx as f32, self.body.vy as f32) * self.unit
     }
 
     pub fn facing(&self) -> Vec2 {
@@ -461,16 +504,29 @@ fn fins(gait: &Gait) -> [f64; 3] {
     gait.widths.map(|w| ((w - 0.9) / 0.55).max(0.0))
 }
 
-fn skin(jointed: &JointedBody, ph: &Phenotype) -> Mesh {
+/// A carcass thins to a frail thread where its flesh is gone, and fades.
+fn skin(jointed: &JointedBody, ph: &Phenotype, carcass: Option<&Carcass>) -> Mesh {
+    let left = carcass.map_or([1.0; 3], Carcass::shares);
+    let fresh = left.iter().sum::<f32>() / 3.0;
+    let mut fins = fins(&jointed.gait);
+    let mut widths = jointed.gait.widths;
+    for i in 0..3 {
+        fins[i] *= f64::from(left[i]);
+        widths[i] *= f64::from(left[i].sqrt().max(0.2));
+    }
     crate::pelt::mesh(
         jointed.joints(),
         jointed.unit,
         &crate::pelt::Look {
-            pigments: ph.color,
-            widths: jointed.gait.widths,
-            fins: fins(&jointed.gait),
-            pattern: ph.mark_strength,
-            eyes: ph.eye_count.min(2),
+            pigments: ph.color.map(|c| c * (0.3 + 0.7 * fresh)),
+            widths,
+            fins,
+            pattern: ph.mark_strength * fresh,
+            eyes: if left[2] > 0.5 {
+                ph.eye_count.min(2)
+            } else {
+                0
+            },
         },
     )
 }
@@ -519,14 +575,17 @@ pub fn grow_skins(
     materials: Option<ResMut<Assets<ColorMaterial>>>,
     mut material: Local<Option<Handle<ColorMaterial>>>,
     animals: Query<
-        (Entity, &JointedBody, &CreaturePhenotype),
-        (With<Creature>, Without<BodyPlanSpawned>),
+        (Entity, &JointedBody, &CreaturePhenotype, Option<&Carcass>),
+        (
+            Or<(With<Creature>, With<Carcass>)>,
+            Without<BodyPlanSpawned>,
+        ),
     >,
 ) {
     let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
         return;
     };
-    for (entity, jointed, ph) in &animals {
+    for (entity, jointed, ph, carcass) in &animals {
         let material = material.get_or_insert_with(|| materials.add(ColorMaterial::default()));
         commands
             .entity(entity)
@@ -537,7 +596,7 @@ pub fn grow_skins(
                     owner: entity,
                     drawn: jointed.phase,
                 },
-                Mesh2d(meshes.add(skin(jointed, &ph.0))),
+                Mesh2d(meshes.add(skin(jointed, &ph.0, carcass))),
                 MeshMaterial2d(material.clone()),
                 // Covers every pose, so a stale one is never culled wrongly.
                 Aabb::from_min_max(
@@ -552,16 +611,16 @@ pub fn grow_skins(
 pub fn bend_skins(
     meshes: Option<ResMut<Assets<Mesh>>>,
     mut skins: Query<(&mut JointedSkin, &Mesh2d, &ViewVisibility)>,
-    animals: Query<(&JointedBody, &CreaturePhenotype)>,
+    animals: Query<(&JointedBody, &CreaturePhenotype, Option<&Carcass>)>,
 ) {
     let Some(mut meshes) = meshes else { return };
     for (mut mark, mesh, seen) in &mut skins {
         if seen.get()
-            && let Ok((jointed, ph)) = animals.get(mark.owner)
+            && let Ok((jointed, ph, carcass)) = animals.get(mark.owner)
             && jointed.phase != mark.drawn
             && let Some(mesh) = meshes.get_mut(mesh)
         {
-            *mesh = skin(jointed, &ph.0);
+            *mesh = skin(jointed, &ph.0, carcass);
             mark.drawn = jointed.phase;
         }
     }

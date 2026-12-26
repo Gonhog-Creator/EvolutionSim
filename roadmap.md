@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/food-web` | ECO-14, animals reach the food that is there | `creature_ai.rs`, `jointed.rs`, `neural.rs`, `plants.rs`, `budget.rs`, `microbes.rs`, `save.rs`, feeding, mating and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/carcasses` | ECO-15, dead animals keep their bodies | `carcass.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/steady-stems` | PLANT-1, stems that jump beside rock | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, `sway_stems` in `plants.rs` |
 | Codex | none active | | |
 
@@ -45,7 +45,8 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-4 | [Families that last in a generated ocean](docs/research/energetics.md#what-this-did-to-generated-oceans) | Done for worlds with a real energy budget. Three faults caused much of the starvation: signals and brain-driven strikes charged on every tick, growth that ignored hunger, and rock that absorbed 58% of nutrients. Median births per 30 minutes rose from 174 to 413 and the deepest family from 6 to 16 generations. Repeating JOINT-2 there showed selection for small bodies but none for swimming, p 1.0. |
 | JOINT-5 | [Why travel does not pay](docs/ocean.md#jointed-swimmers-in-the-main-ocean) | Done. A good stroke and good steering are worth little apart and 3.6 times the young together. Mirrored brain halves and a sense for the slope of dissolved food make a good stroke pay by itself. Swimming still did not adapt in 30 minutes, 12 of 24 oceans, p 1.0. |
 | JOINT-6 | [Does steering evolve when given time?](docs/research/energetics.md#newcomers-hide-how-few-families-last) | Diagnosed. Brains and strokes are inherited well (correlation 0.8 and 0.96 without a mate). Selection on stroke is weak beside luck, because few animals breed and two thirds of all animals are newcomers. Raise the number of resident animals through the food web first, then repeat the trial. |
-| ECO-14 | [Let animals reach the food that is there](docs/research/energetics.md#do-animals-reach-the-food-that-is-there) | Microbes are now eaten at a real pace, can be smelled, and only one species has young together. Faster eating raised the number of animals in 10 of 12 oceans. The other two rules showed no clear effect. Open: most carcasses probably still rot uneaten. Measure that share, then repeat JOINT-6. |
+| ECO-14 | [Let animals reach the food that is there](docs/research/energetics.md#do-animals-reach-the-food-that-is-there) | Microbes are now eaten at a real pace, can be smelled, and only one species has young together. Faster eating raised the number of animals in 10 of 12 oceans. The other two rules showed no clear effect. Carcasses continue in ECO-15. |
+| ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
 | LEDGER-2 | [Account for heritable microbes](docs/cycles.md#ledger-2--heritable-microbes-and-colonies) | Done. Nine reefs close on every tick. |
@@ -126,6 +127,14 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 ```sh
 JOINTED=1 CURRENTS=1 SECONDS=10 cargo test --locked --release --lib crowd_trial -- --ignored --nocapture
 ```
+
+**26 December 2026, dead animals keep their bodies (ECO-15).**
+
+- **Before.** A corpse vanished after two seconds and a ball of meat took its place, whole for a minute and then gone.
+- **Choice.** The dead animal is its own food. The same body and water physics run on without muscles, each link holds its share of the flesh, and rot follows temperature. Food, senses and the ledger needed no new kind of thing. Saves keep half-eaten bodies.
+- **Found.** Flesh goes uneaten because animals do not swim to what they see. Nothing here steers them.
+- **Result.** 8 of 12 oceans held more animals (p 0.39). No harm, no proven benefit. Worlds without jointed animals are unchanged.
+- **Speed.** About 5% of a step with 500 animals. Sinking is shared between threads and rot is worked out once per body, 33 to 39 µs together (55 before). Reaching for limbs adds about 25 µs to feeding, only while there are bodies.
 
 **26 December 2026, animals can reach the microbes around them (ECO-14).**
 

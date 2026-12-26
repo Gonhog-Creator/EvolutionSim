@@ -158,6 +158,24 @@ mod tests {
         assert_eq!(corpse(false, 0.0, 10.0), 0.0);
     }
 
+    /// A jointed animal leaves its own body, and all of its energy, as food.
+    #[test]
+    fn a_jointed_body_becomes_its_own_carcass() {
+        let (mut app, id) = chamber(true, 30.0, 10.0);
+        let genome = app.world().get::<CreatureGenome>(id).unwrap().0.clone();
+        let body = crate::jointed::JointedBody::new(&genome, 0.4);
+        app.world_mut().entity_mut(id).insert(body.clone());
+        app.world_mut().get_mut::<Health>(id).unwrap().current = 0.0;
+        app.update();
+        app.world().resource::<Ledger>().assert_balanced();
+        let dead = app.world().entity(id);
+        assert!(!dead.contains::<Creature>() && !dead.contains::<Corpse>());
+        let bud = dead.get::<FoodBud>().unwrap();
+        assert!(bud.is_meat && (bud.remaining - 50.0).abs() < 1e-4);
+        let same = dead.get::<crate::jointed::JointedBody>().unwrap();
+        assert_eq!(same.pose(), body.pose());
+    }
+
     #[test]
     fn growing_up_is_paid_from_the_reserve() {
         for real in [false, true] {

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::analytics::{AnalyticsData, SpeciesNode};
 use crate::biomes::Biome;
 use crate::budget::RealEnergy;
+use crate::carcass::{CarcassRecord, Remains};
 use crate::components::*;
 use crate::config::Settings;
 use crate::currents::Currents;
@@ -312,6 +313,9 @@ pub(crate) struct SaveData {
     /// Heat-driven currents rule and the moving water.
     #[serde(default)]
     currents: Currents,
+    /// Bodies of dead jointed animals. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    carcasses: Vec<CarcassRecord>,
 }
 
 /// Capture the full simulation state into a `SaveData` without writing to disk.
@@ -559,6 +563,12 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         })
         .collect();
 
+    let carcasses = world
+        .query::<Remains>()
+        .iter(world)
+        .map(CarcassRecord::new)
+        .collect();
+
     SaveData {
         version: SAVE_VERSION,
         rng,
@@ -581,6 +591,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         real_energy,
         living_microbes,
         currents,
+        carcasses,
     }
 }
 
@@ -1024,6 +1035,10 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
         }
     }
 
+    for body in data.carcasses.iter().filter_map(CarcassRecord::bundle) {
+        world.spawn(body);
+    }
+
     // Restore microbes.
     for rec in &data.microbes {
         let pos = Vec2::new(rec.x, rec.y);
@@ -1290,6 +1305,7 @@ fn build_save_data(
         With<Microbe>,
     >,
     spore_query: &Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
+    remains: &Query<Remains>,
 ) -> SaveData {
     let creatures: Vec<CreatureRecord> = creature_query
         .iter()
@@ -1488,6 +1504,7 @@ fn build_save_data(
         real_energy,
         living_microbes: living.cloned().unwrap_or_default(),
         currents: currents.cloned().unwrap_or_default(),
+        carcasses: remains.iter().map(CarcassRecord::new).collect(),
     }
 }
 
@@ -1585,9 +1602,11 @@ fn autosave_system(
         )>,
         Query<(&Position, &Velocity, &Energy, &MicrobeType, Option<&Cell>), With<Microbe>>,
         Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
+        Query<Remains>,
     ),
 ) {
-    let (creature_query, plant_query, stem_query, bud_query, microbe_query, spore_query) = queries;
+    let (creature_query, plant_query, stem_query, bud_query, microbe_query, spore_query, remains) =
+        queries;
     if !settings.simulation.autosave_enabled {
         return;
     }
@@ -1624,6 +1643,7 @@ fn autosave_system(
         &bud_query,
         &microbe_query,
         &spore_query,
+        &remains,
     );
     let slots = settings.simulation.autosave_slots.max(1);
     let path = autosave_path(slot.index);
@@ -1714,9 +1734,11 @@ fn handle_save_request(
         )>,
         Query<(&Position, &Velocity, &Energy, &MicrobeType, Option<&Cell>), With<Microbe>>,
         Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
+        Query<Remains>,
     ),
 ) {
-    let (creature_query, plant_query, stem_query, bud_query, microbe_query, spore_query) = queries;
+    let (creature_query, plant_query, stem_query, bud_query, microbe_query, spore_query, remains) =
+        queries;
     let triggered = save_request.requested || keys.just_pressed(KeyCode::F5);
     if !triggered {
         return;
@@ -1745,6 +1767,7 @@ fn handle_save_request(
         &bud_query,
         &microbe_query,
         &spore_query,
+        &remains,
     );
 
     let name = save_request
@@ -2172,6 +2195,10 @@ fn load_system(
                 .entity(bud_entity)
                 .insert(make_food_cluster(rec.max_energy, rec.base_size));
         }
+    }
+
+    for body in data.carcasses.iter().filter_map(CarcassRecord::bundle) {
+        commands.spawn(body);
     }
 
     // ── Restore microbes ──
@@ -2921,6 +2948,7 @@ mod tests {
             real_energy: false,
             living_microbes: LivingMicrobes::default(),
             currents: Currents::default(),
+            carcasses: default(),
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2970,6 +2998,7 @@ mod tests {
             real_energy: false,
             living_microbes: LivingMicrobes::default(),
             currents: Currents::default(),
+            carcasses: default(),
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -3016,6 +3045,7 @@ mod tests {
             real_energy: false,
             living_microbes: LivingMicrobes::default(),
             currents: Currents::default(),
+            carcasses: default(),
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -3064,6 +3094,7 @@ mod tests {
             real_energy: false,
             living_microbes: LivingMicrobes::default(),
             currents: Currents::default(),
+            carcasses: default(),
         };
 
         assert!(verify_save_version(&make_data(SAVE_VERSION), &mut log, 0.0));
@@ -3405,6 +3436,7 @@ mod tests {
             real_energy: false,
             living_microbes: LivingMicrobes::default(),
             currents: Currents::default(),
+            carcasses: default(),
         }
     }
 
@@ -3538,6 +3570,7 @@ mod tests {
             With<Microbe>,
         >,
         spores: Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
+        remains: Query<Remains>,
     ) -> SaveData {
         build_save_data(
             &settings,
@@ -3561,6 +3594,7 @@ mod tests {
             &buds,
             &microbes,
             &spores,
+            &remains,
         )
     }
 
@@ -3933,6 +3967,50 @@ mod tests {
                     assert_eq!((restored.gait, restored.unit), (body.gait, body.unit));
                 }
             }
+        }
+    }
+
+    /// A half-eaten body comes back in the same place, bend and state, once.
+    #[test]
+    fn carcasses_survive_both_captures_and_every_restore() {
+        use crate::carcass::Carcass;
+        use bevy::ecs::system::RunSystemOnce;
+        let genome = Genome::from_rng(&mut StdRng::seed_from_u64(3));
+        let mut world = bare_world();
+        load_world(&mut world, mapped_fixture_data(0.0));
+        world.insert_resource(JointedWorld(true));
+        let mut body = JointedBody::new(&genome, 1.25);
+        body.body.angles = [0.1, 0.9, -1.0 / 3.0];
+        let mut carcass = Carcass::new(&body, 20.0, 0.7);
+        carcass.flesh[1] /= 3.0;
+        world.spawn((
+            carcass,
+            carcass.food(9.0),
+            CreaturePhenotype(genome.decode()),
+            CreatureGenome(genome),
+            Position(Vec2::new(12.5, -3.25)),
+            body,
+        ));
+        let disk = world.run_system_once(capture_for_disk).unwrap();
+        let memory = save_world(&mut world);
+        assert_eq!(disk.carcasses.len(), 1);
+        assert_eq!(disk.carcasses, memory.carcasses);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("carcass.ron");
+        fs::write(&path, ron::to_string(&disk).unwrap()).unwrap();
+        for (name, restore) in RESTORE_PATHS {
+            let mut world = bare_world();
+            world.init_resource::<MicrobeRespawnTimer>();
+            world.resource_mut::<PendingLoad>().path = Some(path.to_str().unwrap().into());
+            restore(&mut world);
+            let again: Vec<_> = world
+                .query::<Remains>()
+                .iter(&world)
+                .map(CarcassRecord::new)
+                .collect();
+            assert_eq!(again, disk.carcasses, "{name}");
+            let food = world.query::<&FoodBud>().iter(&world).count();
+            assert_eq!(food, disk.food_buds.len() + 1, "{name}");
         }
     }
 
