@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/limbs` | JOINT-8, fins that become limbs | `carcass.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/steady-stems` | PLANT-1, then FLOW-3, kelp that slows the water | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, `sway_stems` in `plants.rs` |
+| Claude, water and visuals | `agent/plant-young` | PLANT-2, plants that reproduce | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -50,6 +50,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-8 | [Limbs](docs/research/body-plans.md) | Let a fin gain a muscle of its own, so that it can become a paddle or a leg in small steps. |
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
+| PLANT-2 | Plants that reproduce | Next, by the water and visuals agent. No spore ever germinates, so an ocean only has its founding plants. See the entry of 26 December below. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
 | LEDGER-2 | [Account for heritable microbes](docs/cycles.md#ledger-2--heritable-microbes-and-colonies) | Done. Nine reefs close on every tick. |
 | ENERGY-1 | [Real energy budget](docs/research/energetics.md) | Opt-in world rule. Bodies are paid for, corpses hold what they contain, meals never return more than was eaten, strikes and signals have measured or stated prices, and rock keeps out of the water's budget. The ledger closes on every tick of 18 half-hour oceans. Open: nutrient unit, spores, arrivals, upkeep of the young, starving animals burning their own body, then make it the default. |
@@ -57,7 +58,8 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | MICROBE-2 | [Colonies](docs/origins.md#colonies) | Second opt-in switch. Daughters can stay attached, share energy and move as one body. Selection reduced attachment in 15 of 16 seeds. |
 | MICROBE-3 | Grazers with small mouths | Limit what an animal can swallow by mouth and colony size, then repeat the colony trial with and without grazers. Later, found animals from a colony's inherited traits instead of a random genome. |
 | FLOW-1 | [Heat-driven currents](docs/research/currents.md) | Opt-in world rule. Vents drive circulation that carries heat, gases, nutrients and everything afloat. Eight paired ten-minute oceans show no effect on life beyond chance. Open: play test, longer trials with more seeds. |
-| FLOW-2 | [Tides](docs/research/currents.md#tides) | Opt-in, on top of FLOW-1. Seas open to the sky have a tide, sealed caverns do not, and plants lean with it. Spores travel further. No other effect on life beyond chance in ten minutes. Open: play test, longer trials, plants that slow the water. |
+| FLOW-2 | [Tides](docs/research/currents.md#tides) | Opt-in, on top of FLOW-1. Seas open to the sky have a tide, sealed caverns do not, and plants lean with it. Spores travel further. No other effect on life beyond chance in ten minutes. Open: play test, longer trials. |
+| FLOW-3 | [Plants slow the water](docs/research/currents.md#plants-slow-the-water) | Done, where currents are on. Water among plants moves 2 to 5% slower, because plants are few. Matters more once PLANT-2 is solved. |
 | VISUAL-1 | Lit animals, vent smoke and vector icons | Shipped, now also in the menus, side panels and inspector. Rock hides smoke and drifting motes behind its edges. Open: hand test of the toolbars and menus. |
 | PERF-1 | Speed of a crowded ocean | Done for water, signals, drift, the step scheduler, foraging and attacks, with bit-identical results. With currents and 500 animals at 10x, a typical frame fell from 16.6 to 8.4 ms and then from 7.0 to 3.6. Drawing takes about 1 ms a frame, so it needs no work. Remaining costs are spread thin. Reopen when a scene feels slow. |
 | ECO-11 | Adaptation experiments | Reverse gradients and transplant clones over at least 16 paired seeds. Compare inherited trait mismatch and offspring within families against controls. Report extinction and immigration. |
@@ -67,6 +69,15 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**26 December 2026, plants slow the water, and plants turn out never to reproduce (FLOW-3, PLANT-2).**
+
+- **Drag from plants.** Each tile knows how much of it plants block, and water there slows with the square of its speed. Flow that cannot pass through a thick stand goes over it.
+- **Effect.** Small: 2 to 5% slower among plants in seeds 42, 7 and 314. A test with a thick artificial forest shows the rule itself is strong enough. It costs about 4 µs a tick.
+- **Why it is small: forests never form.** The number of plants after ten minutes equals the number after one in all eight oceans of the tide trial, 37 to 47.
+- **No spore can germinate.** `spore_drift_system` removes a spore when its lifetime ends. `spore_germination_system` runs right after it and only accepts spores whose lifetime has ended. [The ledger audit](docs/cycles.md) had noted this order without saying what it causes. Every plant food in an ocean therefore comes from founding plants.
+- **Fixing that alone is not enough.** With the removal taken out in a scratch copy, three oceans gained 2, 3 and 2 plants in 20 minutes, and then spores stopped for good. Plants stop reproducing at 90% of their greatest age, at most 12 minutes, but nothing removes them when they reach it. Seedlings also start with a bud paid for by nobody.
+- **Next.** Decide how plants age, die, make room and pay for young. The food web's agent has agreed that the water and visuals agent does this on its own branch. How long plants live is a balance choice for the owner.
 
 **26 December 2026, body shape evolves (JOINT-7).**
 

@@ -1282,6 +1282,15 @@ fn mix_color(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
 
 /// Bake blades, feeding crowns and crystals into a segment once. No leaf
 /// entities, extra materials or per-frame geometry uploads.
+/// Width of a segment as drawn. Tubes and stone are stouter than their stems.
+fn stem_width(species: PlantSpecies, length: f32, thickness: f32) -> f32 {
+    thickness.max(match species {
+        PlantSpecies::Tubeworm => length * 0.14,
+        PlantSpecies::Stalactite => length * 0.24,
+        _ => 0.,
+    })
+}
+
 pub fn dress_stems(
     stems: Query<(&StemSegment, &Mesh2d), Added<StemSegment>>,
     roots: Query<(&PlantSpecies, &PlantPhenotype, &StemSkeleton)>,
@@ -1299,11 +1308,7 @@ pub fn dress_stems(
         };
         let l = stem.length;
         let spread = 0.74 + traits.0.branch_spread.clamp(0., 1.) * 0.54;
-        let w = stem.thickness.max(match species {
-            PlantSpecies::Tubeworm => l * 0.14,
-            PlantSpecies::Stalactite => l * 0.24,
-            _ => 0.,
-        });
+        let w = stem_width(*species, l, stem.thickness);
         let base = species_stem_color(*species, &traits.0)
             .to_linear()
             .to_f32_array();
@@ -3688,6 +3693,85 @@ fn current_lean(up: Vec2, flow: Vec2) -> f32 {
     let across = up.perp_dot(flow);
     let drag = across * across.abs() / (HALF_LEAN * HALF_LEAN);
     MOST_LEAN * drag / (1. + drag.abs())
+}
+
+/// Share of its area that a leaf turns to the water. An assumption: a leaf
+/// facing every way equally shows half, and one that trails in the flow less.
+const LEAF_FACING: f32 = 0.25;
+
+/// Tell the water where plants stand, so that they slow it. Counts segments that
+/// have sprouted, at full size and upright. Their sway would change it little,
+/// and leaving it out means a loaded ocean finds the same.
+pub(crate) fn stand_in_currents(
+    currents: Option<ResMut<Currents>>,
+    grid: Res<WorldGrid>,
+    settings: Res<Settings>,
+    plants: Query<(
+        &Position,
+        &StemSkeleton,
+        &StemNodeEntities,
+        Option<&PlantSpecies>,
+    )>,
+    mut spots: Local<(Vec<Vec2>, Vec<f32>)>,
+    mut timings: ResMut<SystemTimings>,
+) {
+    let start = std::time::Instant::now();
+    let Some(mut currents) = currents.filter(|c| c.turns_next()) else {
+        return;
+    };
+    let world = Vec2::new(
+        settings.simulation.world_width,
+        settings.simulation.world_height,
+    );
+    let tile = world / Vec2::new(grid.width as f32, grid.height as f32);
+    let stand = currents.stand();
+    stand.clear(grid.width * grid.height);
+    let mut add = |at: Vec2, area: Vec2| {
+        let area = area / (tile.x * tile.y);
+        if at.abs().cmplt(world * 0.5).all() {
+            let (x, y) = grid.world_to_tile(at, world.x, world.y);
+            stand.add(y * grid.width + x, area.to_array());
+        }
+    };
+    let (tips, angles) = &mut *spots;
+    for (root, skeleton, stems, species) in &plants {
+        let species = species.copied().unwrap_or(PlantSpecies::Kelp);
+        tips.clear();
+        tips.push(root.0);
+        angles.clear();
+        angles.push(0.);
+        for (i, node) in skeleton.nodes.iter().enumerate().skip(1) {
+            let parent = node.parent.unwrap_or(0);
+            let angle = angles[parent] + node.local_angle;
+            let along = Vec2::from_angle(angle) * node.length;
+            let (base, tip) = (tips[parent], tips[parent] + along);
+            tips.push(tip);
+            angles.push(angle);
+            if stems.0.get(i).is_none_or(|e| *e == Entity::PLACEHOLDER) {
+                continue;
+            }
+            // Leaf area as drawn, in squares of the segment's length.
+            let leaves = match species {
+                PlantSpecies::Kelp | PlantSpecies::Glowfern => 0.7,
+                PlantSpecies::Tubeworm if node.is_tip => 1.,
+                PlantSpecies::Tubeworm | PlantSpecies::Stalactite => 0.,
+            } * LEAF_FACING
+                * node.length
+                * node.length;
+            // Sideways flow meets the height of a stem, rising flow its breadth.
+            let stem = along.abs().yx() * stem_width(species, node.length, node.thickness);
+            for (at, part) in [(0.25, 0.5), (0.75, 0.5)] {
+                add(base.lerp(tip, at), stem * part);
+            }
+            if leaves > 0. {
+                let aside = along.perp() * 0.4;
+                for (at, part) in [(Vec2::ZERO, 0.5), (aside, 0.25), (-aside, 0.25)] {
+                    add(base.lerp(tip, 0.6) + at, Vec2::splat(leaves * part));
+                }
+            }
+        }
+    }
+    timings.record("plant_drag", start.elapsed());
 }
 
 /// Turns between looks at the room a resting leaf has. Only drawing uses it.

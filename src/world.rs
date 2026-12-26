@@ -1043,6 +1043,7 @@ impl Plugin for WorldPlugin {
             .add_systems(
                 FixedUpdate,
                 (
+                    crate::plants::stand_in_currents,
                     step_world_physics,
                     crate::currents::drift_system,
                     update_light_grid,

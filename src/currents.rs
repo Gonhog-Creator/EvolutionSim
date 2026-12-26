@@ -39,6 +39,9 @@ const LIMIT: f32 = 4.0;
 const TIDE_SPEED: f32 = 0.03 / TILE_METRES;
 /// Two tides a day, like most coasts have. In seconds.
 const TIDE_PERIOD: f32 = DAY_LENGTH / 2.0;
+/// Drag of plants, for the area they turn to the flow and the square of its
+/// speed. Monismith and others (2022) call it "O(1)" for kelp.
+const PLANT_DRAG: f32 = 1.0;
 /// Most passes spent finding the tide's path, once per change of rock.
 const TIDE_SWEEPS: usize = 2000;
 
@@ -82,6 +85,41 @@ struct Plan {
     tide_up: Vec<f32>,
     /// What each tile was when the path was found. Ice and air matter too.
     charted: Vec<TileKind>,
+    stand: Stand,
+}
+
+/// How much of each tile rooted plants block: for water moving sideways, then
+/// for water moving up or down. It is their area facing the flow over the area
+/// of a tile, as if the ocean were one tile deep. Whole numbers, so the order in
+/// which plants are added cannot matter. Follows from the plants, so not saved.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct Stand(Vec<[u32; 2]>);
+
+impl Stand {
+    /// One tile of area, in the numbers kept here.
+    const WHOLE: f32 = 65536.0;
+
+    /// Forget all plants.
+    pub fn clear(&mut self, tiles: usize) {
+        self.0.clear();
+        self.0.resize(tiles, [0; 2]);
+    }
+
+    pub fn add(&mut self, tile: usize, area: [f32; 2]) {
+        for (sum, area) in self.0[tile].iter_mut().zip(area) {
+            *sum += (area * Self::WHOLE) as u32;
+        }
+    }
+
+    /// Slowing between two tiles, for each tile per second of speed.
+    /// `side` is 0 for sideways flow and 1 for upward flow.
+    #[inline]
+    fn drag(&self, a: usize, b: usize, side: usize) -> f32 {
+        match (self.0.get(a), self.0.get(b)) {
+            (Some(a), Some(b)) => (a[side] + b[side]) as f32 * (0.5 * PLANT_DRAG / Self::WHOLE),
+            _ => 0.0,
+        }
+    }
 }
 
 /// Derived from the grid, so it says nothing about whether two flows agree.
@@ -334,9 +372,19 @@ impl Currents {
                 ticks: 0,
                 tide: self.tide,
                 tide_clock: 0.0,
-                plan: default(),
+                plan: std::mem::take(&mut self.plan),
             };
         }
+    }
+
+    /// Whether the next step works out a new flow.
+    pub(crate) fn turns_next(&self) -> bool {
+        self.enabled && self.ticks.is_multiple_of(EVERY)
+    }
+
+    /// The plants that stand in the water, to be renewed before each new flow.
+    pub(crate) fn stand(&mut self) -> &mut Stand {
+        &mut self.plan.stand
     }
 
     /// Advance one simulation tick.
@@ -375,7 +423,17 @@ impl Currents {
 
         // Water carries its own motion. Trace each face back to where its
         // water came from, then push it with buoyancy and slow it with drag.
-        let keep = 1.0 / (1.0 + CONVECT_DAMPING * dt);
+        let still = CONVECT_DAMPING * dt;
+        let keep = 1.0 / (1.0 + still);
+        // Plants slow the water by the square of its speed.
+        let stand = &plan.stand;
+        let slowed = |drag: f32, speed: Vec2| {
+            if drag > 0.0 {
+                1.0 / (1.0 + still + drag * speed.length() * dt)
+            } else {
+                keep
+            }
+        };
         let tide = self.tide.then(|| self.tide_push(dt));
         let across = |(y, row): (usize, &mut [f32])| {
             for (x, face) in row.iter_mut().enumerate() {
@@ -386,6 +444,7 @@ impl Currents {
                     let at = Vec2::new(x as f32, y as f32 + 0.5) - down(speed) * dt;
                     let old = blend(right, w + 1, h, at - Vec2::new(0.0, 0.5));
                     let push = tide.map_or(0.0, |t| t * plan.tide_right[y * (w + 1) + x]);
+                    let keep = slowed(stand.drag(above, above + 1, 0), speed);
                     ((old + push) * keep + pressure[above]) - pressure[above + 1]
                 } else {
                     0.0
@@ -403,14 +462,15 @@ impl Currents {
                         right[left + w + 1],
                         right[left + w + 2],
                     );
-                    let at =
-                        Vec2::new(x as f32 + 0.5, y as f32) - down(Vec2::new(side, up[i])) * dt;
+                    let speed = Vec2::new(side, up[i]);
+                    let at = Vec2::new(x as f32 + 0.5, y as f32) - down(speed) * dt;
                     // Only differences along a level matter. Whatever a whole
                     // level shares is balanced by pressure in the solve below.
                     let warmth = 0.5 * (tiles[i].temperature + tiles[i - w].temperature);
                     let lift = G * ALPHA_THERMAL * (warmth - 4.0) / TILE_METRES;
                     let old = blend(up, w, h + 1, at - Vec2::new(0.5, 0.0));
                     let push = dt * lift + tide.map_or(0.0, |t| t * plan.tide_up[i]);
+                    let keep = slowed(stand.drag(i - w, i, 1), speed);
                     ((old + push) * keep - pressure[i - w]) + pressure[i]
                 } else {
                     0.0
@@ -884,6 +944,7 @@ mod tests {
     const DT: f32 = 1.0 / 60.0;
 
     /// The first, unhurried solver. The fast one must match it to the bit.
+    /// It knows nothing of plants.
     impl Currents {
         fn plain_solve(&mut self, grid: &WorldGrid, dt: f32) {
             let (w, h) = (self.width, self.height);
@@ -1022,6 +1083,113 @@ mod tests {
                 let same = bits(&fast) == bits(&plain);
                 assert!(same, "seed {seed}, round {round}");
             }
+        }
+    }
+
+    #[test]
+    fn plants_slow_the_tide_and_push_it_around_them() {
+        let speeds = |area: f32| {
+            let mut grid = sea(60, 32);
+            let mut flow = Currents::new(true).with_tide(true);
+            flow.stand().clear(60 * 32);
+            // A forest in the deep half, in the middle of the sea.
+            for (x, y) in (24..36).flat_map(|x| (20..31).map(move |y| (x, y))) {
+                flow.stand().add(y * 60 + x, [area; 2]);
+            }
+            run(&mut grid, &mut flow, (TIDE_PERIOD / DT) as usize / 4);
+            assert!(worst_gap(&flow) < 1e-3);
+            let mean = |rows: std::ops::Range<usize>| {
+                let n = rows.len() as f32;
+                rows.map(|y| flow.right[y * 61 + 30].abs()).sum::<f32>() / n
+            };
+            (mean(20..31), mean(16..20))
+        };
+        let (bare, thin, thick) = (speeds(0.0), speeds(0.5), speeds(4.0));
+        // Thicker stands slow it more, and some water passes above them instead.
+        assert!(thin.0 < 0.95 * bare.0, "{bare:?} {thin:?}");
+        assert!(thick.0 < 0.8 * thin.0, "{thin:?} {thick:?}");
+        assert!(thick.0 > 0.02 * bare.0, "{thick:?}");
+        assert!(thick.1 > 1.05 * bare.1, "{bare:?} {thick:?}");
+    }
+
+    /// Speeds over one tide in a generated ocean, with and without its plants.
+    #[test]
+    #[ignore = "measurement"]
+    fn kelp_report() {
+        let seed: u64 = std::env::var("SEED").map_or(42, |v| v.parse().unwrap());
+        let mut app = crate::testing::generated_ocean(seed);
+        app.insert_resource(Currents::new(true).with_tide(true));
+        let minutes: usize = std::env::var("MINUTES").map_or(1, |v| v.parse().unwrap());
+        (0..3600 * minutes).for_each(|_| app.update());
+        let grid = app.world().resource::<WorldGrid>().clone();
+        let bare = {
+            let mut flow = app.world().resource::<Currents>().clone();
+            flow.plan.stand = default();
+            flow
+        };
+        let mut flows = [bare, app.world().resource::<Currents>().clone()];
+        let stand = flows[1].plan.stand.clone();
+        let area = |i: usize| stand.0[i][0] as f32 / Stand::WHOLE;
+        let mut sums = vec![[0.0_f64; 2]; 120 * 120];
+        let mut grids = [grid.clone(), grid.clone()];
+        // The first tide lets both settle.
+        for tick in 0..(2.0 * TIDE_PERIOD / DT) as usize {
+            for k in 0..2 {
+                run(&mut grids[k], &mut flows[k], 1);
+                if tick >= (TIDE_PERIOD / DT) as usize && tick % 60 == 0 {
+                    for (i, sum) in sums.iter_mut().enumerate() {
+                        let at = Vec2::new((i % 120) as f32 + 0.5, (i / 120) as f32 + 0.5);
+                        sum[k] += f64::from(flows[k].sample(at).length_squared());
+                    }
+                }
+            }
+        }
+        for (name, least, most) in [
+            ("no plants", -1.0, 0.0),
+            ("thin", 0.0, 0.3),
+            ("middling", 0.3, 0.8),
+            ("thick", 0.8, 1e9),
+        ] {
+            let mut rows: Vec<[f32; 2]> = (0..120 * 120)
+                .filter(|i| {
+                    let kind = &grid.tile(i % 120, i / 120).kind;
+                    kind.is_water() && area(*i) > least && area(*i) <= most
+                })
+                .map(|i| sums[i].map(|v| (v / 60.0).sqrt() as f32 * 20.0))
+                // Only water that moves.
+                .filter(|v| v[0] > 1.0)
+                .collect();
+            let n = rows.len();
+            if n == 0 {
+                continue;
+            }
+            let mean = |k: usize| rows.iter().map(|v| v[k]).sum::<f32>() / n as f32;
+            let (before, after) = (mean(0), mean(1));
+            rows.sort_by(|a, b| (a[1] / a[0]).total_cmp(&(b[1] / b[0])));
+            let ratio = |at: usize| rows[at][1] / rows[at][0];
+            println!(
+                "kelp,{seed},{name},tiles {n},before {before:.2},after {after:.2},ratio p10 {:.2} median {:.2} p90 {:.2}",
+                ratio(n / 10),
+                ratio(n / 2),
+                ratio(n * 9 / 10),
+            );
+        }
+        let timings = app.world().resource::<SystemTimings>();
+        println!(
+            "cost,{seed},solve needs plants {:?}",
+            timings.current.get("plant_drag")
+        );
+        let dt = DT * EVERY as f32;
+        for (k, name) in ["bare", "plants"].iter().enumerate() {
+            let mut spent: Vec<_> = (0..1000)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    flows[k].solve(&grids[k], dt);
+                    t.elapsed()
+                })
+                .collect();
+            spent.sort();
+            println!("cost,{seed},solve {name},median {:?}", spent[500]);
         }
     }
 

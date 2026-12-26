@@ -162,6 +162,7 @@ pub fn generated_ocean(seed: u64) -> App {
         .add_systems(
             FixedUpdate,
             (
+                crate::plants::stand_in_currents,
                 crate::world::step_world_physics,
                 crate::currents::drift_system,
                 crate::world::update_light_grid,

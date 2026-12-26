@@ -3802,9 +3802,18 @@ mod tests {
     /// each has grown.
     #[test]
     fn plants_keep_their_shape_through_both_captures_and_every_restore() {
+        use crate::currents::Stand;
         use bevy::ecs::system::RunSystemOnce;
         type Stem = (usize, f32, f32, f32);
-        fn shape(world: &mut World) -> (Vec<(f32, f32)>, Vec<bool>, Vec<Stem>) {
+        fn shape(world: &mut World) -> (Vec<(f32, f32)>, Vec<bool>, Vec<Stem>, Stand) {
+            // What the plant blocks of the water also has to come back.
+            world.insert_resource(Currents::new(true));
+            world.init_resource::<crate::state::SystemTimings>();
+            world
+                .run_system_once(crate::plants::stand_in_currents)
+                .unwrap();
+            let stand = world.resource_mut::<Currents>().stand().clone();
+            assert_ne!(stand, Stand::default());
             let tree = world.query::<&StemSkeleton>().single(world).unwrap();
             let nodes = tree
                 .nodes
@@ -3823,7 +3832,7 @@ mod tests {
                 })
                 .collect();
             stems.sort_by_key(|s| s.0);
-            (nodes, blocked, stems)
+            (nodes, blocked, stems, stand)
         }
         let mut world = bare_world();
         load_world(&mut world, mapped_fixture_data(0.0));

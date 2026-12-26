@@ -85,6 +85,36 @@ Plants also lean in oceans that have currents but no tide, so those play out dif
 SEED=42 CURRENTS=1 TIDES=1 JOINTED=1 ENERGY=1 MINUTES=10 cargo test --locked --release --lib currents_trial -- --ignored --nocapture
 ```
 
+## Plants slow the water
+
+Added 26 December 2026 for FLOW-3. Always on where currents are on.
+
+**The rule works, but today's oceans have too few plants to show it.** Where plants stand, the water moves 2 to 5% slower. Elsewhere it changes by about 1%.
+
+- **Drag is the area facing the flow times the square of the speed.** [Monismith and others 2022](https://par.nsf.gov/servlets/purl/10378031), equation 2, use this form for kelp and call its coefficient "O(1)". Here it is 1. Read: the drag equation, results and conclusions in full.
+- **Area comes from the plant itself.** Stems count with the side they turn to the flow, so an upright stem hardly slows rising water. Leaves count a quarter of their drawn area. That quarter is an assumption: a leaf facing every way equally shows half, and one trailing in the flow shows less.
+- **The ocean counts as one tile deep**, 5.6 cm. Also an assumption.
+- **Water goes around a thick stand.** The pressure solve keeps every tile balanced, so what cannot pass through a forest passes over it.
+- **Nothing new is saved.** The area follows from the plants just before each new flow. Whole numbers keep the order of the plants from mattering after a reload.
+
+Root mean square speed over one tide, in world units per second. The same ocean ran on from one simulated minute with and without its plants. "Thin" tiles are blocked up to 30% and "middling" up to 80%. Only water faster than 1 unit per second counts.
+
+| Seed | Tiles | Thin, without / with | Tiles | Middling, without / with |
+|---|---:|---:|---:|---:|
+| 42 | 53 | 4.29 / 4.16 | 14 | 3.16 / 3.02 |
+| 7 | 60 | 3.62 / 3.49 | 39 | 3.68 / 3.48 |
+| 314 | 54 | 2.25 / 2.20 | 26 | 3.29 / 3.16 |
+
+**Why so little.** The tide is gentle, plants cover few tiles, and the drag that stands for everything else (half the speed per second, from FLOW-1) is stronger than the plants. Real forests, where tides fell to between 0.1 and 0.65 of their drag-free size, are hundreds of metres long. After 20 minutes the numbers are the same, because plants do not spread. See PLANT-2 in [the roadmap](../../roadmap.md).
+
+**Cost.** Measuring the plants takes about 25 µs every sixth tick, so 4 µs a tick. The solve itself took -2 to +8% as long, which is within the noise of a busy machine.
+
+No paired trial of life was run. A few percent of speed is far below what eight ten-minute oceans can tell apart.
+
+```sh
+SEED=42 MINUTES=1 cargo test --locked --release --lib kelp_report -- --ignored --nocapture
+```
+
 ## Why it matters for life
 
 Hydrothermal plumes move larvae between vents. A study at the Juan de Fuca Ridge found vent snail and clam larvae concentrated in the spreading plume, hundreds of metres above the sea floor. A [review of larval dispersal at vents](https://tos.org/oceanography/assets/docs/25-1_adams.pdf) covers this. Read: search excerpts only. Check the originals before using a number from them.
@@ -119,7 +149,7 @@ SEED=42 CURRENTS=1 JOINTED=1 ENERGY=1 MINUTES=10 cargo test --locked --release -
 ## Limits
 
 - No wind, waves or salt. Heat and the optional tide are all that move water.
-- Animals and plants do not push the water, and kelp does not slow it. Real kelp does: in [a forest off Baja California](https://par.nsf.gov/servlets/purl/10378031) tidal flow fell to between 0.1 and 0.65 of what it would be without drag, depending on how much kelp stood there (Monismith and others 2022).
+- Animals do not push the water. Plants slow it, but their own bending does not reduce their drag.
 - The flow carries a body but does not turn or bend it. Plants do bend.
 - Transport also blurs sharp edges a little, as any first-order scheme does.
 - Basins warm slightly, because vents add heat faster than rock removes it. The longest check was 30 minutes.
