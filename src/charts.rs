@@ -1,10 +1,11 @@
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
-use egui_plot::{Line, Plot, PlotPoints};
+use egui_plot::{Bar, BarChart, Line, Plot, PlotPoints};
 
 use crate::analytics::{AnalyticsData, TimeSeries, genome_from_vec};
-use crate::genome::{BodyPlan, Diet, OFF_COLOR, derive_diet};
+use crate::components::CreaturePhenotype;
+use crate::genome::{BodyPlan, Diet, OFF_COLOR, Phenotype, derive_diet};
 use crate::neat::{NeatGenome, NodeKind};
 use crate::neural::{Activation, Brain, N_INPUTS, N_OUTPUTS};
 use crate::state::{AppState, PerformanceMetrics};
@@ -56,6 +57,7 @@ pub enum ChartTab {
     BrainComplexity,
     Performance,
     Genealogy,
+    Traits,
 }
 
 /// Toggleable lines for the Population chart.
@@ -778,6 +780,7 @@ fn charts_window_system(
     mut p: ChartsPanelParams,
     mut analytics: ResMut<AnalyticsData>,
     individuals: Query<(Entity, &crate::lineage::Lineage)>,
+    creatures: Query<&CreaturePhenotype>,
     mut selected: Option<ResMut<crate::creature_inspect::SelectedCreature>>,
     mut food: Option<ResMut<crate::creature_inspect::SelectedFood>>,
     mut follow: Option<ResMut<crate::creature_inspect::FollowSelected>>,
@@ -842,6 +845,7 @@ fn charts_window_system(
                         );
                         ui.selectable_value(&mut *p.tab, ChartTab::Performance, "Performance");
                         ui.selectable_value(&mut *p.tab, ChartTab::Genealogy, "Genealogy");
+                        ui.selectable_value(&mut *p.tab, ChartTab::Traits, "Traits");
                     });
                     ui.separator();
 
@@ -885,6 +889,7 @@ fn charts_window_system(
                             &mut p.tree_zoom,
                             &spectral_config,
                         ),
+                        ChartTab::Traits => render_traits_tab(ui, &creatures),
                     }
                 }
                 RightTab::Layers => {
@@ -1334,6 +1339,101 @@ fn render_births_deaths_tab(
                 )
             );
         });
+}
+
+/// Color used for the trait histogram bars.
+const TRAIT_COLOR: egui::Color32 = egui::Color32::from_rgb(23, 190, 207);
+
+/// Number of histogram bins per trait.
+const TRAIT_BINS: usize = 12;
+
+/// Sample one trait value per living creature.
+fn trait_samples(phenotypes: &[&Phenotype], trait_name: &str) -> Vec<f32> {
+    phenotypes
+        .iter()
+        .filter_map(|p| match trait_name {
+            "Speed" => Some(p.speed),
+            "Size" => Some(p.size),
+            "Metabolism" => Some(p.metabolism),
+            "Vision Range" => Some(p.vision_range),
+            "Dietary Flexibility" => Some(p.dietary_flexibility),
+            "Attack Power" => Some(p.attack_power),
+            "Maternal Investment" => Some(p.maternal_investment),
+            "Maturation Period" => Some(p.maturation_period),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Build histogram bars over data-driven [min, max] with 12 bins.
+fn histogram_bars(samples: &[f32]) -> Vec<Bar> {
+    if samples.is_empty() {
+        return Vec::new();
+    }
+    let min = samples.iter().copied().fold(f32::MAX, f32::min);
+    let max = samples.iter().copied().fold(f32::MIN, f32::max);
+    if max - min <= f32::EPSILON {
+        return vec![
+            Bar::new(0.5, samples.len() as f64)
+                .name(format!("{min:.3}: {} creatures", samples.len())),
+        ];
+    }
+    let width = (max - min) / TRAIT_BINS as f32;
+    let mut counts = [0usize; TRAIT_BINS];
+    for &value in samples {
+        let index = (((value - min) / width) as usize).min(TRAIT_BINS - 1);
+        counts[index] += 1;
+    }
+    counts
+        .iter()
+        .enumerate()
+        .map(|(index, &count)| {
+            let lo = min + index as f32 * width;
+            let hi = lo + width;
+            Bar::new(index as f64 + 0.5, count as f64).name(format!("{lo:.2}-{hi:.2}: {count}"))
+        })
+        .collect()
+}
+
+/// Trait distribution histograms over all living creatures, sampled live from
+/// the ECS (observation only — no simulation state is touched).
+fn render_traits_tab(ui: &mut egui::Ui, creatures: &Query<&CreaturePhenotype>) {
+    let phenotypes: Vec<&Phenotype> = creatures.iter().map(|c| &c.0).collect();
+    if phenotypes.is_empty() {
+        ui.label("No living creatures.");
+        return;
+    }
+    ui.label(format!("{} living creatures", phenotypes.len()));
+    ui.add_space(4.0);
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        for trait_name in [
+            "Speed",
+            "Size",
+            "Metabolism",
+            "Vision Range",
+            "Dietary Flexibility",
+            "Attack Power",
+            "Maternal Investment",
+            "Maturation Period",
+        ] {
+            let samples = trait_samples(&phenotypes, trait_name);
+            if samples.is_empty() {
+                continue;
+            }
+            ui.label(trait_name);
+            let bars = histogram_bars(&samples);
+            Plot::new(format!("trait_{trait_name}"))
+                .height(90.0)
+                .allow_drag(false)
+                .allow_scroll(false)
+                .allow_zoom(false)
+                .show_x(false)
+                .show(ui, |plot_ui| {
+                    plot_ui.bar_chart(BarChart::new(trait_name, bars).color(TRAIT_COLOR));
+                });
+            ui.add_space(6.0);
+        }
+    });
 }
 
 fn render_death_causes_tab(

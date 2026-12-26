@@ -5,7 +5,7 @@
 //! simulates branch competition for space, producing natural-looking growth patterns.
 //!
 //! Performance optimizations:
-//! - Octree spatial partitioning for attraction point queries
+//! - Uniform grid spatial partitioning for attraction point queries
 //! - Incremental growth (few segments per tick)
 //! - Configurable attraction point density
 //!
@@ -13,7 +13,7 @@
 
 use bevy::math::Vec3;
 use rand::RngExt;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// A node in the plant's branch structure
 #[derive(Clone, Debug)]
@@ -54,6 +54,73 @@ impl Default for ScaParameters {
             max_iterations: 10,
             kill_radius: 2.0,
         }
+    }
+}
+
+/// Uniform grid over node positions for closest-node queries.
+/// Cell size equals the influence radius, so each query inspects at most a
+/// 3x3x3 cell neighborhood.
+struct NodeGrid {
+    cell_size: f32,
+    cells: HashMap<(i32, i32, i32), Vec<usize>>,
+}
+
+impl NodeGrid {
+    fn build(nodes: &[BranchNode], influence_radius: f32) -> Self {
+        let cell_size = influence_radius.max(1e-3);
+        let mut cells: HashMap<(i32, i32, i32), Vec<usize>> = HashMap::new();
+        for (idx, node) in nodes.iter().enumerate() {
+            cells
+                .entry(Self::cell_of(node.position, cell_size))
+                .or_default()
+                .push(idx);
+        }
+        Self { cell_size, cells }
+    }
+
+    fn cell_of(position: Vec3, cell_size: f32) -> (i32, i32, i32) {
+        (
+            (position.x / cell_size).floor() as i32,
+            (position.y / cell_size).floor() as i32,
+            (position.z / cell_size).floor() as i32,
+        )
+    }
+
+    /// Closest node index within `influence_radius`, matching the brute-force
+    /// scan: the lowest node index wins distance ties.
+    fn closest_node(
+        &self,
+        position: Vec3,
+        nodes: &[BranchNode],
+        influence_radius: f32,
+    ) -> Option<usize> {
+        let (cx, cy, cz) = Self::cell_of(position, self.cell_size);
+        let reach = (influence_radius / self.cell_size).ceil() as i32;
+        let mut best: Option<(f32, usize)> = None;
+        for dx in -reach..=reach {
+            for dy in -reach..=reach {
+                for dz in -reach..=reach {
+                    if let Some(indices) = self.cells.get(&(cx + dx, cy + dy, cz + dz)) {
+                        for &idx in indices {
+                            let dist = nodes[idx].position.distance(position);
+                            if dist >= influence_radius {
+                                continue;
+                            }
+                            let better = match best {
+                                None => true,
+                                Some((best_dist, best_idx)) => {
+                                    dist < best_dist || (dist == best_dist && idx < best_idx)
+                                }
+                            };
+                            if better {
+                                best = Some((dist, idx));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        best.map(|(_, idx)| idx)
     }
 }
 
@@ -121,22 +188,19 @@ impl SpaceColonization {
         let mut points_to_remove = HashSet::new();
 
         // Step 1: Associate each attraction point with the closest node within influence radius
+        let grid = NodeGrid::build(&self.nodes, self.parameters.influence_radius);
         for (point_idx, point) in self.attraction_points.iter_mut().enumerate() {
-            let mut closest_dist = f32::MAX;
-            let mut closest_node = None;
-
-            for (node_idx, node) in self.nodes.iter().enumerate() {
-                let dist = point.position.distance(node.position);
-                if dist < closest_dist && dist < self.parameters.influence_radius {
-                    closest_dist = dist;
-                    closest_node = Some(node_idx);
-                }
-            }
-
-            point.associated_node = closest_node;
+            point.associated_node = grid.closest_node(
+                point.position,
+                &self.nodes,
+                self.parameters.influence_radius,
+            );
 
             // Mark points within kill radius for removal
-            if closest_node.is_some() && closest_dist < self.parameters.kill_radius {
+            if let Some(node_idx) = point.associated_node
+                && self.nodes[node_idx].position.distance(point.position)
+                    < self.parameters.kill_radius
+            {
                 points_to_remove.insert(point_idx);
             }
         }
@@ -284,6 +348,47 @@ mod tests {
 
         assert!(added > 0);
         assert!(sca.nodes.len() > 1);
+    }
+
+    #[test]
+    fn test_grid_association_matches_brute_force() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+        let mut nodes = Vec::new();
+        for i in 0..60 {
+            nodes.push(BranchNode {
+                position: Vec3::new(
+                    rng.random::<f32>() * 100.0 - 50.0,
+                    rng.random::<f32>() * 100.0 - 50.0,
+                    rng.random::<f32>() * 100.0 - 50.0,
+                ),
+                parent: if i == 0 { None } else { Some(i - 1) },
+                thickness: 1.0,
+            });
+        }
+
+        let influence_radius = 25.0;
+        let grid = NodeGrid::build(&nodes, influence_radius);
+        for _ in 0..200 {
+            let point = Vec3::new(
+                rng.random::<f32>() * 120.0 - 60.0,
+                rng.random::<f32>() * 120.0 - 60.0,
+                rng.random::<f32>() * 120.0 - 60.0,
+            );
+            let mut expected = None;
+            let mut best_dist = f32::MAX;
+            for (idx, node) in nodes.iter().enumerate() {
+                let dist = node.position.distance(point);
+                if dist < best_dist && dist < influence_radius {
+                    best_dist = dist;
+                    expected = Some(idx);
+                }
+            }
+            assert_eq!(
+                grid.closest_node(point, &nodes, influence_radius),
+                expected,
+                "grid query diverged from brute force at {point:?}"
+            );
+        }
     }
 
     #[test]

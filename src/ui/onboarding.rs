@@ -7,6 +7,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
+use serde::{Deserialize, Serialize};
 
 use crate::ui::hotkeys::Keymap;
 use crate::ui::theme;
@@ -23,9 +24,54 @@ pub struct OnboardingState {
 impl Default for OnboardingState {
     fn default() -> Self {
         Self {
-            show_onboarding: true,
+            show_onboarding: load_prefs().show_onboarding,
             help_open: false,
         }
+    }
+}
+
+/// Persisted onboarding preferences.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct OnboardingPrefs {
+    show_onboarding: bool,
+}
+
+impl Default for OnboardingPrefs {
+    fn default() -> Self {
+        Self {
+            show_onboarding: true,
+        }
+    }
+}
+
+const ONBOARDING_PATH: &str = "assets/config/onboarding.ron";
+
+/// Load persisted onboarding prefs, falling back to defaults when absent.
+fn load_prefs() -> OnboardingPrefs {
+    match std::fs::read_to_string(ONBOARDING_PATH) {
+        Ok(text) => match ron::from_str(&text) {
+            Ok(prefs) => prefs,
+            Err(e) => {
+                eprintln!("Failed to parse {ONBOARDING_PATH}: {e}. Using defaults.");
+                OnboardingPrefs::default()
+            }
+        },
+        Err(_) => OnboardingPrefs::default(),
+    }
+}
+
+/// Persist onboarding prefs atomically; failures are reported, not fatal.
+fn save_prefs(prefs: &OnboardingPrefs) {
+    match ron::ser::to_string(prefs) {
+        Ok(text) => {
+            let tmp = format!("{ONBOARDING_PATH}.tmp");
+            if let Err(e) =
+                std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, ONBOARDING_PATH))
+            {
+                eprintln!("Failed to write {ONBOARDING_PATH}: {e}");
+            }
+        }
+        Err(e) => eprintln!("Failed to serialize onboarding prefs: {e}"),
     }
 }
 
@@ -102,6 +148,12 @@ pub fn onboarding_system(
                 if theme::retro_button(ui, "GOT IT", egui::vec2(100.0, 28.0)).clicked() {
                     state.show_onboarding = false;
                 }
+                if ui.button("Don't show again").clicked() {
+                    state.show_onboarding = false;
+                    save_prefs(&OnboardingPrefs {
+                        show_onboarding: false,
+                    });
+                }
                 if ui.button("View shortcuts   F1").clicked() {
                     state.show_onboarding = false;
                     state.help_open = true;
@@ -119,5 +171,19 @@ pub fn onboarding_system(
                 state.help_open = false;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefs_round_trip() {
+        let prefs = OnboardingPrefs {
+            show_onboarding: false,
+        };
+        let text = ron::ser::to_string(&prefs).unwrap();
+        assert_eq!(ron::from_str::<OnboardingPrefs>(&text).unwrap(), prefs);
     }
 }
