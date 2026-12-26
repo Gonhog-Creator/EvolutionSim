@@ -41,6 +41,7 @@ pub fn inspector_panel_system(
             &CreatureGenome,
             &crate::lineage::Lineage,
             Option<&JuvenileState>,
+            Option<&crate::jointed::JointedBody>,
         ),
         With<Creature>,
     >,
@@ -114,6 +115,7 @@ pub fn inspector_panel_system(
                         genome,
                         line,
                         juvenile,
+                        jointed,
                     )) = creature_query.get(entity)
                     {
                         if line.id != 0 {
@@ -152,6 +154,7 @@ pub fn inspector_panel_system(
                             brain,
                             genome,
                             juvenile,
+                            jointed,
                             &analytics,
                             &nn_data,
                             &mut follow,
@@ -204,6 +207,7 @@ fn draw_creature(
     brain: &CreatureBrain,
     genome: &CreatureGenome,
     juvenile: Option<&JuvenileState>,
+    jointed: Option<&crate::jointed::JointedBody>,
     analytics: &AnalyticsData,
     nn_data: &NeuralNetData,
     follow: &mut FollowSelected,
@@ -257,20 +261,24 @@ fn draw_creature(
     let (rect, _) = ui.allocate_exact_size(egui::vec2(240.0, 110.0), egui::Sense::hover());
     ui.painter()
         .rect_filled(rect, 4.0, egui::Color32::from_rgb(10, 14, 18));
-    draw_creature_preview(
-        ui,
-        rect,
-        {
-            let c = crate::components::pigment(ph.color).to_srgba();
-            egui::Color32::from_rgb(
-                (c.red * 255.) as u8,
-                (c.green * 255.) as u8,
-                (c.blue * 255.) as u8,
-            )
-        },
-        bp,
-        ph.eye_count,
-    );
+    if let Some(body) = jointed {
+        crate::jointed::draw_portrait(ui.painter(), rect.shrink(6.0), body, ph);
+    } else {
+        draw_creature_preview(
+            ui,
+            rect,
+            {
+                let c = crate::components::pigment(ph.color).to_srgba();
+                egui::Color32::from_rgb(
+                    (c.red * 255.) as u8,
+                    (c.green * 255.) as u8,
+                    (c.blue * 255.) as u8,
+                )
+            },
+            bp,
+            ph.eye_count,
+        );
+    }
     ui.add_space(4.0);
 
     // ── Vitals ──
