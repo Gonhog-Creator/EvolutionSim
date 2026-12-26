@@ -45,41 +45,41 @@ Added 26 December 2026 for FLOW-2. Tick "Tides" under "Heat-driven currents" on 
 **Without a tide, most water never moves.** Vents stir only their own chambers. The median tile stood still in all three basins measured.
 
 - **Upper and deep water slide past each other, then turn around.** This is the shape of an internal tide. A basin with closed sides cannot have the ordinary kind: a push that is equal at every depth only raises the pressure at the far shore.
-- **Rock steers it.** The path through the caves is solved once and reused until rock changes. Each step then scales it up and down.
+- **Only seas open to the sky have one.** A generated ocean is 50 to 75 separate bodies of water, and most are sealed in rock. A sealed cavern has no surface that can rise and fall, so it stays still unless a vent stirs it. The tide passes under floating ice.
+- **More open surface, stronger tide.** Each sea has its own two layers. A rock pool, or a sea roofed with rock except for a hole, has a faint tide.
+- **Digging counts.** Opening a cavern to the sea lets the tide in. Walling it off stops it.
+- **Rock steers it.** The path is solved once and reused until the world is edited. Each step then scales it up and down.
 - **Two tides a day**, so 60 seconds each. The pattern is part of the save.
-- **Strength.** The fastest 1% of the water peaks at 3 cm/s, which is 10.7 world units per second. On [three reef flats in the Nansha Islands](https://www.frontiersin.org/articles/10.3389/fmars.2024.1375301/full) the mean tidal flow half a metre above the bed was 5 to 7 cm/s and the fastest 16 cm/s (Li, Wang and Gao 2024). Read: methods in full, speeds from an automatic summary of the page. So the tide here is a gentle one.
+- **Strength.** The fastest 1% of the moving water peaks at 3 cm/s, which is 10.7 world units per second. On [three reef flats in the Nansha Islands](https://www.frontiersin.org/articles/10.3389/fmars.2024.1375301/full) the mean tidal flow half a metre above the bed was 5 to 7 cm/s and the fastest 16 cm/s (Li, Wang and Gao 2024). Read: methods in full, speeds from an automatic summary of the page. So the tide here is a gentle one.
 
-Speeds at peak tide after ten minutes, in world units per second:
+Tide alone at its peak, in world units per second:
 
-| Seed | Median water, without / with | Fastest 1%, without / with |
-|---|---:|---:|
-| 42 | 0.00 / 1.9 | 0.9 / 11.1 |
-| 7 | 0.00 / 2.0 | 1.8 / 11.1 |
-| 314 | 0.00 / 2.1 | 1.6 / 10.9 |
+| Seed | Main open sea, median | Its fastest water | Second sea, median | Large middle cavern |
+|---|---:|---:|---:|---:|
+| 42 | 3.8 | 28.6 | 0.3 | 0 |
+| 7 | 4.5 | 16.6 | 0, sealed | 0 |
+| 314 | 5.2 | 16.7 | 0.3 | 0 |
+| 99 | 5.3 | 18.5 | 0, sealed | 0 |
 
-**Plants lean with the water.** Drag grows with the square of the speed across the stem. A fully flexible plant leans at most 63 degrees, and half of that at 4 units per second, about 1 cm/s. That last number is an assumption, since no measurement was found for plants this small. At peak tide in seed 42, kelp in open water leans up to 27 degrees and glowferns up to 31. Food on the plants moves with them.
+**Plants lean with the water.** Drag grows with the square of the speed across the stem. A fully flexible plant leans at most 63 degrees, and half of that at 4 units per second, about 1 cm/s. That last number is an assumption, since no measurement was found for plants this small. Food on the plants moves with them.
 
-**Cost.** Measured on one 120 by 120 basin: 0.30 ms per solve with the tide and 0.28 without, every sixth tick. Finding the path takes about 25 ms and is repeated when rock changes, so painting rock in such an ocean can stutter. With 500 jointed animals a whole tick takes about 1.24 ms with currents, with or without the tide.
+**Cost.** The water step takes 0.03 to 0.09 ms more per tick, on top of 0.18 ms, in seeds 7, 314 and 42. The narrow strait of seed 42 costs most. Finding the path takes about 16 ms and is repeated when the world is edited, so painting rock in such an ocean can stutter.
 
 Plants also lean in oceans that have currents but no tide, so those play out differently from before. Oceans without currents do not change.
 
 ### What a tide does to life
 
-**Animals eat half as much again from the water, and have more young.** Eight generated oceans ran ten simulated minutes with currents, with and without the tide. Jointed swimmers and the real energy budget were on. Every tick closed the matter ledger. Rows: [tides.csv](../../experiments/reef/currents/tides.csv).
+**Spores travel further. Nothing else changed beyond chance.** Eight generated oceans ran ten simulated minutes with currents, with and without the tide. Jointed swimmers and the real energy budget were on. Every tick closed the matter ledger. Rows: [tides.csv](../../experiments/reef/currents/tides.csv).
 
 | Mean of 8 seeds | No tide | Tide | Difference, 95% interval | Seeds that rose |
 |---|---:|---:|---:|---:|
-| Energy eaten from nutrients | 6,276 | 9,522 | +3,245 ± 1,740 | 8 |
-| Births | 82.8 | 120.8 | +38.0 ± 28.8 | 8 |
-| Deepest family, generations | 4.9 | 7.6 | +2.8 ± 2.3 | 8 |
-| Animals alive | 74.6 | 99.4 | +24.8 ± 21.9 | 7 |
-| Families alive | 45.4 | 38.6 | -6.8 ± 8.0 | 1 |
-| Spore distance from first sighting | 4.1 | 7.2 | +3.1 ± 1.4 | 8 |
-| Animal distance from first sighting | 113.6 | 121.9 | +8.3 ± 15.1 | 5 |
+| Spore distance from first sighting | 4.3 | 5.8 | +1.5 ± 1.0 | 8 |
+| Energy eaten from nutrients | 9,209 | 9,625 | +416 ± 1,523 | 4 |
+| Births | 118.1 | 131.1 | +13.0 ± 29.9 | 5 |
+| Deepest family, generations | 6.9 | 7.6 | +0.8 ± 2.4 | 4 |
+| Animals alive | 97.3 | 98.6 | +1.4 ± 22.3 | 5 |
 
-- **Likely reason.** An animal in still water empties the tile around it. Moving water brings the next meal, and carries the animal to it. The supply of nutrients was the same in both. This explanation was not tested on its own.
-- **Read with care.** Seventeen figures were compared, so one near the edge of its interval, such as animals alive, may be chance. Food from water, births and spore distance rose in every ocean.
-- **Next question.** Does the tide only feed animals, or does it also make steering and stroke pay? Ten minutes is too short to tell.
+**The first version gave sealed caverns a tide too, and there food from the water rose 52% and births 46%.** Those [rows](../../experiments/reef/currents/tides_everywhere.csv) are kept, but do not build on them. Two things changed between the trials: where the tide runs, and how animals find microbes (ECO-14), which raised food from the water even without a tide. Which of the two removed the gain was not tested.
 
 ```sh
 SEED=42 CURRENTS=1 TIDES=1 JOINTED=1 ENERGY=1 MINUTES=10 cargo test --locked --release --lib currents_trial -- --ignored --nocapture

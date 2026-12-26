@@ -17,7 +17,7 @@ use crate::config::Settings;
 use crate::jointed::JointedBody;
 use crate::microbes::Cell;
 use crate::state::{AppState, DebugZones, Paused, SimSpeed, SystemTimings};
-use crate::world::{ALPHA_THERMAL, CONVECT_DAMPING, DAY_LENGTH, G, WorldGrid, flags};
+use crate::world::{ALPHA_THERMAL, CONVECT_DAMPING, DAY_LENGTH, G, TileKind, WorldGrid, flags};
 
 /// Real size of a tile. A size 1 animal is 14.4 of a tile's 20 world units long
 /// and stands for 4 cm, so currents and swimmers share one scale.
@@ -80,6 +80,8 @@ struct Plan {
     /// depends on rock. Empty without a tide.
     tide_right: Vec<f32>,
     tide_up: Vec<f32>,
+    /// What each tile was when the path was found. Ice and air matter too.
+    charted: Vec<TileKind>,
 }
 
 /// Derived from the grid, so it says nothing about whether two flows agree.
@@ -117,8 +119,6 @@ impl Plan {
         }
         self.open = tiles.iter().map(|t| t.kind.is_water()).collect();
         self.colours = default();
-        self.tide_right.clear();
-        self.tide_up.clear();
         for i in (0..w * h).filter(|i| self.open[*i]) {
             let (x, y) = (i % w, i / w);
             let sides = [
@@ -142,23 +142,90 @@ impl Plan {
     }
 }
 
+/// Tiles the tide can reach from the sky. It passes through water, air and floating
+/// ice from the top of the world, and nothing else. A sealed cavern has no sea
+/// to rise and fall with, so it has no tide.
+fn open_to_the_sky(grid: &WorldGrid) -> Vec<bool> {
+    let (w, h) = (grid.width, grid.height);
+    let tiles = grid.export_tiles().2;
+    let lets_through = |i: usize| {
+        tiles[i].kind.is_water() || matches!(tiles[i].kind, TileKind::Air | TileKind::Ice)
+    };
+    let mut reached = vec![false; w * h];
+    let mut next: Vec<usize> = (0..w).collect();
+    while let Some(i) = next.pop() {
+        if reached[i] || !lets_through(i) {
+            continue;
+        }
+        reached[i] = true;
+        next.extend(neighbours(i, w, h));
+    }
+    reached
+}
+
+/// Tiles that share a side with tile `i`.
+fn neighbours(i: usize, w: usize, h: usize) -> impl Iterator<Item = usize> {
+    let (x, y) = (i % w, i / w);
+    [
+        (x > 0).then(|| i - 1),
+        (x + 1 < w).then(|| i + 1),
+        (y > 0).then(|| i - w),
+        (y + 1 < h).then(|| i + w),
+    ]
+    .into_iter()
+    .flatten()
+}
+
 impl Plan {
-    /// Find how rock steers a push that is strongest to the right at the
-    /// surface, zero halfway down and opposite at the bottom. The tide is this
-    /// flow times a strength that rises and falls, so it is worked out once.
-    fn chart_tide(&mut self, w: usize, h: usize) {
-        if !self.tide_right.is_empty() {
+    /// Find how rock steers the tide in each sea. The push is strongest to the
+    /// right at its surface, zero halfway down and opposite at its bottom. The
+    /// tide is this flow times a strength that rises and falls, so it is worked
+    /// out once.
+    fn chart_tide(&mut self, grid: &WorldGrid) {
+        let (w, h) = (grid.width, grid.height);
+        let tiles = grid.export_tiles().2;
+        if self.charted.iter().eq(tiles.iter().map(|t| &t.kind)) {
             return;
         }
-        let top = self.open.iter().position(|open| *open).unwrap_or(0) / w;
-        let last = self.open.iter().rposition(|open| *open).unwrap_or(0) / w;
-        let height = (last + 1 - top) as f32;
+        self.charted = tiles.iter().map(|t| t.kind).collect();
         self.tide_right = vec![0.0; (w + 1) * h];
         self.tide_up = vec![0.0; w * (h + 1)];
-        for y in top..=last {
-            let push = ((y - top) as f32 + 0.5) / height * std::f32::consts::PI;
-            for x in (1..w).filter(|x| self.open[y * w + x - 1] && self.open[y * w + x]) {
-                self.tide_right[y * (w + 1) + x] = push.cos();
+        let reached = open_to_the_sky(grid);
+        let mut left: Vec<bool> = reached
+            .iter()
+            .zip(&self.open)
+            .map(|(r, o)| *r && *o)
+            .collect();
+        let mut widest = 0;
+        for start in 0..w * h {
+            // One sea at a time: every tile of water joined to this one.
+            let (mut sea, mut next) = (Vec::new(), vec![start]);
+            while let Some(i) = next.pop() {
+                if std::mem::take(&mut left[i]) {
+                    sea.push(i);
+                    next.extend(neighbours(i, w, h));
+                }
+            }
+            let (Some(top), Some(last)) = (
+                sea.iter().map(|i| i / w).min(),
+                sea.iter().map(|i| i / w).max(),
+            ) else {
+                continue;
+            };
+            // What rises and falls is the open surface. A sea under a roof of
+            // rock with one small hole hardly has a tide.
+            let surface = sea
+                .iter()
+                .filter(|i| **i < w || reached[**i - w] && !self.open[**i - w]);
+            let surface = surface.count();
+            widest = widest.max(surface);
+            let height = (last + 1 - top) as f32;
+            for i in sea {
+                let (x, y) = (i % w, i / w);
+                if x > 0 && self.open[i - 1] {
+                    let depth = ((y - top) as f32 + 0.5) / height * std::f32::consts::PI;
+                    self.tide_right[y * (w + 1) + x] = depth.cos() * surface as f32;
+                }
             }
         }
         // Always from rest, so a loaded ocean finds exactly the same flow.
@@ -171,8 +238,10 @@ impl Plan {
         let fast = speeds
             .get(speeds.len() * 99 / 100)
             .map_or(1.0, |v| v.max(0.01));
+        // Full strength needs open water over a quarter of the world.
+        let share = (widest as f32 * 4.0 / w as f32).min(1.0);
         for v in self.tide_right.iter_mut().chain(&mut self.tide_up) {
-            *v /= fast;
+            *v *= share / fast;
         }
     }
 }
@@ -296,7 +365,7 @@ impl Currents {
             }
         }
         if self.tide {
-            plan.chart_tide(w, h);
+            plan.chart_tide(grid);
         }
         plan.old_right.clone_from(&self.right);
         plan.old_up.clone_from(&self.up);
@@ -811,7 +880,6 @@ pub(crate) fn draw_streamlines(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::TileKind;
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -828,7 +896,7 @@ mod tests {
             let keep = 1.0 / (1.0 + CONVECT_DAMPING * dt);
             let mut chart = Plan::default();
             chart.fit(grid);
-            chart.chart_tide(w, h);
+            chart.chart_tide(grid);
             let tide = f32::from(u8::from(self.tide)) * old.tide_push(dt);
             for y in 0..h {
                 for x in 0..=w {
@@ -959,7 +1027,7 @@ mod tests {
 
     #[test]
     fn the_tide_slides_layers_past_each_other_and_turns() {
-        let mut grid = tank(42, 22);
+        let mut grid = sea(42, 22);
         let mut flow = Currents::new(true).with_tide(true);
         let speed = |flow: &Currents, y: usize| flow.right[y * 43 + 21];
         let quarter = (TIDE_PERIOD / DT) as usize / 4;
@@ -971,6 +1039,58 @@ mod tests {
         assert!(worst_gap(&flow) < 1e-3);
         run(&mut grid, &mut flow, 2 * quarter);
         assert!(speed(&flow, 1) < -0.1 && speed(&flow, 20) > 0.1);
+    }
+
+    #[test]
+    fn only_water_open_to_the_sky_has_a_tide() {
+        // A sea, a floor of rock, and a sealed cavern underneath.
+        let mut grid = sea(42, 42);
+        for x in 0..42 {
+            grid.tile_mut(x, 20).kind = TileKind::Stone;
+        }
+        let fastest = |grid: &WorldGrid, rows: std::ops::Range<usize>| {
+            let mut plan = Plan::default();
+            plan.fit(grid);
+            plan.chart_tide(grid);
+            let faces = &plan.tide_right[rows.start * 43..rows.end * 43];
+            faces.iter().fold(0.0_f32, |most, v| most.max(v.abs()))
+        };
+        assert!(fastest(&grid, 0..20) > 0.5);
+        assert_eq!(fastest(&grid, 21..42), 0.0);
+        // Ice floats, so the tide passes under it. A lid of rock stops it.
+        let mut lid = grid.clone();
+        for (kind, moves) in [(TileKind::Ice, true), (TileKind::Stone, false)] {
+            (0..42).for_each(|x| lid.tile_mut(x, 0).kind = kind);
+            assert_eq!(fastest(&lid, 0..20) > 0.5, moves, "{kind:?}");
+        }
+        // One hole in the lid lets in a little.
+        let whole = fastest(&grid, 0..20);
+        lid.tile_mut(20, 0).kind = TileKind::Air;
+        let little = fastest(&lid, 0..20);
+        assert!(little > 0.0 && little < 0.2 * whole, "{little} {whole}");
+        // Digging through the floor lets it into the cavern.
+        for x in 5..12 {
+            grid.tile_mut(x, 20).kind = TileKind::Water;
+        }
+        assert!(fastest(&grid, 21..42) > 0.1);
+        // A pool beside a sea barely moves.
+        let mut grid = sea(120, 20);
+        for y in 0..20 {
+            grid.tile_mut(8, y).kind = TileKind::Stone;
+        }
+        let mut plan = Plan::default();
+        plan.fit(&grid);
+        plan.chart_tide(&grid);
+        let most = |from: usize, to: usize| {
+            let faces = plan.tide_right.chunks(121).flat_map(|row| &row[from..to]);
+            faces.fold(0.0_f32, |most, v| most.max(v.abs()))
+        };
+        assert!(
+            most(0, 9) < 0.1 * most(9, 121),
+            "{} {}",
+            most(0, 9),
+            most(9, 121)
+        );
     }
 
     /// Cost of each part of the water, and of the signal grid.
@@ -1009,7 +1129,7 @@ mod tests {
         time("tide chart", &mut || {
             let mut plan = Plan::default();
             plan.fit(&grid);
-            plan.chart_tide(120, 120);
+            plan.chart_tide(&grid);
         });
         let mut other = flow.clone().with_tide(true);
         time("solve, tide", &mut || other.solve(&grid, dt));
@@ -1035,6 +1155,13 @@ mod tests {
                 }
             }
         }
+        grid
+    }
+
+    /// A tank without a lid.
+    fn sea(w: usize, h: usize) -> WorldGrid {
+        let mut grid = tank(w, h);
+        (1..w - 1).for_each(|x| grid.tile_mut(x, 0).kind = TileKind::Air);
         grid
     }
 

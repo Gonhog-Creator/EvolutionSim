@@ -441,7 +441,7 @@ fn draw_survey(
                     survey.currents,
                     egui::Checkbox::new(&mut survey.tide, "Tides"),
                 )
-                .on_hover_text("Upper and deep water slide past each other and turn around, twice a day. Reaches water far from the vents.");
+                .on_hover_text("Seas open to the sky slide back and forth, twice a day. Water sealed in rock stays still until something digs it open.");
                 ui.checkbox(&mut survey.microbes, "Heritable microbes (experimental)")
                     .on_hover_text("Microbes have genes, pay for what they build, and can evolve to swim. Animals still start with random genes. Cannot be changed after the ocean is created.");
                 ui.add_enabled(

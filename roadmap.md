@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/food-web` | ECO-14, animals reach the food that is there | `creature_ai.rs`, `jointed.rs`, `neural.rs`, `plants.rs`, `budget.rs`, `microbes.rs`, `save.rs`, feeding, mating and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/tides` | FLOW-2, tides and plants that lean | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, `sway_stems` in `plants.rs` |
+| Claude, water and visuals | `agent/steady-stems` | PLANT-1, stems that jump beside rock | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, `sway_stems` in `plants.rs` |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -54,7 +54,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | MICROBE-2 | [Colonies](docs/origins.md#colonies) | Second opt-in switch. Daughters can stay attached, share energy and move as one body. Selection reduced attachment in 15 of 16 seeds. |
 | MICROBE-3 | Grazers with small mouths | Limit what an animal can swallow by mouth and colony size, then repeat the colony trial with and without grazers. Later, found animals from a colony's inherited traits instead of a random genome. |
 | FLOW-1 | [Heat-driven currents](docs/research/currents.md) | Opt-in world rule. Vents drive circulation that carries heat, gases, nutrients and everything afloat. Eight paired ten-minute oceans show no effect on life beyond chance. Open: play test, longer trials with more seeds. |
-| FLOW-2 | [Tides](docs/research/currents.md#tides) | Opt-in, on top of FLOW-1. Water moves far from vents, plants lean with it, and animals eat about half as much again from the water. Open: play test, longer trials on whether steering and stroke pay more, plants that slow the water. |
+| FLOW-2 | [Tides](docs/research/currents.md#tides) | Opt-in, on top of FLOW-1. Seas open to the sky have a tide, sealed caverns do not, and plants lean with it. Spores travel further. No other effect on life beyond chance in ten minutes. Open: play test, longer trials, plants that slow the water. |
 | VISUAL-1 | Lit animals, vent smoke and vector icons | Shipped, now also in the menus, side panels and inspector. Rock hides smoke and drifting motes behind its edges. Open: hand test of the toolbars and menus. |
 | PERF-1 | Speed of a crowded ocean | Done for water, signals, drift, the step scheduler, foraging and attacks, with bit-identical results. With currents and 500 animals at 10x, a typical frame fell from 16.6 to 8.4 ms and then from 7.0 to 3.6. Drawing takes about 1 ms a frame, so it needs no work. Remaining costs are spread thin. Reopen when a scene feels slow. |
 | ECO-11 | Adaptation experiments | Reverse gradients and transplant clones over at least 16 paired seeds. Compare inherited trait mismatch and offspring within families against controls. Report extinction and immigration. |
@@ -65,6 +65,16 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**26 December 2026, sealed water has no tide (FLOW-2).**
+
+- **Question from the owner:** should pockets of water encased in stone have tides? No, and the first version gave them one. The strongest tide ran in a sealed cavern in the middle of the map.
+- **Measured.** Eight oceans hold 50 to 75 separate bodies of water each. Of the large ones, only one or two are open to the sky.
+- **Rule.** The strength follows how much of a sea's surface is open. That covers wide seas, rock pools, roofed seas and sealed caverns with one number.
+- **For play.** Open seas are restless, caverns are calm, and vent chambers have currents of their own. Digging and walling change which is which.
+- **It cost the headline.** With tides only where they belong, food from the water and births no longer differ beyond chance. The 52% and 46% in the entry below came from tides in caverns, before ECO-14.
+- **Speed.** 0.03 to 0.09 ms more per tick than currents alone.
+- **Stems that jump, measured.** About ten full-grown segments an ocean flick 1 to 5 times a second beside rock, with or without a tide. Being fixed separately.
+
 **26 December 2026, tides move the water everywhere, and plants lean with it (FLOW-2, PLANT-1).**
 
 - **Why.** The measurement below showed that most water never moves. The owner approved a tide as an opt-in rule.
@@ -73,7 +83,6 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Strength set after rock, not before.** A 3 cm/s push left 1 mm/s in the caves. Field speeds were measured among real rock, so the fastest 1% of the flow now peaks at 3 cm/s.
 - **Effect.** Eight paired ten-minute oceans: food eaten from the water rose 52%, births 46%, and spores ended 1.7 times as far away. All three rose in every ocean. This makes it the first water rule with a clear effect on life.
 - **Food moves too.** Buds sit on the plants, so in oceans with currents a lean changes where animals find them.
-- **Seen in passing.** With or without a tide, a stem segment can jump up to 17 units in one tick. The likely cause is a stem squeezed by rock switching sides. Not looked into yet.
 
 **26 December 2026, plants do not bend with the currents, because almost none stand in one (PLANT-1, FLOW-1).**
 
