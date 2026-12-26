@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 
+use crate::budget::Budget;
 use crate::components::*;
 use crate::config::Settings;
 use crate::genome::{FoodType, Genome, SpeciesId};
@@ -619,18 +620,18 @@ pub fn motor_system(
 
 /// Creatures emit pheromone signals based on their neural EMIT_SIGNAL output.
 pub fn signal_emission_system(
-    mut meter: Meter,
+    (mut meter, budget, time): (Meter, Budget, Res<Time>),
     settings: Res<Settings>,
     mut signal_grid: ResMut<SignalGrid>,
     grid: Res<WorldGrid>,
     mut timings: ResMut<SystemTimings>,
-    mut query: Query<(&Position, &NeuralActions, &mut Energy), With<Creature>>,
+    mut query: Query<(&Position, &NeuralActions, &CreaturePhenotype, &mut Energy), With<Creature>>,
 ) {
     let _start = std::time::Instant::now();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     const SIGNAL_ENERGY_COST: f32 = 0.5;
-    for (pos, actions, mut energy) in query.iter_mut() {
+    for (pos, actions, body, mut energy) in query.iter_mut() {
         if actions.emit_signal < 0.1 {
             continue;
         }
@@ -641,16 +642,23 @@ pub fn signal_emission_system(
         let amount = actions.emit_signal * 20.0;
         signal_grid.emit(tx, ty, amount);
         let before = energy.current;
-        energy.current -= SIGNAL_ENERGY_COST;
+        energy.current -= budget.signal(
+            body.0.size,
+            actions.emit_signal,
+            time.delta_secs(),
+            SIGNAL_ENERGY_COST,
+        );
         meter.change(Animal, "signal", before, energy.current);
     }
     timings.record("signal", _start.elapsed());
 }
 
 /// Neural-driven attack: creatures with high ATTACK output damage nearby creatures.
+/// Older worlds strike and pay on every tick. Under the real energy budget a
+/// strike takes time, so the next one waits for the animal's attack speed.
 #[allow(clippy::type_complexity)]
 pub fn neural_attack_system(
-    mut meter: Meter,
+    (mut meter, budget): (Meter, Budget),
     spatial: Res<SpatialHash>,
     mut timings: ResMut<SystemTimings>,
     query: Query<
@@ -666,7 +674,7 @@ pub fn neural_attack_system(
         With<Creature>,
     >,
     mut victim_query: Query<(&mut Health, &JuvenileState, &Position), With<Creature>>,
-    mut attacker_energy: Query<&mut Energy, With<Creature>>,
+    mut attacker_energy: Query<(&mut Energy, &mut AttackState), With<Creature>>,
     mut nearby_buf: Local<Vec<Entity>>,
 ) {
     let _start = std::time::Instant::now();
@@ -679,10 +687,14 @@ pub fn neural_attack_system(
             continue;
         }
 
-        let Ok(mut energy) = attacker_energy.get_mut(entity) else {
+        let Ok((mut energy, mut state)) = attacker_energy.get_mut(entity) else {
             continue;
         };
-        if energy.current < NEURAL_ATTACK_COST {
+        let cost = budget.strike(phenotype.0.size, NEURAL_ATTACK_COST);
+        if budget.real() && state.cooldown_elapsed < phenotype.0.attack_speed {
+            continue;
+        }
+        if energy.current < cost {
             continue;
         }
 
@@ -715,7 +727,10 @@ pub fn neural_attack_system(
 
         if attacked {
             let before = energy.current;
-            energy.current -= NEURAL_ATTACK_COST;
+            energy.current -= cost;
+            if budget.real() {
+                state.cooldown_elapsed = 0.0;
+            }
             meter.change(Animal, "neural attack", before, energy.current);
         }
     }

@@ -23,6 +23,18 @@ pub const ADULT_TISSUE: f32 = 20.0;
 /// 2017, consumers of heterotrophs at 20 °C).
 pub const FLESH_ABSORBED: f32 = 0.906;
 
+/// Upkeep per second of an animal of size 1. Its real counterpart is a 0.50 g
+/// fish resting on 2.9e-4 W.
+const UPKEEP: f32 = 0.275;
+/// Energy of one lunge at size 1. A pike's S-start costs 18.6 J/kg (Harper &
+/// Blake 1991), and muscle does about the same work per kilogram in one
+/// contraction at any size.
+const STRIKE: f32 = 18.6 * 0.50e-3 * (UPKEEP / 2.9e-4);
+/// Share of upkeep that a full chemical signal costs. Copepod pheromones are
+/// modelled as a small fraction of metabolism (Bagoien & Kiorboe 2005). The
+/// value itself is an assumption.
+const SIGNAL_SHARE: f32 = 0.01;
+
 /// Energy bound in the body of an animal at this stage of growth. It follows
 /// adult size the way lifetime upkeep does.
 pub fn tissue(size: f32, growth: &JuvenileState) -> f32 {
@@ -47,6 +59,39 @@ impl Budget<'_> {
         }
         let absorbed = if flesh { FLESH_ABSORBED } else { 1.0 };
         [efficiency.max(1.0), efficiency.min(1.0) * absorbed]
+    }
+
+    /// Energy for one strike. Joules grow with mass, as length cubed, and the
+    /// desktop's upkeep grows slower than real upkeep by a power of 1.5.
+    /// Older worlds pay the flat price.
+    pub fn strike(&self, size: f32, flat: f32) -> f32 {
+        if self.real() {
+            STRIKE * size.powf(1.5)
+        } else {
+            flat
+        }
+    }
+
+    /// Energy for signalling at this strength for one tick. Older worlds pay
+    /// the flat price on every tick, about 30 energy per second.
+    pub fn signal(&self, size: f32, strength: f32, dt: f32, flat: f32) -> f32 {
+        if self.real() {
+            SIGNAL_SHARE * UPKEEP * size.powf(0.75) * strength * dt
+        } else {
+            flat
+        }
+    }
+
+    /// How fast a body grows, as a share of the speed its genes set. In dynamic
+    /// energy budget theory the flow out of the reserve is proportional to how
+    /// full it is, so a hungry animal grows slowly and growth alone cannot
+    /// empty the reserve.
+    pub fn growth(&self, reserve: f32, full: f32) -> f32 {
+        if self.real() {
+            (reserve / full).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
     }
 
     /// Tissue in this body, or nothing where the rule is off.
@@ -117,6 +162,8 @@ mod tests {
     fn growing_up_is_paid_from_the_reserve() {
         for real in [false, true] {
             let (mut app, id) = chamber(real, 60.0, 0.0);
+            // A reserve that counts as full, so growth runs at full speed.
+            app.world_mut().get_mut::<Energy>(id).unwrap().max = 40.0;
             app.update();
             for _ in 0..1000 {
                 app.world_mut()
@@ -131,6 +178,25 @@ mod tests {
             assert!((spent - expected).abs() < 1e-3, "{spent} {expected}");
             let end = app.world().resource::<Ledger>().end[Pool::Tissue as usize];
             assert_eq!(end, if real { 20.0 } else { 0.0 });
+        }
+    }
+
+    /// A youngster that never eats slows down instead of growing to death.
+    #[test]
+    fn growth_alone_cannot_empty_the_reserve() {
+        for real in [false, true] {
+            let (mut app, id) = chamber(real, 5.0, 0.0);
+            for _ in 0..3600 {
+                app.world_mut()
+                    .resource_mut::<Time>()
+                    .advance_by(std::time::Duration::from_millis(16));
+                app.update();
+                app.world().resource::<Ledger>().assert_balanced();
+            }
+            let left = app.world().get::<Energy>(id).unwrap().current;
+            let grown = app.world().get::<JuvenileState>(id).unwrap().elapsed;
+            assert_eq!(left > 0.0 && left < 5.0, real, "{left}");
+            assert_eq!(grown < 10.0, real, "{grown}");
         }
     }
 

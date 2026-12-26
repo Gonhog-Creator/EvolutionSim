@@ -1842,7 +1842,7 @@ fn same_species(a: &crate::genome::SpeciesId, b: &crate::genome::SpeciesId) -> b
 }
 
 pub fn attack_system(
-    mut meter: Meter,
+    (mut meter, budget): (Meter, Budget),
     time: Res<Time>,
     spatial: Res<SpatialHash>,
     mut attacker_query: Query<
@@ -1895,7 +1895,7 @@ pub fn attack_system(
             if state.charge_elapsed >= phenotype.0.attack_speed {
                 // Attack animation finishes — pay cost even on miss.
                 let before = energy.current;
-                energy.current -= ATTACK_COST;
+                energy.current -= budget.strike(phenotype.0.size, ATTACK_COST);
                 meter.change(Animal, "attack", before, energy.current);
                 state.charge_elapsed = 0.0;
                 state.charge_target = None;
@@ -1924,7 +1924,9 @@ pub fn attack_system(
         }
 
         // --- ACQUISITION PHASE: pick a target and begin charging ---
-        if state.cooldown_elapsed < 0.2 || energy.current < ATTACK_COST {
+        if state.cooldown_elapsed < 0.2
+            || energy.current < budget.strike(phenotype.0.size, ATTACK_COST)
+        {
             continue;
         }
 
@@ -2850,7 +2852,7 @@ pub fn meat_decay_system(
 /// factor saturates at 1.0; we still keep advancing `elapsed` so saved
 /// trajectories stay deterministic and easy to inspect.
 /// Where bodies are made of tissue, growing costs what is added plus the
-/// overhead of building it.
+/// overhead of building it, and slows as the reserve empties.
 pub fn juvenile_growth_system(
     (mut meter, budget): (Meter, Budget),
     time: Res<Time>,
@@ -2861,7 +2863,8 @@ pub fn juvenile_growth_system(
         if juv.elapsed < juv.period {
             let size = phenotype.0.size;
             let old = budget.body(size, &juv);
-            juv.elapsed = (juv.elapsed + dt).min(juv.period);
+            let speed = budget.growth(energy.current, energy.max);
+            juv.elapsed = (juv.elapsed + dt * speed).min(juv.period);
             if budget.real() {
                 let new = budget.body(size, &juv);
                 let before = energy.current;
@@ -6276,6 +6279,48 @@ mod tests {
             energy_before,
             energy_after
         );
+    }
+
+    /// One second beside a victim, signalling and striking as hard as it can.
+    #[test]
+    fn real_worlds_price_strikes_and_signals_by_time() {
+        for real in [false, true] {
+            let mut app = test_app();
+            app.insert_resource(crate::budget::RealEnergy(real));
+            crate::ledger::audit_chamber(&mut app);
+            let attacker = spawn_creature(&mut app, Vec2::ZERO, 100.0);
+            let victim = spawn_creature(&mut app, Vec2::new(10.0, 0.0), 100.0);
+            for id in [attacker, victim] {
+                let mut animal = app.world_mut().entity_mut(id);
+                let mut body = animal.get_mut::<CreaturePhenotype>().unwrap();
+                body.0.size = 1.0;
+                body.0.attack_speed = 5.0;
+                body.0.food_mask = FoodType::Plant.mask();
+                animal.get_mut::<Health>().unwrap().current = 1e6;
+                animal.insert(NeuralActions::default());
+            }
+            app.world_mut()
+                .get_mut::<AttackState>(attacker)
+                .unwrap()
+                .cooldown_elapsed = 10.0;
+            for _ in 0..60 {
+                app.world_mut().entity_mut(attacker).insert(NeuralActions {
+                    emit_signal: 1.0,
+                    attack: 1.0,
+                    eat: 0.0,
+                });
+                step(&mut app, 1);
+            }
+            let ledger = app.world().resource::<crate::ledger::Ledger>();
+            let paid = |cause| -ledger.totals[&(crate::ledger::Pool::Animal, cause)];
+            if real {
+                // One lunge of 18.6 J/kg, and a hundredth of upkeep.
+                assert!((paid("neural attack") - 8.8).abs() < 0.1);
+                assert!((paid("signal") - 0.00275).abs() < 2e-4);
+            } else {
+                assert!(paid("neural attack") > 50.0 && paid("signal") > 5.0);
+            }
+        }
     }
 
     #[test]

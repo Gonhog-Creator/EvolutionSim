@@ -637,23 +637,28 @@ impl WorldGrid {
     /// Includes diffusion, convection (buoyancy-driven vertical flow), and advection.
     /// Parallelized with rayon for multi-core tile processing.
     pub fn physics_step(&mut self, dt: f32) {
-        self.measured_step(dt, &mut crate::ledger::Meter::default(), None);
+        self.measured_step(dt, &mut crate::ledger::Meter::default(), None, false);
     }
 
     /// `physics_step` with water that circulates.
     #[cfg(test)]
     pub(crate) fn flowing_step(&mut self, dt: f32, flow: &mut crate::currents::Currents) {
         flow.step(self, dt);
-        self.measured_step(dt, &mut crate::ledger::Meter::default(), Some(flow));
+        self.measured_step(dt, &mut crate::ledger::Meter::default(), Some(flow), false);
     }
 
     /// With `flow`, moving water carries heat and chemicals. Without it, a warm
     /// tile only exchanges with the tiles directly above and below.
+    ///
+    /// `sealed` keeps whatever is dissolved in the water out of rock and air.
+    /// Older worlds let it diffuse into rock, which holds none and so absorbed
+    /// about half of all nutrients. Gas still crosses the open surface below.
     fn measured_step(
         &mut self,
         dt: f32,
         meter: &mut crate::ledger::Meter,
         flow: Option<&crate::currents::Currents>,
+        sealed: bool,
     ) {
         use rayon::prelude::*;
 
@@ -694,13 +699,19 @@ impl WorldGrid {
                     let cx = nx.clamp(0, w as i32 - 1) as usize;
                     let cy = ny.clamp(0, h as i32 - 1) as usize;
                     let j = cy * w + cx;
+                    // No difference across the face means nothing crosses it.
+                    let held = if sealed && !tiles[j].kind.is_water() {
+                        &tiles[i]
+                    } else {
+                        &tiles[j]
+                    };
                     (
                         tiles[j].temperature,
-                        tiles[j].oxygen,
-                        tiles[j].co2,
-                        tiles[j].h2s,
-                        tiles[j].ch4,
-                        tiles[j].nutrients,
+                        held.oxygen,
+                        held.co2,
+                        held.h2s,
+                        held.ch4,
+                        held.nutrients,
                         tiles[j].vertical_velocity,
                     )
                 };
@@ -1604,7 +1615,7 @@ fn shimmer_water_tiles(time: Res<Time>, mut query: Query<(&mut Sprite, &Transfor
 }
 
 pub(crate) fn step_world_physics(
-    mut meter: crate::ledger::Meter,
+    (mut meter, budget): (crate::ledger::Meter, crate::budget::Budget),
     mut grid: ResMut<WorldGrid>,
     time: Res<Time>,
     mut timings: ResMut<crate::state::SystemTimings>,
@@ -1616,7 +1627,7 @@ pub(crate) fn step_world_physics(
     if let Some(currents) = &mut currents {
         currents.step(&grid, dt);
     }
-    grid.measured_step(dt, &mut meter, currents.as_deref());
+    grid.measured_step(dt, &mut meter, currents.as_deref(), budget.real());
     timings.record("world_physics", _start.elapsed());
 }
 
@@ -1731,6 +1742,41 @@ mod tests {
             neighbor_temp,
             t_after
         );
+    }
+
+    /// Water around a block of rock loses what it holds only in older worlds.
+    #[test]
+    fn rock_absorbs_nothing_when_sealed() {
+        for sealed in [false, true] {
+            let mut grid = WorldGrid::new(12, 12);
+            for y in 0..12 {
+                for x in 0..12 {
+                    let t = grid.tile_mut(x, y);
+                    *t = Tile::default_water(y as f32 * DX);
+                    t.nutrients = 0.5;
+                    t.co2 = 1.0;
+                    if (4..8).contains(&x) && (4..8).contains(&y) {
+                        t.kind = TileKind::Stone;
+                        t.terrain_flags = flags::OBSTACLE;
+                        t.nutrients = 0.0;
+                        t.co2 = 0.0;
+                    }
+                }
+            }
+            let total = |g: &WorldGrid, of: fn(&Tile) -> f32| -> f64 {
+                g.tiles.iter().map(|t| f64::from(of(t))).sum()
+            };
+            let before = [total(&grid, |t| t.nutrients), total(&grid, |t| t.co2)];
+            for _ in 0..600 {
+                let mut meter = crate::ledger::Meter::default();
+                grid.measured_step(1.0 / 60.0, &mut meter, None, sealed);
+            }
+            let after = [total(&grid, |t| t.nutrients), total(&grid, |t| t.co2)];
+            for (before, after) in before.into_iter().zip(after) {
+                let kept = after / before;
+                assert_eq!((kept - 1.0).abs() < 1e-5, sealed, "{sealed} {kept}");
+            }
+        }
     }
 
     // ── P5-2 property tests ──────────────────────────────────────────────
