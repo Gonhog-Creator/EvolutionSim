@@ -4,7 +4,9 @@
 //! leave a gap, the rest of the basin has to circulate to replace it. Velocity
 //! lives on tile faces, so what leaves one tile always enters its neighbour.
 //! Rock, air, magma and the edge of the world are closed. No random numbers.
+use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use serde::{Deserialize, Serialize};
@@ -349,9 +351,84 @@ pub(crate) fn drift_system(
 pub(crate) struct Smoke {
     age: f32,
     life: f32,
+    /// Turns per second, and the resting angle in radians.
+    spin: f32,
+    angle: f32,
+    /// Size of this puff relative to an average one.
+    girth: f32,
 }
 
-const PUFFS: usize = 900;
+const PUFFS: usize = 1400;
+/// Shapes in the smoke atlas, side by side, and the width of one in pixels.
+const SHAPES: u32 = 6;
+const PIXELS: u32 = 96;
+
+fn smooth(low: f32, high: f32, v: f32) -> f32 {
+    let t = ((v - low) / (high - low)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Billowing puffs built from overlapping lobes, lit from the upper left like
+/// the terrain. Drawn once, so a puff costs no more than a plain sprite.
+fn smoke_atlas() -> Image {
+    let (w, h) = (SHAPES * PIXELS, PIXELS);
+    let mut data = vec![0_u8; (w * h * 4) as usize];
+    let mut rng = StdRng::seed_from_u64(0x9_0FF5);
+    for shape in 0..SHAPES {
+        // Big lobes near the middle, small ones towards the rim.
+        let lobes: Vec<Vec3> = (0..26)
+            .map(|i| {
+                let out = (i as f32 / 26.0).sqrt() * 0.62;
+                let turn = i as f32 * 2.4 + rng.random_range(-0.5..0.5);
+                let at = Vec2::from_angle(turn) * out;
+                at.extend(rng.random_range(0.16..0.30) * (1.25 - 0.7 * out))
+            })
+            .collect();
+        // Height of the cloud over a point, and nothing outside it.
+        let height = |p: Vec2| {
+            let mut sum = 0.0;
+            let mut top = 0.0_f32;
+            for lobe in &lobes {
+                let d = p.distance_squared(lobe.truncate()) / (lobe.z * lobe.z);
+                let bump = (1.0 - d).max(0.0);
+                sum += bump * bump;
+                top = top.max(lobe.z * bump.sqrt());
+            }
+            (top, sum)
+        };
+        for y in 0..PIXELS {
+            for x in 0..PIXELS {
+                let p = (Vec2::new(x as f32, y as f32) + 0.5) / PIXELS as f32 * 2.0 - 1.0;
+                let (top, sum) = height(p);
+                let e = 0.03;
+                let slope = Vec2::new(
+                    height(p + Vec2::X * e).0 - height(p - Vec2::X * e).0,
+                    height(p + Vec2::Y * e).0 - height(p - Vec2::Y * e).0,
+                ) / (2.0 * e);
+                // Image rows grow downwards, so the light is at negative y.
+                let normal = Vec3::new(-slope.x, -slope.y, 1.0).normalize();
+                let light = normal.dot(Vec3::new(-0.45, -0.60, 0.66)).max(0.0);
+                let shade = 0.34 + 0.66 * light * smooth(0.0, 0.22, top);
+                let fade = 1.0 - smooth(0.55, 0.98, p.length());
+                let alpha = smooth(0.0, 0.9, sum) * fade;
+                let i = ((y * w + shape * PIXELS + x) * 4) as usize;
+                let grey = (shade * 255.0) as u8;
+                data[i..i + 4].copy_from_slice(&[grey, grey, grey, (alpha * 255.0) as u8]);
+            }
+        }
+    }
+    Image::new(
+        Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
 
 /// Hot vents smoke, and the smoke follows the water. Puffs have their own
 /// random stream and nothing in the simulation reads them.
@@ -363,14 +440,19 @@ pub(crate) fn vent_smoke(
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
     currents: Res<Currents>,
-    halo: Option<Res<crate::lighting::Halo>>,
+    images: Option<ResMut<Assets<Image>>>,
     mut puffs: Query<(&mut Smoke, &mut Transform, &mut Sprite)>,
     mut vents: Local<Vec<Vec2>>,
+    mut atlas: Local<Option<Handle<Image>>>,
     mut random: Local<Option<StdRng>>,
 ) {
-    let Some(halo) = halo.filter(|_| currents.enabled && !pace.0.0) else {
+    let Some(mut images) = images.filter(|_| currents.enabled) else {
         return;
     };
+    // A new ocean starts paused. Fill it once, then hold still.
+    if pace.0.0 && !puffs.is_empty() {
+        return;
+    }
     let rng = random.get_or_insert_with(|| StdRng::seed_from_u64(0x5_0C4E));
     let dt = time.delta_secs() * pace.1.0;
     let world = Vec2::new(
@@ -378,8 +460,9 @@ pub(crate) fn vent_smoke(
         settings.simulation.world_height,
     );
     let tile = world / Vec2::new(grid.width as f32, grid.height as f32);
-    // Rock can be repainted while the game runs, so look again now and then.
-    if vents.is_empty() || rng.random_range(0..600) == 0 {
+    // Another ocean can be opened and rock can be repainted, so look again
+    // for each new set of puffs and now and then.
+    if puffs.is_empty() || rng.random_range(0..600) == 0 {
         vents.clear();
         for (i, t) in grid.export_tiles().2.iter().enumerate() {
             if t.kind.is_water() && t.terrain_flags & flags::HOT_VENT != 0 {
@@ -390,34 +473,44 @@ pub(crate) fn vent_smoke(
                 ));
             }
         }
-        if vents.is_empty() {
-            return;
-        }
+    }
+    if vents.is_empty() {
+        return;
     }
     let mut start = |smoke: &mut Smoke, at: &mut Transform| {
         let vent = vents[rng.random_range(0..vents.len())];
-        let spread = Vec2::new(rng.random_range(-0.4..0.4), rng.random_range(-0.4..0.2));
+        let spread = Vec2::new(rng.random_range(-0.25..0.25), rng.random_range(-0.4..0.0));
         at.translation = (vent + spread * tile).extend(0.022);
         *smoke = Smoke {
             age: 0.0,
-            life: rng.random_range(15.0..60.0),
+            life: rng.random_range(12.0..50.0),
+            spin: rng.random_range(-0.12..0.12),
+            angle: rng.random_range(0.0..std::f32::consts::TAU),
+            girth: rng.random_range(0.7..1.3),
         };
     };
     if puffs.is_empty() {
+        let image = atlas.get_or_insert_with(|| images.add(smoke_atlas()));
         for i in 0..PUFFS {
             let mut smoke = Smoke {
                 age: 0.0,
                 life: 1.0,
+                spin: 0.0,
+                angle: 0.0,
+                girth: 1.0,
             };
             let mut at = Transform::default();
             start(&mut smoke, &mut at);
             // Stagger the first generation.
             smoke.age = smoke.life * i as f32 / PUFFS as f32;
+            let left = (i as u32 % SHAPES * PIXELS) as f32;
+            let side = PIXELS as f32;
             commands.spawn((
                 smoke,
                 at,
                 Sprite {
-                    image: halo.0.clone(),
+                    image: image.clone(),
+                    rect: Some(Rect::new(left, 0.0, left + side, side)),
                     color: Color::NONE,
                     custom_size: Some(Vec2::ONE),
                     ..default()
@@ -428,17 +521,24 @@ pub(crate) fn vent_smoke(
     }
     for (mut smoke, mut at, mut sprite) in &mut puffs {
         smoke.age += dt;
-        let next = at.translation.truncate() + currents.at(at.translation.truncate(), world) * dt;
+        let here = at.translation.truncate();
+        let water = currents.at(here, world);
+        // Small eddies the tiles are too coarse to hold.
+        let sway = (smoke.age * 0.9 + smoke.angle).sin() * 0.12 * water.length();
+        let next = here + (water + water.perp().normalize_or_zero() * sway) * dt;
         if smoke.age >= smoke.life || grid.is_blocked_at(next, world.x, world.y) {
             start(&mut smoke, &mut at);
         } else {
             at.translation = next.extend(at.translation.z);
         }
         let t = smoke.age / smoke.life;
-        // Fresh smoke is dense and dark. It thins as it mixes and spreads.
-        let density = (t * 8.0).min(1.0) * (1.0 - t).powf(1.4);
-        sprite.color = Color::srgba(0.50, 0.44, 0.40, 0.26 * density);
-        sprite.custom_size = Some(tile * (0.18 + 0.75 * t.sqrt()));
+        let turn = smoke.angle + smoke.spin * smoke.age * std::f32::consts::TAU * 0.25;
+        at.rotation = Quat::from_rotation_z(turn);
+        // Fresh smoke is dense, dark mineral. It pales as it mixes and spreads.
+        let density = smooth(0.0, 0.06, t) * (1.0 - t).powf(1.3);
+        let tint = Vec3::new(0.30, 0.25, 0.23).lerp(Vec3::new(0.62, 0.57, 0.52), t.sqrt());
+        sprite.color = Color::srgba(tint.x, tint.y, tint.z, 0.60 * density);
+        sprite.custom_size = Some(tile * smoke.girth * (0.28 + 1.05 * t.sqrt()));
     }
 }
 

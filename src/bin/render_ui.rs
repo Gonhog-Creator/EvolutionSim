@@ -8,10 +8,10 @@
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 use evolution_sim::preview::{capture_after, preview_app};
-use evolution_sim::ui::theme;
+use evolution_sim::ui::{icons, theme};
 
 fn main() {
-    let mut app = preview_app("UI Gallery", 800, 600, Color::srgb(0.09, 0.14, 0.18));
+    let mut app = preview_app("UI Gallery", 1000, 700, Color::srgb(0.09, 0.14, 0.18));
     app.add_plugins(EguiPlugin::default())
         .insert_resource(capture_after(60, "test_output/ui_gallery.png"))
         .add_systems(EguiPrimaryContextPass, ui_gallery_system);
@@ -28,6 +28,19 @@ fn ui_gallery_system(mut ctx: EguiContexts) {
         ui.heading("EvolutionSim UI Gallery");
         ui.add_space(8.0);
 
+        theme::section_header(ui, "Icons");
+        let ink = theme::ThemeColors::load().text;
+        for side in [15.0_f32, 44.0] {
+            ui.horizontal(|ui| {
+                for icon in icons::Icon::ALL {
+                    let room = egui::Vec2::splat(side.max(24.0));
+                    let (rect, _) = ui.allocate_exact_size(room, egui::Sense::hover());
+                    let rect = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(side));
+                    ui.painter().extend(icon.shapes(rect, ink));
+                }
+            });
+        }
+        ui.add_space(8.0);
         theme::section_header(ui, "Section Header");
         theme::stat_row(ui, "Population", "1,234");
         theme::stat_row(ui, "UPS", "60");

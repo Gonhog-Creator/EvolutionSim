@@ -1047,12 +1047,23 @@ impl Plugin for WorldPlugin {
 pub const DAY_LENGTH: f32 = 120.0;
 
 /// Format a simulation time as a day/night label (e.g. "Day 3, 14:24").
+/// Days since the midnight before the first morning. The light in `march_light`
+/// starts two hours after a 06:00 sunrise, so an ocean begins at 08:00.
+fn clock(elapsed: f32) -> f32 {
+    elapsed / DAY_LENGTH + 8.0 / 24.0
+}
+
+/// Whether the sun is above the horizon.
+pub fn is_day(elapsed: f32) -> bool {
+    (0.25..0.75).contains(&clock(elapsed).fract())
+}
+
 pub fn format_time_of_day(elapsed: f32) -> String {
-    let day = (elapsed / DAY_LENGTH).floor() as u32 + 1;
-    let hour_frac = (elapsed % DAY_LENGTH) / DAY_LENGTH;
-    let hour = (hour_frac * 24.0).floor() as u32;
-    let minute = ((hour_frac * 24.0 * 60.0) % 60.0).floor() as u32;
-    format!("Day {}, {:02}:{:02}", day, hour, minute)
+    let days = clock(elapsed);
+    // Half a second of slack, so rounding cannot show 07:59 for 08:00.
+    let minutes = (days.fract() * 24.0 * 60.0 + 0.01).floor() as u32;
+    let (day, hour, minute) = (days.floor() as u32 + 1, minutes / 60, minutes % 60);
+    format!("Day {day}, {hour:02}:{minute:02}")
 }
 
 /// Angular sun light system: sun moves across the sky throughout the day.
@@ -1612,6 +1623,17 @@ pub(crate) fn step_world_physics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_clock_agrees_with_the_sun() {
+        assert_eq!(format_time_of_day(0.0), "Day 1, 08:00");
+        assert_eq!(format_time_of_day(DAY_LENGTH * 16.0 / 24.0), "Day 2, 00:00");
+        for i in 0..480 {
+            let t = (i as f32 + 0.5) * DAY_LENGTH / 240.0;
+            let phase = (t / DAY_LENGTH + 1.0 / 12.0) * std::f32::consts::TAU;
+            assert_eq!(is_day(t), phase.sin() > 0.0, "{t}");
+        }
+    }
 
     #[test]
     fn signal_grid_emit_increases_cell() {

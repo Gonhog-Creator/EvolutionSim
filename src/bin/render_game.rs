@@ -5,10 +5,14 @@
 //! PREVIEW_CURRENTS=1 adds heat-driven currents, and PREVIEW_CURRENTS=lines also draws them.
 //! PREVIEW_AT=x,y holds the camera on a tile at the scale in PREVIEW_ZOOM.
 //! PREVIEW_ZOOM=0.2 alone selects the most central animal and shows it at that camera scale.
+//! PREVIEW_CROWD=500 keeps that many animals alive and prints frame times without vsync.
+//! PREVIEW_SPEED=1 sets the simulation speed, 10 by default.
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
 use evolution_sim::state::{AppState, Paused, SimSpeed, SimStats};
 use evolution_sim::*;
+use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -24,6 +28,11 @@ fn main() {
             primary_window: Some(Window {
                 title: "Game Preview".into(),
                 resolution: WindowResolution::new(1600, 900),
+                present_mode: if crowd() > 0 {
+                    bevy::window::PresentMode::AutoNoVsync
+                } else {
+                    default()
+                },
                 ..default()
             }),
             ..default()
@@ -68,7 +77,69 @@ fn main() {
             close_up.before(bevy::transform::TransformSystems::Propagate),
         )
         .add_systems(Update, (run, preview::capture_preview.run_if(ready)))
+        .add_systems(Update, (keep_crowd, time_frames).run_if(|| crowd() > 0))
         .run();
+}
+
+fn crowd() -> usize {
+    std::env::var("PREVIEW_CROWD").map_or(0, |v| v.parse().unwrap())
+}
+
+/// Replace the dead with well-fed strangers in random open water.
+fn keep_crowd(
+    mut commands: Commands,
+    settings: Res<config::Settings>,
+    grid: Res<world::WorldGrid>,
+    mut families: ResMut<analytics::AnalyticsData>,
+    animals: Query<(), With<components::Creature>>,
+    mut random: Local<Option<StdRng>>,
+) {
+    let rng = random.get_or_insert_with(|| StdRng::seed_from_u64(7));
+    let sim = &settings.simulation;
+    let half = Vec2::new(sim.world_width, sim.world_height) * 0.5;
+    let mut missing = crowd().saturating_sub(animals.iter().len());
+    for _ in 0..missing * 20 {
+        let at = Vec2::new(
+            rng.random_range(-half.x..half.x),
+            rng.random_range(-half.y..half.y),
+        );
+        if missing == 0 {
+            break;
+        }
+        if grid.is_blocked_at(at, sim.world_width, sim.world_height) {
+            continue;
+        }
+        let genome = genome::Genome::from_rng(rng);
+        let mut animal = components::CreatureBundle::new(at, genome, rng, None, 80.0);
+        animal.lineage = families.families.imported();
+        commands.spawn((animal, DespawnOnExit(AppState::InGame)));
+        missing -= 1;
+    }
+}
+
+/// Frame times once the ocean has settled, in milliseconds.
+fn time_frames(
+    time: Res<Time<Real>>,
+    stats: Res<SimStats>,
+    animals: Query<&ViewVisibility, With<components::Creature>>,
+    skins: Query<&ViewVisibility, With<jointed::JointedSkin>>,
+    mut frames: Local<Vec<f32>>,
+) {
+    if stats.elapsed < 5.0 || frames.len() == 600 {
+        return;
+    }
+    frames.push(time.delta_secs() * 1000.0);
+    if frames.len() == 600 {
+        frames.sort_by(f32::total_cmp);
+        println!(
+            "frames,{} animals,{} skins on screen,median {:.2} ms,p95 {:.2} ms,p99 {:.2} ms",
+            animals.iter().len(),
+            skins.iter().filter(|v| v.get()).count(),
+            frames[300],
+            frames[570],
+            frames[594]
+        );
+    }
 }
 
 fn on(name: &str) -> bool {
@@ -126,6 +197,6 @@ fn run(
 ) {
     welcome.show_onboarding = false;
     paused.0 = false;
-    speed.0 = 10.0;
+    speed.0 = std::env::var("PREVIEW_SPEED").map_or(10.0, |v| v.parse().unwrap());
     zones.show_currents = std::env::var("PREVIEW_CURRENTS").as_deref() == Ok("lines");
 }

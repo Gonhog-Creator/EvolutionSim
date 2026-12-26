@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 
 use crate::state::{Paused, SimSpeed, SimStats};
+use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
 
 /// Persistent UI layout state.
@@ -62,20 +63,36 @@ pub fn layout_shell_system(
 
     let palette = theme::ThemeColors::load();
     egui::TopBottomPanel::top("top_panel").show(ctx, |ui| {
+        // Rows start as tall as a button, so text lines up with it.
+        ui.spacing_mut().interact_size.y = 30.0;
         ui.horizontal_wrapped(|ui| {
+            let sky = if crate::world::is_day(stats.elapsed) {
+                (Icon::Sun, palette.warning)
+            } else {
+                (Icon::Moon, palette.accent)
+            };
+            icons::show(ui, sky.0, sky.1);
             ui.colored_label(
                 palette.accent,
                 crate::world::format_time_of_day(stats.elapsed),
             );
-            if ui
-                .button(if paused.0 { "Play" } else { "Pause" })
+            let (icon, label) = if paused.0 {
+                (Icon::Play, "Play")
+            } else {
+                (Icon::Pause, "Pause")
+            };
+            if icons::button(ui, icon, label, label, paused.0)
                 .on_hover_text("Space")
                 .clicked()
             {
                 paused.0 = !paused.0;
             }
-            for speed in [1., 3., 10.] {
-                ui.selectable_value(&mut sim_speed.0, speed, format!("{speed}×"));
+            for (arrows, speed) in [(1, 1.), (2, 3.), (3, 10.)] {
+                let label = format!("{speed}×");
+                let on = sim_speed.0 == speed;
+                if icons::button(ui, Icon::Speed(arrows), &label, &label, on).clicked() {
+                    sim_speed.0 = speed;
+                }
             }
             if let Some(t) = &tracker {
                 ui.weak(format!("{:.0} UPS", t.current))
@@ -85,15 +102,16 @@ pub fn layout_shell_system(
                     ));
             }
             ui.separator();
+            icons::show(ui, Icon::Fish, palette.accent);
             ui.strong(format!("{} creatures", stats.population))
                 .on_hover_text(format!(
                     "{} herbivores · {} omnivores · {} carnivores",
                     stats.herbivores, stats.omnivores, stats.carnivores
                 ));
+            icons::show(ui, Icon::Microbe, palette.accent);
             ui.label(format!("{} microbes", stats.microbes));
             ui.weak(format!("{} births   {} deaths", stats.births, stats.deaths));
-            if ui
-                .button("Menu")
+            if icons::button(ui, Icon::Menu, "Menu", "Menu", false)
                 .on_hover_text("Pause and save · Esc")
                 .clicked()
             {
@@ -103,29 +121,32 @@ pub fn layout_shell_system(
         });
     });
     egui::TopBottomPanel::bottom("bottom_bar").show(ctx, |ui| {
+        ui.spacing_mut().interact_size.y = 30.0;
         ui.horizontal_wrapped(|ui| {
-            ui.toggle_value(&mut layout.left_panel_open, "Inspector");
-            for (tab, label) in [
-                (RightTab::Journal, "Journal"),
-                (RightTab::Families, "Families"),
-                (RightTab::Analytics, "Charts"),
-                (RightTab::Layers, "Layers"),
-                (RightTab::Tools, "Tools"),
+            let open = layout.left_panel_open;
+            if icons::button(ui, Icon::Inspect, "Inspector", "Inspector", open).clicked() {
+                layout.left_panel_open = !open;
+            }
+            for (tab, icon, label) in [
+                (RightTab::Journal, Icon::Journal, "Journal"),
+                (RightTab::Families, Icon::Family, "Families"),
+                (RightTab::Analytics, Icon::Chart, "Charts"),
+                (RightTab::Layers, Icon::Layers, "Layers"),
+                (RightTab::Tools, Icon::Tools, "Tools"),
             ] {
                 let selected = layout.right_tab == tab && (layout.right_panel_open || charts.0);
-                if ui.selectable_label(selected, label).clicked() {
+                if icons::button(ui, icon, label, label, selected).clicked() {
                     layout.toggle_panel(tab, &mut charts);
                 }
             }
             ui.separator();
-            if ui
-                .button("Watch   F2")
+            if icons::button(ui, Icon::Watch, "Watch   F2", "Watch", false)
                 .on_hover_text("Hide panels. F2 or Escape brings them back.")
                 .clicked()
             {
                 layout.watch = true;
             }
-            if ui.button("Help   F1").clicked() {
+            if icons::button(ui, Icon::Help, "Help   F1", "Help", false).clicked() {
                 help.help_open = true;
             }
             ui.weak("WASD pan    Scroll zoom    F follow");

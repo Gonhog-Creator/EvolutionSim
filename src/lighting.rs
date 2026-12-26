@@ -67,7 +67,7 @@ fn add_bloom(camera: On<Add, Camera2d>, mut commands: Commands) {
 
 /// Soft round falloff shared by all glow sprites.
 #[derive(Resource)]
-pub(crate) struct Halo(pub Handle<Image>);
+struct Halo(Handle<Image>);
 
 fn halo_image() -> Image {
     const SIZE: u32 = 64;

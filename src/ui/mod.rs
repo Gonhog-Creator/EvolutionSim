@@ -5,6 +5,7 @@
 //! panels will replace the legacy Bevy UI code.
 
 pub mod hotkeys;
+pub mod icons;
 pub mod inspector;
 pub mod layout;
 pub mod legacy;
