@@ -1048,7 +1048,7 @@ impl PlantGenome {
             ],
             nutrient_drip: map_byte(get_byte(PG_NUTRIENT_DRIP), 0.02, 0.15),
             spore_emission_rate: map_byte(get_byte(PG_SPORE_EMISSION_RATE), 0.0, 2.0),
-            spore_energy: map_byte(get_byte(PG_SPORE_ENERGY), 5.0, 60.0),
+            spore_energy: map_byte(get_byte(PG_SPORE_ENERGY), 0.5, 6.0),
             spore_drift_speed: map_byte(get_byte(PG_SPORE_DRIFT_SPEED), 5.0, 50.0),
             toxicity: map_byte(get_byte(PG_TOXICITY), 0.0, 1.0),
             light_preference: map_byte(get_byte(PG_LIGHT_PREF), 0.0, 1.0),
@@ -1369,7 +1369,7 @@ mod tests {
         let genome = PlantGenome::from_rng(&mut StdRng::seed_from_u64(33));
         let p = genome.decode();
         assert!(p.spore_emission_rate >= 0.0 && p.spore_emission_rate <= 2.0);
-        assert!(p.spore_energy >= 5.0 && p.spore_energy <= 60.0);
+        assert!(p.spore_energy >= 0.5 && p.spore_energy <= 6.0);
         assert!(p.spore_drift_speed >= 5.0 && p.spore_drift_speed <= 50.0);
         assert!(p.toxicity >= 0.0 && p.toxicity <= 1.0);
         assert!(p.light_preference >= 0.0 && p.light_preference <= 1.0);
@@ -1510,7 +1510,7 @@ mod tests {
                 prop_assert!((0.3..=2.0).contains(&p.branch_spread));
                 prop_assert!((0.02..=0.15).contains(&p.nutrient_drip));
                 prop_assert!((0.0..=2.0).contains(&p.spore_emission_rate));
-                prop_assert!((5.0..=60.0).contains(&p.spore_energy));
+                prop_assert!((0.5..=6.0).contains(&p.spore_energy));
                 prop_assert!((5.0..=50.0).contains(&p.spore_drift_speed));
                 prop_assert!((0.0..=1.0).contains(&p.toxicity));
                 prop_assert!((0.0..=1.0).contains(&p.light_preference));

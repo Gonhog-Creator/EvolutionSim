@@ -37,7 +37,7 @@ const LOG_INTERVAL: f32 = 5.0;
 /// Simulated seconds between performance-log rows.
 const PERFORMANCE_LOG_INTERVAL: f32 = 1.0;
 /// Save format version for forward compatibility.
-const SAVE_VERSION: u32 = 10;
+const SAVE_VERSION: u32 = 11;
 
 const AUTOSAVE_DIR: &str = "saves";
 const AUTOSAVE_PREFIX: &str = "autosave";
@@ -76,7 +76,7 @@ type Migration = fn(&mut SaveData);
 /// Ordered migration table. Each entry `(n, f)` runs `f` on any save whose
 /// version is `<= n`, bringing it one version closer to [`SAVE_VERSION`].
 /// Add an entry whenever the `SaveData` format changes.
-static MIGRATIONS: &[(u32, Migration)] = &[(9, migrate_9_to_10)];
+static MIGRATIONS: &[(u32, Migration)] = &[(9, migrate_9_to_10), (10, migrate_10_to_11)];
 
 fn migrate_9_to_10(data: &mut SaveData) {
     // Legacy saves never recorded parents. Give each viable survivor a distinct
@@ -85,6 +85,17 @@ fn migrate_9_to_10(data: &mut SaveData) {
         if rec.genome.len() == 128 {
             rec.lineage = data.analytics.families.imported();
         }
+    }
+}
+
+/// Plants did not die of age before, and may be older than any can now be. Give
+/// each an age in the first half of its life, so they do not all die at once.
+fn migrate_10_to_11(data: &mut SaveData) {
+    for rec in &mut data.plants {
+        let genome = crate::genome::PlantGenome {
+            bytes: rec.genome_bytes.clone(),
+        };
+        rec.growth_age %= genome.decode().max_age * 0.5;
     }
 }
 
@@ -3795,6 +3806,18 @@ mod tests {
                 let text = ron::ser::to_string_pretty(&data, pretty).unwrap();
                 assert_restored_supplemental(&text, expected.as_ref());
             }
+        }
+    }
+
+    #[test]
+    fn plants_of_older_saves_do_not_all_die_on_loading() {
+        for (version, kept) in [(10, false), (SAVE_VERSION, true)] {
+            let mut data = mapped_fixture_data(0.0);
+            data.version = version;
+            data.plants[0].growth_age = 5000.0;
+            migrate_save(&mut data);
+            assert_eq!(data.plants[0].growth_age == 5000.0, kept);
+            assert!(kept || data.plants[0].growth_age < 400.0);
         }
     }
 

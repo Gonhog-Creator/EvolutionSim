@@ -13,7 +13,7 @@
 | `src/sim.rs`, `src/save.rs` | Mesh buds exist, while food cluster initialization and both save capture queries expect sprites. Test actual mesh buds in a round trip. Do not infer coverage from the existing sprite fixture. |
 | `tools/sprites/procedural`, `src/preview.rs`, `src/bin/render_plants.rs` | The part kit, live stem mesh and growth preview are separate paths. Preview stages bypass time, grazing and competition. A good still does not prove a live plant works. |
 | `src/world.rs`, `src/biomes.rs`, `src/ui.rs` | Tiles carry environmental information. Use existing light and nutrient overlays to explain where each branch grows. |
-| `src/plants.rs` • spore systems | Mutated spores drift and germinate. Record rejections at the 600-plant cap, 1.2-tile spacing and 360-length limit. The release season spans 15% of a 300-second cycle. These limits can dominate apparent selection. |
+| `src/plants.rs` • spore systems | Mutated spores drift and germinate. Record rejections at the 600-plant cap, 1.2-tile spacing and 360-length limit. Plants release spores at any time of year. These limits can dominate apparent selection. |
 
 ## Growth and contact, December 2026
 
@@ -80,6 +80,21 @@ Measure 50, 200 and 600 plants at several visible node counts. Include a dense g
 - Store parent indices, rest geometry and poses in reusable contiguous buffers. Replace repeated allocations and whole-world bud scans only after profiling.
 - Share materials, cache blade geometry and batch static stems by chunk. Rebuild only changed branches. Use near meshes, mid-distance ribbons and distant canopy coverage. Never cull biological activity based on the camera.
 - Run the gallery after each art change. Keep a frozen map, a living chamber and a save/restore scene. Compare silhouettes, movement and attachment overlays. Keep threshold changes separate from the implementation.
+
+## How plants live, breed and die, December 2026
+
+- **Energy comes from light or from chemicals.** Sulfide and methane feed plants beside vents and seeps, light feeds the rest. A plant with genes for both does each less well. Both kinds take the same nutrients and carbon dioxide from the water.
+- **Light.** Growth nears its limit at about an eighth of full noon light. Moonlight is below the least that a plant can use. [Giant kelp](https://doi.org/10.3389/fpls.2021.622150) saturates at about 200 to 300 of 2,000 µmol photons, which the numbers here follow.
+- **Chemicals.** How fast growth levels off with more sulfide or methane is an assumption. No measured uptake curve was found.
+- **Where plants begin.** A new ocean only places a plant where it can feed itself. Dark caverns without a vent or seep have none.
+- **Starving.** A plant that has nothing to live on dies after about a minute. The length of that reserve is an assumption.
+- **Spores are paid for in fruit.** A spore takes its energy from the fruit of its parent, at most a quarter of all it has. It drifts until it touches rock, and sprouts if the ground suits its species and no plant stands too close. What it has left becomes the first fruit. A spore that fails gives its nutrients back.
+- **Death.** A plant dies at its greatest age and thins shortly before. Its fruit dissolves into the water.
+- **Carbon.** Vents and seeps give off carbon dioxide, and dead plants return theirs. Without that, plants in closed caverns used it up within half an hour.
+- **The cap** of 600 plants stands, and the log says when it first turns a spore away.
+- **Older saves.** Plants did not die of age before version 11. Loading an older save gives each an age in the first half of its life. Those in the dark still starve.
+
+Not modelled: roots, stems and leaves cost no energy, and no dormant stages wait in the ground.
 
 ## ECO-9 • Bud constructor inventory (2026-12-21, `ec66e4c`)
 

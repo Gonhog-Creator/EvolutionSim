@@ -110,6 +110,43 @@ fn plant_growth_budget(
     (light_match * 0.5 + nutrient_match * 0.3 + temp_match * 0.2).clamp(0.0, 1.0)
 }
 
+/// Light at which photosynthesis nears its limit. Giant kelp gets there at 200
+/// to 300 of the 2,000 µmol photons of full sun, which is 8 here.
+const ENOUGH_LIGHT: f32 = 1.0;
+/// Light that only pays for the leaf's own breathing. Moonlight is below it.
+const LEAST_LIGHT: f32 = 0.1;
+/// Sulfide or methane, in mg/L, at which chemosynthesis nears its limit. An
+/// assumption: vent water here holds up to 10.
+const ENOUGH_GAS: f32 = 2.5;
+
+/// How fast a plant can make food from light, sulfide and methane, each from 0
+/// to 1. The same tissue cannot do both jobs, so being good at light and at
+/// chemicals at once costs some of each.
+fn energy_sources(p: &crate::genome::PlantPhenotype, light: f32, h2s: f32, ch4: f32) -> [f32; 3] {
+    let (photo, chemo) = (p.photosynthesis_efficiency, p.chemosynthesis_efficiency);
+    let room = 1. / (photo + chemo).max(1.);
+    let near = |amount: f32, enough: f32| 1. - (-amount.max(0.) / enough).exp();
+    [
+        room * photo * near(light - LEAST_LIGHT, ENOUGH_LIGHT),
+        room * chemo * (1. - p.chemosynthesis_preference) * near(h2s, ENOUGH_GAS),
+        room * chemo * p.chemosynthesis_preference * near(ch4, ENOUGH_GAS),
+    ]
+}
+
+/// The best a plant can do in a tile: at noon, with the chemicals there now.
+fn livelihood(p: &crate::genome::PlantPhenotype, grid: &WorldGrid, x: usize, y: usize) -> f32 {
+    let tile = grid.tile(x, y);
+    let light = crate::world::noon_light(grid, x, y);
+    energy_sources(p, light, tile.h2s, tile.ch4).iter().sum()
+}
+
+/// Least livelihood that keeps a plant alive.
+const LEAST_LIVELIHOOD: f32 = 0.03;
+/// How long a sprout lives on its reserve, in seconds.
+const RESERVE: f32 = 60.;
+/// Seconds between looks at whether a plant starves.
+const HUNGER_CHECK: f32 = 10.;
+
 /// Visual style group: how a species grows.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 enum PlantStyle {
@@ -416,6 +453,12 @@ pub(crate) fn build_fan_l_system(
     tree
 }
 
+/// Livelihood that founding plants look for, and how many kinds are tried.
+const GOOD_LIVELIHOOD: f32 = 0.1;
+const KINDS_PER_BED: usize = 12;
+/// Plants only stand where they can live, so they stand closer there.
+const STANDS: f32 = 2.;
+
 /// Biome-driven plant spawning.
 ///
 /// For every biome, gathers the tiles flagged `BIOME_PLANT_ZONE` and spawns
@@ -489,13 +532,22 @@ pub(crate) fn spawn_plants(
             let j = rng_wrapper.random_range_inclusive(0..=i);
             tiles.swap(i, j);
         }
-        let target =
-            ((tiles.len() as f32 * biome.plant_density()) as usize).min(MAX_PLANTS_PER_BIOME);
+        let target = ((tiles.len() as f32 * biome.plant_density() * STANDS) as usize)
+            .min(MAX_PLANTS_PER_BIOME);
 
-        for (idx, (tx, ty)) in tiles.iter().enumerate() {
-            if idx >= target {
+        let mut founded = 0;
+        for (tx, ty) in &tiles {
+            if founded >= target {
                 break;
             }
+            // Many kinds of spores fall on a place. One that can live there grows.
+            let Some(genome) = (0..KINDS_PER_BED)
+                .map(|_| genome_from_rng(&mut rng_wrapper))
+                .find(|g| livelihood(&g.decode(), &grid, *tx, *ty) >= GOOD_LIVELIHOOD)
+            else {
+                continue;
+            };
+            founded += 1;
             let species = species_pool[rng_wrapper.random_range(0..species_pool.len())];
             let pos = Vec2::new(
                 (*tx as f32 + 0.5) * tile_w - half_w,
@@ -509,6 +561,7 @@ pub(crate) fn spawn_plants(
                 tile_h,
                 &mut rng_wrapper,
                 &food_textures.plant,
+                genome,
                 meshes.as_mut(),
                 materials.as_mut(),
             );
@@ -525,6 +578,7 @@ fn spawn_plant(
     tile_h: f32,
     rng: &mut RngWrapper,
     plant_texture: &Handle<Image>,
+    genome: PlantGenome,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
 ) {
@@ -537,12 +591,13 @@ fn spawn_plant(
             tile_h,
             rng,
             plant_texture,
+            genome,
             meshes,
             materials,
         ),
-        PlantStyle::Stalactite => {
-            spawn_stalactite_style(commands, pos, tile_w, tile_h, rng, meshes, materials)
-        }
+        PlantStyle::Stalactite => spawn_stalactite_style(
+            commands, pos, tile_w, tile_h, rng, genome, meshes, materials,
+        ),
     }
 }
 
@@ -555,10 +610,10 @@ fn spawn_kelp_style(
     tile_h: f32,
     rng: &mut RngWrapper,
     _plant_texture: &Handle<Image>,
+    genome: PlantGenome,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
 ) {
-    let genome = genome_from_rng(rng);
     let phenotype = genome.decode();
     let p = &phenotype;
 
@@ -691,10 +746,10 @@ fn spawn_stalactite_style(
     tile_w: f32,
     tile_h: f32,
     rng: &mut RngWrapper,
+    genome: PlantGenome,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
 ) {
-    let genome = genome_from_rng(rng);
     let phenotype = genome.decode();
     let p = &phenotype;
 
@@ -3074,19 +3129,37 @@ fn assimilate(
     }
     let actual = total
         .min(room)
-        .min(tile.nutrients.max(0.) / 0.02)
-        .min(tile.co2.max(0.) / 0.05);
+        .min(tile.nutrients.max(0.) / NUTRIENT_COST)
+        .min(tile.co2.max(0.) / CARBON_COST);
     let fraction = actual / total;
     let before = tile.nutrients;
-    tile.nutrients = (tile.nutrients - actual * 0.02).max(0.);
+    tile.nutrients = (tile.nutrients - actual * NUTRIENT_COST).max(0.);
     meter.change(Nutrient, "plant uptake", before, tile.nutrients);
-    tile.co2 = (tile.co2 - actual * 0.05).max(0.);
+    tile.co2 = (tile.co2 - actual * CARBON_COST).max(0.);
     tile.h2s = (tile.h2s - sulfur * fraction * 0.03).max(0.);
     tile.ch4 = (tile.ch4 - methane * fraction * 0.03).max(0.);
     meter.change(Bud, "photosynthesis", 0., photo * fraction);
     meter.change(Bud, "chemical growth", photo * fraction, actual);
     tile.oxygen = (tile.oxygen + photo * fraction * 0.08).min(20.);
     actual
+}
+
+/// Nutrients that one unit of a plant's energy was made from.
+const NUTRIENT_COST: f32 = 0.02;
+
+/// Carbon dioxide taken up for it, in mg/L.
+const CARBON_COST: f32 = 0.05;
+
+/// Give the nutrients and carbon in `energy` back to the water. Rock takes none,
+/// and what a full tile cannot hold is lost.
+fn dissolve(meter: &mut Meter, tile: &mut crate::world::Tile, energy: f32) {
+    if energy > 0. && tile.kind.is_water() {
+        let before = tile.nutrients;
+        let raw = before + energy * NUTRIENT_COST;
+        tile.nutrients = raw.min(before.max(1.));
+        meter.credit(Nutrient, "plant remains", before, raw, tile.nutrients);
+        tile.co2 = (tile.co2 + energy * CARBON_COST).min(5.);
+    }
 }
 
 fn bud_growth_system(
@@ -3107,42 +3180,23 @@ fn bud_growth_system(
         if bud.growth_rate <= 0.0 || bud.remaining >= bud.max_energy {
             continue;
         }
+        let Some(phenotype) = bud.plant.and_then(|e| plant_phenotypes.get(e).ok()) else {
+            continue;
+        };
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
         let tile = grid.tile_mut(tx, ty);
         let light_sum = light_grid.light(tx, ty).spectrum.bands.iter().sum::<f32>();
 
-        // Get plant energy source traits from the owning plant, defaulting to neutral for meat.
-        let (photo_eff, chemo_eff, bio_lum, chemo_pref) = if let Some(plant) = bud.plant {
-            if let Ok(phenotype) = plant_phenotypes.get(plant) {
-                let p = &phenotype.0;
-                (
-                    p.photosynthesis_efficiency,
-                    p.chemosynthesis_efficiency,
-                    p.bioluminescence,
-                    p.chemosynthesis_preference,
-                )
-            } else {
-                (1.0, 0.0, 0.0, 0.0)
-            }
-        } else {
-            (1.0, 0.0, 0.0, 0.0)
-        };
-
-        // Calculate energy from multiple sources
-        let light_factor = (light_sum / 8.0).min(1.0) * photo_eff;
-        let h2s_factor = (tile.h2s / 5.0).min(1.0) * chemo_eff * (1.0 - chemo_pref);
-        let ch4_factor = (tile.ch4 / 5.0).min(1.0) * chemo_eff * chemo_pref;
-        let fit = bud
-            .plant
-            .and_then(|e| plant_phenotypes.get(e).ok())
-            .map_or(1., |p| plant_growth_budget(&p.0, tile, light_sum));
-        let demand = bud.growth_rate * dt * fit * (1. - 0.15 * bio_lum);
+        let p = &phenotype.0;
+        let sources = energy_sources(p, light_sum, tile.h2s, tile.ch4);
+        let fit = plant_growth_budget(p, tile, light_sum);
+        let demand = bud.growth_rate * dt * fit * (1. - 0.15 * p.bioluminescence);
         let growth = assimilate(
             &mut meter,
             tile,
             demand,
             bud.max_energy - bud.remaining,
-            [light_factor, h2s_factor, ch4_factor],
+            sources,
         );
         let before = bud.remaining;
         bud.remaining += growth;
@@ -3153,17 +3207,21 @@ fn bud_growth_system(
 
 /// Apply environmental stress to plants based on their tolerance traits.
 /// Plants outside their preferred environmental range suffer growth penalties
-/// and may die if conditions are too extreme.
+/// and may die if conditions are too extreme. Every plant dies at its greatest
+/// age, which makes room for the young. One that finds neither light nor
+/// chemicals starves once its reserve is gone. The fruit it leaves dissolves.
 fn environmental_filtering_system(
     mut meter: Meter,
+    time: Res<Time>,
     settings: Res<Settings>,
-    grid: Res<WorldGrid>,
+    mut grid: ResMut<WorldGrid>,
     mut commands: Commands,
     mut timings: ResMut<SystemTimings>,
     mut plant_query: Query<(Entity, &Position, &PlantPhenotype, &mut PlantGrowth)>,
     base_query: Query<(Entity, &PlantBase)>,
     stem_query: Query<(Entity, &StemSegment)>,
-    bud_query: Query<(Entity, &FoodBud, Has<Inedible>)>,
+    bud_query: Query<(Entity, &FoodBud, &Position, Has<Inedible>)>,
+    glow_query: Query<(Entity, &PlantGlow)>,
 ) {
     let _start = std::time::Instant::now();
     let world_width = settings.simulation.world_width;
@@ -3205,11 +3263,24 @@ fn environmental_filtering_system(
         }
 
         // Kill plant if stress is too high
-        if total_stress > 0.9 {
+        let age = growth.age;
+        let look = age % HUNGER_CHECK < time.delta_secs();
+        let starved =
+            look && age >= RESERVE && livelihood(&phenotype.0, &grid, tx, ty) < LEAST_LIVELIHOOD;
+        if total_stress > 0.9 || starved || age >= phenotype.0.max_age {
             to_kill.insert(entity);
         }
     }
+    if to_kill.is_empty() {
+        timings.record("environmental_filtering", _start.elapsed());
+        return;
+    }
 
+    for (e, glow) in &glow_query {
+        if to_kill.contains(&glow.plant) {
+            commands.entity(e).despawn();
+        }
+    }
     for (e, base) in base_query.iter() {
         if to_kill.contains(&base.0) {
             commands.entity(e).despawn();
@@ -3220,10 +3291,12 @@ fn environmental_filtering_system(
             commands.entity(e).despawn();
         }
     }
-    for (e, bud, decorative) in bud_query.iter() {
+    for (e, bud, pos, decorative) in bud_query.iter() {
         if bud.plant.is_some_and(|p| to_kill.contains(&p)) {
             if !decorative {
                 meter.change(Bud, "plant death", bud.remaining, 0.);
+                let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
+                dissolve(&mut meter, grid.tile_mut(tx, ty), bud.remaining);
             }
             commands.entity(e).despawn();
         }
@@ -3777,6 +3850,14 @@ pub(crate) fn stand_in_currents(
 /// Turns between looks at the room a resting leaf has. Only drawing uses it.
 const LEAF_REST: usize = 6;
 
+/// Share of its life in which a plant wilts.
+const WILTING: f32 = 0.08;
+
+/// How far a plant is open, from 1 down to a fifth at the end of its life.
+fn wilt(age: f32, most: f32) -> f32 {
+    ((1. - age / most) / WILTING).clamp(0.2, 1.)
+}
+
 /// Update stem transforms from the skeleton with per-segment bending, and move
 /// attached food buds so they follow their parent segment. Stems stop at rock
 /// and lean back toward the place they grew in.
@@ -3800,6 +3881,7 @@ fn sway_stems(
             &StemSkeleton,
             &StemNodeEntities,
             Option<&PlantSpecies>,
+            Option<&PlantGrowth>,
         ),
         With<Plant>,
     >,
@@ -3843,9 +3925,18 @@ fn sway_stems(
         rooms.forget_where_rock_changed(rock);
     }
 
-    for (plant_entity, root_pos, phenotype, orientation, skeleton, node_entities, species) in
-        plant_query.iter()
+    for (
+        plant_entity,
+        root_pos,
+        phenotype,
+        orientation,
+        skeleton,
+        node_entities,
+        species,
+        growth,
+    ) in plant_query.iter()
     {
+        let open = growth.map_or(1., |g| wilt(g.age, phenotype.0.max_age));
         // A full-grown plant moves slowly enough for every second tick.
         let still = skeleton.grown_nodes + 1 >= skeleton.nodes.len();
         if still && !(beat + root_pos.0.x.abs() as usize).is_multiple_of(2) {
@@ -3949,7 +4040,7 @@ fn sway_stems(
                     let middle = base.lerp(tip, 0.5);
                     rock.gap(middle, room).min(rock.gap(tip, room))
                 });
-                transform.scale.y = (0.25 + 0.75 * mature) * (gap / room).clamp(0.15, 1.);
+                transform.scale.y = open * (0.25 + 0.75 * mature) * (gap / room).clamp(0.15, 1.);
             }
         }
 
@@ -3992,16 +4083,17 @@ pub const PLANT_MIN_SPACING_TILES: f32 = 1.2;
 /// Maximum total stem length a single plant can reach. This is a temporary
 /// gameplay/visual cap until the growth systems support true world-scale canopies.
 pub const MAX_PLANT_TOTAL_LENGTH: f32 = 360.0;
-/// Length of a plant's spore-release season in simulated seconds. Mature plants
-/// release spores only during the active fraction of each cycle, creating pulses
-/// instead of a continuous stream.
-const SPORE_CYCLE_SECONDS: f32 = 300.0;
-const SPORE_CYCLE_ACTIVE_FRACTION: f32 = 0.15;
+/// Seconds a spore lives on one unit of energy. The longest-lived drift for 48
+/// seconds, which is ten hours of the day here.
+const SPORE_ENDURANCE: f32 = 8.;
+/// A spore costs a plant at most this share of its fruit. One that is grazed
+/// nearly bare has no young.
+const SHARED: f32 = 0.25;
 
 /// Plant spore emission: mature rooted plants release drifting spores carrying
 /// a mutated copy of the parent genome. Emission rate is driven by the genome's
 /// `spore_emission_rate` trait and requires the plant to have reached its
-/// reproductive maturity age.
+/// reproductive maturity age. The energy of a spore comes out of its fruit.
 fn spore_emission_system(
     mut meter: Meter,
     mut commands: Commands,
@@ -4014,6 +4106,7 @@ fn spore_emission_system(
     mut timings: ResMut<SystemTimings>,
     plant_query: Query<
         (
+            Entity,
             &Position,
             &PlantSpecies,
             &crate::components::PlantGenome,
@@ -4023,6 +4116,7 @@ fn spore_emission_system(
         With<Plant>,
     >,
     existing_plants: Query<&Plant>,
+    mut fruit: Query<(Entity, &mut FoodBud), Without<Inedible>>,
 ) {
     let _start = std::time::Instant::now();
     let dt = time.delta_secs();
@@ -4036,21 +4130,13 @@ fn spore_emission_system(
     let tile_w = world_width / settings.simulation.world_tiles_width as f32;
     let tile_h = world_height / settings.simulation.world_tiles_height as f32;
 
-    for (pos, species, plant_genome, phenotype, growth) in plant_query.iter() {
+    for (plant, pos, species, plant_genome, phenotype, growth) in plant_query.iter() {
         let p = &phenotype.0;
         if growth.age < p.reproductive_maturity {
             continue;
         }
         // Senescence: very old plants stop investing energy in reproduction.
         if growth.age > p.max_age * 0.9 {
-            continue;
-        }
-        // Seasonal/cyclic emission: release spores in short pulses instead of
-        // a continuous stream. The phase is staggered per plant using its
-        // stable world position so the whole population does not synchronize.
-        let phase_offset = (pos.0.x.abs() + pos.0.y.abs()) % SPORE_CYCLE_SECONDS;
-        let cycle_pos = ((growth.age + phase_offset) % SPORE_CYCLE_SECONDS) / SPORE_CYCLE_SECONDS;
-        if cycle_pos > SPORE_CYCLE_ACTIVE_FRACTION {
             continue;
         }
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
@@ -4060,10 +4146,34 @@ fn spore_emission_system(
         if budget < 0.2 {
             continue;
         }
-        // Dampen emission outside the active season and cap per-tick probability.
         let per_tick_prob = (p.spore_emission_rate * budget * dt * 0.4).min(1.0);
         if rng.0.random_range(0.0..1.0_f32) > per_tick_prob {
             continue;
+        }
+
+        // Fullest fruit first. Equal ones go by their place on the plant, so the
+        // order is the same after a reload.
+        let mut own: Vec<(usize, Entity, f32)> = fruit
+            .iter()
+            .filter(|(_, bud)| bud.plant == Some(plant))
+            .map(|(e, bud)| (bud.attached_node.unwrap_or(0), e, bud.remaining))
+            .collect();
+        if own.iter().map(|r| r.2).sum::<f32>() * SHARED < p.spore_energy {
+            continue;
+        }
+        own.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
+        let mut due = p.spore_energy;
+        for (_, e, _) in own {
+            if let Ok((_, mut bud)) = fruit.get_mut(e) {
+                let paid = due.min(bud.remaining);
+                let before = bud.remaining;
+                bud.remaining -= paid;
+                meter.change(Bud, "spores", before, bud.remaining);
+                due -= paid;
+            }
+            if due <= 0. {
+                break;
+            }
         }
 
         let child_genome = plant_genome.0.mutate(&mut rng.0, 8.0, 0.35);
@@ -4083,7 +4193,7 @@ fn spore_emission_system(
             },
             SporeDispersal {
                 drift_speed,
-                lifetime: p.spore_energy / 5.0,
+                lifetime: p.spore_energy * SPORE_ENDURANCE,
             },
             *species,
             Position(pos.0 + offset),
@@ -4101,142 +4211,132 @@ fn spore_emission_system(
     timings.record("plant_spore", _start.elapsed());
 }
 
-/// Drift plant spores and age them. Initial random velocity provides spread;
-/// damping prevents runaway velocity. Spores that drift into solid tiles or
-/// outside the world are destroyed.
+/// Drift plant spores and age them. A spore keeps its heading until its time is
+/// up or it touches rock, where it settles. `spore_germination_system` decides
+/// what becomes of it.
 fn spore_drift_system(
-    mut meter: Meter,
-    mut commands: Commands,
     time: Res<Time>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
     mut timings: ResMut<SystemTimings>,
-    mut query: Query<(
-        Entity,
-        &mut Spore,
-        &SporeDispersal,
-        &mut Position,
-        &mut Velocity,
-    )>,
+    mut query: Query<(&mut Spore, &SporeDispersal, &mut Position, &Velocity)>,
 ) {
     let _start = std::time::Instant::now();
     let dt = time.delta_secs();
     let world_w = settings.simulation.world_width;
     let world_h = settings.simulation.world_height;
-    for (entity, mut spore, dispersal, mut pos, mut vel) in query.iter_mut() {
+    for (mut spore, dispersal, mut pos, vel) in query.iter_mut() {
         spore.age += dt;
-        if spore.age >= dispersal.lifetime {
-            meter.change(Spores, "expiry", spore.energy, 0.);
-            commands.entity(entity).try_despawn();
-            continue;
-        }
-        vel.0 *= 0.98;
-        pos.0 += vel.0 * dt;
-        let (tx, ty) = grid.world_to_tile(pos.0, world_w, world_h);
+        let next = pos.0 + vel.0 * dt;
+        let (tx, ty) = grid.world_to_tile(next, world_w, world_h);
         if tx == 0
             || ty == 0
             || tx >= grid.width - 1
             || ty >= grid.height - 1
-            || grid.is_solid_at(pos.0, world_w, world_h)
+            || !grid.tile(tx, ty).kind.is_water()
         {
-            meter.change(Spores, "expiry", spore.energy, 0.);
-            commands.entity(entity).try_despawn();
+            spore.age = spore.age.max(dispersal.lifetime);
+        } else {
+            pos.0 = next;
         }
     }
     timings.record("spore_drift", _start.elapsed());
 }
 
-/// Germinate spores that have settled onto valid plant-zone tiles. The spore
-/// carries the parent's species; it only germinates if the landing biome's
-/// native pool includes that species.
+/// Germinate spores that have settled. The spore carries the parent's species
+/// and needs a tile beside rock, in a biome native to that species, with room
+/// around it. Its energy becomes the first fruit. The rest, and everything in a
+/// spore that fails, dissolves.
 fn spore_germination_system(
     mut meter: Meter,
     mut commands: Commands,
     settings: Res<Settings>,
-    grid: Res<WorldGrid>,
+    mut grid: ResMut<WorldGrid>,
     food_textures: Res<FoodTextures>,
     rng: ResMut<crate::sim::SimRng>,
+    (stats, mut log, mut was_full): (Res<SimStats>, ResMut<SimLog>, Local<bool>),
     mut timings: ResMut<SystemTimings>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
-    mut spore_query: Query<(Entity, &Spore, &Position, &SporeDispersal, &PlantSpecies)>,
+    spore_query: Query<(Entity, &Spore, &Position, &SporeDispersal, &PlantSpecies)>,
     plant_positions: Query<&Position, With<Plant>>,
 ) {
     let _start = std::time::Instant::now();
-    let total = plant_positions.iter().count();
-    if total >= PLANT_POPULATION_CAP {
-        timings.record("spore_germinate", _start.elapsed());
-        return;
-    }
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let tile_w = world_width / settings.simulation.world_tiles_width as f32;
     let tile_h = world_height / settings.simulation.world_tiles_height as f32;
     let half_w = world_width / 2.0;
     let half_h = world_height / 2.0;
+    let min_spacing = tile_w.min(tile_h) * PLANT_MIN_SPACING_TILES;
 
     let mut rng_wrapper = RngWrapper::SimRng(rng);
+    // Filled only on ticks when a spore settles. Sprouts of this tick count too.
+    let mut taken: Option<Vec<Vec2>> = None;
 
-    for (entity, spore, pos, dispersal, species) in spore_query.iter_mut() {
+    for (entity, spore, pos, dispersal, species) in &spore_query {
         if spore.age < dispersal.lifetime {
             continue;
         }
-        meter.change(Spores, "settlement", spore.energy, 0.);
+        commands.entity(entity).try_despawn();
+        let taken = taken.get_or_insert_with(|| plant_positions.iter().map(|pos| pos.0).collect());
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
-        if tx == 0 || ty == 0 || tx >= grid.width - 1 || ty >= grid.height - 1 {
-            commands.entity(entity).try_despawn();
-            continue;
-        }
-        let tile = grid.tile(tx, ty);
-        if tile.terrain_flags & crate::world::flags::BIOME_PLANT_ZONE == 0 {
-            commands.entity(entity).try_despawn();
-            continue;
-        }
-        if tile.kind.is_solid() || tile.kind == TileKind::Air {
-            commands.entity(entity).try_despawn();
-            continue;
-        }
-        if !tile.biome.plants().contains(species) {
-            commands.entity(entity).try_despawn();
-            continue;
-        }
         let child_pos = Vec2::new(
             (tx as f32 + 0.5) * tile_w - half_w,
             half_h - (ty as f32 + 0.5) * tile_h,
         );
-
-        // Physical blocking: a new plant must have enough clear space around it.
-        let min_spacing = tile_w.min(tile_h) * PLANT_MIN_SPACING_TILES;
-        let too_close = plant_positions
-            .iter()
-            .any(|pos| pos.0.distance(child_pos) < min_spacing);
-        if too_close {
-            commands.entity(entity).try_despawn();
-            continue;
+        let tile = grid.tile(tx, ty);
+        let fits = tile.terrain_flags & crate::world::flags::BIOME_PLANT_ZONE != 0
+            && tile.kind.is_water()
+            && tile.biome.plants().contains(species)
+            && taken.iter().all(|at| at.distance(child_pos) >= min_spacing);
+        let full = taken.len() >= PLANT_POPULATION_CAP;
+        if fits && full && !*was_full {
+            log.push(
+                stats.elapsed,
+                &format!("PLANTS: {PLANT_POPULATION_CAP}, the most allowed; spores die"),
+            );
         }
-
-        if meter.enabled() && matches!(plant_style(*species), PlantStyle::Kelp) {
-            meter.change(Bud, "germination", 0., spore.genome.decode().bud_energy_min);
+        *was_full = full;
+        let cause = match (fits, full) {
+            (true, false) => "settlement",
+            (true, true) => "plant cap",
+            _ if tile.terrain_flags & crate::world::flags::BIOME_PLANT_ZONE == 0 => "no ground",
+            _ if !tile.biome.plants().contains(species) => "wrong biome",
+            _ => "no room",
+        };
+        meter.change(Spores, cause, spore.energy, 0.);
+        let mut spare = spore.energy;
+        if fits && !full {
+            // Stalactites open their first bud later.
+            let fruit = match plant_style(*species) {
+                PlantStyle::Kelp => spore.energy.min(spore.genome.decode().bud_energy_max),
+                PlantStyle::Stalactite => 0.,
+            };
+            spare -= fruit;
+            meter.change(Bud, "germination", 0., fruit);
+            taken.push(child_pos);
+            spawn_plant_with_genome(
+                &mut commands,
+                *species,
+                child_pos,
+                tile_w,
+                tile_h,
+                &mut rng_wrapper,
+                &food_textures.plant,
+                spore.genome.clone(),
+                fruit,
+                meshes.as_mut(),
+                materials.as_mut(),
+            );
         }
-        spawn_plant_with_genome(
-            &mut commands,
-            *species,
-            child_pos,
-            tile_w,
-            tile_h,
-            &mut rng_wrapper,
-            &food_textures.plant,
-            spore.genome.clone(),
-            meshes.as_mut(),
-            materials.as_mut(),
-        );
-        commands.entity(entity).try_despawn();
+        dissolve(&mut meter, grid.tile_mut(tx, ty), spare);
     }
     timings.record("spore_germinate", _start.elapsed());
 }
 
 /// Like `spawn_plant` but uses an externally supplied (mutated) genome rather
-/// than rolling a fresh one. Used by `plant_spore_reproduction`.
+/// than rolling a fresh one. `fruit` is the energy in its first bud.
 fn spawn_plant_with_genome(
     commands: &mut Commands,
     species: PlantSpecies,
@@ -4246,6 +4346,7 @@ fn spawn_plant_with_genome(
     rng: &mut RngWrapper,
     plant_texture: &Handle<Image>,
     genome: PlantGenome,
+    fruit: f32,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
 ) {
@@ -4259,6 +4360,7 @@ fn spawn_plant_with_genome(
             rng,
             plant_texture,
             genome,
+            fruit,
             meshes,
             materials,
         ),
@@ -4277,6 +4379,7 @@ fn spawn_kelp_style_with_genome(
     rng: &mut RngWrapper,
     _plant_texture: &Handle<Image>,
     genome: PlantGenome,
+    fruit: f32,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
 ) {
@@ -4377,7 +4480,7 @@ fn spawn_kelp_style_with_genome(
         meshes,
         materials,
         FoodBud {
-            remaining: p.bud_energy_min,
+            remaining: fruit,
             max_energy: p.bud_energy_max,
             base_size: bud_size,
             is_meat: false,
@@ -4568,21 +4671,227 @@ mod tests {
         assert_eq!(cloned_phenotype.max_stems, original_phenotype.max_stems);
     }
 
+    /// Drop a kelp spore that settles at once.
+    fn drop_spore(world: &mut World, at: Vec2, energy: f32) {
+        world.spawn((
+            Spore {
+                genome: PlantGenome::from_rng(&mut StdRng::seed_from_u64(9)),
+                age: 0.,
+                energy,
+            },
+            SporeDispersal {
+                drift_speed: 0.,
+                lifetime: 0.,
+            },
+            PlantSpecies::Kelp,
+            Position(at),
+            Velocity(Vec2::ZERO),
+            Transform::default(),
+        ));
+    }
+
+    fn plants_at(world: &mut World) -> Vec<(Entity, Vec2)> {
+        let mut plants = world.query_filtered::<(Entity, &Position), With<Plant>>();
+        plants.iter(world).map(|(e, at)| (e, at.0)).collect()
+    }
+
+    /// Middles of tiles where kelp could sprout, and of open water.
+    fn beds(world: &mut World) -> [Vec<Vec2>; 2] {
+        let grid = world.resource::<WorldGrid>();
+        let mut found = [Vec::new(), Vec::new()];
+        for (y, x) in (3..grid.height - 3).flat_map(|y| (3..grid.width - 3).map(move |x| (y, x))) {
+            let tile = grid.tile(x, y);
+            let kelp = tile.biome.plants().contains(&PlantSpecies::Kelp);
+            let edge = tile.terrain_flags & crate::world::flags::BIOME_PLANT_ZONE != 0;
+            if kelp && tile.kind.is_water() {
+                let at = Vec2::new(x as f32 + 0.5, grid.height as f32 - y as f32 - 0.5);
+                let half = Vec2::new(grid.width as f32, grid.height as f32) * 0.5;
+                found[usize::from(!edge)].push((at - half) * 20.);
+            }
+        }
+        found
+    }
+
     #[test]
-    fn spore_germinates_on_suitable_tile() {
-        // Test that spores can germinate on tiles where their species is allowed
-        let _genome = PlantGenome::from_rng(&mut StdRng::seed_from_u64(12345));
-        let species = PlantSpecies::Kelp;
+    fn spores_sprout_beside_rock_and_dissolve_elsewhere() {
+        let mut app = crate::testing::generated_ocean(42);
+        app.update();
+        let world = app.world_mut();
+        let before = plants_at(world);
+        let [edge, open] = beds(world);
+        let free = |at: &&Vec2| before.iter().all(|(_, p)| p.distance(**at) > 60.);
+        let bed = *edge.iter().find(free).expect("room for a plant");
+        // Two on one spot: only one can grow.
+        drop_spore(world, bed, 12.);
+        drop_spore(world, bed, 12.);
+        drop_spore(world, open[0], 12.);
+        app.update();
+        let world = app.world_mut();
+        world.resource::<crate::ledger::Ledger>().assert_balanced();
+        let after = plants_at(world);
+        let young: Vec<_> = after.iter().filter(|p| !before.contains(p)).collect();
+        assert_eq!(young.len(), 1);
+        assert_eq!(young[0].1, bed);
+        // What the spore carried is all that the first fruit holds.
+        let mut fruit = world.query::<&FoodBud>();
+        let held: f32 = fruit
+            .iter(world)
+            .filter(|bud| bud.plant == Some(young[0].0))
+            .map(|bud| bud.remaining)
+            .sum();
+        assert!((held - 12.).abs() < 0.1, "{held}");
+        let spores = world.query::<&Spore>().iter(world).count();
+        assert_eq!(spores, 0);
+    }
 
-        // Create a tile that allows Kelp (KelpForest biome)
-        let mut suitable_tile = crate::world::Tile::default_water(0.0);
-        suitable_tile.biome = crate::biomes::Biome::KelpForest;
+    #[test]
+    fn plants_live_on_light_or_on_chemicals() {
+        let made = |photo: f32, chemo: f32, light: f32, h2s: f32| -> f32 {
+            let mut p = sample_phenotype();
+            p.photosynthesis_efficiency = photo;
+            p.chemosynthesis_efficiency = chemo;
+            p.chemosynthesis_preference = 0.;
+            energy_sources(&p, light, h2s, 0.).iter().sum()
+        };
+        assert!(made(1., 0., 8., 0.) > 0.99);
+        assert!(made(0., 1., 0., 10.) > 0.95);
+        // Neither can do the work of the other, and moonlight feeds nobody.
+        assert_eq!(made(1., 0., 0., 10.), 0.);
+        assert_eq!(made(0., 1., 8., 0.), 0.);
+        assert_eq!(made(1., 1., 0.08, 0.), 0.);
+        // One that does both does each half as well.
+        assert!((made(1., 1., 8., 0.) - 0.5 * made(1., 0., 8., 0.)).abs() < 1e-6);
+    }
 
-        // Verify the species is in the biome's plant list
-        assert!(
-            suitable_tile.biome.plants().contains(&species),
-            "Kelp should be allowed in KelpForest biome"
+    #[test]
+    fn founding_plants_can_live_where_they_stand_and_others_starve() {
+        let mut app = crate::testing::generated_ocean(42);
+        app.update();
+        let world = app.world_mut();
+        let lives = |world: &mut World| -> Vec<(Entity, f32)> {
+            let mut plants =
+                world.query::<(Entity, &Position, &crate::components::PlantPhenotype)>();
+            let grid = world.resource::<WorldGrid>();
+            let found = plants.iter(world).map(|(e, at, p)| {
+                let (x, y) = grid.world_to_tile(at.0, 2400., 2400.);
+                (e, livelihood(&p.0, grid, x, y))
+            });
+            found.collect()
+        };
+        let first = lives(world);
+        assert!(first.len() > 20, "{} plants", first.len());
+        assert!(first.iter().all(|p| p.1 >= GOOD_LIVELIHOOD));
+        // Take both ways of life from one plant. Its reserve lasts a while.
+        let poor = first[0].0;
+        let mut traits = world
+            .get_mut::<crate::components::PlantPhenotype>(poor)
+            .unwrap();
+        traits.0.photosynthesis_efficiency = 0.;
+        traits.0.chemosynthesis_efficiency = 0.;
+        for (seconds, alive) in [(50, true), (25, false)] {
+            (0..seconds * 60).for_each(|_| app.update());
+            assert_eq!(app.world().get_entity(poor).is_ok(), alive);
+        }
+    }
+
+    #[test]
+    fn an_old_plant_dies_and_leaves_nothing_behind() {
+        let mut app = crate::testing::generated_ocean(42);
+        (0..600).for_each(|_| app.update());
+        let world = app.world_mut();
+        let (old, _) = plants_at(world)[0];
+        world.get_mut::<PlantGrowth>(old).unwrap().age = 1e4;
+        app.update();
+        let world = app.world_mut();
+        world.resource::<crate::ledger::Ledger>().assert_balanced();
+        assert!(world.get_entity(old).is_err());
+        let mut all = world.query::<&StemSegment>();
+        let left = all.iter(world);
+        assert_eq!(left.filter(|s| s.plant == old).count(), 0);
+        let mut all = world.query::<&FoodBud>();
+        let left = all.iter(world);
+        assert_eq!(left.filter(|b| b.plant == Some(old)).count(), 0);
+        let mut all = world.query::<&PlantBase>();
+        let left = all.iter(world);
+        assert_eq!(left.filter(|b| b.0 == old).count(), 0);
+        let mut all = world.query::<&PlantGlow>();
+        let left = all.iter(world);
+        assert_eq!(left.filter(|g| g.plant == old).count(), 0);
+    }
+
+    #[test]
+    fn a_plant_grazed_bare_has_no_young() {
+        for full in [false, true] {
+            let mut app = crate::testing::generated_ocean(42);
+            app.update();
+            for _ in 0..600 {
+                let world = app.world_mut();
+                let mut plants = world.query::<&mut PlantGrowth>();
+                for mut growth in plants.iter_mut(world) {
+                    growth.age = 30.;
+                }
+                let mut fruit = world.query::<&mut FoodBud>();
+                for mut bud in fruit.iter_mut(world) {
+                    let share = if full { 1. } else { 0. };
+                    bud.remaining = bud.max_energy * share;
+                }
+                app.update();
+                app.world()
+                    .resource::<crate::ledger::Ledger>()
+                    .assert_balanced();
+            }
+            let flows = &app.world().resource::<crate::ledger::Ledger>().totals;
+            let made = flows.contains_key(&(Spores, "emission"));
+            assert_eq!(made, full);
+        }
+    }
+
+    /// Plants, animals and cost by the minute. SEED, MINUTES and the rules of
+    /// `generated_ocean`.
+    #[test]
+    #[ignore = "measurement"]
+    fn forest_report() {
+        use crate::ledger::Ledger;
+        let number =
+            |name: &str, other: u64| std::env::var(name).map_or(other, |v| v.parse().unwrap());
+        let seed = number("SEED", 42);
+        let mut app = crate::testing::generated_ocean(seed);
+        println!(
+            "forest,seed,minute,kelp,stalactite,tubeworm,glowfern,spores,fruit,animals,microbes,ms"
         );
+        for minute in 1..=number("MINUTES", 10) {
+            let start = std::time::Instant::now();
+            for _ in 0..3600 {
+                app.update();
+                app.world().resource::<Ledger>().assert_balanced();
+            }
+            let spent = start.elapsed().as_secs_f32() / 3.6;
+            let world = app.world_mut();
+            let mut n = [0; 4];
+            for species in world
+                .query_filtered::<&PlantSpecies, With<Plant>>()
+                .iter(world)
+            {
+                n[*species as usize] += 1;
+            }
+            let spores = world.query::<&Spore>().iter(world).count();
+            let fruit: f32 = world
+                .query_filtered::<&FoodBud, Without<Inedible>>()
+                .iter(world)
+                .map(|b| b.remaining)
+                .sum();
+            let animals = world.query::<&Creature>().iter(world).count();
+            let microbes = world.query::<&Microbe>().iter(world).count();
+            println!(
+                "forest,{seed},{minute},{},{},{},{},{spores},{fruit:.0},{animals},{microbes},{spent:.3}",
+                n[0], n[1], n[2], n[3]
+            );
+        }
+        for ((pool, cause), sum) in &app.world().resource::<Ledger>().totals {
+            if matches!(pool, Spores | Bud) || *cause == "plant remains" {
+                println!("flow,{seed},{pool:?},{cause},{sum:.1}");
+            }
+        }
     }
 
     #[test]

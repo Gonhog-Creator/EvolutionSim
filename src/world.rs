@@ -871,6 +871,9 @@ impl WorldGrid {
                 } else {
                     0.0
                 };
+                // Vents also breathe out carbon dioxide, and seeps some of their
+                // methane as it. Sealed caverns have no other source.
+                let new_co2 = (new_co2 + dt * 0.3 * (h2s_emission + ch4_emission)).clamp(0.0, 5.0);
                 let new_h2s = (new_h2s + dt * h2s_emission).clamp(0.0, 10.0);
                 let new_ch4 = (new_ch4 + dt * ch4_emission).clamp(0.0, 10.0);
 
@@ -1126,6 +1129,22 @@ pub fn update_light_grid(
     timings.record("light_grid", _start.elapsed());
 }
 
+/// Light in a tile when the sun stands straight above it. Zero under a roof.
+pub(crate) fn noon_light(grid: &WorldGrid, x: usize, y: usize) -> f32 {
+    let mut water = 0.0;
+    for row in 0..y {
+        match grid.tile(x, row).kind {
+            kind if kind.is_solid() => return 0.0,
+            TileKind::Air => {}
+            _ => water += 0.5,
+        }
+    }
+    EXTINCTION.iter().map(|k| (-k * water).exp()).sum()
+}
+
+/// How fast water swallows each color of light, for each half tile.
+const EXTINCTION: [f32; N_SPECTRAL_BANDS] = [0.25, 0.20, 0.15, 0.10, 0.12, 0.18, 0.25, 0.35];
+
 /// Fill `light_grid` for one moment of the day. Pure, so the renderer can light
 /// a world that has not ticked yet without touching simulation state.
 pub(crate) fn march_light(light_grid: &mut LightGrid, grid: &WorldGrid, elapsed: f32) {
@@ -1157,8 +1176,6 @@ pub(crate) fn march_light(light_grid: &mut LightGrid, grid: &WorldGrid, elapsed:
         let base = night_base + (day_base - night_base) * sun_arc;
         *band = base + (1.0 - base) * sun_arc;
     }
-
-    const EXTINCTION: [f32; N_SPECTRAL_BANDS] = [0.25, 0.20, 0.15, 0.10, 0.12, 0.18, 0.25, 0.35];
 
     for level in light_grid.levels.iter_mut() {
         *level = LightLevel::default();
@@ -1694,6 +1711,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn noon_light_agrees_with_the_sun_overhead() {
+        let grid = crate::world_gen::generate_basin(42, 120, 120);
+        let mut light = LightGrid::new(120, 120);
+        // The day starts two hours after sunrise, so noon comes four later.
+        march_light(&mut light, &grid, DAY_LENGTH / 6.0);
+        let mut lit = 0;
+        for (x, y) in (0..120).flat_map(|x| (0..120).map(move |y| (x, y))) {
+            if grid.tile(x, y).kind.is_water() {
+                let there: f32 = light.light(x, y).spectrum.bands.iter().sum();
+                let quick = noon_light(&grid, x, y);
+                assert!((there - quick).abs() < 0.02, "{x},{y}: {there} {quick}");
+                lit += usize::from(quick > 0.5);
+            }
+        }
+        assert!(lit > 100);
     }
 
     #[test]

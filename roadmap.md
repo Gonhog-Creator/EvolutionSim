@@ -52,7 +52,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-10 | Why does speed not pay? | Faster bodies travel no farther and eat no more. Find out what holds them back. |
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
-| PLANT-2 | Plants that reproduce | Next, by the water and visuals agent. No spore ever germinates, so an ocean only has its founding plants. See the entry of 26 December below. |
+| PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. Open: stalactites and glowferns die out, and kelp lives mostly on chemicals. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
 | LEDGER-2 | [Account for heritable microbes](docs/cycles.md#ledger-2--heritable-microbes-and-colonies) | Done. Nine reefs close on every tick. |
 | ENERGY-1 | [Real energy budget](docs/research/energetics.md) | Opt-in world rule. Bodies are paid for, corpses hold what they contain, meals never return more than was eaten, strikes and signals have measured or stated prices, and rock keeps out of the water's budget. The ledger closes on every tick of 18 half-hour oceans. Open: nutrient unit, spores, arrivals, upkeep of the young, starving animals burning their own body, then make it the default. |
@@ -71,6 +71,18 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**26 December 2026, plants live on light or chemicals, breed and die (PLANT-2).**
+
+- **Rule from the owner:** as in nature. Some plants live on light, others on chemicals from vents, and both use the same nutrients. [The rules](docs/plants.md#how-plants-live-breed-and-die-december-2026) say which numbers are assumptions.
+- **What was wrong.** No spore could germinate and no plant died, so every ocean kept its founding plants. With a life cycle alone, all plants of seeds 42, 7 and 314 were dead after 12 to 14 minutes. Only the Sunlit Shallows have light where plants root. The Kelp Forest and the rest lie in chambers roofed with rock.
+- **Cold seeps.** Generated oceans had none or one that worked. Deep cavern floors now have them.
+- **Carbon dioxide ran out.** Plants in closed caverns used it up in half an hour and stopped fruiting. Vents and seeps now give it off, and dead plants return theirs. This and letting all fruit pay for spores came in the same trial, so their shares are not known.
+- **Result with currents and tides.** After 50 minutes, seeds 42, 7, 314, 5, 99 and 777 hold 60, 75, 79, 88, 86 and 72 plants, and none is shrinking to nothing. The cap of 600 never bound. Most spores fail because plants stand too close already.
+- **Without currents plants fade**, to 14, 12, 0, 0, 6 and 14 in the same seeds. Vent chemicals hardly spread through still water. New oceans therefore start with currents and tides ticked.
+- **Animals.** Over eight paired oceans of ten minutes with currents, 112 against 98, which is within the noise. Plants 61 against 42.
+- **Speed.** No measurable change: 20 minutes of seeds 7 and 42 took 4% less and 1% more time, on a busy machine.
+- **Open.** Stalactites die out in all six seeds and glowferns in five. Most plant growth comes from chemicals, even that of kelp. Sunlit openings above the Kelp Forest would give light a larger part.
 
 **26 December 2026, plants slow the water, and plants turn out never to reproduce (FLOW-3, PLANT-2).**
 

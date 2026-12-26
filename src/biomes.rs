@@ -15,6 +15,7 @@
 
 use bevy::prelude::*;
 use rand::RngExt;
+use rand::SeedableRng;
 use rand::rngs::StdRng;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -457,7 +458,7 @@ pub fn generate_world_biomes(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) 
     apply_biome_ambient(grid);
     place_biome_solids(grid, rng, seed);
     place_oval_blobs(grid, rng);
-    place_biome_features(grid, rng);
+    place_biome_features(grid, rng, seed);
     mark_biome_plant_zones(grid);
 
     // Bottom smoothing: ensure the bottom 2 rows are uniformly Stone
@@ -914,8 +915,11 @@ fn place_oval_blobs(grid: &mut WorldGrid, rng: &mut StdRng) {
     }
 }
 
+/// One floor tile in this many is a cold seep in the caverns that have them.
+const SEEP_SPACING: u32 = 6;
+
 /// Place biome-specific point features: magma pockets, vents, nutrient seeps.
-fn place_biome_features(grid: &mut WorldGrid, rng: &mut StdRng) {
+fn place_biome_features(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) {
     let w = grid.width;
     let h = grid.height;
 
@@ -997,6 +1001,28 @@ fn place_biome_features(grid: &mut WorldGrid, rng: &mut StdRng) {
                 let tile = grid.tile_mut(x, y);
                 tile.terrain_flags |= flags::COLD_VENT | flags::VENT;
                 tile.heat_source = -0.05;
+            }
+        }
+    }
+
+    // ── Cold seeps on the floors of deep caverns ──
+    // Methane feeds whole communities there in real oceans. A random stream of
+    // their own leaves the rest of the world as it was.
+    let mut seep_rng = StdRng::seed_from_u64(seed ^ 0xC01D_5EE9);
+    for y in 0..h.saturating_sub(1) {
+        for x in 0..w {
+            let t = grid.tile(x, y);
+            if matches!(
+                t.biome,
+                Biome::AbyssalPlain | Biome::FossilCave | Biome::FrozenSea
+            ) && t.kind.is_water()
+                && grid.tile(x, y + 1).kind.is_solid()
+                && seep_rng.random_range(0..SEEP_SPACING) == 0
+            {
+                let tile = grid.tile_mut(x, y);
+                tile.terrain_flags |= flags::COLD_VENT;
+                tile.nutrient_regen = tile.nutrient_regen.max(0.006);
+                tile.ch4 = tile.ch4.max(2.5);
             }
         }
     }
@@ -1119,6 +1145,26 @@ mod tests {
             for _ in 0..4 {
                 assert!(first == tiles(seed), "seed {seed} changed between runs");
             }
+        }
+    }
+
+    #[test]
+    fn deep_caverns_have_cold_seeps_on_their_floors() {
+        for seed in [42, 7, 314] {
+            let grid = generated_world(seed);
+            let all = (0..grid.width).flat_map(|x| (0..grid.height).map(move |y| (x, y)));
+            let seeps: Vec<_> = all
+                .filter(|(x, y)| {
+                    let tile = grid.tile(*x, *y);
+                    tile.ch4 >= 2.5 && tile.terrain_flags & flags::COLD_VENT != 0
+                })
+                .collect();
+            assert!((3..60).contains(&seeps.len()), "{} seeps", seeps.len());
+            assert!(
+                seeps
+                    .iter()
+                    .all(|(x, y)| grid.tile(*x, y + 1).kind.is_solid())
+            );
         }
     }
 
