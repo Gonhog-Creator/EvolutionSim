@@ -910,89 +910,19 @@ mod tests {
     #[ignore = "measurement"]
     fn currents_trial() {
         use crate::analytics::AnalyticsData;
-        use crate::components::{CreaturePartTextures, CreatureTextures, FoodTextures, Plant};
+        use crate::components::Plant;
         use crate::ledger::{Ledger, Pool};
         use crate::lineage::Lineage;
-        use crate::sim::{OceanPhase, SimRng, SimulationPlugin};
-        use crate::state::{SimLog, SimStats, SystemTimings};
-        use crate::world::{LightGrid, SignalGrid};
-        use bevy::ecs::system::RunSystemOnce;
-        use bevy::time::{TimePlugin, TimeUpdateStrategy};
-        use rand_chacha::ChaCha8Rng;
-        use std::time::Duration;
+        use crate::state::SimStats;
         let on = |name: &str| std::env::var(name).as_deref() == Ok("1");
         let number = |name: &str, other: u64| {
             std::env::var(name).map_or(other, |v| v.parse::<u64>().unwrap())
         };
         let (seed, minutes) = (number("SEED", 42), number("MINUTES", 10));
         let rule = u8::from(on("CURRENTS"));
-        let mut settings = Settings::default();
-        settings.simulation.seed = seed;
-        let sim = &settings.simulation;
-        let (w, h) = (sim.world_tiles_width, sim.world_tiles_height);
+        let mut app = crate::testing::generated_ocean(seed);
+        let sim = &app.world().resource::<Settings>().simulation;
         let world = Vec2::new(sim.world_width, sim.world_height);
-        let mut app = App::new();
-        app.add_plugins((TimePlugin, SimulationPlugin, crate::plants::PlantsPlugin))
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
-            .insert_resource(Time::<Fixed>::from_hz(60.0))
-            .insert_resource(State::new(AppState::InGame))
-            .insert_resource(crate::world_gen::generate_basin(seed, w, h))
-            .insert_resource(LightGrid::new(w, h))
-            .insert_resource(SignalGrid::new(w, h))
-            .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))
-            .insert_resource(settings)
-            .insert_resource(SimSpeed(1.0))
-            .insert_resource(Currents::new(on("CURRENTS")))
-            .insert_resource(crate::jointed::JointedWorld(on("JOINTED")))
-            .insert_resource(crate::budget::RealEnergy(on("ENERGY")))
-            .insert_resource(FoodTextures {
-                plant: default(),
-                meat: default(),
-                meat_decay: default(),
-                spore: default(),
-            })
-            .insert_resource(CreatureTextures {
-                body: default(),
-                segment: default(),
-                tail: default(),
-                fin: default(),
-                microbe: default(),
-                microbe_phototroph: default(),
-                microbe_chemotroph: default(),
-            })
-            .init_resource::<CreaturePartTextures>()
-            .init_resource::<crate::components::PlantTextures>()
-            .init_resource::<Assets<Mesh>>()
-            .init_resource::<Assets<ColorMaterial>>()
-            .init_resource::<Paused>()
-            .init_resource::<SystemTimings>()
-            .init_resource::<AnalyticsData>()
-            .init_resource::<SimStats>()
-            .init_resource::<SimLog>()
-            .init_resource::<Ledger>()
-            .init_resource::<crate::state::PerformanceMetrics>()
-            .init_resource::<crate::state::TestScenarioMode>()
-            .init_resource::<crate::save::LoadedFromSave>()
-            .add_systems(
-                FixedUpdate,
-                (
-                    crate::world::step_world_physics,
-                    drift_system,
-                    crate::world::update_light_grid,
-                    crate::world::step_signals,
-                )
-                    .chain()
-                    .in_set(OceanPhase::Water),
-            );
-        app.world_mut()
-            .run_system_once(crate::sim::spawn_initial_microbes)
-            .unwrap();
-        app.world_mut()
-            .run_system_once(crate::plants::spawn_plants)
-            .unwrap();
-        app.update();
-        let tick = app.world().resource::<Time<Fixed>>().timestep();
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(tick));
 
         // Where each animal and spore was first and last seen, and for how long.
         type Track = (Vec2, Vec2, u32);

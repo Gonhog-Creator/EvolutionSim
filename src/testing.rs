@@ -94,3 +94,90 @@ pub fn assert_no_orphans(world: &mut World) {
         problems.join("\n  ")
     );
 }
+
+/// A generated ocean filled the way the game fills it, with its real water and
+/// an energy ledger. CURRENTS, JOINTED, ENERGY and MICROBES set to 1 turn on
+/// rules. One update is one fixed tick.
+pub fn generated_ocean(seed: u64) -> App {
+    use crate::analytics::AnalyticsData;
+    use crate::components::{CreaturePartTextures, CreatureTextures, FoodTextures};
+    use crate::config::Settings;
+    use crate::ledger::Ledger;
+    use crate::sim::{OceanPhase, SimRng, SimulationPlugin};
+    use crate::state::{AppState, Paused, SimLog, SimSpeed, SimStats, SystemTimings};
+    use crate::world::{LightGrid, SignalGrid};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::time::{TimePlugin, TimeUpdateStrategy};
+    use rand::SeedableRng;
+    use rand_chacha::ChaCha8Rng;
+    use std::time::Duration;
+    let on = |name: &str| std::env::var(name).as_deref() == Ok("1");
+    let mut settings = Settings::default();
+    settings.simulation.seed = seed;
+    let sim = &settings.simulation;
+    let (w, h) = (sim.world_tiles_width, sim.world_tiles_height);
+    let mut app = App::new();
+    app.add_plugins((TimePlugin, SimulationPlugin, crate::plants::PlantsPlugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
+        .insert_resource(Time::<Fixed>::from_hz(60.0))
+        .insert_resource(State::new(AppState::InGame))
+        .insert_resource(crate::world_gen::generate_basin(seed, w, h))
+        .insert_resource(LightGrid::new(w, h))
+        .insert_resource(SignalGrid::new(w, h))
+        .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))
+        .insert_resource(settings)
+        .insert_resource(SimSpeed(1.0))
+        .insert_resource(crate::currents::Currents::new(on("CURRENTS")))
+        .insert_resource(crate::jointed::JointedWorld(on("JOINTED")))
+        .insert_resource(crate::budget::RealEnergy(on("ENERGY")))
+        .insert_resource(crate::microbes::LivingMicrobes::new(on("MICROBES")))
+        .insert_resource(FoodTextures {
+            plant: default(),
+            meat: default(),
+            meat_decay: default(),
+            spore: default(),
+        })
+        .insert_resource(CreatureTextures {
+            body: default(),
+            segment: default(),
+            tail: default(),
+            fin: default(),
+            microbe: default(),
+            microbe_phototroph: default(),
+            microbe_chemotroph: default(),
+        })
+        .init_resource::<CreaturePartTextures>()
+        .init_resource::<crate::components::PlantTextures>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<ColorMaterial>>()
+        .init_resource::<Paused>()
+        .init_resource::<SystemTimings>()
+        .init_resource::<AnalyticsData>()
+        .init_resource::<SimStats>()
+        .init_resource::<SimLog>()
+        .init_resource::<Ledger>()
+        .init_resource::<crate::state::PerformanceMetrics>()
+        .init_resource::<crate::state::TestScenarioMode>()
+        .init_resource::<crate::save::LoadedFromSave>()
+        .add_systems(
+            FixedUpdate,
+            (
+                crate::world::step_world_physics,
+                crate::currents::drift_system,
+                crate::world::update_light_grid,
+                crate::world::step_signals,
+            )
+                .chain()
+                .in_set(OceanPhase::Water),
+        );
+    app.world_mut()
+        .run_system_once(crate::sim::spawn_initial_microbes)
+        .unwrap();
+    app.world_mut()
+        .run_system_once(crate::plants::spawn_plants)
+        .unwrap();
+    app.update();
+    let tick = app.world().resource::<Time<Fixed>>().timestep();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(tick));
+    app
+}
