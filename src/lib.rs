@@ -12,6 +12,7 @@ pub mod genome;
 pub mod jointed;
 pub mod journal;
 pub mod lab;
+pub mod ledger;
 pub mod lighting;
 pub mod lineage;
 pub mod microbes;
