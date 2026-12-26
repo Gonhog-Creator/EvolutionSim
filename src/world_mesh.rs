@@ -27,7 +27,8 @@ pub struct TerrainMaterial {
     /// One visual kind id per tile. The shader derives smooth contours from it.
     #[texture(3, sample_type = "u_int")]
     pub tiles: Handle<Image>,
-    /// Water colour per tile, extended under solids.
+    /// Water colour per tile, extended under solids. Alpha is the distance to
+    /// open water or air in sixteenths of a tile.
     #[texture(4)]
     #[sampler(5)]
     pub tint: Handle<Image>,
@@ -202,6 +203,24 @@ pub struct TerrainMaps {
     next_update: f32,
     /// Bumped on every upload so that dependants can refresh.
     pub(crate) uploads: u32,
+}
+
+impl TerrainMaps {
+    /// Uniform neutral light, for previews without a world.
+    pub fn even(images: &mut Assets<Image>) -> Self {
+        // Square-root encoding of 1.0 on a 0..2 range.
+        let image = Image::new_fill(
+            Extent3d::default(),
+            TextureDimension::D2,
+            &[180, 180, 180, 255],
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::default(),
+        );
+        Self {
+            light: images.add(image),
+            ..default()
+        }
+    }
 }
 
 /// Seconds of real time between light map uploads.
@@ -496,15 +515,31 @@ fn water_tint(grid: &WorldGrid) -> Vec<u8> {
             own
         }
     });
+    let mut inside: Vec<f32> = (0..w * h)
+        .map(|i| {
+            if is_opaque(grid.tile(i % w, i / w).kind) {
+                f32::MAX
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    sweep(w, h, &mut inside, |_, own, other| own.min(other + 1.0));
+    let inside = blur(
+        w,
+        h,
+        &inside.iter().map(|d| d.min(15.0)).collect::<Vec<_>>(),
+    );
     let mut colors: Vec<Vec3> = field.into_iter().map(|(_, c)| c).collect();
     for _ in 0..4 {
         colors = blur(w, h, &colors);
     }
     colors
         .iter()
-        .flat_map(|c| {
+        .zip(&inside)
+        .flat_map(|(c, depth)| {
             let [r, g, b] = (*c * 255.0).to_array().map(|v| v.round() as u8);
-            [r, g, b, 255]
+            [r, g, b, (depth * 16.0).round() as u8]
         })
         .collect()
 }
