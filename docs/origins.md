@@ -72,7 +72,7 @@ On return, show **new arrivals**, **families with surviving grandchildren**, **e
 | Movement | Passive drift, plus swimming in a straight line with random turns. |
 | Sensing | A cell compares its income now with its income over the last two seconds, and turns sooner when it falls. It never reads where food is. |
 | Accidents | Every cell has a fixed 1 in 400 chance per second of dying. This stands in for causes the model leaves out. |
-| Chance | Luck comes from the world seed, the cell's ID and its age. Entity order does not matter, and a loaded ocean continues exactly. |
+| Chance | Luck comes from the world seed, the cell's ID and its age. Who divides when places are short does not depend on entity order, and a loaded ocean continues exactly. |
 
 **Do they respond to selection?** Sixteen closed chambers with lit water over two nutrient vents ran for an hour each. In the control, cells live on the genes of an unrelated random cell while their own genes mutate and pass on. The primary measure, the share of the budget spent on absorbing nutrients, was fixed after two pilot seeds and before these seeds ran. [Runner](../experiments/microbes/selection.py), [rows](../experiments/microbes/selection.csv).
 
@@ -90,9 +90,25 @@ The primary difference has a sign-test p of 0.00003. The population settled belo
 
 **Sensing lost ground.** It works in a steady gradient, as `sensing_its_own_income_carries_a_cell_uphill` shows. In this chamber it did not repay its share of the budget. This result covers one habitat and one set of prices.
 
-**In a full reef.** Three ten-minute seeds stayed populated with either kind of microbe, and new animals were still founded. Three seeds are too few to compare the two.
+**In a full reef.** Three ten-minute seeds stayed populated with either kind of microbe, and new animals were still founded. Three seeds are too few to compare the two. Four more seeds of each kind ran for 40 minutes, and all eight stayed populated. Lineages that divide early did not stop animals from being founded: arrivals ended at 29, 0, 7 and 1, against 23, 10, 21 and 53 with simple microbes.
 
-**Limits.** An animal founded by a microbe still gets a random genome, so evolved microbes do not yet become evolved animals. Founding needs 30 energy, and lineages that divide early rarely hold that much. New random cells keep arriving in the game, with 30 energy each from outside the model. Light growth needs no nutrients. Dead cells leave nothing behind. Cells do not yet stay together after division.
+**Limits.** An animal founded by a microbe still gets a random genome, so evolved microbes do not yet become evolved animals. Founding needs 30 energy, and lineages that divide early rarely hold that much. New random cells keep arriving in the game, with 30 energy each from outside the model. Light growth needs no nutrients. Dead cells leave nothing behind.
+
+### Colonies
+
+**"Microbes can form colonies" is a second switch on the same screen.** It adds a sixth gene, glue, which sets how often daughters stay attached. Attached cells share energy and move as one body. Its push is the sum of its members' pushes, so members that disagree cancel out. Its drag grows with its radius. Glue costs up to 0.01 energy per second, and cells with little glue sometimes let go.
+
+**Here, selection worked against attachment.** The same chambers ran with 16 new seeds. In the control only attachment was scrambled, and every other gene worked as inherited. The primary measure, the mean glue gene, was fixed before these seeds ran. [Rows](../experiments/microbes/colonies.csv).
+
+| Mean after 60 minutes | Start | Inherited glue | Control | Seeds up / down against control |
+|---|---:|---:|---:|---:|
+| **Glue gene** | 0.498 | 0.263 | 0.475 | 1 / 15 |
+| Share of cells attached | 0.226 | 0.124 | 0.260 | 2 / 14 |
+| Largest colony, cells | 2.0 | 2.3 | 2.6 | 2 / 8 |
+
+The primary difference has a sign-test p of 0.0005. Attached cells compete for the same tile and pay for glue. Nothing in the chamber hunts single cells, so staying together bought too little. This matches the plan to let simple forms remain successful. A rate was changed once, after pilots: cells first let go so quickly that pairs broke up long before their next division.
+
+A fair next test is a grazer that can only swallow small prey. In the main ocean, animals still eat attached and single cells alike. Cells in a colony may overlap, because only the distance to the mother is set at birth.
 
 ## Acceptance experiments
 

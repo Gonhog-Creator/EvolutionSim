@@ -3894,6 +3894,7 @@ mod tests {
                 .resource_mut::<Settings>()
                 .simulation
                 .population_cap = 300;
+            let patchy = std::env::var("REEF_PATCHY").as_deref() == Ok("1");
             let mut grid = app.world_mut().resource_mut::<WorldGrid>();
             for y in 0..120 {
                 for x in 0..120 {
@@ -3902,6 +3903,14 @@ mod tests {
                         t.temperature = if x < 60 { 12. } else { 26. };
                         t.nutrients = 0.65;
                         t.nutrient_regen = 0.018;
+                        // Patches three tiles wide with bare gaps between.
+                        // Total inflow is a quarter of the usual, so a grazed
+                        // patch takes about a minute to refill.
+                        if patchy {
+                            let rich = x % 6 < 3 && y % 6 < 3;
+                            t.nutrients = if rich { 1.0 } else { 0.0 };
+                            t.nutrient_regen = if rich { 0.018 } else { 0.0 };
+                        }
                         t.co2 = 3.;
                         if y >= 60 {
                             t.h2s = 3.;

@@ -55,6 +55,20 @@ Every seed still had at least 20 animals. Jointed populations were smaller, and 
 
 To repeat one seed, run the ignored `reef_trial` test with `REEF_JOINTED=1`. Six seeds run twice matched in every column apart from timing.
 
+**Swimming did not adapt.** Twenty-four closed reefs ran for 30 minutes, about ten generations, in three versions. Living animals' own genes were then tested alone in still water. In the main control, each animal swims with an unrelated random gait while its own gait genes mutate and pass on. The measure and test were fixed before the run. [Runner](../experiments/reef/jointed/adaptation.py), [rows](../experiments/reef/jointed/adaptation.csv).
+
+| Forward speed in still water, links per second | Founders | After 30 minutes |
+|---|---:|---:|
+| Heritable | 0.002 | 0.022 |
+| No gait mutation | 0.002 | -0.029 |
+| Scrambled gait | 0.001 | -0.004 |
+
+Heritable beat scrambled in 11 of 23 usable seeds, with a sign-test p of 1.0. Negative speed is tail first, and half of random gaits swim that way. One seed died out in the heritable runs, and one in the runs without mutation.
+
+Two follow-ups asked whether [faster founders leave more descendants](../experiments/reef/jointed/founders.py). They did not, with food everywhere (p 0.17) or with food in patches that can be emptied (p 0.95). Smaller founders did better with food everywhere (p 0.002), whether or not they swam with their own gait.
+
+**The bodies are too slow for swimming to pay.** Of 1,536 random founders, a typical one covers 0.6 world units per second and needs about half a minute to cross a tile. The fastest covers about 3. A typical stroke moves the body about 3% of its length, while fish commonly manage half a body length or more. The energy audit points the same way: over 90% of the reef's nutrient inflow was lost because the water was already full. Fix the stroke before repeating this test.
+
 **Limits.** All bodies have three links of equal mass, whatever their length. Animals do not collide with each other. Juveniles use adult mechanics and only look smaller. Larger animals swim proportionally faster because the model has no size-dependent time scale. Contact checks cover the four body points, not the skin between them. The brain feels its stroke and head rotation, but not each hinge. Fin and tail genes from the ordinary body plan have no effect on swimming.
 
 ## Decisions about biology

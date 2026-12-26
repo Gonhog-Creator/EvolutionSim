@@ -3762,7 +3762,9 @@ mod tests {
         use bevy::ecs::system::RunSystemOnce;
         let mut world = bare_world();
         load_world(&mut world, mapped_fixture_data(0.0));
-        world.insert_resource(LivingMicrobes::new(true));
+        let mut rule = LivingMicrobes::new(true);
+        rule.colonies = true;
+        world.insert_resource(rule);
         world.insert_resource(crate::world::LightGrid::new(120, 120));
         world.init_resource::<Time>();
         let step = |world: &mut World| {

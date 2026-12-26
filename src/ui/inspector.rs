@@ -513,6 +513,13 @@ fn draw_microbe(
             stat_row(ui, part, &format!("{:.0}%", share * 100.0));
         }
         stat_row(ui, "Divides at", &format!("{:.0} energy", build.divide));
+        if build.stick > 0.0 {
+            let chance = format!("{:.0}% of the time", build.stick * 100.0);
+            stat_row(ui, "Daughters stay", &chance);
+        }
+        if cell.colony != 0 {
+            stat_row(ui, "Colony", &format!("#{}", cell.colony));
+        }
     }
 }
 

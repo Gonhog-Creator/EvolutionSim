@@ -288,6 +288,7 @@ pub struct Survey {
     size: WorldSizePreset,
     jointed: bool,
     microbes: bool,
+    colonies: bool,
     layer: usize,
     preview: Option<(
         u64,
@@ -421,6 +422,11 @@ fn draw_survey(
                     .on_hover_text("Brains pull muscles on a three-part body, and water resistance moves it. Cannot be changed after the ocean is created.");
                 ui.checkbox(&mut survey.microbes, "Heritable microbes (experimental)")
                     .on_hover_text("Microbes have genes, pay for what they build, and can evolve to swim. Animals still start with random genes. Cannot be changed after the ocean is created.");
+                ui.add_enabled(
+                    survey.microbes,
+                    egui::Checkbox::new(&mut survey.colonies, "Microbes can form colonies"),
+                )
+                .on_hover_text("An inherited trait makes daughter cells stay attached. Attached cells share energy and move together.");
                 ui.add_space(20.);
                 ui.label("Hover over the survey to inspect a tile. The world starts paused.");
                 ui.add_space(12.);
@@ -443,6 +449,7 @@ fn draw_survey(
                     *scenario = crate::state::TestScenarioMode::None;
                     rule.0 = survey.jointed;
                     *living = crate::microbes::LivingMicrobes::new(survey.microbes);
+                    living.colonies = survey.microbes && survey.colonies;
                     next.set(AppState::InGame);
                 }
                 if ui.button("Back to home").clicked() {

@@ -15,6 +15,11 @@ Fixed after pilots on seeds 1 and 2 and before these seeds were run:
 * Primary test: inherit against scrambled, paired by seed, two-sided sign test
   at 0.05. Extinct runs are dropped and reported.
 * Everything else is descriptive.
+
+With --colonies, daughters may stay attached and the control is `stick`: only
+attachment is scrambled, and every other gene works as inherited. Fixed after
+pilots on seeds 1 and 2 and before seeds 201-216 were run: the primary measure
+is the mean glue gene at the last sample, with the same test.
 """
 import argparse
 import csv
@@ -25,13 +30,11 @@ from math import comb
 from pathlib import Path
 from statistics import mean, median
 
-ARMS = ("inherit", "scrambled")
-
-
 def run(job):
-    binary, arm, seed, minutes = job
+    binary, arm, seed, minutes, colonies = job
     env = dict(os.environ, MICROBE_SEEDS=str(seed), MICROBE_MINUTES=str(minutes),
-               MICROBE_CONTROL=arm)
+               MICROBE_CONTROL=arm,
+               MICROBE_COLONIES=str(int(colonies)))
     out = subprocess.run([binary, "microbe_trial", "--ignored", "--nocapture"], env=env,
                          capture_output=True, text=True, encoding="utf8")
     if out.returncode:
@@ -54,11 +57,18 @@ def main():
     parser.add_argument("--minutes", type=int, default=60)
     parser.add_argument("--seeds", default="101-116")
     parser.add_argument("--jobs", type=int, default=5)
+    parser.add_argument("--colonies", action="store_true")
     args = parser.parse_args()
+    control = "stick" if args.colonies else "scrambled"
+    arms = ("inherit", control)
+    keys = ["uptake", "light", "motor", "sense", "divide", "cells", "generation",
+            "roots", "starved", "accidents", "divisions", "refused"]
+    if args.colonies:
+        keys = ["stick", "attached", "mean_colony", "largest_colony"] + keys
     first, last = map(int, args.seeds.split("-"))
     seeds = range(first, last + 1)
     binary = str(Path(args.binary).resolve())
-    jobs = [(binary, arm, seed, args.minutes) for seed in seeds for arm in ARMS]
+    jobs = [(binary, arm, seed, args.minutes, args.colonies) for seed in seeds for arm in arms]
     with ThreadPoolExecutor(args.jobs) as pool:
         rows = [r for group in pool.map(run, jobs) for r in group]
     with open(args.output, "w", newline="") as f:
@@ -67,16 +77,15 @@ def main():
         writer.writerows(rows)
     at = {(r["arm"], int(r["seed"]), int(r["minute"])): r for r in rows}
     alive = [s for s in seeds
-             if all(int(at[a, s, args.minutes]["cells"]) for a in ARMS)]
+             if all(int(at[a, s, args.minutes]["cells"]) for a in arms)]
     print(f"{len(alive)} of {len(seeds)} seeds alive in both arms")
-    for key in ("uptake", "light", "motor", "sense", "divide", "cells", "generation",
-                "roots", "starved", "accidents", "divisions", "refused"):
+    for key in keys:
         start, one, two = ([float(at[a, s, m][key]) for s in alive] for a, m in
                            (("inherit", 0), ("inherit", args.minutes),
-                            ("scrambled", args.minutes)))
+                            (control, args.minutes)))
         gap = [a - b for a, b in zip(one, two)]
         print(f"{key}: start {mean(start):.3f}, inherit {mean(one):.3f}, "
-              f"scrambled {mean(two):.3f}, median gap {median(gap):.3f}; {sign_test(gap)}")
+              f"{control} {mean(two):.3f}, median gap {median(gap):.3f}; {sign_test(gap)}")
 
 
 if __name__ == "__main__":
