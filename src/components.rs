@@ -2,8 +2,10 @@ use bevy::prelude::*;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
+use crate::budget::Budget;
 use crate::creature_ai::{NeuralOutputs, SensorArray, SteeringOutput};
 use crate::genome::{BodyPlan, FoodType, Genome, Phenotype, derive_diet};
+use crate::ledger::{Meter, Pool};
 use crate::neat::NeatGenome;
 use crate::neural::Brain;
 
@@ -994,6 +996,18 @@ pub fn pigment([dark, warm, mirror]: [f32; 3]) -> Color {
     Color::srgb(c.x, c.y, c.z)
 }
 impl CreatureBundle {
+    /// Turn part of the starting energy into the newborn's body, where the
+    /// world's energy rule asks for one.
+    pub(crate) fn bind_tissue(&mut self, budget: &Budget, meter: &mut Meter) {
+        if budget.real() {
+            let body = budget.body(self.phenotype.0.size, &self.juvenile);
+            let before = self.energy.current;
+            self.energy.current -= body;
+            meter.change(Pool::Animal, "newborn body", before, self.energy.current);
+            meter.change(Pool::Tissue, "newborn body", 0., body);
+        }
+    }
+
     pub fn new(
         position: Vec2,
         genome: Genome,

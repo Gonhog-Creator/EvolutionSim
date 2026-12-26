@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::analytics::{AnalyticsData, BrainComplexityCounts};
 use crate::biomes::Biome;
+use crate::budget::{Budget, RealEnergy};
 use crate::components::*;
 use crate::config::Settings;
 use crate::creature_ai::{
@@ -354,6 +355,7 @@ impl Plugin for SimulationPlugin {
             .init_resource::<NeatSpeciation>()
             .init_resource::<MicrobeRespawnTimer>()
             .init_resource::<crate::jointed::JointedWorld>()
+            .init_resource::<RealEnergy>()
             .init_resource::<crate::microbes::LivingMicrobes>()
             .insert_resource(crate::neat::BrainLevelUnlock::default_progression())
             .add_systems(
@@ -777,7 +779,7 @@ pub struct FamilyAuditRecord {
 }
 
 pub fn forage_system(
-    mut meter: Meter,
+    (mut meter, budget): (Meter, Budget),
     mut commands: Commands,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
@@ -939,17 +941,6 @@ pub fn forage_system(
                     }
                     let creature_visual = 8.0 * phenotype.0.size;
                     let size_ratio = (creature_visual / bud.base_size).clamp(0.1, 2.0);
-                    let drain = (EAT_RATE * size_ratio * eat_effort * dt).min(bud.remaining);
-                    let before = bud.remaining;
-                    bud.remaining -= drain;
-                    meter.change(
-                        if bud.is_meat { Meat } else { Bud },
-                        "grazing",
-                        before,
-                        bud.remaining,
-                    );
-                    ate_this_frame = true;
-
                     // Efficiency modifier based on dietary lock.
                     let efficiency = if outside_mask {
                         0.1
@@ -962,10 +953,22 @@ pub fn forage_system(
                     } else {
                         1.0
                     };
+                    let [haste, kept] = budget.bite(efficiency, bud.is_meat);
+                    let drain =
+                        (EAT_RATE * size_ratio * eat_effort * dt * haste).min(bud.remaining);
+                    let before = bud.remaining;
+                    bud.remaining -= drain;
+                    meter.change(
+                        if bud.is_meat { Meat } else { Bud },
+                        "grazing",
+                        before,
+                        bud.remaining,
+                    );
+                    ate_this_frame = true;
 
-                    let gained = drain * efficiency;
+                    let gained = drain * kept;
                     // Mineralize part of unassimilated plant matter where grazed.
-                    if !bud.is_meat && efficiency < 1. {
+                    if (budget.real() || !bud.is_meat) && kept < 1. {
                         let (x, y) = grid.world_to_tile(bud_pos.0, world_width, world_height);
                         let tile = grid.tile_mut(x, y);
                         if tile.kind.is_water() {
@@ -1034,14 +1037,6 @@ pub fn forage_system(
                         if !attempting {
                             continue;
                         }
-                        let consumed =
-                            (NUTRIENT_DRAIN * dt * phenotype.0.metabolism * 5.0 * eat_effort)
-                                .min(microbe_energy.current);
-                        let before = microbe_energy.current;
-                        microbe_energy.current -= consumed;
-                        meter.change(Microbial, "grazing", before, microbe_energy.current);
-                        ate_this_frame = true;
-
                         let efficiency = if microbe_outside_mask {
                             0.1
                         } else if let Some(dominant) = lock.dominant_type {
@@ -1053,9 +1048,28 @@ pub fn forage_system(
                         } else {
                             1.0
                         };
+                        // Old worlds credit three times what the cell loses.
+                        // Real ones take three times as much instead.
+                        let [haste, kept] = budget.bite(efficiency, true);
+                        let (speed, worth) = if budget.real() {
+                            (haste * FORAGE_RATE, 1.0)
+                        } else {
+                            (1.0, FORAGE_RATE)
+                        };
+                        let consumed = (NUTRIENT_DRAIN
+                            * dt
+                            * phenotype.0.metabolism
+                            * 5.0
+                            * eat_effort
+                            * speed)
+                            .min(microbe_energy.current);
+                        let before = microbe_energy.current;
+                        microbe_energy.current -= consumed;
+                        meter.change(Microbial, "grazing", before, microbe_energy.current);
+                        ate_this_frame = true;
 
-                        let gained = consumed * FORAGE_RATE * efficiency;
-                        meter.meal(Microbial, &energy, consumed * FORAGE_RATE, gained);
+                        let gained = consumed * worth * kept;
+                        meter.meal(Microbial, &energy, consumed * worth, gained);
                         energy.current = (energy.current + gained).min(energy.max * 2.0);
                         stats.nutrients_eaten += gained;
                         gained_nutrient += gained;
@@ -1107,13 +1121,6 @@ pub fn forage_system(
                         }
                         continue 'forager;
                     }
-                    let consumed =
-                        (NUTRIENT_DRAIN * dt * phenotype.0.metabolism).min(tile.nutrients);
-                    let before = tile.nutrients;
-                    tile.nutrients -= consumed;
-                    meter.change(Nutrient, "forage", before, tile.nutrients);
-                    ate_this_frame = true;
-
                     let efficiency = if nutrient_outside_mask {
                         0.1
                     } else if let Some(dominant) = lock.dominant_type {
@@ -1125,8 +1132,15 @@ pub fn forage_system(
                     } else {
                         1.0
                     };
+                    let [haste, kept] = budget.bite(efficiency, false);
+                    let consumed =
+                        (NUTRIENT_DRAIN * dt * phenotype.0.metabolism * haste).min(tile.nutrients);
+                    let before = tile.nutrients;
+                    tile.nutrients -= consumed;
+                    meter.change(Nutrient, "forage", before, tile.nutrients);
+                    ate_this_frame = true;
 
-                    let gained = consumed * TILE_FORAGE_RATE * efficiency;
+                    let gained = consumed * TILE_FORAGE_RATE * kept;
                     meter.meal(Nutrient, &energy, consumed * TILE_FORAGE_RATE, gained);
                     energy.current = (energy.current + gained).min(energy.max * 2.0);
                     stats.nutrients_eaten += gained;
@@ -1463,7 +1477,7 @@ impl ReproductionSnapshot {
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn reproduction_system(
-    mut meter: Meter,
+    (mut meter, budget): (Meter, Budget),
     mut commands: Commands,
     mut rng: ResMut<SimRng>,
     settings: Res<Settings>,
@@ -1765,7 +1779,7 @@ pub fn reproduction_system(
         analytics
             .journal
             .child(lineage, grid.tile(x, y).biome, origin);
-        let child_bundle = CreatureBundle::new(
+        let mut child_bundle = CreatureBundle::new(
             spawn_pos,
             child_genome,
             &mut rng.0,
@@ -1774,6 +1788,7 @@ pub fn reproduction_system(
         );
         let birth_energy = child_bundle.energy.current;
         meter.credit(Animal, "offspring", 0., action.endowment, birth_energy);
+        child_bundle.bind_tissue(&budget, &mut meter);
         commands
             .spawn((
                 CreatureBundle {
@@ -1982,7 +1997,7 @@ fn founder_fallback_position(
 }
 
 pub fn microbe_system(
-    mut meter: Meter,
+    (mut meter, budget): (Meter, Budget),
     mut commands: Commands,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
@@ -2368,7 +2383,7 @@ pub fn microbe_system(
                     supp.last_regular = Some(supp.tick);
                 }
 
-                let founder = CreatureBundle::new(
+                let mut founder = CreatureBundle::new(
                     spawn_pos,
                     genome,
                     &mut rng.0,
@@ -2382,6 +2397,7 @@ pub fn microbe_system(
                     microbe_charge,
                     founder.energy.current,
                 );
+                founder.bind_tissue(&budget, &mut meter);
                 CreatureBundle { lineage, ..founder }
             },
             DespawnOnExit(AppState::InGame),
@@ -2505,7 +2521,7 @@ pub fn microbe_system(
 }
 
 pub fn death_system(
-    mut meter: Meter,
+    (mut meter, budget): (Meter, Budget),
     mut commands: Commands,
     mut stats: ResMut<SimStats>,
     mut log: ResMut<SimLog>,
@@ -2521,12 +2537,13 @@ pub fn death_system(
             &CreaturePhenotype,
             &SpeciesId,
             &crate::lineage::Lineage,
+            &JuvenileState,
         ),
         With<Creature>,
     >,
 ) {
     let _start = std::time::Instant::now();
-    for (entity, energy, age, health, phenotype, species_id, line) in query.iter() {
+    for (entity, energy, age, health, phenotype, species_id, line, growth) in query.iter() {
         if energy.current <= 0.0 || age.0 >= MAX_AGE || health.current <= 0.0 {
             analytics.families.death(*line, stats.elapsed);
             let reason = if health.current <= 0.0 {
@@ -2564,17 +2581,19 @@ pub fn death_system(
             // body plan segments, position, and velocity. We remove the Creature
             // marker so other systems stop processing it, and add a Corpse
             // component so corpse_system can handle sinking + decay into meat.
-            // Starved creatures have no remaining energy to become meat.
-            let meat_energy = if energy.current <= 0.0 {
-                0.0
+            // Where bodies are made of tissue, even a starved one leaves its body.
+            // Older worlds multiply the reserve and leave nothing of the starved.
+            let reserve = energy.current.max(0.);
+            let body = budget.body(phenotype.0.size, growth);
+            let (scaled, meat_energy) = if budget.real() {
+                (reserve + body, reserve + body)
+            } else if energy.current <= 0.0 {
+                (0.0, 0.0)
             } else {
-                (energy.current * MEAT_ENERGY_MULTIPLIER).max(15.0)
+                let scaled = reserve * MEAT_ENERGY_MULTIPLIER;
+                (scaled, scaled.max(15.0))
             };
-            meter.death(
-                energy.current,
-                energy.current.max(0.) * MEAT_ENERGY_MULTIPLIER,
-                meat_energy,
-            );
+            meter.death(energy.current, body, scaled, meat_energy);
             let creature_visual = 8.0 * phenotype.0.size;
 
             commands.entity(entity).remove::<Creature>().insert(Corpse {
@@ -2625,7 +2644,7 @@ pub fn meat_fall_system(
 
 /// Corpses sink slowly if large, float if small. After decay time, convert to meat.
 pub fn corpse_system(
-    mut meter: Meter,
+    (mut meter, budget): (Meter, Budget),
     mut commands: Commands,
     time: Res<Time>,
     settings: Res<Settings>,
@@ -2681,7 +2700,8 @@ pub fn corpse_system(
             let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
             if tx < grid.width && ty < grid.height {
                 let tile = grid.tile_mut(tx, ty);
-                if tile.kind.is_water() {
+                // The meat already holds everything, so real worlds add nothing.
+                if tile.kind.is_water() && !budget.real() {
                     let deposit = corpse.meat_energy * DECOMPOSITION_NUTRIENT_FRACTION * 0.5 / 50.0;
                     let before = tile.nutrients;
                     tile.nutrients = (tile.nutrients + deposit).min(1.0);
@@ -2825,14 +2845,26 @@ pub fn meat_decay_system(
 /// Tick juvenile development forward. Once `elapsed >= period` the mature
 /// factor saturates at 1.0; we still keep advancing `elapsed` so saved
 /// trajectories stay deterministic and easy to inspect.
+/// Where bodies are made of tissue, growing costs what is added plus the
+/// overhead of building it.
 pub fn juvenile_growth_system(
+    (mut meter, budget): (Meter, Budget),
     time: Res<Time>,
-    mut query: Query<&mut JuvenileState, With<Creature>>,
+    mut query: Query<(&mut JuvenileState, &CreaturePhenotype, &mut Energy), With<Creature>>,
 ) {
     let dt = time.delta_secs();
-    for mut juv in query.iter_mut() {
+    for (mut juv, phenotype, mut energy) in query.iter_mut() {
         if juv.elapsed < juv.period {
+            let size = phenotype.0.size;
+            let old = budget.body(size, &juv);
             juv.elapsed = (juv.elapsed + dt).min(juv.period);
+            if budget.real() {
+                let new = budget.body(size, &juv);
+                let before = energy.current;
+                energy.current -= (new - old) * (1.0 + REPRO_OVERHEAD);
+                meter.change(Animal, "growth", before, energy.current);
+                meter.change(Tissue, "growth", old, new);
+            }
         }
     }
 }
@@ -4038,6 +4070,7 @@ mod tests {
                 }
             }
             let mut rng = StdRng::seed_from_u64(seed);
+            let real_energy = std::env::var("REEF_ENERGY").as_deref() == Ok("1");
             for i in 0..64 {
                 let pos = Vec2::new((i % 8) as f32 * 70. - 245., (i / 8) as f32 * 50. - 175.);
                 let genome = Genome::from_rng(&mut rng);
@@ -4054,6 +4087,10 @@ mod tests {
                     .imported();
                 let root = animal.lineage.root;
                 let founder_energy = animal.energy.current;
+                if real_energy {
+                    animal.energy.current -=
+                        crate::budget::tissue(animal.phenotype.0.size, &animal.juvenile);
+                }
                 app.world_mut().spawn(animal);
                 let mut audit = app.world_mut().resource_mut::<FamilyAudit>();
                 let rec = audit.families.entry(root).or_default();
@@ -4070,6 +4107,7 @@ mod tests {
             if std::env::var("REEF_LEDGER").as_deref() == Ok("1") {
                 app.init_resource::<crate::ledger::Ledger>();
             }
+            app.insert_resource(RealEnergy(real_energy));
             if std::env::var("REEF_JOINTED").as_deref() == Ok("1") {
                 app.insert_resource(crate::jointed::JointedWorld(true));
             }

@@ -1,6 +1,6 @@
 //! Optional fixed-step audit. Insert Ledger::default() with SimulationPlugin.
 //! All amounts are in stored game units. A positive posting is a pool input.
-use crate::{components::*, sim, state::sim_active, world::WorldGrid};
+use crate::{budget::Budget, components::*, sim, state::sim_active, world::WorldGrid};
 use bevy::{ecs::system::SystemParam, prelude::*};
 use std::collections::BTreeMap;
 
@@ -13,9 +13,13 @@ pub enum Pool {
     Carcass,
     Spores,
     Nutrient,
+    /// Bound in living bodies. Empty unless `RealEnergy` is on.
+    Tissue,
 }
 use Pool::*;
-pub const POOLS: [Pool; 7] = [Animal, Microbial, Bud, Meat, Carcass, Spores, Nutrient];
+pub const POOLS: [Pool; 8] = [
+    Animal, Microbial, Bud, Meat, Carcass, Spores, Nutrient, Tissue,
+];
 pub const TOLERANCE: f64 = 1e-7;
 pub type Inventory = [f64; POOLS.len()];
 pub type Flows = BTreeMap<(Pool, &'static str), f64>;
@@ -173,7 +177,7 @@ impl Meter<'_> {
         }
     }
 
-    pub(crate) fn death(&mut self, current: f32, scaled: f32, meat: f32) {
+    pub(crate) fn death(&mut self, current: f32, tissue: f32, scaled: f32, meat: f32) {
         self.change(
             Animal,
             if current < 0. {
@@ -185,7 +189,10 @@ impl Meter<'_> {
             0.,
         );
         self.change(Carcass, "reserve", 0., current.max(0.));
-        self.change(Carcass, "multiplier", current.max(0.), scaled);
+        self.change(Tissue, "death", tissue, 0.);
+        self.change(Carcass, "tissue", 0., tissue);
+        self.rounding(Carcass, current.max(0.), tissue);
+        self.change(Carcass, "multiplier", current.max(0.) + tissue, scaled);
         self.change(Carcass, "minimum", scaled, meat);
     }
 
@@ -235,9 +242,20 @@ impl Water {
         self.rounding += raw as f64 - old as f64 - regen as f64 - transport as f64;
     }
 }
+#[allow(clippy::type_complexity)]
 #[derive(SystemParam)]
 struct Stocks<'w, 's> {
-    animals: Query<'w, 's, &'static Energy, With<Creature>>,
+    animals: Query<
+        'w,
+        's,
+        (
+            &'static Energy,
+            Option<&'static CreaturePhenotype>,
+            Option<&'static JuvenileState>,
+        ),
+        With<Creature>,
+    >,
+    budget: Budget<'w>,
     microbes: Query<'w, 's, &'static Energy, With<Microbe>>,
     food: Query<'w, 's, &'static FoodBud, Without<Inedible>>,
     corpses: Query<'w, 's, &'static Corpse>,
@@ -247,7 +265,12 @@ struct Stocks<'w, 's> {
 impl Stocks<'_, '_> {
     fn read(&self) -> Inventory {
         let mut a = [0.; POOLS.len()];
-        a[Animal as usize] = self.animals.iter().map(|x| x.current as f64).sum();
+        for (energy, body, growth) in &self.animals {
+            a[Animal as usize] += energy.current as f64;
+            if let (Some(body), Some(growth)) = (body, growth) {
+                a[Tissue as usize] += self.budget.body(body.0.size, growth) as f64;
+            }
+        }
         a[Microbial as usize] = self.microbes.iter().map(|x| x.current as f64).sum();
         for b in &self.food {
             a[if b.is_meat { Meat } else { Bud } as usize] += b.remaining as f64;
@@ -324,7 +347,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decay_balances_seven_pools_and_excludes_stale_energy() {
+    fn decay_balances_every_pool_and_excludes_stale_energy() {
         let mut app = App::new();
         app.init_resource::<Ledger>()
             .insert_resource(WorldGrid::new(120, 120))
@@ -388,8 +411,8 @@ mod tests {
         app.update();
         let l = app.world().resource::<Ledger>();
         l.assert_balanced();
-        assert_eq!(l.start, [12., 12., 4., 4., 20., 8., 0.99_f32 as f64]);
-        assert_eq!(l.end, [12., 12., 4., 20., 0., 8., 1.]);
+        assert_eq!(l.start, [12., 12., 4., 4., 20., 8., 0.99_f32 as f64, 0.]);
+        assert_eq!(l.end, [12., 12., 4., 20., 0., 8., 1., 0.]);
         assert!(l.flows[&(Nutrient, "capacity")] < 0.);
     }
 
