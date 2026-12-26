@@ -561,6 +561,7 @@ impl Genome {
         std::array::from_fn(|i| self.bytes[OFF_GAIT + i])
     }
 
+    /// For tests and controlled experiments only.
     #[cfg(test)]
     pub(crate) fn set_gait_bytes(&mut self, bytes: [u8; GAIT_BYTES]) {
         self.bytes[OFF_GAIT..OFF_GAIT + GAIT_BYTES].copy_from_slice(&bytes);

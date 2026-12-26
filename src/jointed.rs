@@ -135,6 +135,15 @@ impl JointedBody {
         }
     }
 
+    /// Swim with another animal's skeleton and rhythm. Used by experiments
+    /// that separate what an animal inherits from what it does.
+    #[cfg(test)]
+    pub(crate) fn with_gait_of(&self, genome: &Genome) -> Self {
+        let mut body = Self::new(genome, self.body.angles[2]);
+        body.unit = self.unit;
+        body
+    }
+
     pub fn pose(&self) -> Pose {
         Pose {
             angles: self.body.angles,
@@ -222,6 +231,46 @@ fn points(body: &Swimmer, unit: f32) -> [Vec2; 4] {
     centered
         .joints()
         .map(|[x, y]| Vec2::new(x as f32, y as f32) * unit)
+}
+
+/// How a genome swims alone in open, still water with no brain.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SwimTrial {
+    /// Links per second toward the head. Negative means tail first.
+    pub speed: f64,
+    /// Energy per second for a body of size 1.
+    pub cost: f64,
+    /// Head rotation in radians per second when only the left side pulls.
+    pub turn: f64,
+}
+
+impl SwimTrial {
+    /// Five seconds to settle, then twenty measured, for each test.
+    pub fn run(genome: &Genome) -> Self {
+        let measure = |left: f64, right: f64| {
+            let mut body = JointedBody::new(genome, 0.0);
+            for _ in 0..300 {
+                body.stroke(left, right);
+            }
+            let (x, y, angle) = (body.body.x, body.body.y, body.body.angles[2]);
+            let (mut cost, mut facing) = (0.0, [0.0; 2]);
+            for _ in 0..1200 {
+                cost += body.stroke(left, right);
+                let (sin, cos) = body.body.angles[2].sin_cos();
+                facing = [facing[0] + cos, facing[1] + sin];
+            }
+            let length = facing[0].hypot(facing[1]).max(1e-9);
+            let ahead = ((body.body.x - x) * facing[0] + (body.body.y - y) * facing[1]) / length;
+            [
+                ahead / 20.0,
+                cost / 20.0,
+                (body.body.angles[2] - angle) / 20.0,
+            ]
+        };
+        let [speed, cost, _] = measure(1.0, 1.0);
+        let [_, _, turn] = measure(1.0, 0.0);
+        Self { speed, cost, turn }
+    }
 }
 
 /// One bit per body point inside rock or air.
@@ -533,6 +582,27 @@ mod tests {
         assert!(moving.body.vx.hypot(moving.body.vy) > 0.01);
         assert_eq!(run(&mut moving, RELAXED, 1200).1, 0.0);
         assert!(moving.body.vx.hypot(moving.body.vy) < 1e-4);
+    }
+
+    #[test]
+    fn still_water_trial_separates_good_reversed_and_absent_strokes() {
+        let ahead = SwimTrial::run(&genome());
+        assert!(ahead.speed > 0.1 && ahead.cost > 0.0 && ahead.turn > 0.0);
+        // Three quarters of a turn of lag runs the same wave backwards.
+        let mut reversed = genome();
+        let mut bytes = reversed.gait_bytes();
+        bytes[10] = 192;
+        reversed.set_gait_bytes(bytes);
+        assert!(SwimTrial::run(&reversed).speed < -0.1);
+        // Muscles pulling together make no headway.
+        bytes[10] = 0;
+        reversed.set_gait_bytes(bytes);
+        assert!(SwimTrial::run(&reversed).speed.abs() < 0.03);
+        bytes[8] = 0;
+        bytes[9] = 0;
+        reversed.set_gait_bytes(bytes);
+        let limp = SwimTrial::run(&reversed);
+        assert_eq!((limp.speed, limp.cost, limp.turn), (0.0, 0.0, 0.0));
     }
 
     #[test]

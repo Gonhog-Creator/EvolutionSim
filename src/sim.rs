@@ -3612,6 +3612,157 @@ mod tests {
         }
     }
 
+    /// Gait bytes by animal ID, for the frozen control.
+    #[derive(Resource, Default)]
+    struct GaitRecords(HashMap<u64, [u8; 12]>);
+
+    /// Undo gait mutations at birth but keep crossover: each byte becomes the
+    /// parental value closest to the one drawn.
+    fn freeze_gaits(
+        mut records: ResMut<GaitRecords>,
+        mut young: Query<(&crate::lineage::Lineage, &mut CreatureGenome), Added<CreatureGenome>>,
+    ) {
+        for (line, mut genome) in &mut young {
+            let mut bytes = genome.0.gait_bytes();
+            let parents: Vec<_> = [line.parent, line.mate]
+                .iter()
+                .filter_map(|id| records.0.get(id).copied())
+                .collect();
+            for (i, byte) in bytes.iter_mut().enumerate() {
+                if let Some(old) = parents
+                    .iter()
+                    .map(|p| p[i])
+                    .min_by_key(|old| old.abs_diff(*byte))
+                {
+                    *byte = old;
+                }
+            }
+            genome.0.set_gait_bytes(bytes);
+            records.0.insert(line.id, bytes);
+        }
+    }
+
+    /// Give each animal the random gait of an unrelated genome. Its own gait
+    /// genes still mutate and pass on, but nothing can select them.
+    fn scramble_gaits(
+        mut young: Query<
+            (&crate::lineage::Lineage, &mut crate::jointed::JointedBody),
+            Added<crate::jointed::JointedBody>,
+        >,
+    ) {
+        for (line, mut body) in &mut young {
+            let mut rng = StdRng::seed_from_u64(pulse_rank(line.id));
+            *body = body.with_gait_of(&Genome::from_rng(&mut rng));
+        }
+    }
+
+    fn control_gaits(app: &mut App, control: &str) {
+        use crate::jointed::attach_bodies;
+        let set = OceanPhase::Animals;
+        match control {
+            "" | "heritable" => {}
+            "frozen" => {
+                app.init_resource::<GaitRecords>()
+                    .add_systems(FixedUpdate, freeze_gaits.before(attach_bodies).in_set(set));
+            }
+            "scrambled" => {
+                app.add_systems(
+                    FixedUpdate,
+                    scramble_gaits
+                        .after(attach_bodies)
+                        .before(rebuild_spatial_hash)
+                        .in_set(set),
+                );
+            }
+            other => panic!("unknown REEF_GAIT {other}"),
+        }
+    }
+
+    /// Still-water performance of every living animal's own genes.
+    fn print_swimmers(app: &mut App, seed: u64, minute: usize) {
+        use rayon::prelude::*;
+        let world = app.world_mut();
+        let mut animals: Vec<_> = world
+            .query_filtered::<(&crate::lineage::Lineage, &CreatureGenome), With<Creature>>()
+            .iter(world)
+            .map(|(line, genome)| (*line, genome.0.clone()))
+            .collect();
+        animals.sort_unstable_by_key(|(line, _)| line.id);
+        let rows: Vec<_> = animals
+            .par_iter()
+            .map(|(line, genome)| {
+                let t = crate::jointed::SwimTrial::run(genome);
+                let genes = genome.gait_bytes().map(|b| b.to_string()).join(" ");
+                format!(
+                    "swim,{seed},{minute},{},{},{},{:.5},{:.5},{:.5},{:.3},{genes}",
+                    line.id,
+                    line.root,
+                    line.generation,
+                    t.speed,
+                    t.cost,
+                    t.turn,
+                    genome.decode().size
+                )
+            })
+            .collect();
+        for row in rows {
+            println!("{row}");
+        }
+    }
+
+    #[test]
+    fn gait_controls_break_mutation_and_expression_separately() {
+        use crate::jointed::{JointedBody, JointedWorld, attach_bodies};
+        for control in ["heritable", "frozen", "scrambled"] {
+            let mut app = App::new();
+            app.insert_resource(JointedWorld(true))
+                .insert_resource(Settings::default())
+                .insert_resource(WorldGrid::new(120, 120))
+                .insert_resource(SpatialHash::new(SPATIAL_CELL_SIZE))
+                .insert_resource(crate::spatial::SensorSpatialHash::new(SPATIAL_CELL_SIZE))
+                .init_resource::<SystemTimings>()
+                .add_systems(FixedUpdate, (attach_bodies, rebuild_spatial_hash).chain());
+            control_gaits(&mut app, control);
+            let parent = Genome::from_rng(&mut StdRng::seed_from_u64(5));
+            let mut child = parent.clone();
+            let mut bytes = parent.gait_bytes();
+            bytes[0] = bytes[0].wrapping_add(20);
+            child.set_gait_bytes(bytes);
+            let spawn = |app: &mut App, genome: &Genome, id, parent| {
+                let line = crate::lineage::Lineage {
+                    id,
+                    root: 1,
+                    parent,
+                    ..default()
+                };
+                let entity = app
+                    .world_mut()
+                    .spawn((
+                        Creature,
+                        Position(Vec2::ZERO),
+                        CreatureGenome(genome.clone()),
+                        line,
+                    ))
+                    .id();
+                app.world_mut().run_schedule(FixedUpdate);
+                let genes = app
+                    .world()
+                    .get::<CreatureGenome>(entity)
+                    .unwrap()
+                    .0
+                    .gait_bytes();
+                (genes, app.world().get::<JointedBody>(entity).unwrap().gait)
+            };
+            let (old, _) = spawn(&mut app, &parent, 1, 0);
+            let (young, gait) = spawn(&mut app, &child, 2, 1);
+            assert_eq!(old, parent.gait_bytes(), "{control}");
+            let inherited = if control == "frozen" { &parent } else { &child };
+            assert_eq!(young, inherited.gait_bytes(), "{control}");
+            let own = JointedBody::new(inherited, 0.0).gait;
+            assert_eq!(gait == own, control != "scrambled", "{control}");
+        }
+    }
+
     #[test]
     #[ignore = "longitudinal chamber, see docs/ecology.md"]
     fn reef_trial() {
@@ -3779,6 +3930,16 @@ mod tests {
             if std::env::var("REEF_JOINTED").as_deref() == Ok("1") {
                 app.insert_resource(crate::jointed::JointedWorld(true));
             }
+            control_gaits(
+                &mut app,
+                std::env::var("REEF_GAIT").as_deref().unwrap_or(""),
+            );
+            let swim_every = std::env::var("REEF_SWIM")
+                .ok()
+                .map(|v| v.parse::<usize>().unwrap());
+            if swim_every.is_some() {
+                print_swimmers(&mut app, seed, 0);
+            }
             if std::env::var("REEF_SUPPLEMENTAL").as_deref() == Ok("1") {
                 app.insert_resource(SupplementalFounding::new(seed));
             }
@@ -3832,6 +3993,9 @@ mod tests {
                     }
                 }
                 times.sort_unstable();
+                if swim_every.is_some_and(|n| minute % n == 0) {
+                    print_swimmers(&mut app, seed, minute);
+                }
                 let world = app.world_mut();
                 let mut roots = std::collections::BTreeSet::new();
                 let mut n = 0;
