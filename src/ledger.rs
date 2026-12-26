@@ -112,6 +112,34 @@ impl Meter<'_> {
         self.change(pool, "capacity", raw, after);
     }
 
+    /// The cell combines income and three charges before touching its f32 reserve.
+    /// Replay only that arithmetic to price rounding, never use closing stock.
+    pub(crate) fn cell_budget(
+        &mut self,
+        start: f32,
+        dt: f32,
+        light_rate: f32,
+        uptake: f32,
+        costs: [f32; 3],
+    ) {
+        let Some(l) = &mut self.0 else { return };
+        let [upkeep, motor, glue] = costs;
+        let income = light_rate + uptake / dt;
+        let delta = (income - upkeep - motor - glue) * dt;
+        let seconds = f64::from(dt);
+        let light = f64::from(light_rate) * seconds;
+        let food = f64::from(uptake);
+        let [base, swim, stick] = costs.map(|cost| f64::from(cost) * seconds);
+        l.post(Microbial, "photosynthesis", light);
+        l.post(Microbial, "uptake", food);
+        l.post(Microbial, "upkeep", -base);
+        l.post(Microbial, "motor", -swim);
+        l.post(Microbial, "glue", -stick);
+        let exact = light + food - base - swim - stick;
+        l.post(Microbial, "rate rounding", f64::from(delta) - exact);
+        self.rounding(Microbial, start, delta);
+    }
+
     pub(crate) fn meal(&mut self, source: Pool, energy: &Energy, base: f32, gained: f32) {
         if let Some(l) = &mut self.0 {
             let cause = match source {
@@ -236,6 +264,14 @@ impl Stocks<'_, '_> {
         a
     }
 }
+// Small test chambers step once per Update rather than running the desktop schedule.
+#[cfg(test)]
+pub(crate) fn audit_chamber(app: &mut App) {
+    app.init_resource::<Ledger>()
+        .add_systems(PreUpdate, open)
+        .add_systems(PostUpdate, close);
+}
+
 fn open(mut l: ResMut<Ledger>, stocks: Stocks) {
     l.start = stocks.read();
     if l.tick == 0 {

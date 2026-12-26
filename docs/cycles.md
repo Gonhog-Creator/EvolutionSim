@@ -256,3 +256,121 @@ The Windows release checks used one temporary Cargo target. Formatting, locked a
 4. **Settle death once.** Decide whether tissue should fund the 4× multiplier and minimum. Allocate one reserve among meat, dissolved returns and loss, handle overspending, and carry pending corpses through restore.
 5. **Resolve spore semantics.** Separate lifetime from calories or charge a parent reserve. Test the expiry and germination boundary before assigning energy to new buds.
 6. **Reduce numerical drift.** Test higher-precision storage or a stored remainder for small exchanges and measure drift again before changing tolerances.
+
+## LEDGER-2 · Heritable microbes and colonies
+
+The desktop reef on `agent/integration` at `72340b8` failed on seed 42 at tick 1. Microbial stock went from 960 to 960.1622714996338. Grazing accounted for −0.04215240478515625. The missing **+0.2044239044189453** was cell production less costs. The same update withdrew nutrients without recording the debit.
+
+### What changed
+
+- **Income and costs** (`src/microbes.rs:480–490`, `src/ledger.rs:115–142`). Debit the actual tile change. Credit the cell's share of light and 12 energy per unit taken. Charge upkeep, motor and glue separately. Compute the rounding of the combined f32 rates and the reserve addition independently of closing stock. A tile subtraction and a cell credit round at different magnitudes.
+- **Sharing and capacity** (`src/microbes.rs:493–506`). Record the observed gains and losses separately using the same opening colony mean as the simulation. Their signed sum shows storage drift. Record clipping at 60 after sharing.
+- **Death and division** (`src/microbes.rs:507–515,567–569,600–608`). Accidents lose the remaining reserve. Removing an overdrawn cell cancels the negative balance. A zero balance needs no posting. Only an admitted division debits the parent and credits the new daughter. Attaching genes preserves the existing stock. Grazing, respawn and conversion to an animal founder still post once through `sim.rs`.
+- **Reproduction of the audit** (`src/sim.rs:4076–4080,4197–4212`). The colony switch applies when heritable microbes are enabled. **Cells** uses heritable microbes alone. **Colonies** adds attachment. **Jointed** enables all three rules. No gait override, patch, supplemental founding or closure. The last three columns of the new `cells` output are rejected division attempts, starvation deaths and accidental deaths.
+
+```powershell
+$env:REEF_LEDGER = '1'
+$env:REEF_MICROBES = '1'
+$env:REEF_SEEDS = '42,777,2026'
+$env:REEF_MINUTES = '10'
+$env:REEF_COLONIES = '0'
+$env:REEF_JOINTED = '0'
+cargo test --release --locked --lib reef_trial -- --ignored --nocapture
+$env:REEF_COLONIES = '1'
+cargo test --release --locked --lib reef_trial -- --ignored --nocapture
+$env:REEF_JOINTED = '1'
+cargo test --release --locked --lib reef_trial -- --ignored --nocapture
+```
+
+### Nine ten-minute desktop reefs
+
+Each row covers 36,000 fixed ticks at 60 Hz. For every pool the table gives the largest |end − (start + credits − debits)| on any tick in stored game units. The LEDGER-1 tolerance remains **1e-7**. All 2,268,000 pool checks across 324,000 ticks passed. The worst absolute residual was **7.28e-12**, consistent with f64 summation order.
+
+Across nine runs, **nutrient uptake** supplied 1,527,054.2 microbial energy. Cells drew 127,254.5 stored nutrient units. Gross uptake differed from 12 times the observed debit by +0.07 energy because the yield uses the requested f32 withdrawal while each tile stores the rounded subtraction. Capacity rejected 776,163.2 energy from all sources. Accidents removed 290,759.6. Division transferred 206,073.4 to daughters with an equal parent debit. Sharing moved 22,483.2 into recipient cells with a net stored change of +0.000915. Both sides include the effects of rounding the colony mean, transfers and stored reserves. It is distinct from the per-tick accounting error.
+
+| Mode and seed | Animal | Microbial | Bud | Meat | Carcass | Spores | Nutrient |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cells 42 | 4.55e-13 | 7.28e-12 | 1.14e-13 | 0 | 0 | 0 | 0 |
+| Cells 777 | 2.27e-13 | 3.64e-12 | 1.14e-13 | 0 | 0 | 0 | 0 |
+| Cells 2026 | 1.14e-13 | 3.64e-12 | 1.14e-13 | 0 | 0 | 0 | 0 |
+| Colonies 42 | 3.64e-12 | 7.28e-12 | 1.14e-13 | 0 | 0 | 0 | 0 |
+| Colonies 777 | 2.27e-13 | 7.28e-12 | 1.14e-13 | 0 | 0 | 0 | 0 |
+| Colonies 2026 | 4.55e-13 | 7.28e-12 | 1.14e-13 | 0 | 0 | 0 | 0 |
+| Jointed 42 | 9.09e-13 | 7.28e-12 | 1.14e-13 | 0 | 0 | 0 | 0 |
+| Jointed 777 | 4.55e-13 | 7.28e-12 | 2.27e-13 | 0 | 0 | 0 | 0 |
+| Jointed 2026 | 0 | 7.28e-12 | 2.27e-13 | 0 | 0 | 0 | 0 |
+
+**Cell energy by run.** Costs, overflow and accident losses are positive magnitudes. Uptake is the energy credited before costs. The last column is the signed sum of both sharing directions after f32 storage. A zero here can mean active redistribution.
+
+| Mode and seed | Light | Uptake | Upkeep | Motor | Glue | Cap | Accidents | Share in | Net share |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cells 42 | 757.32 | 169,936.25 | 13,290.73 | 10,184.85 | 0.00 | 89,071.12 | 32,575.10 | 0.00 | 0.000000 |
+| Cells 777 | 650.06 | 175,350.15 | 13,314.62 | 11,877.25 | 0.00 | 92,424.71 | 32,389.76 | 0.00 | 0.000000 |
+| Cells 2026 | 657.68 | 172,856.12 | 13,407.74 | 10,516.79 | 0.00 | 90,094.90 | 32,575.82 | 0.00 | 0.000000 |
+| Colonies 42 | 381.41 | 161,980.12 | 13,156.01 | 11,246.89 | 1,073.35 | 79,238.12 | 31,786.53 | 3,683.52 | -0.001393 |
+| Colonies 777 | 640.84 | 164,627.90 | 13,296.47 | 11,870.15 | 931.56 | 79,870.39 | 31,983.97 | 3,391.65 | 0.002469 |
+| Colonies 2026 | 565.31 | 162,186.83 | 13,205.88 | 12,844.16 | 1,002.83 | 78,144.65 | 32,086.25 | 4,201.30 | 0.001811 |
+| Jointed 42 | 709.62 | 174,652.89 | 13,330.07 | 12,158.23 | 1,105.91 | 90,233.75 | 32,410.75 | 3,680.47 | -0.002568 |
+| Jointed 777 | 750.20 | 170,119.54 | 13,344.41 | 10,736.60 | 898.13 | 86,990.47 | 32,172.03 | 3,618.63 | -0.001165 |
+| Jointed 2026 | 421.87 | 175,344.43 | 13,298.42 | 12,610.98 | 1,048.19 | 90,095.13 | 32,779.43 | 3,907.65 | 0.001761 |
+
+**Cell events and outcomes.** Arrivals count cells given genes, including the starting microbes. Refusals count attempts at the 500-cell gate, potentially many by the same cell. A refusal never moves energy or enters the mutation path. Roots count original animal families left out of 64. Founders are new animals from microbes.
+
+| Mode and seed | Arrivals | Divisions | Refused | Starved | Accidents | Animals | Roots | Founders |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cells 42 | 85 | 1,062 | 13,393,950 | 0 | 647 | 73 | 7 | 0 |
+| Cells 777 | 84 | 1,080 | 13,526,625 | 0 | 651 | 33 | 3 | 13 |
+| Cells 2026 | 81 | 1,095 | 13,702,693 | 0 | 652 | 24 | 3 | 24 |
+| Colonies 42 | 91 | 1,051 | 13,059,917 | 0 | 642 | 300 | 5 | 0 |
+| Colonies 777 | 86 | 1,092 | 13,531,483 | 0 | 644 | 41 | 3 | 34 |
+| Colonies 2026 | 88 | 1,057 | 13,538,351 | 0 | 645 | 206 | 2 | 0 |
+| Jointed 42 | 84 | 1,056 | 13,735,678 | 0 | 640 | 29 | 10 | 0 |
+| Jointed 777 | 84 | 1,068 | 13,534,523 | 0 | 644 | 22 | 8 | 8 |
+| Jointed 2026 | 85 | 1,066 | 13,526,857 | 0 | 651 | 28 | 11 | 0 |
+
+**Signed microbial totals** over three seeds per mode. No starvation debt was cancelled in these runs. The rounding rows describe the cell calculation and its storage. Totals use unrounded tick amounts.
+
+| Microbial energy | Cells | Colonies | Jointed |
+| --- | ---: | ---: | ---: |
+| Opening stock | 2,880.00 | 2,880.00 | 2,880.00 |
+| Accident | -97,540.68 | -95,856.74 | -97,362.22 |
+| Capacity | -271,590.73 | -237,253.16 | -267,319.35 |
+| Division daughter | 69,974.79 | 67,626.43 | 68,472.19 |
+| Division parent | -69,974.79 | -67,626.43 | -68,472.19 |
+| Founder | -1,903.75 | -1,503.04 | -429.92 |
+| Glue | 0.000000 | -3,007.74 | -3,052.23 |
+| Grazing | -259.49 | -560.51 | -412.41 |
+| Motor | -32,578.89 | -35,961.20 | -35,505.81 |
+| Photosynthesis | 2,065.06 | 1,587.55 | 1,881.69 |
+| Rate rounding | -0.007192 | -0.005808 | -0.004019 |
+| Respawn | 4,620.00 | 5,070.00 | 4,710.00 |
+| Rounding | -0.003465 | -0.066173 | -0.018354 |
+| Share in | 0.000000 | 11,276.47 | 11,206.75 |
+| Share out | 0.000000 | -11,276.46 | -11,206.75 |
+| Upkeep | -40,013.08 | -39,658.36 | -39,972.90 |
+| Uptake | 518,142.52 | 488,794.85 | 520,116.87 |
+| Closing stock | 83,820.96 | 84,531.58 | 85,533.69 |
+
+### Checks and scope
+
+On Windows the locked release checks passed with formatting, all-target/all-feature Clippy with warnings denied, 301 library tests, one integration test, all six ignored tests with both soak settings at three minutes, and 12 tests in the separate ocean script. Golden fixtures were unchanged. The standalone chemistry model was not part of the reef matrix.
+
+For seed 42 with heritable cells, 3,600 tick traces and 30,628 early entity rows matched the pre-change executable exactly with the ledger both on and off. This includes the SimRng position. The 120-update chamber in `src/microbes.rs` separately compares cell states and rule counters with observation on and off. It forces a cap, both signs of sharing, division, starvation and an accident. Only the chamber exercised starvation. Colony mode also enables glue inheritance and the corresponding random choices, so population differences across modes cannot isolate the effect of sharing alone.
+
+### Two decisions for the owner
+
+These are proposals only. The estimates hold the observed events fixed. Changing prices would change survival, subsequent feeding and the number of deaths.
+
+#### 1. What is one tile nutrient worth?
+
+**A. Edible organic food worth 12 energy per unit.** Keep the current base price for animals and heritable microbes. Debit the food stock once and distinguish it from mineral nutrients used by plants. Record regeneration of edible stock as external energy, with overflow rejected at the original boundary. A successful withdrawal of 0.25 buys 3 energy before diet, storage and rounding. Leave any specialization bonus visible as an additional source until decision 2. At this price the simple microbe's current 1-for-1 uptake would leave 11 energy per unit unassimilated. This preserves the largest measured intake paths while making their outside funding explicit.
+
+**B. Dissolved mineral worth zero direct energy.** Keep one nutrient unit as building material, with the current plant requirement of 0.02 units per growth unit as a starting point. Light or a separately metered donor funds fixation. Animals would have to eat organic matter. A 0.25 withdrawal could supply material for up to 12.5 growth units, but supplies no energy itself. Remove direct animal tile income and microbial uptake income unless a donor is charged. Regeneration, uptake and saturation remain nutrient flows. Across these nine runs that puts 220,533.2 base animal energy and 1,527,054.2 gross cell energy at stake, before diet or overflow. Expect stronger dependence on light, donor supply and edible biomass. Check founder survival before adopting this option.
+
+#### 4. What does a dead animal become?
+
+**A. Return only the positive reserve.** For reserve R = max(energy, 0), credit R to the corpse and transfer that stock once to meat or decomposition. Eliminate both the 4× multiplier and the minimum of 15. A starving animal yields zero. A reserve of 2 yields 2 in the corpse and would fall below the existing meat threshold. For these deaths, corpse credits would fall from 19,285.2 to 4,800.6 energy. Expect less scavenger food, especially after low-reserve deaths.
+
+**B. Return reserve plus prepaid tissue.** Track a separate tissue stock T built by debiting parental investment or later growth. A corpse receives R + T. For example, R = 2 and T = 13 can fund a 15-unit corpse. Starvation may leave tissue. Existing multiplier and minimum credits disappear, replaced by earlier tissue investment and a matched tissue debit at death. Matching these same corpse credits would require 14,484.7 additional energy already stored in the animals that died. This preserves a route to scavenging at the cost of lower spendable reserves and a new saved stock.
+
+Under either death option, settle any negative reserve separately, save pending corpses and split a single stock among meat, recovery and unrecovered loss. Remove the immediate nutrient bonus when all energy goes to meat (93.94 gross units here before tile caps). With option 1A, recovering one nutrient requires surrendering 12 energy. With 1B, recover only bound material. Record rejected deposits separately at saturation.
