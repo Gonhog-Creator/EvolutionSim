@@ -293,6 +293,7 @@ pub struct Survey {
     jointed: bool,
     real_energy: bool,
     currents: bool,
+    tide: bool,
     microbes: bool,
     colonies: bool,
     layer: usize,
@@ -436,6 +437,11 @@ fn draw_survey(
                     .on_hover_text("Bodies are built from food, and a corpse holds what the animal was made of. Eating never yields more than was eaten. Cannot be changed after the ocean is created.");
                 ui.checkbox(&mut survey.currents, "Heat-driven currents (experimental)")
                     .on_hover_text("Hot vents push warm water up and draw cool water in. The flow carries heat, gases, nutrients and anything afloat. Cannot be changed after the ocean is created.");
+                ui.add_enabled(
+                    survey.currents,
+                    egui::Checkbox::new(&mut survey.tide, "Tides"),
+                )
+                .on_hover_text("Upper and deep water slide past each other and turn around, twice a day. Reaches water far from the vents.");
                 ui.checkbox(&mut survey.microbes, "Heritable microbes (experimental)")
                     .on_hover_text("Microbes have genes, pay for what they build, and can evolve to swim. Animals still start with random genes. Cannot be changed after the ocean is created.");
                 ui.add_enabled(
@@ -465,7 +471,8 @@ fn draw_survey(
                     *scenario = crate::state::TestScenarioMode::None;
                     rule.0 = survey.jointed;
                     energy.0 = survey.real_energy;
-                    *currents = crate::currents::Currents::new(survey.currents);
+                    *currents = crate::currents::Currents::new(survey.currents)
+                        .with_tide(survey.currents && survey.tide);
                     *living = crate::microbes::LivingMicrobes::new(survey.microbes);
                     living.colonies = survey.microbes && survey.colonies;
                     next.set(AppState::InGame);

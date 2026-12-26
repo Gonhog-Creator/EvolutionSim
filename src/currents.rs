@@ -17,7 +17,7 @@ use crate::config::Settings;
 use crate::jointed::JointedBody;
 use crate::microbes::Cell;
 use crate::state::{AppState, DebugZones, Paused, SimSpeed, SystemTimings};
-use crate::world::{ALPHA_THERMAL, CONVECT_DAMPING, G, WorldGrid, flags};
+use crate::world::{ALPHA_THERMAL, CONVECT_DAMPING, DAY_LENGTH, G, WorldGrid, flags};
 
 /// Real size of a tile. A size 1 animal is 14.4 of a tile's 20 world units long
 /// and stands for 4 cm, so currents and swimmers share one scale.
@@ -33,6 +33,14 @@ const ROWS: usize = 15;
 const TOLERANCE: f32 = 2e-5;
 /// Tiles per second. Keeps transport stable, far above speeds seen in play.
 const LIMIT: f32 = 4.0;
+/// Speed of the fastest hundredth of the tide at its peak, in tiles per second.
+/// It stands for 3 cm/s, the low end of what field studies report over reefs.
+/// Those were measured among real rock, so it is set after rock steers the flow.
+const TIDE_SPEED: f32 = 0.03 / TILE_METRES;
+/// Two tides a day, like most coasts have. In seconds.
+const TIDE_PERIOD: f32 = DAY_LENGTH / 2.0;
+/// Most passes spent finding the tide's path, once per change of rock.
+const TIDE_SWEEPS: usize = 2000;
 
 /// The flow of the current world. Saved, and off in older saves.
 #[derive(Resource, Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -48,6 +56,14 @@ pub struct Currents {
     /// for the next solve. Saved so a reload continues exactly.
     pressure: Vec<f32>,
     ticks: u32,
+    /// Whether upper and deep water slide past each other and back, as an
+    /// internal tide does. A closed basin cannot have any other: a push that is
+    /// the same at every depth only raises the pressure at the far shore.
+    #[serde(default)]
+    pub tide: bool,
+    /// Seconds since the tide last turned toward the right at the surface.
+    #[serde(default)]
+    tide_clock: f32,
     #[serde(skip)]
     plan: Plan,
 }
@@ -60,6 +76,10 @@ struct Plan {
     colours: [Vec<Site>; 2],
     old_right: Vec<f32>,
     old_up: Vec<f32>,
+    /// Path of the tide at full strength through the right and up faces. It only
+    /// depends on rock. Empty without a tide.
+    tide_right: Vec<f32>,
+    tide_up: Vec<f32>,
 }
 
 /// Derived from the grid, so it says nothing about whether two flows agree.
@@ -97,6 +117,8 @@ impl Plan {
         }
         self.open = tiles.iter().map(|t| t.kind.is_water()).collect();
         self.colours = default();
+        self.tide_right.clear();
+        self.tide_up.clear();
         for i in (0..w * h).filter(|i| self.open[*i]) {
             let (x, y) = (i % w, i / w);
             let sides = [
@@ -117,6 +139,71 @@ impl Plan {
             }
         }
         true
+    }
+}
+
+impl Plan {
+    /// Find how rock steers a push that is strongest to the right at the
+    /// surface, zero halfway down and opposite at the bottom. The tide is this
+    /// flow times a strength that rises and falls, so it is worked out once.
+    fn chart_tide(&mut self, w: usize, h: usize) {
+        if !self.tide_right.is_empty() {
+            return;
+        }
+        let top = self.open.iter().position(|open| *open).unwrap_or(0) / w;
+        let last = self.open.iter().rposition(|open| *open).unwrap_or(0) / w;
+        let height = (last + 1 - top) as f32;
+        self.tide_right = vec![0.0; (w + 1) * h];
+        self.tide_up = vec![0.0; w * (h + 1)];
+        for y in top..=last {
+            let push = ((y - top) as f32 + 0.5) / height * std::f32::consts::PI;
+            for x in (1..w).filter(|x| self.open[y * w + x - 1] && self.open[y * w + x]) {
+                self.tide_right[y * (w + 1) + x] = push.cos();
+            }
+        }
+        // Always from rest, so a loaded ocean finds exactly the same flow.
+        let mut pressure = vec![0.0; w * h];
+        let (right, up) = (&mut self.tide_right, &mut self.tide_up);
+        balance(&self.colours, w, right, up, &mut pressure, TIDE_SWEEPS);
+        let moving = self.tide_right.iter().chain(&self.tide_up);
+        let mut speeds: Vec<f32> = moving.map(|v| v.abs()).filter(|v| *v > 0.0).collect();
+        speeds.sort_by(f32::total_cmp);
+        let fast = speeds
+            .get(speeds.len() * 99 / 100)
+            .map_or(1.0, |v| v.max(0.01));
+        for v in self.tide_right.iter_mut().chain(&mut self.tide_up) {
+            *v /= fast;
+        }
+    }
+}
+
+/// Find the pressure that leaves no net flow in any tile. Neighbours always
+/// have the opposite colour, so the order cannot matter.
+fn balance(
+    colours: &[Vec<Site>; 2],
+    w: usize,
+    right: &mut [f32],
+    up: &mut [f32],
+    pressure: &mut [f32],
+    sweeps: usize,
+) {
+    for _ in 0..sweeps {
+        let mut worst = 0.0_f32;
+        for site in colours.iter().flatten() {
+            let (i, face) = (site.tile as usize, site.face as usize);
+            let excess = right[face] - right[face + 1] + up[i + w] - up[i];
+            worst = worst.max(excess.abs());
+            let push = excess * site.share * RELAX;
+            pressure[i] += push;
+            // Push water out through every open side.
+            right[face] -= push * site.sides[0];
+            right[face + 1] += push * site.sides[1];
+            up[i] += push * site.sides[2];
+            up[i + w] -= push * site.sides[3];
+        }
+        if worst < TOLERANCE {
+            break;
+        }
     }
 }
 
@@ -149,6 +236,12 @@ impl Currents {
         }
     }
 
+    /// The tide moves water only where currents are on.
+    pub fn with_tide(mut self, tide: bool) -> Self {
+        self.tide = tide;
+        self
+    }
+
     /// A damaged or resized field restarts from still water.
     fn fit(&mut self, grid: &WorldGrid) {
         let (w, h) = (grid.width, grid.height);
@@ -156,6 +249,7 @@ impl Currents {
             && self.right.len() == (w + 1) * h
             && self.up.len() == w * (h + 1)
             && self.pressure.len() == w * h
+            && self.tide_clock.is_finite()
             && [&self.right, &self.up, &self.pressure]
                 .into_iter()
                 .flatten()
@@ -169,6 +263,8 @@ impl Currents {
                 up: vec![0.0; w * (h + 1)],
                 pressure: vec![0.0; w * h],
                 ticks: 0,
+                tide: self.tide,
+                tide_clock: 0.0,
                 plan: default(),
             };
         }
@@ -183,6 +279,12 @@ impl Currents {
         self.ticks = (self.ticks + 1) % EVERY;
     }
 
+    /// Speed the tide adds during one solve where it runs at full strength.
+    fn tide_push(&self, dt: f32) -> f32 {
+        let now = (self.tide_clock / TIDE_PERIOD * std::f32::consts::TAU).sin();
+        now * TIDE_SPEED * CONVECT_DAMPING * dt
+    }
+
     fn solve(&mut self, grid: &WorldGrid, dt: f32) {
         use rayon::prelude::*;
         let (w, h) = (self.width, self.height);
@@ -193,6 +295,9 @@ impl Currents {
                 *push *= f32::from(u8::from(*open));
             }
         }
+        if self.tide {
+            plan.chart_tide(w, h);
+        }
         plan.old_right.clone_from(&self.right);
         plan.old_up.clone_from(&self.up);
         let (open, right, up) = (&plan.open, &plan.old_right, &plan.old_up);
@@ -202,6 +307,7 @@ impl Currents {
         // Water carries its own motion. Trace each face back to where its
         // water came from, then push it with buoyancy and slow it with drag.
         let keep = 1.0 / (1.0 + CONVECT_DAMPING * dt);
+        let tide = self.tide.then(|| self.tide_push(dt));
         let across = |(y, row): (usize, &mut [f32])| {
             for (x, face) in row.iter_mut().enumerate() {
                 *face = if x > 0 && x < w && open[y * w + x - 1] && open[y * w + x] {
@@ -209,8 +315,9 @@ impl Currents {
                     let rise = middle(up[above], up[above + 1], up[above + w], up[above + w + 1]);
                     let speed = Vec2::new(right[y * (w + 1) + x], rise);
                     let at = Vec2::new(x as f32, y as f32 + 0.5) - down(speed) * dt;
-                    (blend(right, w + 1, h, at - Vec2::new(0.0, 0.5)) * keep + pressure[above])
-                        - pressure[above + 1]
+                    let old = blend(right, w + 1, h, at - Vec2::new(0.0, 0.5));
+                    let push = tide.map_or(0.0, |t| t * plan.tide_right[y * (w + 1) + x]);
+                    ((old + push) * keep + pressure[above]) - pressure[above + 1]
                 } else {
                     0.0
                 };
@@ -233,9 +340,9 @@ impl Currents {
                     // level shares is balanced by pressure in the solve below.
                     let warmth = 0.5 * (tiles[i].temperature + tiles[i - w].temperature);
                     let lift = G * ALPHA_THERMAL * (warmth - 4.0) / TILE_METRES;
-                    ((blend(up, w, h + 1, at - Vec2::new(0.5, 0.0)) + dt * lift) * keep
-                        - pressure[i - w])
-                        + pressure[i]
+                    let old = blend(up, w, h + 1, at - Vec2::new(0.5, 0.0));
+                    let push = dt * lift + tide.map_or(0.0, |t| t * plan.tide_up[i]);
+                    ((old + push) * keep - pressure[i - w]) + pressure[i]
                 } else {
                     0.0
                 };
@@ -253,36 +360,15 @@ impl Currents {
             .with_min_len(ROWS)
             .for_each(climb);
 
-        // Find the pressure that leaves no net flow in any tile. Neighbours
-        // always have the opposite colour, so the order cannot matter.
-        for _ in 0..SWEEPS {
-            let mut worst = 0.0_f32;
-            for site in plan.colours.iter().flatten() {
-                let (i, face) = (site.tile as usize, site.face as usize);
-                let excess = self.right[face] - self.right[face + 1] + self.up[i + w] - self.up[i];
-                worst = worst.max(excess.abs());
-                let push = excess * site.share * RELAX;
-                self.pressure[i] += push;
-                self.spread(site, push);
-            }
-            if worst < TOLERANCE {
-                break;
-            }
-        }
+        let (right, up) = (&mut self.right, &mut self.up);
+        balance(&plan.colours, w, right, up, &mut self.pressure, SWEEPS);
         for v in self.right.iter_mut().chain(&mut self.up) {
             *v = v.clamp(-LIMIT, LIMIT);
         }
         self.plan = plan;
-    }
-
-    /// Push water out of a tile through every open side.
-    #[inline]
-    fn spread(&mut self, site: &Site, push: f32) {
-        let (i, face) = (site.tile as usize, site.face as usize);
-        self.right[face] -= push * site.sides[0];
-        self.right[face + 1] += push * site.sides[1];
-        self.up[i] += push * site.sides[2];
-        self.up[i + self.width] -= push * site.sides[3];
+        if self.tide {
+            self.tide_clock = (self.tide_clock + dt) % TIDE_PERIOD;
+        }
     }
 
     /// Water entering a tile minus water leaving it, in volumes per second.
@@ -740,12 +826,17 @@ mod tests {
             // water came from, then push it with buoyancy and slow it with drag.
             let old = self.clone();
             let keep = 1.0 / (1.0 + CONVECT_DAMPING * dt);
+            let mut chart = Plan::default();
+            chart.fit(grid);
+            chart.chart_tide(w, h);
+            let tide = f32::from(u8::from(self.tide)) * old.tide_push(dt);
             for y in 0..h {
                 for x in 0..=w {
                     let i = y * (w + 1) + x;
                     self.right[i] = if x > 0 && x < w && open[y * w + x - 1] && open[y * w + x] {
                         let at = Vec2::new(x as f32, y as f32 + 0.5);
-                        old.sample(at - down(old.sample(at)) * dt).x * keep
+                        (old.sample(at - down(old.sample(at)) * dt).x + tide * chart.tide_right[i])
+                            * keep
                     } else {
                         0.0
                     };
@@ -760,7 +851,9 @@ mod tests {
                         // level shares is balanced by pressure in the solve below.
                         let warmth = 0.5 * (tiles[i].temperature + tiles[i - w].temperature);
                         let lift = G * ALPHA_THERMAL * (warmth - 4.0) / TILE_METRES;
-                        (old.sample(at - down(old.sample(at)) * dt).y + dt * lift) * keep
+                        (old.sample(at - down(old.sample(at)) * dt).y
+                            + (dt * lift + tide * chart.tide_up[i]))
+                            * keep
                     } else {
                         0.0
                     };
@@ -841,7 +934,7 @@ mod tests {
     fn the_fast_solver_matches_the_plain_one_exactly() {
         for seed in [42, 7, 314] {
             let mut grid = crate::world_gen::generate_basin(seed, 120, 120);
-            let mut fast = Currents::new(true);
+            let mut fast = Currents::new(true).with_tide(seed != 42);
             fast.fit(&grid);
             let mut plain = fast.clone();
             for round in 0..40 {
@@ -850,6 +943,7 @@ mod tests {
                     grid.tile_mut(60, 60).kind = TileKind::Stone;
                     grid.tile_mut(30, 70).kind = TileKind::Stone;
                 }
+                plain.tide_clock = fast.tide_clock;
                 fast.solve(&grid, DT * EVERY as f32);
                 plain.plain_solve(&grid, DT * EVERY as f32);
                 let bits = |f: &Currents| -> Vec<u32> {
@@ -861,6 +955,22 @@ mod tests {
                 assert!(same, "seed {seed}, round {round}");
             }
         }
+    }
+
+    #[test]
+    fn the_tide_slides_layers_past_each_other_and_turns() {
+        let mut grid = tank(42, 22);
+        let mut flow = Currents::new(true).with_tide(true);
+        let speed = |flow: &Currents, y: usize| flow.right[y * 43 + 21];
+        let quarter = (TIDE_PERIOD / DT) as usize / 4;
+        run(&mut grid, &mut flow, quarter);
+        let (top, bottom) = (speed(&flow, 1), speed(&flow, 20));
+        assert!(top > 0.1 && bottom < -0.1, "{top} {bottom}");
+        assert!(top < TIDE_SPEED && bottom > -TIDE_SPEED, "{top} {bottom}");
+        assert!(speed(&flow, 10).abs() < 0.2 * top);
+        assert!(worst_gap(&flow) < 1e-3);
+        run(&mut grid, &mut flow, 2 * quarter);
+        assert!(speed(&flow, 1) < -0.1 && speed(&flow, 20) > 0.1);
     }
 
     /// Cost of each part of the water, and of the signal grid.
@@ -896,6 +1006,13 @@ mod tests {
         time("solve, plain", &mut || other.plain_solve(&grid, dt));
         let mut other = flow.clone();
         time("solve", &mut || other.solve(&grid, dt));
+        time("tide chart", &mut || {
+            let mut plan = Plan::default();
+            plan.fit(&grid);
+            plan.chart_tide(120, 120);
+        });
+        let mut other = flow.clone().with_tide(true);
+        time("solve, tide", &mut || other.solve(&grid, dt));
         time("signals", &mut || signals.step(&solid));
         let mut still = grid.clone();
         time("water, vertical only", &mut || still.physics_step(DT));
@@ -1147,14 +1264,16 @@ mod tests {
         {
             let mut still = crate::world_gen::generate_basin(seed, 120, 120);
             let mut grid = still.clone();
-            let mut flow = Currents::new(true);
+            let tide = std::env::var("TIDES").as_deref() == Ok("1");
+            let mut flow = Currents::new(true).with_tide(tide);
             let mut worst = 0.0_f32;
             println!(
-                "seed,minute,mean_speed,p99_speed,max_speed,gap,mean_temp,mean_temp_off,o2,o2_off"
+                "seed,minute,mean_speed,median,p99_speed,max_speed,gap,mean_temp,mean_temp_off,o2,o2_off"
             );
             let mut spent = [std::time::Duration::ZERO; 2];
+            // Look a quarter tide after slack water, when it runs hardest.
             for minute in 1..=10 {
-                for _ in 0..3600 {
+                for _ in 0..if minute == 1 { 900 } else { 3600 } {
                     let t = std::time::Instant::now();
                     grid.flowing_step(DT, &mut flow);
                     spent[0] += t.elapsed();
@@ -1178,8 +1297,9 @@ mod tests {
                     water.map(|t| f64::from(of(t))).sum::<f64>() / n as f64
                 };
                 println!(
-                    "{seed},{minute},{:.3},{:.3},{:.3},{worst:.1e},{:.2},{:.2},{:.2},{:.2}",
+                    "{seed},{minute},{:.3},{:.3},{:.3},{:.3},{worst:.1e},{:.2},{:.2},{:.2},{:.2}",
                     speeds.iter().sum::<f32>() / n as f32,
+                    speeds[n / 2],
                     speeds[n * 99 / 100],
                     speeds[n - 1],
                     mean(&grid, |t| t.temperature),
@@ -1197,8 +1317,8 @@ mod tests {
             println!("fastest rise at tile {},{}", top % 120, top / 120);
             println!(
                 "per tick: flowing {:?}, vertical only {:?}",
-                spent[0] / 36_000,
-                spent[1] / 36_000
+                spent[0] / 33_300,
+                spent[1] / 33_300
             );
         }
     }

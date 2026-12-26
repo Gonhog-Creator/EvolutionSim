@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/food-web` | ECO-14, animals reach the food that is there | `creature_ai.rs`, `jointed.rs`, `neural.rs`, `plants.rs`, `budget.rs`, `microbes.rs`, `save.rs`, feeding, mating and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/draw-speed` | Drawing speed and drift | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs` |
+| Claude, water and visuals | `agent/tides` | FLOW-2, tides and plants that lean | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, `sway_stems` in `plants.rs` |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -46,14 +46,15 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-5 | [Why travel does not pay](docs/ocean.md#jointed-swimmers-in-the-main-ocean) | Done. A good stroke and good steering are worth little apart and 3.6 times the young together. Mirrored brain halves and a sense for the slope of dissolved food make a good stroke pay by itself. Swimming still did not adapt in 30 minutes, 12 of 24 oceans, p 1.0. |
 | JOINT-6 | [Does steering evolve when given time?](docs/research/energetics.md#newcomers-hide-how-few-families-last) | Diagnosed. Brains and strokes are inherited well (correlation 0.8 and 0.96 without a mate). Selection on stroke is weak beside luck, because few animals breed and two thirds of all animals are newcomers. Raise the number of resident animals through the food web first, then repeat the trial. |
 | ECO-14 | [Let animals reach the food that is there](docs/research/energetics.md#do-animals-reach-the-food-that-is-there) | Microbes are now eaten at a real pace, can be smelled, and only one species has young together. Faster eating raised the number of animals in 10 of 12 oceans. The other two rules showed no clear effect. Open: most carcasses probably still rot uneaten. Measure that share, then repeat JOINT-6. |
-| PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Open: growth should cost the plant energy. Bending with the currents waits for water that moves away from vents, see 26 December below. |
+| PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
 | LEDGER-2 | [Account for heritable microbes](docs/cycles.md#ledger-2--heritable-microbes-and-colonies) | Done. Nine reefs close on every tick. |
 | ENERGY-1 | [Real energy budget](docs/research/energetics.md) | Opt-in world rule. Bodies are paid for, corpses hold what they contain, meals never return more than was eaten, strikes and signals have measured or stated prices, and rock keeps out of the water's budget. The ledger closes on every tick of 18 half-hour oceans. Open: nutrient unit, spores, arrivals, upkeep of the young, starving animals burning their own body, then make it the default. |
 | MICROBE-1 | [Heritable microbes](docs/origins.md#heritable-microbes-in-the-main-ocean) | Opt-in world rule. Cells inherit a budget, pay for it and split their energy. Sixteen paired chambers show a response to selection, and 40-minute reefs still found animals. Open: play test. |
 | MICROBE-2 | [Colonies](docs/origins.md#colonies) | Second opt-in switch. Daughters can stay attached, share energy and move as one body. Selection reduced attachment in 15 of 16 seeds. |
 | MICROBE-3 | Grazers with small mouths | Limit what an animal can swallow by mouth and colony size, then repeat the colony trial with and without grazers. Later, found animals from a colony's inherited traits instead of a random genome. |
-| FLOW-1 | [Heat-driven currents](docs/research/currents.md) | Opt-in world rule. Vents drive circulation that carries heat, gases, nutrients and everything afloat. Eight paired ten-minute oceans show no effect on life beyond chance. Open: play test, longer trials with more seeds, plants that slow the water. |
+| FLOW-1 | [Heat-driven currents](docs/research/currents.md) | Opt-in world rule. Vents drive circulation that carries heat, gases, nutrients and everything afloat. Eight paired ten-minute oceans show no effect on life beyond chance. Open: play test, longer trials with more seeds. |
+| FLOW-2 | [Tides](docs/research/currents.md#tides) | Opt-in, on top of FLOW-1. Water moves far from vents, plants lean with it, and animals eat about half as much again from the water. Open: play test, longer trials on whether steering and stroke pay more, plants that slow the water. |
 | VISUAL-1 | Lit animals, vent smoke and vector icons | Shipped, now also in the menus, side panels and inspector. Rock hides smoke and drifting motes behind its edges. Open: hand test of the toolbars and menus. |
 | PERF-1 | Speed of a crowded ocean | Done for water, signals, drift, the step scheduler, foraging and attacks, with bit-identical results. With currents and 500 animals at 10x, a typical frame fell from 16.6 to 8.4 ms and then from 7.0 to 3.6. Drawing takes about 1 ms a frame, so it needs no work. Remaining costs are spread thin. Reopen when a scene feels slow. |
 | ECO-11 | Adaptation experiments | Reverse gradients and transplant clones over at least 16 paired seeds. Compare inherited trait mismatch and offspring within families against controls. Report extinction and immigration. |
@@ -63,6 +64,16 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**26 December 2026, tides move the water everywhere, and plants lean with it (FLOW-2, PLANT-1).**
+
+- **Why.** The measurement below showed that most water never moves. The owner approved a tide as an opt-in rule.
+- **An internal tide, not a level one.** The basins are closed, so a push that is equal at every depth moves nothing. Upper and deep water slide in opposite directions instead.
+- **Speed.** Pushing the water and letting the solver find the way through the rock took 0.9 ms more per solve, because the push changes all the time. The path only depends on rock, so it is now found once and scaled. The extra cost is about 0.015 ms. Finding it takes 25 ms after rock changes.
+- **Strength set after rock, not before.** A 3 cm/s push left 1 mm/s in the caves. Field speeds were measured among real rock, so the fastest 1% of the flow now peaks at 3 cm/s.
+- **Effect.** Eight paired ten-minute oceans: food eaten from the water rose 52%, births 46%, and spores ended 1.7 times as far away. All three rose in every ocean. This makes it the first water rule with a clear effect on life.
+- **Food moves too.** Buds sit on the plants, so in oceans with currents a lean changes where animals find them.
+- **Seen in passing.** With or without a tide, a stem segment can jump up to 17 units in one tick. The likely cause is a stem squeezed by rock switching sides. Not looked into yet.
 
 **26 December 2026, plants do not bend with the currents, because almost none stand in one (PLANT-1, FLOW-1).**
 

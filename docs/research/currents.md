@@ -32,10 +32,57 @@ Ten samples over 30 simulated minutes, water and heat only, no life.
 
 Speeds are world units per second at the end of each three-minute interval. The cheapest stroke found for a size 1 jointed swimmer covers nearly one body length per second, about 14 units ([locomotion](locomotion.md)). Most random founders are far slower, so a plume can carry a weak swimmer and a strong one can leave it. Most water away from vents barely moves.
 
-The solver takes about 0.2 ms every sixth tick on a 120 by 120 basin. Drift takes about 0.08 ms a tick with 500 animals. See PERF-1 in [the roadmap](../../roadmap.md).
+The solver takes about 0.2 ms every sixth tick on a 120 by 120 basin. Drift takes about 0.04 ms a tick with 500 animals. See PERF-1 in [the roadmap](../../roadmap.md).
 
 ```sh
 SEED=42 cargo test --locked --release --lib basin_report -- --ignored --nocapture
+```
+
+## Tides
+
+Added 26 December 2026 for FLOW-2. Tick "Tides" under "Heat-driven currents" on the New ocean screen. Off by default.
+
+**Without a tide, most water never moves.** Vents stir only their own chambers. The median tile stood still in all three basins measured.
+
+- **Upper and deep water slide past each other, then turn around.** This is the shape of an internal tide. A basin with closed sides cannot have the ordinary kind: a push that is equal at every depth only raises the pressure at the far shore.
+- **Rock steers it.** The path through the caves is solved once and reused until rock changes. Each step then scales it up and down.
+- **Two tides a day**, so 60 seconds each. The pattern is part of the save.
+- **Strength.** The fastest 1% of the water peaks at 3 cm/s, which is 10.7 world units per second. On [three reef flats in the Nansha Islands](https://www.frontiersin.org/articles/10.3389/fmars.2024.1375301/full) the mean tidal flow half a metre above the bed was 5 to 7 cm/s and the fastest 16 cm/s (Li, Wang and Gao 2024). Read: methods in full, speeds from an automatic summary of the page. So the tide here is a gentle one.
+
+Speeds at peak tide after ten minutes, in world units per second:
+
+| Seed | Median water, without / with | Fastest 1%, without / with |
+|---|---:|---:|
+| 42 | 0.00 / 1.9 | 0.9 / 11.1 |
+| 7 | 0.00 / 2.0 | 1.8 / 11.1 |
+| 314 | 0.00 / 2.1 | 1.6 / 10.9 |
+
+**Plants lean with the water.** Drag grows with the square of the speed across the stem. A fully flexible plant leans at most 63 degrees, and half of that at 4 units per second, about 1 cm/s. That last number is an assumption, since no measurement was found for plants this small. At peak tide in seed 42, kelp in open water leans up to 27 degrees and glowferns up to 31. Food on the plants moves with them.
+
+**Cost.** Measured on one 120 by 120 basin: 0.30 ms per solve with the tide and 0.28 without, every sixth tick. Finding the path takes about 25 ms and is repeated when rock changes, so painting rock in such an ocean can stutter. With 500 jointed animals a whole tick takes about 1.24 ms with currents, with or without the tide.
+
+Plants also lean in oceans that have currents but no tide, so those play out differently from before. Oceans without currents do not change.
+
+### What a tide does to life
+
+**Animals eat half as much again from the water, and have more young.** Eight generated oceans ran ten simulated minutes with currents, with and without the tide. Jointed swimmers and the real energy budget were on. Every tick closed the matter ledger. Rows: [tides.csv](../../experiments/reef/currents/tides.csv).
+
+| Mean of 8 seeds | No tide | Tide | Difference, 95% interval | Seeds that rose |
+|---|---:|---:|---:|---:|
+| Energy eaten from nutrients | 6,276 | 9,522 | +3,245 ± 1,740 | 8 |
+| Births | 82.8 | 120.8 | +38.0 ± 28.8 | 8 |
+| Deepest family, generations | 4.9 | 7.6 | +2.8 ± 2.3 | 8 |
+| Animals alive | 74.6 | 99.4 | +24.8 ± 21.9 | 7 |
+| Families alive | 45.4 | 38.6 | -6.8 ± 8.0 | 1 |
+| Spore distance from first sighting | 4.1 | 7.2 | +3.1 ± 1.4 | 8 |
+| Animal distance from first sighting | 113.6 | 121.9 | +8.3 ± 15.1 | 5 |
+
+- **Likely reason.** An animal in still water empties the tile around it. Moving water brings the next meal, and carries the animal to it. The supply of nutrients was the same in both. This explanation was not tested on its own.
+- **Read with care.** Seventeen figures were compared, so one near the edge of its interval, such as animals alive, may be chance. Food from water, births and spore distance rose in every ocean.
+- **Next question.** Does the tide only feed animals, or does it also make steering and stroke pay? Ten minutes is too short to tell.
+
+```sh
+SEED=42 CURRENTS=1 TIDES=1 JOINTED=1 ENERGY=1 MINUTES=10 cargo test --locked --release --lib currents_trial -- --ignored --nocapture
 ```
 
 ## Why it matters for life
@@ -71,9 +118,9 @@ SEED=42 CURRENTS=1 JOINTED=1 ENERGY=1 MINUTES=10 cargo test --locked --release -
 
 ## Limits
 
-- No wind, waves, tides or salt. Heat is the only thing that moves water.
-- Animals and plants do not push the water, and kelp does not slow it.
-- The flow carries a body but does not turn or bend it.
+- No wind, waves or salt. Heat and the optional tide are all that move water.
+- Animals and plants do not push the water, and kelp does not slow it. Real kelp does: in [a forest off Baja California](https://par.nsf.gov/servlets/purl/10378031) tidal flow fell to between 0.1 and 0.65 of what it would be without drag, depending on how much kelp stood there (Monismith and others 2022).
+- The flow carries a body but does not turn or bend it. Plants do bend.
 - Transport also blurs sharp edges a little, as any first-order scheme does.
 - Basins warm slightly, because vents add heat faster than rock removes it. The longest check was 30 minutes.
 - The ecology trial is only ten minutes long, too short for selection.

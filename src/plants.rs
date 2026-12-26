@@ -8,6 +8,7 @@ use std::collections::{HashSet, VecDeque};
 
 use crate::components::*;
 use crate::config::Settings;
+use crate::currents::Currents;
 use crate::genome::{PlantGenome, PlantSpeciesId};
 use crate::ledger::{Meter, Pool::*};
 use crate::plant_growth::{ScaParameters, SpaceColonization};
@@ -3502,6 +3503,23 @@ fn lean_back(wanted: f32, home: f32, fits: impl Fn(f32) -> bool) -> Option<f32> 
     Some(wanted + turn * free)
 }
 
+/// Joints from the root that share the lean of a plant in a current.
+const LEAN_JOINTS: usize = 5;
+/// Most a fully flexible plant leans, in radians. Beyond this it lies flat and
+/// the water passes over it.
+const MOST_LEAN: f32 = 1.1;
+/// Water speed that gives half of it, in world units per second. It stands for
+/// about 1 cm/s. An assumption: no measurement was found for plants this small.
+const HALF_LEAN: f32 = 4.0;
+
+/// Turn of a plant growing along `up` in water moving at `flow`. Drag grows with
+/// the square of the speed, and only the part across the stem bends it.
+fn current_lean(up: Vec2, flow: Vec2) -> f32 {
+    let across = up.perp_dot(flow);
+    let drag = across * across.abs() / (HALF_LEAN * HALF_LEAN);
+    MOST_LEAN * drag / (1. + drag.abs())
+}
+
 /// Turns between looks at the room a resting leaf has. Only drawing uses it.
 const LEAF_REST: usize = 6;
 
@@ -3509,7 +3527,12 @@ const LEAF_REST: usize = 6;
 /// attached food buds so they follow their parent segment. Stems stop at rock
 /// and lean back toward the place they grew in.
 fn sway_stems(
-    (stats, grid, settings): (Res<SimStats>, Option<Res<WorldGrid>>, Option<Res<Settings>>),
+    (stats, grid, settings, currents): (
+        Res<SimStats>,
+        Option<Res<WorldGrid>>,
+        Option<Res<Settings>>,
+        Option<Res<Currents>>,
+    ),
     mut scratch: Local<(Vec<f32>, Vec<Vec2>)>,
     mut attached: Local<bevy::ecs::entity::EntityHashMap<Vec<Entity>>>,
     time: Res<Time>,
@@ -3557,6 +3580,10 @@ fn sway_stems(
             let sim = &settings.simulation;
             Rock::new(grid, Vec2::new(sim.world_width, sim.world_height))
         });
+    let flow = currents
+        .as_ref()
+        .filter(|currents| currents.enabled)
+        .zip(settings.as_ref());
 
     for (plant_entity, root_pos, phenotype, orientation, skeleton, node_entities, species) in
         plant_query.iter()
@@ -3587,6 +3614,14 @@ fn sway_stems(
         let flexibility = p.flexibility.clamp(0.0, 1.0);
         // A swell moves neighbours together and reaches the tips last.
         let swell = t * 1.1 - root_pos.0.x * 0.012 + orientation.base_angle * 0.5;
+        let lean = flow.map_or(0., |(currents, settings)| {
+            let up = Vec2::from_angle(skeleton.nodes.get(1).map_or(0., |n| n.local_angle));
+            let sim = &settings.simulation;
+            let world = Vec2::new(sim.world_width, sim.world_height);
+            // Fixed places beside the stem, so its own sway cannot feed back.
+            let at = |height: f32| currents.at(root_pos.0 + up * height, world);
+            current_lean(up, 0.5 * (at(40.) + at(100.)))
+        });
         let mut stems = params.p0();
         for (i, node) in skeleton.nodes.iter().enumerate().skip(1) {
             let parent = node.parent.unwrap_or(0);
@@ -3601,7 +3636,9 @@ fn sway_stems(
             let phase = swell - node.depth as f32 * 0.45 + (i % 3) as f32 * 0.2;
             let primary = phase.sin() * amp;
             let secondary = (phase * 1.7 + 1.3).sin() * amp * 0.35;
-            let bend = primary + secondary;
+            // Joints share the lean and children inherit it, so it cannot pile up.
+            let share = if node.depth <= LEAN_JOINTS { 1. } else { 0. };
+            let bend = primary + secondary + lean * give * share / LEAN_JOINTS as f32;
             let mut world_angle = world_angles[parent] + node.local_angle + bend;
             let segment_entity = node_entities.0[i];
             if segment_entity == Entity::PLACEHOLDER {
@@ -4767,7 +4804,35 @@ mod tests {
     /// No stem of a living ocean enters rock, however it sways.
     #[test]
     fn swaying_plants_stay_out_of_rock() {
+        assert_stems_stay_out_of_rock(crate::testing::generated_ocean(42));
+    }
+
+    /// A tide presses stems against rock far more steadily than a swell does.
+    #[test]
+    fn plants_leaning_in_a_tide_stay_out_of_rock() {
         let mut app = crate::testing::generated_ocean(42);
+        app.insert_resource(Currents::new(true).with_tide(true));
+        assert_stems_stay_out_of_rock(app);
+    }
+
+    #[test]
+    fn a_current_leans_plants_downstream_up_to_a_limit() {
+        // A plant growing up in water moving right turns clockwise, to the right.
+        let lean = |flow: Vec2| current_lean(Vec2::Y, flow);
+        assert!(lean(Vec2::X) < 0. && lean(Vec2::X) == -lean(-Vec2::X));
+        assert_eq!(lean(Vec2::Y * 9.), 0.);
+        assert!((lean(-Vec2::X * HALF_LEAN) - MOST_LEAN / 2.).abs() < 1e-6);
+        assert!(lean(-Vec2::X * 1e3) <= MOST_LEAN);
+        // The same holds for a plant that hangs.
+        assert!(
+            Vec2::from_angle(current_lean(-Vec2::Y, Vec2::X))
+                .rotate(-Vec2::Y)
+                .x
+                > 0.
+        );
+    }
+
+    fn assert_stems_stay_out_of_rock(mut app: App) {
         let sim = &app.world().resource::<Settings>().simulation;
         let world_size = Vec2::new(sim.world_width, sim.world_height);
         let (mut looks, mut inside) = (0, 0);

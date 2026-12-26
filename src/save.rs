@@ -3947,7 +3947,7 @@ mod tests {
         };
         let mut world = bare_world();
         load_world(&mut world, mapped_fixture_data(0.0));
-        let mut flow = Currents::new(true);
+        let mut flow = Currents::new(true).with_tide(true);
         let mut grid = world.remove_resource::<WorldGrid>().unwrap();
         for x in 0..grid.width {
             for y in 0..grid.height {

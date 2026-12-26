@@ -96,7 +96,7 @@ pub fn assert_no_orphans(world: &mut World) {
 }
 
 /// A generated ocean filled the way the game fills it, with its real water and
-/// an energy ledger. CURRENTS, JOINTED, ENERGY and MICROBES set to 1 turn on
+/// an energy ledger. CURRENTS, TIDES, JOINTED, ENERGY and MICROBES set to 1 turn on
 /// rules. One update is one fixed tick.
 pub fn generated_ocean(seed: u64) -> App {
     use crate::analytics::AnalyticsData;
@@ -127,7 +127,7 @@ pub fn generated_ocean(seed: u64) -> App {
         .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))
         .insert_resource(settings)
         .insert_resource(SimSpeed(1.0))
-        .insert_resource(crate::currents::Currents::new(on("CURRENTS")))
+        .insert_resource(crate::currents::Currents::new(on("CURRENTS")).with_tide(on("TIDES")))
         .insert_resource(crate::jointed::JointedWorld(on("JOINTED")))
         .insert_resource(crate::budget::RealEnergy(on("ENERGY")))
         .insert_resource(crate::microbes::LivingMicrobes::new(on("MICROBES")))

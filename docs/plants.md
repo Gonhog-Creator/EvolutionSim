@@ -21,11 +21,12 @@
 - **Buds open in order**, one at a time, at fixed joints from the base to the tip. A joint bears one bud. A plant hemmed in by rock fruits at its first joint.
 - **Stems cannot enter rock.** `src/terrain.rs` answers how far a point is from rock, magma or air. A swaying stem that meets rock leans back toward the angle it grew at. Leaves fold against the stem where there is no room. In tight places a segment stays short, at 60% or 35% of its length.
 - **One swell moves all plants**, and it reaches the tips last. Mineral tubes and stalactites are rigid. The tubeworm's plume still moves.
+- **Plants lean downstream** in oceans with currents, more in faster water and never past a limit. See [tides](research/currents.md#tides).
 - **Saves** keep how far each segment has grown. Loading during play (F9) used to rebuild a plant's shape from its genes and could push it into rock. It now keeps the saved shape.
 
 In a generated ocean, seed 42, 30 seconds: 192 of 9,102 points sampled on stems lay in rock without the contact rule, and none with it. Leaf tips can still brush rock, because leaves are part of the stem's drawing and only fold sideways. Sway costs 30 microseconds a tick with 280 segments, against 17 before. Full-grown plants move every second tick to keep it there.
 
-Not modelled: growth does not cost the plant energy, plants do not bend with the currents ([almost none stand in one](../roadmap.md#progress-and-reasoning)), and plants do not touch each other or animals.
+Not modelled: growth does not cost the plant energy, plants do not slow the water, and plants do not touch each other or animals.
 
 ## Milestone 1 • One position for every organ
 

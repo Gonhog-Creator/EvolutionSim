@@ -3,6 +3,7 @@
 //! Run with: `cargo run --release --bin render_game -- <seconds> <out.png>`
 //! PREVIEW_JOINTED, PREVIEW_ENERGY, PREVIEW_MICROBES and PREVIEW_COLONIES set to 1 turn on the experimental rules.
 //! PREVIEW_CURRENTS=1 adds heat-driven currents, and PREVIEW_CURRENTS=lines also draws them.
+//! PREVIEW_TIDE=1 adds a tide to those currents.
 //! PREVIEW_AT=x,y holds the camera on a tile at the scale in PREVIEW_ZOOM.
 //! PREVIEW_ZOOM=0.2 alone selects the most central animal and shows it at that camera scale.
 //! PREVIEW_CROWD=500 keeps that many animals alive and prints frame times without vsync.
@@ -64,9 +65,10 @@ fn main() {
             bevy::sprite_render::Material2dPlugin::<world_mesh::TerrainMaterial>::default(),
             lighting::EntityLightPlugin,
         ))
-        .insert_resource(currents::Currents::new(
-            std::env::var_os("PREVIEW_CURRENTS").is_some(),
-        ))
+        .insert_resource(
+            currents::Currents::new(std::env::var_os("PREVIEW_CURRENTS").is_some())
+                .with_tide(on("PREVIEW_TIDE")),
+        )
         .insert_resource(jointed::JointedWorld(on("PREVIEW_JOINTED")))
         .insert_resource(budget::RealEnergy(on("PREVIEW_ENERGY")))
         .insert_resource({
