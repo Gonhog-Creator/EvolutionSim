@@ -33,7 +33,9 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-2 | [Does swimming adapt?](docs/ocean.md#jointed-swimmers-in-the-main-ocean) | No. Twenty-four seeds with two controls show no gain in speed, and faster founders leave no more descendants, even with patchy food. Typical bodies need half a minute to cross a tile. |
 | JOINT-3 | [A stroke worth paying for](docs/research/locomotion.md) | Done. Water, muscle and price now come from measurements, and the best bodies swim like slow eels. Jointed reefs hold five times as many animals. Swimming still does not adapt, so speed was not the only obstacle. |
 | JOINT-4 | [Families that last in a generated ocean](docs/research/energetics.md#what-this-did-to-generated-oceans) | Done for worlds with a real energy budget. Three faults caused much of the starvation: signals and brain-driven strikes charged on every tick, growth that ignored hunger, and rock that absorbed 58% of nutrients. Median births per 30 minutes rose from 174 to 413 and the deepest family from 6 to 16 generations. Repeating JOINT-2 there showed selection for small bodies but none for swimming, p 1.0. |
-| JOINT-5 | Why travel does not pay | Animals find food in their tile about 40% of the time, and eat on about a fifth of their attempts. Measure, for each animal, whether moving raises its intake and whether its brain steers toward food at all. If steering is random, a better stroke cannot help. Then test five or more links. |
+| JOINT-5 | [Why travel does not pay](docs/ocean.md#jointed-swimmers-in-the-main-ocean) | Done. A good stroke and good steering are worth little apart and 3.6 times the young together. Mirrored brain halves and a sense for the slope of dissolved food make a good stroke pay by itself. Swimming still did not adapt in 30 minutes, 12 of 24 oceans, p 1.0. |
+| JOINT-6 | Does steering evolve when given time? | Runs so far reach about 13 generations. Follow the share of brains that turn toward food, and the still-water speed, over several hours in a few oceans. First estimate from the measured gain of a good stroke how many generations selection needs. Then test five or more links. |
+| PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Open: growth should cost the plant energy, and plants should bend with the currents. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
 | LEDGER-2 | [Account for heritable microbes](docs/cycles.md#ledger-2--heritable-microbes-and-colonies) | Done. Nine reefs close on every tick. |
 | ENERGY-1 | [Real energy budget](docs/research/energetics.md) | Opt-in world rule. Bodies are paid for, corpses hold what they contain, meals never return more than was eaten, strikes and signals have measured or stated prices, and rock keeps out of the water's budget. The ledger closes on every tick of 18 half-hour oceans. Open: nutrient unit, spores, arrivals, upkeep of the young, starving animals burning their own body, then make it the default. |
@@ -62,6 +64,20 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 ```sh
 PREVIEW_CURRENTS=1 PREVIEW_AT=65,90 PREVIEW_ZOOM=0.25 PREVIEW_SPEED=3 cargo run --locked --release --bin render_game -- 60 smoke.png
 ```
+
+**26 December 2026, animals could not steer (JOINT-5).**
+
+- **Found by** `steer_trial`, which gives each animal in one ocean a random mix of brain and stroke. A good stroke alone changed nothing, steering alone gave 18% more young, and both together gave 3.6 times as many. Evolution had no first step to take.
+- **Fix the body plan, not the behaviour.** Animals with a left and a right side have a nervous system with two mirrored halves. Turning toward food was not built in: half of all brains still turn away.
+- **It opened the path, and nothing has walked it yet.** A good stroke now pays by itself, but the 24-ocean trial is still a null result.
+- **Speed.** Both halves run in one pass with bit-identical results. At 64 animals the brains take 33 to 37 microseconds a tick, against 28 to 30 for a single half and 50 to 60 for two separate passes. Senses take 28 to 30 against 25 to 27.
+
+**26 December 2026, plants grow in order and stay out of rock (PLANT-1).**
+
+- **Why.** Stems swayed through solid tiles, whole plants appeared in no natural order, and buds opened at random joints.
+- **One contact module, `src/terrain.rs`,** answers how far any point is from rock. It stores a small distance map once, so other systems can use it for little. The tile painter clears that map.
+- **Sway changes only the picture and the place of buds.** No golden snapshot changed.
+- **Speed.** Sway went from 17 to 30 microseconds a tick with 280 segments. The first version took 70. A cheaper distance check and moving grown plants every second tick brought it down.
 
 **26 December 2026, menus and panels use the toolbar's icons (VISUAL-1).**
 

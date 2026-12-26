@@ -393,6 +393,30 @@ impl WorldGrid {
         &mut self.tiles[i]
     }
 
+    /// Dissolved food at a point, blended between the nearest tiles of water.
+    /// Rock holds none and says nothing. `None` when there is only rock.
+    pub fn dissolved(&self, at: Vec2, world_width: f32, world_height: f32) -> Option<f32> {
+        let x = (at.x / world_width + 0.5) * self.width as f32 - 0.5;
+        let y = (0.5 - at.y / world_height) * self.height as f32 - 0.5;
+        let (fx, fy) = (x - x.floor(), y - y.floor());
+        let (mut sum, mut weight) = (0.0, 0.0);
+        for (dx, dy, share) in [
+            (0.0, 0.0, (1.0 - fx) * (1.0 - fy)),
+            (1.0, 0.0, fx * (1.0 - fy)),
+            (0.0, 1.0, (1.0 - fx) * fy),
+            (1.0, 1.0, fx * fy),
+        ] {
+            let x = (x.floor() + dx).clamp(0.0, self.width as f32 - 1.0) as usize;
+            let y = (y.floor() + dy).clamp(0.0, self.height as f32 - 1.0) as usize;
+            let tile = self.tile(x, y);
+            if tile.kind.is_water() {
+                sum += share * tile.nutrients;
+                weight += share;
+            }
+        }
+        (weight > 1e-3).then(|| sum / weight)
+    }
+
     /// Call after changing the kind of a tile while the world runs, so that
     /// `terrain::Rock` measures again.
     pub fn kinds_changed(&mut self) {

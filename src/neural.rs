@@ -316,6 +316,10 @@ pub struct Brain {
     /// at birth — this is transient runtime memory, not a heritable trait.
     latch_h1: [f32; MAX_H1],
     latch_h2: [f32; MAX_H2],
+    /// The same memory in the other half of a paired nervous system. Empty in
+    /// an animal without one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    other_half: Vec<f32>,
 }
 
 /// Snapshot of all layer activations for a single forward pass. Uses the
@@ -365,6 +369,7 @@ impl Brain {
             act_h2,
             latch_h1: [0.0; MAX_H1],
             latch_h2: [0.0; MAX_H2],
+            other_half: Vec::new(),
         }
     }
 
@@ -372,25 +377,68 @@ impl Brain {
     /// Takes `&mut self` because `Activation::Latch` neurons persist state
     /// across ticks — this is the simulation's authoritative forward pass.
     pub fn forward(&mut self, inputs: &[f32; N_INPUTS]) -> [f32; N_OUTPUTS] {
-        let h1 = layer_forward_per_neuron::<MAX_H1>(
-            &self.w1,
-            &self.b1,
-            inputs,
-            &self.act_h1,
-            &mut self.latch_h1,
-            N_INPUTS,
-            self.size.h1_count(),
+        let mut latches = [(self.latch_h1, self.latch_h2)];
+        let (_, _, out) = self.lanes(&inputs.map(|v| [v]), &mut latches);
+        [(self.latch_h1, self.latch_h2)] = latches;
+        out.map(|[v]| v)
+    }
+
+    /// The network for `L` sets of inputs, each with its own memory.
+    #[allow(clippy::type_complexity)]
+    fn lanes<const L: usize>(
+        &self,
+        inputs: &[[f32; L]; N_INPUTS],
+        latches: &mut [([f32; MAX_H1], [f32; MAX_H2]); L],
+    ) -> (
+        [[f32; L]; MAX_H1],
+        [[f32; L]; MAX_H2],
+        [[f32; L]; N_OUTPUTS],
+    ) {
+        let (n1, n2) = (self.size.h1_count(), self.size.h2_count());
+        let h1 = layer::<L, MAX_H1>(&self.w1, &self.b1, inputs, N_INPUTS, n1, |i, lane, x| {
+            self.act_h1[i].apply(x, &mut latches[lane].0[i])
+        });
+        let h2 = layer::<L, MAX_H2>(&self.w2, &self.b2, &h1[..n1], MAX_H1, n2, |i, lane, x| {
+            self.act_h2[i].apply(x, &mut latches[lane].1[i])
+        });
+        let out = layer::<L, N_OUTPUTS>(
+            &self.w3,
+            &self.b3,
+            &h2[..n2],
+            MAX_H2,
+            N_OUTPUTS,
+            |_, _, x| tanh(x),
         );
-        let h2 = layer_forward_per_neuron::<MAX_H2>(
-            &self.w2,
-            &self.b2,
-            &h1,
-            &self.act_h2,
-            &mut self.latch_h2,
-            MAX_H1,
-            self.size.h2_count(),
-        );
-        layer_forward_output(&self.w3, &self.b3, &h2, MAX_H2)
+        (h1, h2, out)
+    }
+
+    /// Forward pass of a nervous system with two mirrored halves, as in every
+    /// animal with a left and a right side. Both halves grow from the same
+    /// genes. Each sees the world from its own side and drives the muscles
+    /// there, so a mirrored world gives exactly the mirrored movement and equal
+    /// senses drive the body straight. The other outputs are shared.
+    pub fn forward_paired(
+        &mut self,
+        left: &[f32; N_INPUTS],
+        right: &[f32; N_INPUTS],
+    ) -> [f32; N_OUTPUTS] {
+        use crate::creature_ai::motor::{LEFT, RIGHT};
+        self.other_half.resize(MAX_H1 + MAX_H2, 0.0);
+        let mut other = ([0.0; MAX_H1], [0.0; MAX_H2]);
+        other.0.copy_from_slice(&self.other_half[..MAX_H1]);
+        other.1.copy_from_slice(&self.other_half[MAX_H1..]);
+        let mut latches = [(self.latch_h1, self.latch_h2), other];
+        let inputs = std::array::from_fn(|i| [left[i], right[i]]);
+        let (_, _, out) = self.lanes(&inputs, &mut latches);
+        let [here, other] = latches;
+        (self.latch_h1, self.latch_h2) = here;
+        self.other_half[..MAX_H1].copy_from_slice(&other.0);
+        self.other_half[MAX_H1..].copy_from_slice(&other.1);
+        std::array::from_fn(|i| match i {
+            LEFT => out[LEFT][0],
+            RIGHT => out[LEFT][1],
+            _ => (out[i][0] + out[i][1]) * 0.5,
+        })
     }
 
     /// Forward pass that also returns intermediate activations for
@@ -398,32 +446,13 @@ impl Brain {
     /// scratch copy of their state so inspecting a creature never advances
     /// its real memory (observing it would otherwise change its behavior).
     pub fn forward_with_activations(&self, inputs: &[f32; N_INPUTS]) -> BrainActivations {
-        let mut latch1_scratch = self.latch_h1;
-        let mut latch2_scratch = self.latch_h2;
-        let h1 = layer_forward_per_neuron::<MAX_H1>(
-            &self.w1,
-            &self.b1,
-            inputs,
-            &self.act_h1,
-            &mut latch1_scratch,
-            N_INPUTS,
-            self.size.h1_count(),
-        );
-        let h2 = layer_forward_per_neuron::<MAX_H2>(
-            &self.w2,
-            &self.b2,
-            &h1,
-            &self.act_h2,
-            &mut latch2_scratch,
-            MAX_H1,
-            self.size.h2_count(),
-        );
-        let out = layer_forward_output(&self.w3, &self.b3, &h2, MAX_H2);
+        let mut scratch = [(self.latch_h1, self.latch_h2)];
+        let (h1, h2, out) = self.lanes(&inputs.map(|v| [v]), &mut scratch);
         BrainActivations {
             inputs: *inputs,
-            hidden1: h1,
-            hidden2: h2,
-            outputs: out,
+            hidden1: h1.map(|[v]| v),
+            hidden2: h2.map(|[v]| v),
+            outputs: out.map(|[v]| v),
         }
     }
 
@@ -432,6 +461,7 @@ impl Brain {
     pub fn reset_latch_state(&mut self) {
         self.latch_h1 = [0.0; MAX_H1];
         self.latch_h2 = [0.0; MAX_H2];
+        self.other_half.clear();
     }
 
     /// Raw weight matrices, exposed read-only for UI/inspection (e.g. drawing
@@ -613,41 +643,28 @@ fn crossover_slice<T: Copy>(child: &mut [T], secondary: &[T], rng: &mut impl Rng
     }
 }
 
-/// Hidden layer with per-output-neuron activation functions. `latch_state`
-/// holds each neuron's persisted value across ticks (only read/written by
-/// neurons using `Activation::Latch`; harmless no-op for every other activation).
-/// Only the first `active_out` neurons are evaluated; the rest of the returned
-/// max-size array is zero so the visualizer always gets a full buffer.
-fn layer_forward_per_neuron<const MAX_OUT: usize>(
+/// One layer for `L` independent sets of inputs that share the weights. Each
+/// lane adds in the same order, so it gets the same bits as it would alone.
+/// `x` holds active neurons only, out of `stride` in the stored matrix.
+fn layer<const L: usize, const MAX_OUT: usize>(
     w: &[f32],
     b: &[f32],
-    x: &[f32],
-    acts: &[Activation],
-    latch_state: &mut [f32],
-    stride_in: usize,
+    x: &[[f32; L]],
+    stride: usize,
     active_out: usize,
-) -> [f32; MAX_OUT] {
-    let mut out = [0.0f32; MAX_OUT];
-    for i in 0..active_out {
-        let mut sum = b[i];
-        for j in 0..stride_in {
-            sum += w[i * stride_in + j] * x[j];
+    mut fire: impl FnMut(usize, usize, f32) -> f32,
+) -> [[f32; L]; MAX_OUT] {
+    let mut out = [[0.0f32; L]; MAX_OUT];
+    for (i, out) in out[..active_out].iter_mut().enumerate() {
+        let mut sum = [b[i]; L];
+        for (weight, x) in w[i * stride..][..x.len()].iter().zip(x) {
+            for (sum, x) in sum.iter_mut().zip(x) {
+                *sum += weight * x;
+            }
         }
-        out[i] = acts[i].apply(sum, &mut latch_state[i]);
-    }
-    out
-}
-
-/// Output layer: every output neuron is active, but the input stride is the
-/// max hidden size (only the first `stride_in` values are meaningful).
-fn layer_forward_output(w: &[f32], b: &[f32], x: &[f32], stride_in: usize) -> [f32; N_OUTPUTS] {
-    let mut out = [0.0f32; N_OUTPUTS];
-    for i in 0..N_OUTPUTS {
-        let mut sum = b[i];
-        for j in 0..stride_in {
-            sum += w[i * stride_in + j] * x[j];
+        for (lane, (out, sum)) in out.iter_mut().zip(sum).enumerate() {
+            *out = fire(i, lane, sum);
         }
-        out[i] = tanh(sum);
     }
     out
 }
@@ -800,6 +817,31 @@ mod tests {
             brain.latch_h1, before,
             "the real forward pass must advance latch state"
         );
+    }
+
+    /// Two halves together must equal two whole brains run apart, bit for bit,
+    /// including after a save in the middle.
+    #[test]
+    fn paired_halves_match_two_separate_brains() {
+        for seed in 0..60 {
+            let mut both = Brain::from_seed(seed);
+            both.size = BrainSize::all()[seed as usize % 4];
+            let mut apart = [both.clone(), both.clone()];
+            for tick in 0..30 {
+                let seen = [0.0, 5.0].map(|shift: f32| {
+                    std::array::from_fn(|i| ((i * 7 + tick * 3) as f32 * 0.37 + shift).sin())
+                });
+                let out = both.forward_paired(&seen[0], &seen[1]);
+                let [a, b] = [0, 1].map(|side| apart[side].forward(&seen[side]));
+                assert_eq!([out[0], out[1]], [a[0], b[0]]);
+                assert_eq!(out[2], (a[2] + b[2]) * 0.5);
+                if tick == 15 {
+                    both = ron::from_str(&ron::to_string(&both).unwrap()).unwrap();
+                }
+            }
+            both.reset_latch_state();
+            assert!(both.other_half.is_empty());
+        }
     }
 
     #[test]

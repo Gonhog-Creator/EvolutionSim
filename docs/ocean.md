@@ -36,7 +36,7 @@ Keep the Rust desktop app, map, tools, existing brain implementations and regres
 | Energy | Muscle work and tension are charged at a price converted from joules and measured fish metabolism. The ordinary drag charge does not apply. |
 | Contact | No joint, mouth or tail tip may enter rock. Contact only removes motion, with sliding friction of 0.5. |
 | Feeding and attacks | Reach is measured from the mouth instead of the body center. |
-| Senses | Facing follows the head. The clock input reports the stroke and the turn input reports head rotation. |
+| Senses | [Two mirrored halves](#jointed-swimmers-in-the-main-ocean) of one inherited brain, paired eyes, and a sense for the slope of dissolved food. Facing follows the head. The clock input reports the stroke and the turn input reports head rotation. |
 
 Friction is needed. Without it, a relaxed body pressed against the floor crept sideways for free, because angled links turn a downward push into travel. `walls_stop_every_body_point_and_add_no_motion` found this.
 
@@ -104,6 +104,24 @@ So slow bodies were not the whole reason. In this test reef 94 to 95% of the nut
 Heritable beat scrambled in 12 of 24 seeds, p 1.0. The cost fell in every ocean in both arms, so the stroke is not the reason. Body size probably is. In six other oceans, founders that bred averaged size 0.78 to 0.95 and the rest 1.46 to 1.51, in all six. Living descendants averaged 0.82. So selection now acts within 30 minutes, on size and not on the stroke. Why travel does not pay is still open.
 
 The founder follow-ups gave one weak hint. With food everywhere, founders with a faster forward stroke left living families slightly more often (p 0.018). The scrambled control, where such a link can only be chance, gave p 0.018 and 0.04 for two other traits, and patchy food did not repeat it (p 0.41). Treat it as unproven.
+
+**A stroke is worthless without steering, and steering without a stroke.** Six generated oceans ran for 20 minutes. Every animal drew a movement rule and a stroke from its own ID, so all versions lived side by side. The good stroke is the fastest head-first one among 2,000 random genomes. [Rows](../experiments/reef/jointed/steering.csv), [script](../experiments/reef/jointed/steering.py).
+
+| Young per life, 411 to 557 lives each | Own stroke | Good stroke |
+|---|---:|---:|
+| Muscles relaxed | 0.24 | 0.21 |
+| Own brain | 0.36 | 0.34 |
+| Steers up the slope of dissolved food | 0.42 | 1.30 |
+
+Moving pays: animals with their own muscles eat twice as much as relaxed ones. But brains turned toward food 47% of the time, no better than chance. Two causes are in the rules, not in the animals. No sense told an animal which way dissolved food increases. And the brain wired the left and right muscles separately at random, so most animals circle.
+
+**Two mirrored halves.** An animal with a left and a right side now has a nervous system with both. Each half grows from the same genes, senses the world from its own side and drives the muscles there. Equal senses then drive the body straight, and any response to one side is exactly mirrored on the other. In marine worm larvae each eyespot likewise [drives the cilia beside it](https://doi.org/10.1038/nature07590). Two eyes form a pair, and a single eye sits on the midline. The mouth also compares dissolved food one body width ahead, behind, left and right, as a ratio. How steeply that sense responds is an assumption. Whether an animal turns toward or away from anything is still random and inherited.
+
+With mirrored halves, the good stroke pays without help: 0.57 young per life against 0.48, higher in five of six oceans and level in one. Before, it was higher in two of six.
+
+**Swimming still did not adapt within 30 minutes.** The 24-ocean trial above, repeated unchanged, gave 0.073 links per second for living descendants against 0.006 for founders. Heritable strokes beat scrambled ones in 12 of 24 oceans, p 1.0, the same count as before. Brains do not yet turn toward food more often than chance either. Runs reach about 13 generations. [Rows](../experiments/reef/jointed/ocean_adaptation_paired.csv).
+
+Jointed worlds saved before this change load, but their animals now move with mirrored halves. Ordinary worlds are unchanged.
 
 **Limits.** All bodies have three links of equal mass, whatever their length. Animals do not collide with each other. Juveniles use adult mechanics and only look smaller. Three stiff links cannot carry a full body wave, which probably keeps the best stroke below that of real eels. Contact checks cover the four body points, not the skin between them. The brain feels its stroke and head rotation, but not each hinge. Fin and tail genes from the ordinary body plan have no effect on swimming.
 

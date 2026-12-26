@@ -1,0 +1,248 @@
+//! Does moving, steering or opening the mouth pay in a generated ocean?
+//! Compiled only for tests.
+//!
+//! Every animal draws a movement rule and a mouth rule from its own ID, so all
+//! of them live side by side in one ocean and share its food. An animal that
+//! steers for food knows the answer, so its gain is the most that better senses
+//! and brains could earn with these bodies.
+use bevy::prelude::*;
+use rand::{SeedableRng, rngs::StdRng};
+use std::collections::BTreeMap;
+
+use crate::components::*;
+use crate::config::Settings;
+use crate::creature_ai::{NeuralOutputs, SensorArray, motor, motor_system, neural_ai_system};
+use crate::genome::{FoodType, Genome};
+use crate::jointed::{JointedBody, SwimTrial, swim_system};
+use crate::lineage::Lineage;
+use crate::sim::{OceanPhase, forage_system, pulse_rank};
+use crate::world::WorldGrid;
+
+const MOVES: [&str; 4] = ["own", "limp", "food", "scent"];
+const GAITS: [&str; 2] = ["own", "good"];
+const MOUTHS: [&str; 2] = ["own", "open"];
+
+#[derive(Component, Clone, Default)]
+struct Arm {
+    steer: usize,
+    mouth: usize,
+    gait: usize,
+    speed: f32,
+    cost: f32,
+    /// Which way the head turns when the left side pulls, and which end leads.
+    turn: f32,
+    ahead: f32,
+    before: f32,
+    eaten: f64,
+    ticks: u32,
+    gain: [f32; 2],
+    from: Vec2,
+    travel: f32,
+}
+
+/// The fastest head-first swimmer among 2,000 random genomes.
+#[derive(Resource)]
+struct GoodStroke(Genome);
+
+fn good_stroke() -> GoodStroke {
+    use rayon::prelude::*;
+    let best = (0..2000u64)
+        .into_par_iter()
+        .map(|i| Genome::from_rng(&mut StdRng::seed_from_u64(i)))
+        .map(|g| (SwimTrial::run(&g).speed, g))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap();
+    GoodStroke(best.1)
+}
+
+#[allow(clippy::type_complexity)]
+fn assign(
+    mut commands: Commands,
+    mut animals: Query<
+        (
+            Entity,
+            &Lineage,
+            &CreatureGenome,
+            &Position,
+            &mut JointedBody,
+        ),
+        Without<Arm>,
+    >,
+    good: Res<GoodStroke>,
+) {
+    for (entity, line, genome, pos, mut body) in &mut animals {
+        let draw = pulse_rank(line.id ^ 0x5eed);
+        let gait = (draw / 8 % 2) as usize;
+        let mut swim = SwimTrial::run(&genome.0);
+        if gait == 1 {
+            *body = body.with_gait_of(&good.0);
+            swim = SwimTrial::run(&good.0);
+        }
+        commands.entity(entity).insert(Arm {
+            steer: (draw % 4) as usize,
+            mouth: (draw / 4 % 2) as usize,
+            gait,
+            speed: swim.speed as f32,
+            cost: swim.cost as f32,
+            turn: (swim.turn as f32).signum(),
+            ahead: (swim.speed as f32).signum(),
+            from: pos.0,
+            ..default()
+        });
+    }
+}
+
+fn steer(
+    grid: Res<WorldGrid>,
+    settings: Res<Settings>,
+    mut animals: Query<(
+        &Position,
+        &JointedBody,
+        &SensorArray,
+        &CreatureBrain,
+        &CreaturePhenotype,
+        &mut NeuralOutputs,
+        &mut Arm,
+    )>,
+) {
+    let sim = &settings.simulation;
+    let (w, h) = (sim.world_width, sim.world_height);
+    for (pos, body, senses, brain, body_plan, mut out, mut arm) in &mut animals {
+        arm.ticks += 1;
+        if arm.ticks == 120 {
+            // How hard this brain turns toward food on its left, two seconds in.
+            let CreatureBrain::Fixed(brain) = brain else {
+                continue;
+            };
+            for (slot, sensor) in [(0, 13), (1, 24)] {
+                let mut pull = [0.0; 2];
+                for (value, side) in pull.iter_mut().zip([0.5, -0.5]) {
+                    let mut seen = senses.data;
+                    seen[sensor] = side;
+                    let right = crate::creature_ai::mirrored(&seen, body_plan.0.eye_count.min(2));
+                    let out = brain.clone().forward_paired(&seen, &right);
+                    *value = out[motor::LEFT] - out[motor::RIGHT];
+                }
+                arm.gain[slot] = (pull[0] - pull[1]) * 0.5 * arm.turn * arm.ahead;
+            }
+        }
+        if arm.ticks.is_multiple_of(60) {
+            arm.travel += arm.from.distance(pos.0);
+            arm.from = pos.0;
+        }
+        let facing = body.facing();
+        let left = Vec2::new(-facing.y, facing.x);
+        let side = match arm.steer {
+            1 => {
+                out.values[motor::LEFT] = -1.0;
+                out.values[motor::RIGHT] = -1.0;
+                None
+            }
+            2 => Some(Vec2::new(senses.data[12], senses.data[13])),
+            3 => {
+                let at = |p: Vec2| {
+                    let (x, y) = grid.world_to_tile(p, w, h);
+                    grid.tile(x, y).nutrients
+                };
+                let mouth = pos.0 + body.mouth();
+                let slope = Vec2::new(
+                    at(mouth + Vec2::X * 30.0) - at(mouth - Vec2::X * 30.0),
+                    at(mouth + Vec2::Y * 30.0) - at(mouth - Vec2::Y * 30.0),
+                );
+                Some(Vec2::new(slope.dot(facing), slope.dot(left)))
+            }
+            _ => None,
+        };
+        if let Some(goal) = side {
+            let goal = (goal * arm.ahead).normalize_or_zero();
+            let bend = if goal.x < 0.0 {
+                goal.y.signum()
+            } else {
+                goal.y
+            } * arm.turn;
+            out.values[motor::LEFT] = bend.clamp(-1.0, 1.0);
+            out.values[motor::RIGHT] = -bend.clamp(-1.0, 1.0);
+        }
+        if arm.mouth == 1 {
+            out.values[motor::EAT] = 1.0;
+        }
+    }
+}
+
+fn hungry(mut animals: Query<(&Energy, &mut Arm)>) {
+    for (energy, mut arm) in &mut animals {
+        arm.before = energy.current;
+    }
+}
+
+fn fed(mut animals: Query<(&Energy, &mut Arm)>) {
+    for (energy, mut arm) in &mut animals {
+        arm.eaten += f64::from(energy.current - arm.before);
+    }
+}
+
+/// SEED and MINUTES, plus the rules of `testing::generated_ocean`.
+#[test]
+#[ignore = "measurement"]
+fn steer_trial() {
+    let number =
+        |name: &str, other: u64| std::env::var(name).map_or(other, |v| v.parse::<u64>().unwrap());
+    let (seed, minutes) = (number("SEED", 42), number("MINUTES", 10));
+    let mut app = crate::testing::generated_ocean(seed);
+    app.insert_resource(good_stroke());
+    app.add_systems(
+        FixedUpdate,
+        (
+            (assign, steer)
+                .chain()
+                .after(neural_ai_system)
+                .before(motor_system),
+            hungry.after(motor_system).before(forage_system),
+            fed.after(forage_system).before(swim_system),
+        )
+            .in_set(OceanPhase::Animals),
+    );
+    let mut lives = BTreeMap::<u64, (Lineage, u8, f32, Arm, u32, bool)>::new();
+    for _ in 0..minutes * 3600 {
+        app.update();
+        let world = app.world_mut();
+        let mut query = world.query::<(&Lineage, &CreaturePhenotype, &Arm)>();
+        lives.values_mut().for_each(|l| l.5 = false);
+        let mut mothers = Vec::new();
+        for (line, body, arm) in query.iter(world) {
+            let life = lives.entry(line.id).or_insert_with(|| {
+                mothers.push(line.parent);
+                (*line, body.0.food_mask, body.0.size, default(), 0, true)
+            });
+            life.3.clone_from(arm);
+            life.5 = true;
+        }
+        for mother in mothers {
+            if let Some(life) = lives.get_mut(&mother) {
+                life.4 += 1;
+            }
+        }
+    }
+    println!(
+        "steer,seed,id,generation,diet,size,move,mouth,seconds,eaten,travel,children,alive,food_gain,scent_gain,ahead,gait,speed,cost"
+    );
+    for (id, (line, diet, size, arm, children, alive)) in &lives {
+        println!(
+            "steer,{seed},{id},{},{},{size:.3},{},{},{:.2},{:.3},{:.1},{children},{},{:.4},{:.4},{},{},{:.4},{:.5}",
+            line.generation,
+            diet & (FoodType::Plant.mask() | FoodType::Meat.mask() | FoodType::Nutrient.mask()),
+            MOVES[arm.steer],
+            MOUTHS[arm.mouth],
+            f64::from(arm.ticks) / 60.0,
+            arm.eaten,
+            arm.travel,
+            u8::from(*alive),
+            arm.gain[0],
+            arm.gain[1],
+            arm.ahead,
+            GAITS[arm.gait],
+            arm.speed,
+            arm.cost,
+        );
+    }
+}

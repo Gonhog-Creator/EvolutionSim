@@ -3009,12 +3009,12 @@ const SENSOR_LABELS: [&str; N_INPUTS] = [
     // Vision (2 eyes x 5)
     "E0 Int",
     "E0 Hue",
-    "E0 Mov",
+    "Scent F",
     "E0 Cr",
     "E0 Food",
     "E1 Int",
     "E1 Hue",
-    "E1 Mov",
+    "Scent LR",
     "E1 Cr",
     "E1 Food",
     // Vibration

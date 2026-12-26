@@ -31,6 +31,8 @@ pub mod sim;
 pub mod skin;
 pub mod spatial;
 pub mod state;
+#[cfg(test)]
+mod steer_trial;
 pub mod stroke;
 pub mod terrain;
 pub mod test_scenarios;

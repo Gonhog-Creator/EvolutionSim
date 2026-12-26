@@ -4,7 +4,7 @@ use bevy_egui::{EguiContexts, egui};
 
 use crate::camera::{CameraDragState, drag_camera};
 use crate::components::*;
-use crate::creature_ai::SensorArray;
+use crate::creature_ai::{NeuralOutputs, SensorArray};
 use crate::genome::SpeciesId;
 use crate::neat::NeatGenome;
 use crate::neural::{Brain, BrainActivations};
@@ -256,7 +256,15 @@ pub fn selection_ring_system(
 /// Collect neural network activations from the selected creature each frame.
 fn collect_nn_data(
     selected: Res<SelectedCreature>,
-    creature_query: Query<(&SensorArray, &CreatureBrain), With<Creature>>,
+    creature_query: Query<
+        (
+            &SensorArray,
+            &CreatureBrain,
+            &NeuralOutputs,
+            Has<crate::jointed::JointedBody>,
+        ),
+        With<Creature>,
+    >,
     mut nn_data: ResMut<NeuralNetData>,
 ) {
     let Some(entity) = selected.0 else {
@@ -264,7 +272,7 @@ fn collect_nn_data(
         return;
     };
 
-    let Ok((sensor, brain)) = creature_query.get(entity) else {
+    let Ok((sensor, brain, outputs, two_sided)) = creature_query.get(entity) else {
         nn_data.valid = false;
         return;
     };
@@ -272,6 +280,10 @@ fn collect_nn_data(
     match brain {
         CreatureBrain::Fixed(b) => {
             nn_data.activations = b.forward_with_activations(&sensor.data);
+            if two_sided {
+                // The picture is the left half. Its outputs join the right's.
+                nn_data.activations.outputs = outputs.values;
+            }
             nn_data.brain = Some(b.as_ref().clone());
             nn_data.neat_genome = None;
             nn_data.neat_values = None;

@@ -50,6 +50,50 @@ impl SensorArray {
     }
 }
 
+/// Dissolved food ahead of the mouth against behind it, and on its left
+/// against its right. Only animals with a jointed body smell in stereo. The
+/// slots were reserved for eye motion and are zero in every other animal.
+const SCENT_AHEAD: usize = 19;
+const SCENT_LEFT: usize = 24;
+/// Difference between two places, as a share of their mean, that gives half
+/// of the strongest response. An assumption: it only has to be small, because
+/// noses compare concentrations by ratio and adapt to the level around them.
+const SCENT_HALF: f32 = 0.05;
+
+fn scent_contrast(a: f32, b: f32) -> f32 {
+    let ratio = 2.0 * (a - b) / (a + b).max(1e-3);
+    ratio / (SCENT_HALF + ratio.abs())
+}
+
+/// What the right half of a paired nervous system senses, in its own terms:
+/// its own side where the left half has the left.
+pub(crate) fn mirrored(seen: &[f32; NUM_SENSORS], eyes: usize) -> [f32; NUM_SENSORS] {
+    let mut data = *seen;
+    if eyes == 2 {
+        for i in 17..22 {
+            data.swap(i, i + 5);
+        }
+    }
+    data[SCENT_AHEAD] = seen[SCENT_AHEAD];
+    data.swap(9, 10);
+    // Turning, stroke, food side, pheromone side, neighbour side.
+    for i in [6, 7, 13, 15, 27] {
+        data[i] = -seen[i];
+    }
+    data[SCENT_LEFT] = -seen[SCENT_LEFT];
+    data
+}
+
+/// Eyes of a body with two sides come as a pair, or as one on the midline.
+fn paired_eyes(eyes: usize, angles: [f32; 2]) -> [f32; 2] {
+    let side = angles[0].abs();
+    match eyes {
+        2 => [side, -side],
+        _ if side > std::f32::consts::FRAC_PI_2 => [std::f32::consts::PI, 0.0],
+        _ => [0.0; 2],
+    }
+}
+
 fn wrap_angle(a: f32) -> f32 {
     let mut a = a;
     while a > std::f32::consts::PI {
@@ -179,6 +223,10 @@ pub fn sensor_system(
 
             let eye_count = phenotype.0.eye_count.min(2);
             let eye_fov = phenotype.0.eye_fov;
+            let eye_angles = match jointed {
+                Some(_) => paired_eyes(eye_count, phenotype.0.eye_angles),
+                None => phenotype.0.eye_angles,
+            };
             let vision_range = phenotype.0.vision_range;
             let vision_range_sq = vision_range * vision_range;
             let probe_range = vision_range.max(80.0);
@@ -240,7 +288,7 @@ pub fn sensor_system(
                 // Assign to nearest eye cone.
                 let mut best_eye = 0usize;
                 let mut best_diff = f32::INFINITY;
-                let eyes = &phenotype.0.eye_angles[..eye_count];
+                let eyes = &eye_angles[..eye_count];
                 for (i, &direction) in eyes.iter().enumerate() {
                     let diff = angle_diff(rel_angle, direction);
                     if diff < best_diff {
@@ -425,6 +473,26 @@ pub fn sensor_system(
                 } else {
                     0.0
                 };
+            }
+
+            if let Some(jointed) = jointed {
+                let mouth = pos.0 + jointed.mouth();
+                let apart = 8.0 * phenotype.0.size;
+                let smell = |d: Vec2| grid.dissolved(mouth + d * apart, world_width, world_height);
+                // Beside rock only one side smells anything, so there is nothing
+                // to compare.
+                let compare = |d: Vec2| match (smell(d), smell(-d)) {
+                    (Some(a), Some(b)) => scent_contrast(a, b),
+                    _ => 0.0,
+                };
+                sensor.data[SCENT_AHEAD] = compare(facing);
+                sensor.data[SCENT_LEFT] = compare(left_vec);
+                // One pheromone reading on each side, like the noses above.
+                let side = |d: Vec2| {
+                    let (x, y) = grid.world_to_tile(pos.0 + d * 20.0, world_width, world_height);
+                    signal_grid.get(x, y)
+                };
+                sensor.data[15] = ((side(left_vec) - side(-left_vec)) / 510.0).clamp(-1.0, 1.0);
             }
 
             // === Vibration (27-28) ===
@@ -741,19 +809,35 @@ pub fn neural_attack_system(
 // NEURAL AI — Feed sensor array into brain, produce behavior weights
 // ============================================================================
 
+#[allow(clippy::type_complexity)]
 pub fn neural_ai_system(
     mut timings: ResMut<SystemTimings>,
-    mut query: Query<(&SensorArray, &mut CreatureBrain, &mut NeuralOutputs), With<Creature>>,
+    mut query: Query<
+        (
+            &SensorArray,
+            &mut CreatureBrain,
+            &mut NeuralOutputs,
+            &CreaturePhenotype,
+            Has<JointedBody>,
+        ),
+        With<Creature>,
+    >,
 ) {
     let _start = std::time::Instant::now();
     let fixed_nanos = std::sync::atomic::AtomicU64::new(0);
     let neat_nanos = std::sync::atomic::AtomicU64::new(0);
     query
         .par_iter_mut()
-        .for_each(|(sensor, mut brain, mut outputs)| {
+        .for_each(|(sensor, mut brain, mut outputs, body, two_sided)| {
             let is_fixed = matches!(&*brain, CreatureBrain::Fixed(_));
             let t0 = std::time::Instant::now();
-            outputs.values = brain.forward(&sensor.data);
+            outputs.values = match &mut *brain {
+                CreatureBrain::Fixed(b) if two_sided => b.forward_paired(
+                    &sensor.data,
+                    &mirrored(&sensor.data, body.0.eye_count.min(2)),
+                ),
+                brain => brain.forward(&sensor.data),
+            };
             let elapsed = t0.elapsed();
             if is_fixed {
                 fixed_nanos.fetch_add(
@@ -793,6 +877,41 @@ mod tests {
             sensor.sense_tile_nutrients(store);
             assert_eq!(sensor.data[16], expected);
         }
+    }
+
+    /// Swapping left and right in the world swaps the muscles and nothing else,
+    /// through every kind of neuron and with memory.
+    #[test]
+    fn a_mirrored_world_gives_mirrored_movement() {
+        for eyes in 0..=2 {
+            for seed in 0..50 {
+                let [mut here, mut there] = [0; 2].map(|_| crate::neural::Brain::from_seed(seed));
+                let mut turned = 0.0;
+                for tick in 0..20 {
+                    let seen =
+                        std::array::from_fn(|i| ((i * 7 + tick * 13 + 3) as f32 * 0.71).sin());
+                    let swapped = mirrored(&seen, eyes);
+                    assert_eq!(mirrored(&swapped, eyes), seen);
+                    let a = here.forward_paired(&seen, &swapped);
+                    let b = there.forward_paired(&swapped, &seen);
+                    assert_eq!([a[0], a[1]], [b[1], b[0]]);
+                    assert_eq!(a[2..], b[2..]);
+                    turned += (a[0] - a[1]).abs();
+                }
+                assert!(turned > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn eyes_and_noses_have_two_equal_sides() {
+        assert_eq!(paired_eyes(2, [-0.7, 2.0]), [0.7, -0.7]);
+        assert_eq!(paired_eyes(1, [-0.7, 2.0])[0], 0.0);
+        assert_eq!(scent_contrast(0.0, 0.0), 0.0);
+        assert_eq!(scent_contrast(0.3, 0.2), -scent_contrast(0.2, 0.3));
+        // The ratio counts, not the level, and it saturates.
+        assert!((scent_contrast(0.3, 0.2) - scent_contrast(0.6, 0.4)).abs() < 1e-6);
+        assert!(scent_contrast(1.0, 0.0) < 1.0);
     }
 
     #[test]
