@@ -287,7 +287,6 @@ impl WorldSizePreset {
     }
 }
 
-#[derive(Default)]
 pub struct Survey {
     size: WorldSizePreset,
     jointed: bool,
@@ -304,6 +303,23 @@ pub struct Survey {
         crate::world::WorldGrid,
         egui::TextureHandle,
     )>,
+}
+
+/// Currents start ticked, because plants fade in still water.
+impl Default for Survey {
+    fn default() -> Self {
+        Self {
+            size: default(),
+            jointed: false,
+            real_energy: false,
+            currents: true,
+            tide: true,
+            microbes: false,
+            colonies: false,
+            layer: 0,
+            preview: None,
+        }
+    }
 }
 
 fn survey_texture(
@@ -436,7 +452,7 @@ fn draw_survey(
                 ui.checkbox(&mut survey.real_energy, "Real energy budget (experimental)")
                     .on_hover_text("Bodies are built from food, and a corpse holds what the animal was made of. Eating never yields more than was eaten. Cannot be changed after the ocean is created.");
                 ui.checkbox(&mut survey.currents, "Heat-driven currents (experimental)")
-                    .on_hover_text("Hot vents push warm water up and draw cool water in. The flow carries heat, gases, nutrients and anything afloat. Cannot be changed after the ocean is created.");
+                    .on_hover_text("Hot vents push warm water up and draw cool water in. The flow carries heat, gases, nutrients and anything afloat. Without it, vents feed few plants. Cannot be changed after the ocean is created.");
                 ui.add_enabled(
                     survey.currents,
                     egui::Checkbox::new(&mut survey.tide, "Tides"),
