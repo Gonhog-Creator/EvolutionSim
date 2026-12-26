@@ -9,6 +9,7 @@ use std::collections::{HashSet, VecDeque};
 use crate::components::*;
 use crate::config::Settings;
 use crate::genome::{PlantGenome, PlantSpeciesId};
+use crate::ledger::{Meter, Pool::*};
 use crate::plant_growth::{ScaParameters, SpaceColonization};
 use crate::state::{AppState, SimLog, SimStats, SystemTimings, TestScenarioMode, sim_active};
 use crate::world::{LightGrid, TileKind, WorldGrid};
@@ -2766,7 +2767,13 @@ fn despawn_depleted_buds(
 
 // Model units. Light and chemical uptake compete for the same local pool.
 // A glow incurs a cost. It cannot power growth in a dark, depleted tile.
-fn assimilate(tile: &mut crate::world::Tile, demand: f32, room: f32, rates: [f32; 3]) -> f32 {
+fn assimilate(
+    meter: &mut Meter,
+    tile: &mut crate::world::Tile,
+    demand: f32,
+    room: f32,
+    rates: [f32; 3],
+) -> f32 {
     let [photo, sulfur, methane] = rates;
     let supply = photo + sulfur + methane;
     if supply <= 0. || demand <= 0. || room <= 0. {
@@ -2785,15 +2792,20 @@ fn assimilate(tile: &mut crate::world::Tile, demand: f32, room: f32, rates: [f32
         .min(tile.nutrients.max(0.) / 0.02)
         .min(tile.co2.max(0.) / 0.05);
     let fraction = actual / total;
+    let before = tile.nutrients;
     tile.nutrients = (tile.nutrients - actual * 0.02).max(0.);
+    meter.change(Nutrient, "plant uptake", before, tile.nutrients);
     tile.co2 = (tile.co2 - actual * 0.05).max(0.);
     tile.h2s = (tile.h2s - sulfur * fraction * 0.03).max(0.);
     tile.ch4 = (tile.ch4 - methane * fraction * 0.03).max(0.);
+    meter.change(Bud, "photosynthesis", 0., photo * fraction);
+    meter.change(Bud, "chemical growth", photo * fraction, actual);
     tile.oxygen = (tile.oxygen + photo * fraction * 0.08).min(20.);
     actual
 }
 
 fn bud_growth_system(
+    mut meter: Meter,
     time: Res<Time>,
     settings: Res<Settings>,
     mut grid: ResMut<WorldGrid>,
@@ -2841,12 +2853,15 @@ fn bud_growth_system(
             .map_or(1., |p| plant_growth_budget(&p.0, tile, light_sum));
         let demand = bud.growth_rate * dt * fit * (1. - 0.15 * bio_lum);
         let growth = assimilate(
+            &mut meter,
             tile,
             demand,
             bud.max_energy - bud.remaining,
             [light_factor, h2s_factor, ch4_factor],
         );
+        let before = bud.remaining;
         bud.remaining += growth;
+        meter.rounding(Bud, before, growth);
     }
     timings.record("plant_bud_growth", _start.elapsed());
 }
@@ -2855,6 +2870,7 @@ fn bud_growth_system(
 /// Plants outside their preferred environmental range suffer growth penalties
 /// and may die if conditions are too extreme.
 fn environmental_filtering_system(
+    mut meter: Meter,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
     mut commands: Commands,
@@ -2862,7 +2878,7 @@ fn environmental_filtering_system(
     mut plant_query: Query<(Entity, &Position, &PlantPhenotype, &mut PlantGrowth)>,
     base_query: Query<(Entity, &PlantBase)>,
     stem_query: Query<(Entity, &StemSegment)>,
-    bud_query: Query<(Entity, &FoodBud)>,
+    bud_query: Query<(Entity, &FoodBud, Has<Inedible>)>,
 ) {
     let _start = std::time::Instant::now();
     let world_width = settings.simulation.world_width;
@@ -2919,8 +2935,11 @@ fn environmental_filtering_system(
             commands.entity(e).despawn();
         }
     }
-    for (e, bud) in bud_query.iter() {
+    for (e, bud, decorative) in bud_query.iter() {
         if bud.plant.is_some_and(|p| to_kill.contains(&p)) {
+            if !decorative {
+                meter.change(Bud, "plant death", bud.remaining, 0.);
+            }
             commands.entity(e).despawn();
         }
     }
@@ -3013,6 +3032,7 @@ fn bud_sites(entities: &StemNodeEntities, blocked: &[bool]) -> Vec<usize> {
 
 /// Continuously spawn new food buds attached to skeleton nodes of mature plants.
 fn continuous_budding(
+    mut meter: Meter,
     time: Res<Time>,
     mut commands: Commands,
     settings: Res<Settings>,
@@ -3132,7 +3152,15 @@ fn continuous_budding(
                     if tx < grid.width && ty < grid.height {
                         let tile = grid.tile_mut(tx, ty);
                         if tile.kind.is_water() {
+                            let before = tile.nutrients;
                             tile.nutrients = (tile.nutrients + p.nutrient_drip * dt).min(1.0);
+                            meter.credit(
+                                Nutrient,
+                                "plant drip",
+                                before,
+                                before + p.nutrient_drip * dt,
+                                tile.nutrients,
+                            );
                         }
                     }
                 }
@@ -3340,6 +3368,7 @@ const SPORE_CYCLE_ACTIVE_FRACTION: f32 = 0.15;
 /// `spore_emission_rate` trait and requires the plant to have reached its
 /// reproductive maturity age.
 fn spore_emission_system(
+    mut meter: Meter,
     mut commands: Commands,
     time: Res<Time>,
     settings: Res<Settings>,
@@ -3410,6 +3439,7 @@ fn spore_emission_system(
             rng.0.random_range(-tile_w * 0.4..tile_w * 0.4),
             rng.0.random_range(-tile_h * 0.4..tile_h * 0.4),
         );
+        meter.change(Spores, "emission", 0., p.spore_energy);
         commands.spawn((
             Spore {
                 genome: child_genome,
@@ -3440,6 +3470,7 @@ fn spore_emission_system(
 /// damping prevents runaway velocity. Spores that drift into solid tiles or
 /// outside the world are destroyed.
 fn spore_drift_system(
+    mut meter: Meter,
     mut commands: Commands,
     time: Res<Time>,
     settings: Res<Settings>,
@@ -3460,6 +3491,7 @@ fn spore_drift_system(
     for (entity, mut spore, dispersal, mut pos, mut vel) in query.iter_mut() {
         spore.age += dt;
         if spore.age >= dispersal.lifetime {
+            meter.change(Spores, "expiry", spore.energy, 0.);
             commands.entity(entity).try_despawn();
             continue;
         }
@@ -3472,6 +3504,7 @@ fn spore_drift_system(
             || ty >= grid.height - 1
             || grid.is_solid_at(pos.0, world_w, world_h)
         {
+            meter.change(Spores, "expiry", spore.energy, 0.);
             commands.entity(entity).try_despawn();
         }
     }
@@ -3482,6 +3515,7 @@ fn spore_drift_system(
 /// carries the parent's species; it only germinates if the landing biome's
 /// native pool includes that species.
 fn spore_germination_system(
+    mut meter: Meter,
     mut commands: Commands,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
@@ -3512,6 +3546,7 @@ fn spore_germination_system(
         if spore.age < dispersal.lifetime {
             continue;
         }
+        meter.change(Spores, "settlement", spore.energy, 0.);
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
         if tx == 0 || ty == 0 || tx >= grid.width - 1 || ty >= grid.height - 1 {
             commands.entity(entity).try_despawn();
@@ -3545,6 +3580,9 @@ fn spore_germination_system(
             continue;
         }
 
+        if meter.enabled() && matches!(plant_style(*species), PlantStyle::Kelp) {
+            meter.change(Bud, "germination", 0., spore.genome.decode().bud_energy_min);
+        }
         spawn_plant_with_genome(
             &mut commands,
             *species,
@@ -4038,15 +4076,19 @@ mod tests {
         t.h2s = 0.03;
         t.ch4 = 0.;
         let oxygen = t.oxygen;
-        assert_eq!(assimilate(&mut t, 10., 10., [0.; 3]), 0.);
-        assert_eq!(assimilate(&mut t, 10., 10., [0., 1., 0.]), 1.);
+        let mut meter = Meter::default();
+        assert_eq!(assimilate(&mut meter, &mut t, 10., 10., [0.; 3]), 0.);
+        assert_eq!(assimilate(&mut meter, &mut t, 10., 10., [0., 1., 0.]), 1.);
         assert_eq!(t.oxygen, oxygen);
-        assert_eq!(assimilate(&mut t, 10., 10., [1., 0., 0.]), 0.);
+        assert_eq!(assimilate(&mut meter, &mut t, 10., 10., [1., 0., 0.]), 0.);
         t.nutrients = 1.;
-        assert_eq!(assimilate(&mut t, 10., 0.25, [1., 0., 0.]), 0.25);
+        assert_eq!(
+            assimilate(&mut meter, &mut t, 10., 0.25, [1., 0., 0.]),
+            0.25
+        );
         assert!((t.nutrients - 0.995).abs() < 1e-6);
         t.co2 = 0.;
-        assert_eq!(assimilate(&mut t, 10., 10., [1., 0., 0.]), 0.);
+        assert_eq!(assimilate(&mut meter, &mut t, 10., 10., [1., 0., 0.]), 0.);
     }
 
     #[test]

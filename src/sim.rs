@@ -17,6 +17,7 @@ use crate::creature_ai::{
 };
 use crate::creature_inspect::SelectionRing;
 use crate::genome::{FoodType, Genome, MutationParams, SpeciesId};
+use crate::ledger::{Meter, Pool::*};
 use crate::neat::{
     BrainLevelUnlock, InnovationTracker, NEAT_COMPATIBILITY_THRESHOLD, NeatGenome, NeatSpeciation,
 };
@@ -338,6 +339,7 @@ pub struct SimulationPlugin;
 impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         install_speed_clock(app);
+        crate::ledger::install(app);
         app.configure_sets(
             FixedUpdate,
             (OceanPhase::Water, OceanPhase::Plants, OceanPhase::Animals).chain(),
@@ -769,6 +771,7 @@ pub struct FamilyAuditRecord {
 }
 
 pub fn forage_system(
+    mut meter: Meter,
     mut commands: Commands,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
@@ -931,7 +934,14 @@ pub fn forage_system(
                     let creature_visual = 8.0 * phenotype.0.size;
                     let size_ratio = (creature_visual / bud.base_size).clamp(0.1, 2.0);
                     let drain = (EAT_RATE * size_ratio * eat_effort * dt).min(bud.remaining);
+                    let before = bud.remaining;
                     bud.remaining -= drain;
+                    meter.change(
+                        if bud.is_meat { Meat } else { Bud },
+                        "grazing",
+                        before,
+                        bud.remaining,
+                    );
                     ate_this_frame = true;
 
                     // Efficiency modifier based on dietary lock.
@@ -953,9 +963,18 @@ pub fn forage_system(
                         let (x, y) = grid.world_to_tile(bud_pos.0, world_width, world_height);
                         let tile = grid.tile_mut(x, y);
                         if tile.kind.is_water() {
+                            let before = tile.nutrients;
                             tile.nutrients = (tile.nutrients + (drain - gained) * 0.006).min(1.);
+                            meter.credit(
+                                Nutrient,
+                                "grazer waste",
+                                before,
+                                before + (drain - gained) * 0.006,
+                                tile.nutrients,
+                            );
                         }
                     }
+                    meter.meal(if bud.is_meat { Meat } else { Bud }, &energy, drain, gained);
                     energy.current = (energy.current + gained).min(energy.max * 2.0);
                     if bud.is_meat {
                         stats.meat_eaten += gained;
@@ -1012,7 +1031,9 @@ pub fn forage_system(
                         let consumed =
                             (NUTRIENT_DRAIN * dt * phenotype.0.metabolism * 5.0 * eat_effort)
                                 .min(microbe_energy.current);
+                        let before = microbe_energy.current;
                         microbe_energy.current -= consumed;
+                        meter.change(Microbial, "grazing", before, microbe_energy.current);
                         ate_this_frame = true;
 
                         let efficiency = if microbe_outside_mask {
@@ -1028,6 +1049,7 @@ pub fn forage_system(
                         };
 
                         let gained = consumed * FORAGE_RATE * efficiency;
+                        meter.meal(Microbial, &energy, consumed * FORAGE_RATE, gained);
                         energy.current = (energy.current + gained).min(energy.max * 2.0);
                         stats.nutrients_eaten += gained;
                         gained_nutrient += gained;
@@ -1081,7 +1103,9 @@ pub fn forage_system(
                     }
                     let consumed =
                         (NUTRIENT_DRAIN * dt * phenotype.0.metabolism).min(tile.nutrients);
+                    let before = tile.nutrients;
                     tile.nutrients -= consumed;
+                    meter.change(Nutrient, "forage", before, tile.nutrients);
                     ate_this_frame = true;
 
                     let efficiency = if nutrient_outside_mask {
@@ -1097,6 +1121,7 @@ pub fn forage_system(
                     };
 
                     let gained = consumed * TILE_FORAGE_RATE * efficiency;
+                    meter.meal(Nutrient, &energy, consumed * TILE_FORAGE_RATE, gained);
                     energy.current = (energy.current + gained).min(energy.max * 2.0);
                     stats.nutrients_eaten += gained;
                     gained_nutrient += gained;
@@ -1182,6 +1207,7 @@ pub fn forage_system(
 }
 
 pub fn metabolism_system(
+    mut meter: Meter,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
     settings: Res<Settings>,
@@ -1261,7 +1287,9 @@ pub fn metabolism_system(
         // average intake at ~1.07x maintenance — below any real animal's
         // scope for growth.
         let cost = total_metabolism * thermo_mult * o2_mult * pressure_mult * dt * 0.10;
+        let before = energy.current;
         energy.current -= cost;
+        meter.change(Animal, "metabolism", before, energy.current);
 
         // Respiration: produce CO2 proportional to metabolic cost
         let co2_production = cost * 0.1; // 10% of metabolic cost becomes CO2
@@ -1429,6 +1457,7 @@ impl ReproductionSnapshot {
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn reproduction_system(
+    mut meter: Meter,
     mut commands: Commands,
     mut rng: ResMut<SimRng>,
     settings: Res<Settings>,
@@ -1537,7 +1566,11 @@ pub fn reproduction_system(
                 continue;
             }
 
+            let before = energy.current;
             energy.current -= cost;
+            meter.change(Animal, "parent", endowment, 0.);
+            meter.change(Animal, "overhead", cost, endowment);
+            meter.rounding(Animal, before, -cost);
 
             // Try sexual reproduction: find a nearby fit mate.
             let mate_radius = space * 3.0;
@@ -1734,6 +1767,7 @@ pub fn reproduction_system(
             action.endowment,
         );
         let birth_energy = child_bundle.energy.current;
+        meter.credit(Animal, "offspring", 0., action.endowment, birth_energy);
         commands
             .spawn((
                 CreatureBundle {
@@ -1758,6 +1792,7 @@ pub fn reproduction_system(
 }
 
 pub fn health_regen_system(
+    mut meter: Meter,
     time: Res<Time>,
     mut query: Query<(&mut Health, &mut Energy, &CreaturePhenotype), With<Creature>>,
 ) {
@@ -1767,7 +1802,9 @@ pub fn health_regen_system(
             let regen = phenotype.0.regeneration * dt;
             health.current = (health.current + regen).min(health.max);
             // Regeneration costs a small amount of energy (healing takes resources).
+            let before = energy.current;
             energy.current -= regen * 0.5;
+            meter.change(Animal, "healing", before, energy.current);
         }
     }
 }
@@ -1780,6 +1817,7 @@ fn same_species(a: &crate::genome::SpeciesId, b: &crate::genome::SpeciesId) -> b
 }
 
 pub fn attack_system(
+    mut meter: Meter,
     time: Res<Time>,
     spatial: Res<SpatialHash>,
     mut attacker_query: Query<
@@ -1831,7 +1869,9 @@ pub fn attack_system(
 
             if state.charge_elapsed >= phenotype.0.attack_speed {
                 // Attack animation finishes — pay cost even on miss.
+                let before = energy.current;
                 energy.current -= ATTACK_COST;
+                meter.change(Animal, "attack", before, energy.current);
                 state.charge_elapsed = 0.0;
                 state.charge_target = None;
                 state.cooldown_elapsed = 0.0;
@@ -1936,6 +1976,7 @@ fn founder_fallback_position(
 }
 
 pub fn microbe_system(
+    mut meter: Meter,
     mut commands: Commands,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
@@ -2009,13 +2050,31 @@ pub fn microbe_system(
                     let absorbed = (tile.nutrients * MICROBE_ABSORB_RATE * dt)
                         .min(tile.nutrients)
                         .min((energy.max - energy.current).max(0.0));
+                    let before = tile.nutrients;
                     tile.nutrients -= absorbed;
+                    meter.change(Nutrient, "microbial uptake", before, tile.nutrients);
+                    let before = energy.current;
                     energy.current = (energy.current + absorbed).min(energy.max);
+                    meter.credit(
+                        Microbial,
+                        "uptake",
+                        before,
+                        before + absorbed,
+                        energy.current,
+                    );
                 }
                 MicrobeType::Photosynthetic => {
                     let light: f32 = env.light_grid.light(tx, ty).spectrum.bands.iter().sum();
                     let gained = light * PHOTOSYNTHESIS_RATE * dt;
+                    let before = energy.current;
                     energy.current = (energy.current + gained).min(energy.max);
+                    meter.credit(
+                        Microbial,
+                        "photosynthesis",
+                        before,
+                        before + gained,
+                        energy.current,
+                    );
                 }
             }
         }
@@ -2052,7 +2111,9 @@ pub fn microbe_system(
         {
             env.spatial.query_nearby_to_vec(pos.0, 20.0, nearby_buf);
             if nearby_buf.len() < 5 {
+                let before = energy.current;
                 energy.current -= MICROBE_CLONE_COST;
+                meter.change(Microbial, "parent", before, energy.current);
                 clone_positions.push((pos.0, *microbe_type));
             }
         }
@@ -2108,6 +2169,7 @@ pub fn microbe_system(
 
         // Despawn if energy depleted.
         if energy.current <= 0.0 {
+            meter.change(Microbial, "depletion", energy.current, 0.);
             commands.entity(entity).try_despawn();
         }
     }
@@ -2171,6 +2233,7 @@ pub fn microbe_system(
             MicrobeType::Nutrient => creature_textures.microbe_chemotroph.clone(),
             MicrobeType::Photosynthetic => creature_textures.microbe_phototroph.clone(),
         };
+        meter.change(Microbial, "clone", 0., MICROBE_CLONE_COST);
         commands.spawn((
             Microbe,
             microbe_type,
@@ -2278,6 +2341,7 @@ pub fn microbe_system(
         // holds at most 60 of the 72+ a creature needs), which is the real
         // ecological cost of emerging from the microbial loop; the rebalanced
         // grazing economy lets them feed their way to full funding.
+        meter.change(Microbial, "founder", microbe_charge, 0.);
         commands.entity(microbe_entity).try_despawn();
         let species = analytics.register_birth(stats.elapsed, &genome, &phenotype, None);
         commands.spawn((
@@ -2291,16 +2355,22 @@ pub fn microbe_system(
                 if !local_addition && let Some(supp) = env.trial.as_deref_mut() {
                     supp.last_regular = Some(supp.tick);
                 }
-                CreatureBundle {
-                    lineage,
-                    ..CreatureBundle::new(
-                        spawn_pos,
-                        genome,
-                        &mut rng.0,
-                        Some(species),
-                        microbe_charge,
-                    )
-                }
+
+                let founder = CreatureBundle::new(
+                    spawn_pos,
+                    genome,
+                    &mut rng.0,
+                    Some(species),
+                    microbe_charge,
+                );
+                meter.credit(
+                    Animal,
+                    "founder",
+                    0.,
+                    microbe_charge,
+                    founder.energy.current,
+                );
+                CreatureBundle { lineage, ..founder }
             },
             DespawnOnExit(AppState::InGame),
         ));
@@ -2347,16 +2417,29 @@ pub fn microbe_system(
                     && tile.nutrients >= MICROBE_SPAWN_PHOTO_NUTRIENT_THRESHOLD
                     && light >= MICROBE_SPAWN_LIGHT_THRESHOLD
                 {
+                    meter.change(
+                        Nutrient,
+                        "respawn fee",
+                        tile.nutrients,
+                        tile.nutrients * 0.5,
+                    );
                     grid.tile_mut(tx, ty).nutrients *= 0.5;
                     Some(MicrobeType::Photosynthetic)
                 } else if tile.kind.is_water() && tile.nutrients >= MICROBE_SPAWN_NUTRIENT_THRESHOLD
                 {
+                    meter.change(
+                        Nutrient,
+                        "respawn fee",
+                        tile.nutrients,
+                        tile.nutrients * 0.5,
+                    );
                     grid.tile_mut(tx, ty).nutrients *= 0.5;
                     Some(MicrobeType::Nutrient)
                 } else {
                     None
                 };
                 if let Some(mt) = microbe_type {
+                    meter.change(Microbial, "respawn", 0., 30.);
                     let pos = Vec2::new(
                         (tx as f32 + 0.5) * tile_w - half_w,
                         half_h - (ty as f32 + 0.5) * tile_h,
@@ -2410,6 +2493,7 @@ pub fn microbe_system(
 }
 
 pub fn death_system(
+    mut meter: Meter,
     mut commands: Commands,
     mut stats: ResMut<SimStats>,
     mut log: ResMut<SimLog>,
@@ -2474,6 +2558,11 @@ pub fn death_system(
             } else {
                 (energy.current * MEAT_ENERGY_MULTIPLIER).max(15.0)
             };
+            meter.death(
+                energy.current,
+                energy.current.max(0.) * MEAT_ENERGY_MULTIPLIER,
+                meat_energy,
+            );
             let creature_visual = 8.0 * phenotype.0.size;
 
             commands.entity(entity).remove::<Creature>().insert(Corpse {
@@ -2524,6 +2613,7 @@ pub fn meat_fall_system(
 
 /// Corpses sink slowly if large, float if small. After decay time, convert to meat.
 pub fn corpse_system(
+    mut meter: Meter,
     mut commands: Commands,
     time: Res<Time>,
     settings: Res<Settings>,
@@ -2581,7 +2671,15 @@ pub fn corpse_system(
                 let tile = grid.tile_mut(tx, ty);
                 if tile.kind.is_water() {
                     let deposit = corpse.meat_energy * DECOMPOSITION_NUTRIENT_FRACTION * 0.5 / 50.0;
+                    let before = tile.nutrients;
                     tile.nutrients = (tile.nutrients + deposit).min(1.0);
+                    meter.credit(
+                        Nutrient,
+                        "carcass bonus",
+                        before,
+                        before + deposit,
+                        tile.nutrients,
+                    );
                 }
             }
 
@@ -2635,6 +2733,8 @@ pub fn corpse_system(
                     DespawnOnExit(AppState::InGame),
                 ));
             }
+            meter.change(Carcass, "meat", meat_energy, 0.);
+            meter.change(Meat, "carcass", 0., meat_energy);
             commands.entity(entity).try_despawn();
         } else if corpse.elapsed >= CORPSE_DECAY_TIME {
             // Too little energy to spawn meat, or meat cap reached — just despawn.
@@ -2645,10 +2745,19 @@ pub fn corpse_system(
                     let tile = grid.tile_mut(tx, ty);
                     if tile.kind.is_water() {
                         let deposit = corpse.meat_energy * DECOMPOSITION_NUTRIENT_FRACTION / 50.0;
+                        let before = tile.nutrients;
                         tile.nutrients = (tile.nutrients + deposit).min(1.0);
+                        meter.credit(
+                            Nutrient,
+                            "carcass decay",
+                            before,
+                            before + deposit,
+                            tile.nutrients,
+                        );
                     }
                 }
             }
+            meter.change(Carcass, "discard", corpse.meat_energy, 0.);
             commands.entity(entity).try_despawn();
         }
     }
@@ -2663,6 +2772,7 @@ pub const DECOMPOSITION_NUTRIENT_FRACTION: f32 = 0.5;
 /// On despawn, deposit a fraction of any remaining energy as nutrients into
 /// the underlying tile so uneaten carcasses fertilise the ecosystem.
 pub fn meat_decay_system(
+    mut meter: Meter,
     mut commands: Commands,
     time: Res<Time>,
     settings: Res<Settings>,
@@ -2682,10 +2792,19 @@ pub fn meat_decay_system(
                     let tile = grid.tile_mut(tx, ty);
                     if tile.kind.is_water() {
                         let deposit = bud.remaining * DECOMPOSITION_NUTRIENT_FRACTION / 50.0;
+                        let before = tile.nutrients;
                         tile.nutrients = (tile.nutrients + deposit).min(1.0);
+                        meter.credit(
+                            Nutrient,
+                            "meat decay",
+                            before,
+                            before + deposit,
+                            tile.nutrients,
+                        );
                     }
                 }
             }
+            meter.change(Meat, "decay", bud.remaining, 0.);
             commands.entity(entity).try_despawn();
         }
     }
@@ -3776,6 +3895,9 @@ mod tests {
             if std::env::var("REEF_CLOSED").as_deref() == Ok("1") {
                 app.insert_resource(ClosedFounders);
             }
+            if std::env::var("REEF_LEDGER").as_deref() == Ok("1") {
+                app.init_resource::<crate::ledger::Ledger>();
+            }
             if std::env::var("REEF_JOINTED").as_deref() == Ok("1") {
                 app.insert_resource(crate::jointed::JointedWorld(true));
             }
@@ -3791,6 +3913,9 @@ mod tests {
                 for _ in 0..3600 {
                     let now = Instant::now();
                     app.update();
+                    if let Some(l) = app.world().get_resource::<crate::ledger::Ledger>() {
+                        l.assert_balanced();
+                    }
                     times.push(now.elapsed().as_micros());
                     if trace {
                         use std::hash::{DefaultHasher, Hash, Hasher};
@@ -3878,6 +4003,10 @@ mod tests {
                     stats.age_deaths,
                     stats.combat_deaths
                 );
+            }
+            if let Some(l) = app.world().get_resource::<crate::ledger::Ledger>() {
+                assert_eq!(l.tick, minutes as u64 * 3600);
+                l.report(seed);
             }
             let mut living_generation: BTreeMap<u64, u32> = BTreeMap::new();
             let mut line_query = app
@@ -4148,6 +4277,13 @@ mod tests {
                 })
                 .init_resource::<CreaturePartTextures>()
                 .add_systems(FixedLast, record_tick);
+            // Compare audited ticks to the unaudited baseline, including batched frames.
+            if speed == 10. {
+                app.init_resource::<crate::ledger::Ledger>()
+                    .add_systems(FixedLast, |l: Res<crate::ledger::Ledger>| {
+                        l.assert_balanced()
+                    });
+            }
             for i in 0..4 {
                 let creature = spawn_creature(&mut app, Vec2::new(i as f32 * 150., 0.), 96.);
                 let lineage = app
@@ -4175,6 +4311,10 @@ mod tests {
                 }
             }
             let history = app.world_mut().remove_resource::<History>().unwrap().0;
+            if let Some(l) = app.world().get_resource::<crate::ledger::Ledger>() {
+                assert_eq!(l.tick, history.len() as u64);
+                assert!(l.totals[&(Animal, "metabolism")] < 0.);
+            }
             if speed == 3. {
                 let journal = &app.world().resource::<AnalyticsData>().journal;
                 let marked = journal.bookmark.unwrap().seconds;
@@ -4220,7 +4360,8 @@ mod tests {
     }
 
     /// Simplified nutrient regen for tests (real game uses physics_step in world.rs).
-    fn test_nutrient_regen(mut grid: ResMut<WorldGrid>, time: Res<Time>) {
+    fn test_nutrient_regen(mut meter: Meter, mut grid: ResMut<WorldGrid>, time: Res<Time>) {
+        let mut water = crate::ledger::Water::default();
         let dt = time.delta_secs();
         let w = grid.width;
         let h = grid.height;
@@ -4228,10 +4369,20 @@ mod tests {
             for x in 0..w {
                 let tile = grid.tile_mut(x, y);
                 if !tile.kind.is_solid() && tile.nutrient_regen > 0.0 {
+                    let old = tile.nutrients;
                     tile.nutrients = (tile.nutrients + tile.nutrient_regen * dt).min(1.0);
+                    if meter.enabled() {
+                        water.add(
+                            old,
+                            tile.nutrient_regen * dt,
+                            0.,
+                            old + tile.nutrient_regen * dt,
+                        );
+                    }
                 }
             }
         }
+        meter.water(water);
     }
 
     /// Advance the simulation by `steps` ticks.

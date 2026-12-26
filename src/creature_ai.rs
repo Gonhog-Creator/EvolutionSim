@@ -4,6 +4,7 @@ use crate::components::*;
 use crate::config::Settings;
 use crate::genome::{FoodType, Genome, SpeciesId};
 use crate::jointed::JointedBody;
+use crate::ledger::{Meter, Pool::*};
 use crate::neural::{N_INPUTS, N_OUTPUTS};
 use crate::spatial::SpatialHash;
 use crate::state::SystemTimings;
@@ -618,6 +619,7 @@ pub fn motor_system(
 
 /// Creatures emit pheromone signals based on their neural EMIT_SIGNAL output.
 pub fn signal_emission_system(
+    mut meter: Meter,
     settings: Res<Settings>,
     mut signal_grid: ResMut<SignalGrid>,
     grid: Res<WorldGrid>,
@@ -638,7 +640,9 @@ pub fn signal_emission_system(
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
         let amount = actions.emit_signal * 20.0;
         signal_grid.emit(tx, ty, amount);
+        let before = energy.current;
         energy.current -= SIGNAL_ENERGY_COST;
+        meter.change(Animal, "signal", before, energy.current);
     }
     timings.record("signal", _start.elapsed());
 }
@@ -646,6 +650,7 @@ pub fn signal_emission_system(
 /// Neural-driven attack: creatures with high ATTACK output damage nearby creatures.
 #[allow(clippy::type_complexity)]
 pub fn neural_attack_system(
+    mut meter: Meter,
     spatial: Res<SpatialHash>,
     mut timings: ResMut<SystemTimings>,
     query: Query<
@@ -709,7 +714,9 @@ pub fn neural_attack_system(
         }
 
         if attacked {
+            let before = energy.current;
             energy.current -= NEURAL_ATTACK_COST;
+            meter.change(Animal, "neural attack", before, energy.current);
         }
     }
     timings.record("neural_attack", _start.elapsed());
