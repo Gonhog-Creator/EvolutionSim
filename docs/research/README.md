@@ -9,8 +9,8 @@ Evidence behind the rules of EvolutionSim: what a source says, whether we read i
 | [Research dossier 01](EvolutionSim_Research_Dossier_01.md) | Broad survey of 25 December 2026: direction, acceptance tests E01 to E20, backlog and 57 sources |
 | [Ecology and evolution notes](ecology-and-evolution.md) | Foraging, reserves, offspring size, competition and digital evolution |
 | [Stroke limits](stroke-limits.md) | How far one stroke moves the jointed swimmer, compared with a worm and with fish |
-| `locomotion.md` | Swimming speeds and forces. Being written for JOINT-3 |
-| `energetics.md` | Cost of living and moving. Being written for JOINT-3 |
+| [Locomotion](locomotion.md) | Swimming from single cells to fish, and the numbers behind the jointed stroke and its price |
+| [Energetics](energetics.md) | What bodies, meals and corpses may hold, and what is still not physical |
 
 Older notes that rest on published work: [origins](../origins.md), [anatomy](../anatomy.md), [cycles](../cycles.md), [vision](../vision.md), [pigmentation](../pigmentation.md) and [scale](../scale.md).
 
