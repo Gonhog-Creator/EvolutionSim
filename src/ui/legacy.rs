@@ -252,7 +252,8 @@ fn tile_creator_paint(
     }
 }
 
-fn paint_tile(grid: &mut WorldGrid, x: usize, y: usize, kind: TileKind) {
+pub(crate) fn paint_tile(grid: &mut WorldGrid, x: usize, y: usize, kind: TileKind) {
+    grid.kinds_changed();
     let tile = grid.tile_mut(x, y);
     tile.kind = kind;
     tile.heat_source = kind.heat_source_value();

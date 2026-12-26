@@ -156,6 +156,15 @@ mod tests {
     }
 
     #[test]
+    fn painted_rock_is_seen_at_once() {
+        let mut grid = pool();
+        let at = Vec2::new(100., 0.);
+        assert!(Rock::new(&grid, Vec2::splat(420.)).open(at, 10.));
+        crate::ui::legacy::paint_tile(&mut grid, 15, 10, TileKind::Stone);
+        assert!(!Rock::new(&grid, Vec2::splat(420.)).open(at, 10.));
+    }
+
+    #[test]
     fn a_stalk_may_touch_only_at_its_foot() {
         let grid = pool();
         let rock = Rock::new(&grid, Vec2::splat(420.));

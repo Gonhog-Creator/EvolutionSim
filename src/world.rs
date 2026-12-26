@@ -393,6 +393,12 @@ impl WorldGrid {
         &mut self.tiles[i]
     }
 
+    /// Call after changing the kind of a tile while the world runs, so that
+    /// `terrain::Rock` measures again.
+    pub fn kinds_changed(&mut self) {
+        self.rock_rings.take();
+    }
+
     /// World-space position → tile coordinates (clamped).
     /// Y is flipped so y=0 (surface) maps to the top of the screen.
     pub fn world_to_tile(&self, pos: Vec2, world_width: f32, world_height: f32) -> (usize, usize) {
