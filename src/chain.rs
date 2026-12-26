@@ -5,16 +5,47 @@
 //! between two link centers. Cutting a body into more links therefore adds no
 //! mass, muscle or stiffness. It only lets the body bend in more places. That
 //! must hold before evolution may choose the number, or it would be choosing
-//! a loophole. Not used by the game yet. See `docs/research/body-plans.md`.
-use crate::genome::Link;
+//! a loophole.
+//!
+//! Limbs are rods with a blade, in pairs, hinged to the side of a link. They
+//! weigh what they hold and obey the same laws of water, muscle and tissue as
+//! the trunk, as branches of the chain. See `docs/research/body-plans.md`.
+use crate::genome::{Limb, Link};
 use crate::stroke::{DAMPING, FASTEST, FULL_BEND, GAUSS, SPRING, STOP, STRETCH, Water};
 
 /// Most links one body may have. A limit of the computer, not of nature: the
 /// cost of a step grows between the square and the cube of the number.
 pub const MOST: usize = 24;
+/// Unknowns of the longest body, and of the short ones that make up nearly the
+/// whole ocean. Those take a copy of the solver with small tables.
 const SIZE: usize = MOST + 2;
+const SMALL: usize = 8;
 /// Farthest a link may turn in one step, in radians.
 const FARTHEST: f64 = 0.2;
+/// How much finer that is for limbs.
+const LIGHT: f64 = 2.0;
+/// Turning, in radians per second, that only a failed step can produce.
+const RUNAWAY: f64 = 600.0;
+/// Farthest a limb reaches from straight out, in radians.
+const REACH: f64 = 1.4;
+/// Half the thickness of a link of width 1, in links.
+const HALF: f64 = 0.15;
+
+/// Muscle pull per area at every trunk hinge and at the left and right limb of
+/// every link. The sign picks the side, or for limbs the direction: positive
+/// moves them towards the head.
+#[derive(Debug, Clone, Copy)]
+pub struct Effort {
+    pub hinge: [f64; MOST],
+    pub limb: [[f64; 2]; MOST],
+}
+
+impl Effort {
+    pub const NONE: Self = Self {
+        hinge: [0.0; MOST],
+        limb: [[0.0; 2]; MOST],
+    };
+}
 
 /// What does not change in a body: its links, tail first.
 #[derive(Debug, Clone)]
@@ -29,6 +60,7 @@ struct Shape {
     stiffness: [f64; MOST],
     /// Middle of each link from the center of mass, as shares of the link vectors.
     middle: [[f64; MOST]; MOST],
+    limbs: [Option<Limb>; MOST],
 }
 
 /// Position, angles and their speeds.
@@ -39,6 +71,10 @@ pub struct Motion {
     pub speed: [f64; 2],
     pub angles: [f64; MOST],
     pub omega: [f64; MOST],
+    /// Angle of the left and right limb from straight out, positive to the head.
+    pub limbs: [[f64; 2]; MOST],
+    /// How fast the limbs turn, in the frame of the water like `omega`.
+    pub swing: [[f64; 2]; MOST],
 }
 
 /// A chain of links. Lengths and widths as in `stroke`: a link of length 1 and
@@ -53,7 +89,7 @@ pub struct Chain {
 impl Chain {
     /// A straight body at rest.
     pub fn new(links: &[Link]) -> Self {
-        let masses: Vec<f64> = links.iter().map(Link::volume).collect();
+        let masses: Vec<f64> = links.iter().map(Link::trunk).collect();
         Self::with_masses(links, &masses)
     }
 
@@ -68,6 +104,7 @@ impl Chain {
             masses: [0.0; MOST],
             stiffness: [0.0; MOST],
             middle: [[0.0; MOST]; MOST],
+            limbs: [None; MOST],
         };
         for (i, link) in links.iter().enumerate() {
             shape.lengths[i] = link.length;
@@ -75,6 +112,7 @@ impl Chain {
             shape.spans[i] = link.width + link.fin;
             shape.stiffness[i] = link.stiffness;
             shape.masses[i] = weights[i];
+            shape.limbs[i] = link.limb;
         }
         let total: f64 = weights.iter().sum();
         // Middle of link `i` from the tail tip, in link vectors.
@@ -98,6 +136,11 @@ impl Chain {
                 speed: [0.0; 2],
                 angles: [0.0; MOST],
                 omega: [0.0; MOST],
+                limbs: std::array::from_fn(|i| {
+                    let limb = links.get(i).and_then(|l| l.limb);
+                    [limb.map_or(0.0, |l| l.rest); 2]
+                }),
+                swing: [[0.0; 2]; MOST],
             },
             work: 0.0,
         }
@@ -136,7 +179,8 @@ impl Chain {
     }
 
     pub fn mass(&self) -> f64 {
-        self.shape.masses[..self.count()].iter().sum()
+        let limbs = self.shape.limbs.iter().flatten().map(Limb::volume);
+        self.shape.masses[..self.count()].iter().sum::<f64>() + limbs.sum::<f64>()
     }
 
     pub fn length(&self) -> f64 {
@@ -146,35 +190,78 @@ impl Chain {
     /// Advance by the midpoint rule. `effort` is muscle pull per area at each
     /// hinge, at the start and in the middle of the step. Its sign picks the
     /// side. Returns work done and torque held.
-    pub fn step(&mut self, water: &Water, effort: [&[f64]; 2], dt: f64) -> [f64; 2] {
-        // A short link between two heavy ones can whip around. It gets finer
-        // steps for as long as it does, or it would turn too far in one.
-        let turning = self.now.omega[..self.count()]
-            .iter()
-            .fold(0.0f64, |most, w| most.max(w.abs()));
-        let parts = (turning * dt / FARTHEST).ceil().clamp(1.0, 16.0);
-        let mut spent = [0.0; 2];
-        for _ in 0..parts as usize {
-            let [work, held] = self.part(water, effort, dt / parts);
-            spent = [spent[0] + work, spent[1] + held];
+    pub fn step(&mut self, water: &Water, effort: [&Effort; 2], dt: f64) -> [f64; 2] {
+        // A short link between two heavy ones can whip around, and limbs are
+        // lighter than the trunk. They get finer steps for as long as they do,
+        // or they would turn too far in one.
+        let parts = (self.now.turning(self.count()) * dt / FARTHEST).ceil();
+        let parts = parts.clamp(1.0, 16.0);
+        let (start, work) = (self.now, self.work);
+        for finer in [1.0, 8.0, 64.0] {
+            let parts = parts * finer;
+            let mut spent = [0.0; 2];
+            for _ in 0..parts as usize {
+                let [work, held] = self.part(water, effort, dt / parts);
+                spent = [spent[0] + work, spent[1] + held];
+            }
+            if self.now.turning(self.count()) < RUNAWAY && self.now.at[0].is_finite() {
+                return spent;
+            }
+            // No flesh moves like that. The step was too coarse.
+            (self.now, self.work) = (start, work);
         }
-        spent
+        self.now.omega = [0.0; MOST];
+        self.now.swing = [[0.0; 2]; MOST];
+        [0.0; 2]
     }
 
-    fn part(&mut self, water: &Water, effort: [&[f64]; 2], dt: f64) -> [f64; 2] {
+    fn part(&mut self, water: &Water, effort: [&Effort; 2], dt: f64) -> [f64; 2] {
+        if self.count() + 2 <= SMALL {
+            self.part_sized::<SMALL>(water, effort, dt)
+        } else {
+            self.part_sized::<SIZE>(water, effort, dt)
+        }
+    }
+
+    fn part_sized<const S: usize>(
+        &mut self,
+        water: &Water,
+        effort: [&Effort; 2],
+        dt: f64,
+    ) -> [f64; 2] {
         let shape = &*self.shape;
-        let (first, _) = shape.accelerate(&self.now, water, effort[0], dt / 2.0);
+        let (first, swing, _) = shape.accelerate::<S>(&self.now, water, effort[0], dt / 2.0);
         let mut middle = self.now;
-        middle.advance(&first, &self.now, shape.count, dt / 2.0);
-        let (second, [power, held]) = shape.accelerate(&middle, water, effort[1], dt / 2.0);
-        self.now.advance(&second, &middle, shape.count, dt);
+        middle.advance(&first, &swing, &self.now, shape.count, dt / 2.0);
+        let (second, swing, [power, held]) =
+            shape.accelerate::<S>(&middle, water, effort[1], dt / 2.0);
+        self.now.advance(&second, &swing, &middle, shape.count, dt);
         self.work += power * dt;
         [power * dt, held * dt]
     }
 }
 
+/// Which way the left and the right limb point.
+const SIDES: [f64; 2] = [1.0, -1.0];
+
+/// Angular acceleration of every limb.
+type Swing = [[f64; 2]; MOST];
+
 impl Motion {
-    fn advance(&mut self, a: &[f64; SIZE], moving: &Self, count: usize, dt: f64) {
+    /// Fastest turn of any part, limbs counted `LIGHT` times. Never NaN.
+    fn turning(&self, count: usize) -> f64 {
+        let limbs = self.swing[..count].iter().flatten().map(|w| LIGHT * w);
+        let all = self.omega[..count].iter().copied().chain(limbs);
+        all.fold(0.0, |most, w| {
+            if w.is_nan() {
+                f64::INFINITY
+            } else {
+                most.max(w.abs())
+            }
+        })
+    }
+
+    fn advance(&mut self, a: &[f64], swing: &Swing, moving: &Self, count: usize, dt: f64) {
         for k in 0..2 {
             self.at[k] += moving.speed[k] * dt;
             self.speed[k] += a[k] * dt;
@@ -182,6 +269,11 @@ impl Motion {
         for i in 0..count {
             self.angles[i] += moving.omega[i] * dt;
             self.omega[i] += a[2 + i] * dt;
+            for side in 0..2 {
+                let rate = SIDES[side] * (moving.omega[i] - moving.swing[i][side]);
+                self.limbs[i][side] += rate * dt;
+                self.swing[i][side] += swing[i][side] * dt;
+            }
         }
     }
 }
@@ -197,22 +289,30 @@ impl Shape {
     /// Acceleration, then muscle power and torque. Hinges are solved as they
     /// will be `ahead` seconds from now. Short links are stiff and light, and
     /// a rule that looks only at the present would make them shake apart.
-    fn accelerate(
+    fn accelerate<const S: usize>(
         &self,
         now: &Motion,
         water: &Water,
-        effort: &[f64],
+        effort: &Effort,
         ahead: f64,
-    ) -> ([f64; SIZE], [f64; 2]) {
+    ) -> ([f64; S], Swing, [f64; 2]) {
         let n = self.count;
         let size = n + 2;
-        let turned: [(f64, f64); MOST] = now.angles.map(f64::sin_cos);
-        let mut mass = [[0.0; SIZE]; SIZE];
-        let mut force = [0.0; SIZE];
+        let mut turned = [(0.0, 1.0); S];
+        for (turned, angle) in turned.iter_mut().zip(&now.angles[..n]) {
+            *turned = angle.sin_cos();
+        }
+        let mut mass = [[0.0; S]; S];
+        let mut force = [0.0; S];
+        let mut swing = [[0.0; 2]; MOST];
+        // Only bodies with limbs pay for this table.
+        let limbed = self.limbs[..n].iter().any(Option::is_some);
+        let mut joined = limbed.then_some([[[0.0; S]; 2]; MOST]);
+        let (mut power, mut held) = (0.0, 0.0);
         for i in 0..n {
             let (s, c) = turned[i];
             let (length, width) = (self.lengths[i], self.spans[i]);
-            let (mut along, mut across) = ([0.0; SIZE], [0.0; SIZE]);
+            let (mut along, mut across) = ([0.0; S], [0.0; S]);
             [along[0], along[1]] = [c, s];
             [across[0], across[1]] = [-s, c];
             let (mut turn_along, mut turn_across) = (0.0, 0.0);
@@ -231,82 +331,252 @@ impl Shape {
                 turn_across -= arm * sin * w * w;
             }
             let spin = now.omega[i];
-            let (mut normal, mut torque) = (0.0, 0.0);
-            for (x, weight) in GAUSS {
-                let v = vn + spin * x * length;
-                let drag = -water.sideways(width, v);
-                normal += drag * weight * length;
-                torque += drag * weight * length * x * length;
-            }
-            let mut tangent = -water.lengthways(width, vt) * length;
-            let carried = water.added * width * width * length;
-            normal += carried * spin * vt;
-            tangent += carried * spin * vn;
-            torque -= carried * vt * vn;
-
             let own = self.masses[i];
-            let heavy = own + carried;
-            // Drag that would stop a light link within a step has to be taken
-            // as it will be `ahead` seconds from now. Zero for most bodies.
-            let [grip, slide] = water.slopes(width, vn.abs() + spin.abs() * length / 2.0, vt);
-            let grip = (grip * length * ahead - 0.5 * heavy).max(0.0);
-            let slide = (slide * length * ahead - 0.5 * own).max(0.0);
-            normal -= heavy * turn_across;
-            tangent -= own * turn_along;
-            for j in 0..size {
-                force[j] += along[j] * tangent + across[j] * normal;
-                let (a, b) = ((own + slide) * along[j], (heavy + grip) * across[j]);
-                // Symmetric, and the solver reads only this half.
-                for k in j..size {
-                    mass[j][k] += a * along[k] + b * across[k];
+            let carried = water.added * width * width * length;
+            let part = Part {
+                along,
+                across,
+                turn: [turn_along, turn_across],
+                speed: [vt, vn],
+                spin,
+                length,
+                own,
+                carried,
+            };
+            let load = part.load(water, width, |_| width, ahead);
+            part.add(&load, &mut mass, &mut force, size);
+            force[2 + i] += load.torque;
+            mass[2 + i][2 + i] += (load.heavy + load.grip) * length * length / 12.0;
+
+            let Some(limb) = &self.limbs[i] else {
+                continue;
+            };
+            for side in 0..2 {
+                let (sign, angle) = (SIDES[side], now.limbs[i][side]);
+                // Direction of the limb in the frame of its link.
+                let (cos, sin) = (angle.sin(), sign * angle.cos());
+                let root = sign * HALF * self.widths[i];
+                let half = 0.5 * limb.length;
+                let turning = now.swing[i][side];
+                let frame = |t: f64, n: f64| [cos * t + sin * n, cos * n - sin * t];
+                let mut part = Part {
+                    along: [0.0; S],
+                    across: [0.0; S],
+                    turn: frame(turn_along, turn_across - root * spin * spin),
+                    speed: frame(vt - root * spin, vn),
+                    spin: turning,
+                    length: limb.length,
+                    own: 0.5 * limb.volume(),
+                    carried: water.added
+                        * (limb.width + limb.blade * (1.0 - 0.5 * limb.give)).powi(2)
+                        * limb.length,
+                };
+                part.turn[0] -= half * turning * turning;
+                part.speed[1] += half * turning;
+                for j in 0..size {
+                    let lever = if j == 2 + i { root } else { 0.0 };
+                    [part.along[j], part.across[j]] = frame(along[j] - lever, across[j]);
+                }
+                let full = limb.width + limb.blade;
+                // The blade folds when it moves towards the head.
+                let span = |v: f64| {
+                    full - if sign * v < 0.0 {
+                        limb.blade * limb.give
+                    } else {
+                        0.0
+                    }
+                };
+                let load = part.load(water, full, span, ahead);
+                part.add(&load, &mut mass, &mut force, size);
+
+                // The limb's own turn, linked to the rest by its middle and hinge.
+                let weight = load.heavy + load.grip;
+                let mut turn = weight * limb.length * limb.length / 3.0;
+                let mut push = load.normal * half + load.torque;
+                let mut link = part.across.map(|a| weight * half * a);
+                let bend = angle - limb.rest;
+                let hinge = Hinge::new(
+                    [limb.length, limb.width, limb.stiffness],
+                    effort.limb[i][side],
+                    [bend, sign * (spin - turning)],
+                    angle - angle.clamp(-REACH, REACH),
+                    ahead,
+                );
+                turn += hinge.soon;
+                mass[2 + i][2 + i] += hinge.soon;
+                link[2 + i] -= hinge.soon;
+                push -= sign * hinge.moment;
+                force[2 + i] += sign * hinge.moment;
+                power += hinge.power;
+                held += hinge.held;
+                // Solve for it here, which leaves the system as small as it was.
+                for j in 0..size {
+                    let share = link[j] / turn;
+                    force[j] -= share * push;
+                    for k in j..size {
+                        mass[j][k] -= share * link[k];
+                    }
+                }
+                swing[i][side] = push / turn;
+                if let Some(joined) = &mut joined {
+                    joined[i][side] = link.map(|l| l / turn);
                 }
             }
-            force[2 + i] += torque;
-            mass[2 + i][2 + i] += (heavy + grip) * length * length / 12.0;
         }
 
-        let (mut power, mut held) = (0.0, 0.0);
+        let effort = &effort.hinge;
         for i in 0..n.saturating_sub(1) {
             let [length, width, slender] = self.hinge(i);
             let bend = now.angles[i + 1] - now.angles[i];
             let rate = now.omega[i + 1] - now.omega[i];
-            // Muscle pulls with its cross-section on an arm of half a width,
-            // and shortens by bend times that arm over the length it spans.
-            let side = effort[i].signum();
-            let short = (1.0 - side * bend / (FULL_BEND * slender)).clamp(0.0, 1.0);
-            let quick = (1.0 - side * rate / (FASTEST * slender)).clamp(0.0, STRETCH);
-            let muscle = effort[i] * width.powi(3) * short * quick;
-            // A beam's stiffness: width to the fourth over length.
-            let beam = self.stiffness[i] * width.powi(4) / length;
             let limit = FULL_BEND * slender;
-            let beyond = bend - bend.clamp(-limit, limit);
-            let spring = beam * (SPRING + if beyond == 0.0 { 0.0 } else { STOP });
-            // How much a faster bend slows the hinge, muscle included.
-            let mut damping = DAMPING * beam;
-            if quick > 0.0 && quick < STRETCH {
-                damping += effort[i].abs() * width.powi(3) * short / (FASTEST * slender);
-            }
-            let soon = ahead * (damping + ahead * spring);
+            let Hinge {
+                moment,
+                soon,
+                power: work,
+                held: pull,
+            } = Hinge::new(
+                [length, width, self.stiffness[i]],
+                effort[i],
+                [bend, rate],
+                bend - bend.clamp(-limit, limit),
+                ahead,
+            );
             mass[2 + i][2 + i] += soon;
             mass[3 + i][3 + i] += soon;
             mass[2 + i][3 + i] -= soon;
-            let moment = muscle
+            force[2 + i] -= moment;
+            force[3 + i] += moment;
+            power += work;
+            held += pull;
+        }
+        solve(&mut mass, &mut force, size);
+        for (swing, joined) in swing[..n].iter_mut().zip(joined.iter().flatten()) {
+            for (rate, joined) in swing.iter_mut().zip(joined) {
+                *rate -= (0..size).map(|j| joined[j] * force[j]).sum::<f64>();
+            }
+        }
+        (force, swing, [power, held])
+    }
+}
+
+/// A rod in the water, link or limb: how its middle moves with the body.
+struct Part<const S: usize> {
+    /// Share of each unknown in its motion along and across itself.
+    along: [f64; S],
+    across: [f64; S],
+    /// Acceleration that comes from turning alone.
+    turn: [f64; 2],
+    speed: [f64; 2],
+    spin: f64,
+    length: f64,
+    own: f64,
+    /// Water that moves along when it goes sideways.
+    carried: f64,
+}
+
+/// Forces on a part, and its mass with drag that has to be taken ahead of time.
+struct Load {
+    tangent: f64,
+    normal: f64,
+    torque: f64,
+    heavy: f64,
+    grip: f64,
+    slide: f64,
+}
+
+impl<const S: usize> Part<S> {
+    /// `width` is what the water feels, `span` the same for a given speed.
+    fn load(&self, water: &Water, width: f64, span: impl Fn(f64) -> f64, ahead: f64) -> Load {
+        let ([vt, vn], spin, length) = (self.speed, self.spin, self.length);
+        let (mut normal, mut torque) = (0.0, 0.0);
+        for (x, weight) in GAUSS {
+            let v = vn + spin * x * length;
+            let drag = -water.sideways(span(v), v);
+            normal += drag * weight * length;
+            torque += drag * weight * length * x * length;
+        }
+        let mut tangent = -water.lengthways(width, vt) * length;
+        normal += self.carried * spin * vt;
+        tangent += self.carried * spin * vn;
+        torque -= self.carried * vt * vn;
+
+        let heavy = self.own + self.carried;
+        // Drag that would stop a light part within a step has to be taken
+        // as it will be `ahead` seconds from now. Zero for most bodies.
+        let [grip, slide] = water.slopes(width, vn.abs() + spin.abs() * length / 2.0, vt);
+        Load {
+            tangent: tangent - self.own * self.turn[0],
+            normal: normal - heavy * self.turn[1],
+            torque,
+            heavy,
+            grip: (grip * length * ahead - 0.5 * heavy).max(0.0),
+            slide: (slide * length * ahead - 0.5 * self.own).max(0.0),
+        }
+    }
+
+    fn add(&self, load: &Load, mass: &mut [[f64; S]; S], force: &mut [f64; S], size: usize) {
+        let (own, heavy) = (self.own + load.slide, load.heavy + load.grip);
+        for j in 0..size {
+            force[j] += self.along[j] * load.tangent + self.across[j] * load.normal;
+            let (a, b) = (own * self.along[j], heavy * self.across[j]);
+            // Symmetric, and the solver reads only this half.
+            for k in j..size {
+                mass[j][k] += a * self.along[k] + b * self.across[k];
+            }
+        }
+    }
+}
+
+/// Muscle and tissue between two parts.
+struct Hinge {
+    /// Torque that opens the bend.
+    moment: f64,
+    /// Resistance to a faster bend, now and within the step.
+    soon: f64,
+    power: f64,
+    held: f64,
+}
+
+impl Hinge {
+    /// `beyond` is how far the hinge is past its stop.
+    fn new(
+        [length, width, stiffness]: [f64; 3],
+        effort: f64,
+        [bend, rate]: [f64; 2],
+        beyond: f64,
+        ahead: f64,
+    ) -> Self {
+        let slender = length / width;
+        // Muscle pulls with its cross-section on an arm of half a width,
+        // and shortens by bend times that arm over the length it spans.
+        let side = effort.signum();
+        let short = (1.0 - side * bend / (FULL_BEND * slender)).clamp(0.0, 1.0);
+        let quick = (1.0 - side * rate / (FASTEST * slender)).clamp(0.0, STRETCH);
+        let muscle = effort * width.powi(3) * short * quick;
+        // A beam's stiffness: width to the fourth over length.
+        let beam = stiffness * width.powi(4) / length;
+        let spring = beam * (SPRING + if beyond == 0.0 { 0.0 } else { STOP });
+        // How much a faster bend slows the hinge, muscle included.
+        let mut damping = DAMPING * beam;
+        if quick > 0.0 && quick < STRETCH {
+            damping += effort.abs() * width.powi(3) * short / (FASTEST * slender);
+        }
+        Self {
+            moment: muscle
                 - SPRING * beam * bend
                 - STOP * beam * beyond
                 - DAMPING * beam * rate
-                - spring * ahead * rate;
-            force[2 + i] -= moment;
-            force[3 + i] += moment;
-            power += (muscle * rate).abs();
-            held += muscle.abs();
+                - spring * ahead * rate,
+            soon: ahead * (damping + ahead * spring),
+            power: (muscle * rate).abs(),
+            held: muscle.abs(),
         }
-        solve(&mut mass, &mut force, size);
-        (force, [power, held])
     }
 }
 
 /// Solve a symmetric positive definite system in place, from the upper half.
-fn solve(m: &mut [[f64; SIZE]; SIZE], b: &mut [f64; SIZE], size: usize) {
+fn solve<const S: usize>(m: &mut [[f64; S]; S], b: &mut [f64; S], size: usize) {
     for i in 0..size {
         let row = m[i];
         for j in i + 1..size {
@@ -346,7 +616,10 @@ mod tests {
         for k in 0..seconds * rate {
             let effort = [0.0, 0.5].map(|half| {
                 let phase = TAU * hz * (f64::from(k) + half) * dt;
-                place.map(|p| (phase + TAU * waves * p).sin() * pull)
+                Effort {
+                    hinge: place.map(|p| (phase + TAU * waves * p).sin() * pull),
+                    ..Effort::NONE
+                }
             });
             body.step(&water, [&effort[0], &effort[1]], dt);
         }
@@ -360,6 +633,7 @@ mod tests {
             stiffness: 1.0,
             strength: 0.0,
             lag: 0.0,
+            limb: None,
         }
     }
 
@@ -389,7 +663,12 @@ mod tests {
                 [phase.sin() * 60.0, (phase + 1.0).sin() * 60.0]
             });
             crate::stroke::step(&mut old, &water, effort, dt);
-            new.step(&water, [&effort[0], &effort[1]], dt);
+            let same = effort.map(|e| {
+                let mut all = Effort::NONE;
+                all.hinge[..2].copy_from_slice(&e);
+                all
+            });
+            new.step(&water, [&same[0], &same[1]], dt);
         }
         // The two rules look at hinges at different moments, so they agree
         // only as the step shrinks.
@@ -488,6 +767,174 @@ mod tests {
         }
     }
 
+    fn oar() -> Limb {
+        Limb {
+            length: 0.6,
+            width: 0.4,
+            blade: 1.0,
+            stiffness: 1.0,
+            strength: 120.0,
+            lag: [0.0; 2],
+            rest: 0.0,
+            give: 0.8,
+        }
+    }
+
+    /// Row a stiff body with one pair of limbs on its middle link.
+    fn row(limb: Limb, sides: [f64; 2], hz: f64, rate: u32, seconds: u32) -> Chain {
+        let mut links = [link(1.0, 1.0); 3];
+        links[1].limb = Some(limb);
+        let mut body = Chain::new(&links);
+        let water = Water::around(1.0);
+        let dt = 1.0 / f64::from(rate);
+        for k in 0..seconds * rate {
+            let effort = [0.0, 0.5].map(|half| {
+                let phase = TAU * hz * (f64::from(k) + half) * dt;
+                let mut all = Effort::NONE;
+                all.limb[1] = sides.map(|s| s * limb.strength * phase.sin());
+                all
+            });
+            body.step(&water, [&effort[0], &effort[1]], dt);
+        }
+        body
+    }
+
+    /// Every rod of the body: mass, middle, angle and length.
+    fn rods(body: &Chain) -> Vec<(f64, [f64; 2], f64, f64)> {
+        let shape = &body.shape;
+        let (points, _) = body.joints();
+        let mut all = Vec::new();
+        for i in 0..body.count() {
+            let middle: [f64; 2] =
+                std::array::from_fn(|k| body.now.at[k] + 0.5 * (points[i][k] + points[i + 1][k]));
+            let turned = body.now.angles[i];
+            all.push((shape.masses[i], middle, turned, shape.lengths[i]));
+            let Some(limb) = &shape.limbs[i] else {
+                continue;
+            };
+            let (s, c) = turned.sin_cos();
+            for side in 0..2 {
+                let sign = SIDES[side];
+                let angle = turned + sign * (TAU / 4.0 - body.now.limbs[i][side]);
+                let root = sign * HALF * shape.widths[i];
+                let half = 0.5 * limb.length;
+                let at = [
+                    middle[0] - s * root + half * angle.cos(),
+                    middle[1] + c * root + half * angle.sin(),
+                ];
+                all.push((0.5 * limb.volume(), at, angle, limb.length));
+            }
+        }
+        all
+    }
+
+    /// Without water, muscles cannot move or turn the animal as a whole. The
+    /// momentum here comes from positions alone and knows nothing of the solver.
+    #[test]
+    fn muscles_push_on_nothing_in_empty_space() {
+        let mut links = [
+            link(1.0, 0.9),
+            link(0.6, 0.7),
+            link(1.2, 1.0),
+            link(0.8, 0.8),
+        ];
+        links[1].limb = Some(oar());
+        links[2].limb = Some(Limb {
+            rest: 0.5,
+            width: 0.7,
+            ..oar()
+        });
+        let mut body = Chain::new(&links);
+        let dt = 1.0 / 20_000.0;
+        let mut most = 0.0f64;
+        for k in 0..20_000 {
+            let phase = TAU * 2.0 * f64::from(k) * dt;
+            let mut effort = Effort::NONE;
+            for i in 0..4 {
+                effort.hinge[i] = 60.0 * (phase + i as f64).sin();
+                effort.limb[i] = [90.0 * phase.sin(), 50.0 * (phase + 1.0).sin()];
+            }
+            let before = rods(&body);
+            body.step(&Water::none(), [&effort; 2], dt);
+            let (mut push, mut turn, mut size) = ([0.0; 2], 0.0, 0.0);
+            for (a, b) in before.iter().zip(rods(&body)) {
+                let v: [f64; 2] = std::array::from_fn(|k| (b.1[k] - a.1[k]) / dt);
+                let mid: [f64; 2] = std::array::from_fn(|k| 0.5 * (b.1[k] + a.1[k]));
+                push = [push[0] + a.0 * v[0], push[1] + a.0 * v[1]];
+                turn += a.0 * (mid[0] * v[1] - mid[1] * v[0]);
+                turn += a.0 * a.3 * a.3 / 12.0 * (b.2 - a.2) / dt;
+                size += a.0 * v[0].hypot(v[1]);
+            }
+            most = most.max(size);
+            let off = push[0].abs().max(push[1].abs()).max(turn.abs());
+            assert!(off < 2e-3 * most.max(1.0), "{k}: {push:?} {turn} {size}");
+        }
+        assert!(most > 1.0, "{most}");
+    }
+
+    /// Short bodies use small tables. That may change the speed, not the swim.
+    #[test]
+    fn both_solver_sizes_agree() {
+        let mut links = vec![link(1.0, 0.9); SMALL - 2];
+        links[1].limb = Some(oar());
+        let mut small = Chain::new(&links);
+        let mut large = Chain::new(&links);
+        let water = Water::around(1.0);
+        for k in 0..600 {
+            let phase = f64::from(k) * 0.1;
+            let mut effort = Effort::NONE;
+            for i in 0..links.len() {
+                effort.hinge[i] = 40.0 * (phase + i as f64).sin();
+                effort.limb[i] = [60.0 * phase.sin(), 30.0 * phase.cos()];
+            }
+            let a = small.part_sized::<SMALL>(&water, [&effort; 2], 1.0 / 240.0);
+            let b = large.part_sized::<SIZE>(&water, [&effort; 2], 1.0 / 240.0);
+            assert_eq!(a, b, "{k}");
+        }
+        assert_eq!(small.now.at, large.now.at);
+        assert_eq!(small.now.angles, large.now.angles);
+        assert_eq!(small.now.limbs, large.now.limbs);
+        assert!(small.now.at[0].hypot(small.now.at[1]) > 0.01);
+    }
+
+    /// Blades that fold on the way forward row ahead. The mirror image of the
+    /// same limb rows backwards, equal sides go straight, and one side turns.
+    #[test]
+    fn limbs_row_and_steer() {
+        let ahead = row(oar(), [1.0; 2], 2.0, 480, 6);
+        assert!(ahead.now.at[0] > 1.0, "{:?}", ahead.now.at);
+        assert!(ahead.now.at[1].abs() < 1e-6 && ahead.work > 0.0);
+        // Without folding, there and back cancel almost completely.
+        let stiff = row(Limb { give: 0.0, ..oar() }, [1.0; 2], 2.0, 480, 6);
+        assert!(stiff.now.at[0].abs() < 0.2 * ahead.now.at[0]);
+        let [left, right] = [[1.0, 0.0], [0.0, 1.0]].map(|s| row(oar(), s, 2.0, 480, 6));
+        assert!(left.now.angles[1] < -0.2, "{}", left.now.angles[1]);
+        assert!((left.now.angles[1] + right.now.angles[1]).abs() < 1e-6);
+    }
+
+    /// Nothing gets pushed for free: idle limbs only brake, and the step of the
+    /// game gives what fine steps give.
+    #[test]
+    fn limbs_brake_when_idle_and_settle_with_finer_steps() {
+        let glide = |limb| {
+            let mut links = [link(1.0, 1.0); 3];
+            links[1].limb = limb;
+            let mut body = Chain::new(&links);
+            body.now.speed = [1.0, 0.3];
+            for _ in 0..240 {
+                body.step(&Water::around(1.0), [&Effort::NONE; 2], 1.0 / 120.0);
+            }
+            assert!(body.work == 0.0);
+            body.now.at[0]
+        };
+        let (free, held) = (glide(None), glide(Some(oar())));
+        assert!(held < 0.95 * free && held > 0.0, "{held} {free}");
+        let [coarse, fine] = [120, 1920].map(|rate| row(oar(), [1.0; 2], 2.0, rate, 6));
+        let ratio = coarse.now.at[0] / fine.now.at[0];
+        assert!((ratio - 1.0).abs() < 0.1, "{ratio}");
+        assert!((coarse.work / fine.work - 1.0).abs() < 0.1);
+    }
+
     #[test]
     fn limp_bodies_only_slow_down() {
         for count in [1, 2, 5, 12, MOST] {
@@ -498,7 +945,7 @@ mod tests {
                 body.now.omega[i] = (i as f64 * 1.7).cos();
             }
             let water = Water::around(1.0);
-            let still = [0.0; MOST];
+            let still = Effort::NONE;
             for _ in 0..2400 {
                 body.step(&water, [&still, &still], 1.0 / 240.0);
             }

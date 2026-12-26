@@ -6,12 +6,37 @@ use bevy_egui::egui::{Color32 as C, Mesh, Painter, Pos2, Shape, Stroke, Vec2};
 const INK: C = C::from_rgb(5, 27, 43);
 const PEARL: C = C::from_rgb(244, 255, 251);
 
+/// One limb as drawn: where it leaves the skin, which way it points with its
+/// full length, and half its width at root and blade.
+#[derive(Clone, Copy)]
+pub(crate) struct Blade {
+    pub root: Pos2,
+    pub out: Vec2,
+    pub widths: [f32; 2],
+}
+
+impl Blade {
+    /// Cross-section at `t` from root to tip: its middle and half its width.
+    pub(crate) fn section(&self, t: f32) -> (Pos2, Vec2) {
+        let [arm, blade] = self.widths;
+        // A rod that thins towards the tip, with the blade on its outer part.
+        let x = ((t - 0.35) / 0.65).max(0.);
+        let width = arm * (1. - 0.6 * t) + blade * (4. * x * (1. - x)).sqrt();
+        let width = if t >= 1. { 0. } else { width };
+        (
+            self.root + self.out * t,
+            self.out.normalized().rot90() * width,
+        )
+    }
+}
+
 pub(crate) struct Spine {
     joints: Vec<Pos2>,
     tangent: Vec<Vec2>,
     radii: Vec<f32>,
     /// Drawn size of the fin on each link.
     fins: Vec<f32>,
+    pub(crate) limbs: Vec<Blade>,
     /// Width of the head link on screen.
     head: f32,
 }
@@ -30,8 +55,15 @@ impl Spine {
         Self::along(&points, radii.to_vec(), fins.to_vec(), c)
     }
 
-    /// An ocean animal, as wide as its genes make each link and no wider.
-    pub(crate) fn of(points: &[Pos2], scale: f32, links: &[Link]) -> Self {
+    /// An ocean animal, as wide as its genes make each link and no wider. `left`
+    /// is the sign of its left flank: 1 where `y` grows downwards, else -1.
+    pub(crate) fn of(
+        points: &[Pos2],
+        scale: f32,
+        links: &[Link],
+        poses: &[[f64; 2]],
+        left: f32,
+    ) -> Self {
         let width = |i: usize| links[i].width as f32 * scale;
         let last = links.len() - 1;
         let radii = (0..=links.len())
@@ -42,7 +74,23 @@ impl Spine {
             })
             .collect();
         let fins = links.iter().map(|l| (l.fin / 1.5) as f32).collect();
-        Self::along(points, radii, fins, width(last) * 0.7)
+        let mut spine = Self::along(points, radii, fins, width(last) * 0.7);
+        for (i, (link, pose)) in links.iter().zip(poses).enumerate() {
+            let Some(limb) = &link.limb else { continue };
+            for (angle, side) in pose.iter().zip([left, -left]) {
+                let t = i as f32 + 0.5;
+                let (_, across) = spine.section(t);
+                let outward = across.normalized() * side;
+                let ahead = (points[i + 1] - points[i]).normalized();
+                let (sin, cos) = (*angle as f32).sin_cos();
+                spine.limbs.push(Blade {
+                    root: spine.at(t, 0.7 * side),
+                    out: (outward * cos + ahead * sin) * (limb.length as f32 * scale),
+                    widths: [limb.width, limb.blade].map(|w| w as f32 * 0.11 * scale),
+                });
+            }
+        }
+        spine
     }
 
     fn along(points: &[Pos2], radii: Vec<f32>, fins: Vec<f32>, head: f32) -> Self {
@@ -59,6 +107,7 @@ impl Spine {
             tangent,
             radii,
             fins,
+            limbs: Vec::new(),
             head,
         }
     }
@@ -188,6 +237,23 @@ fn body(spine: &Spine, scale: f32, color: C, pattern: f64) -> Mesh {
     let mut mesh = Mesh::default();
     mesh.reserve_vertices(steps * 15 * count + 12);
     mesh.reserve_triangles(steps * 25 * count);
+    for limb in &spine.limbs {
+        for i in 0..=steps * 2 {
+            let t = i as f32 / (steps * 2) as f32;
+            let (center, half) = limb.section(t);
+            let tint = color.lerp_to_gamma(PEARL, 0.35 * t);
+            for (x, tint) in [
+                (-1., tint.lerp_to_gamma(INK, 0.45)),
+                (0., tint),
+                (1., tint.lerp_to_gamma(INK, 0.3)),
+            ] {
+                mesh.colored_vertex(center + half * x, tint);
+            }
+            if i > 0 {
+                join_rows(&mut mesh, 3);
+            }
+        }
+    }
     // Paired membranes attach independently along the spine. The positions
     // correspond to the same drag surfaces as the physical model.
     for (i, &size) in spine.fins.iter().enumerate() {

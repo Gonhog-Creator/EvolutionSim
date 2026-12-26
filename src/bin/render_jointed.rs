@@ -29,6 +29,14 @@ fn populate(mut commands: Commands) {
         for k in 0..[1, 3, 6, 12, 21][i % 5] {
             genome.links.insert(1, genome.links[k % 3]);
         }
+        // Limbs on the fourth row, more of them on the longer bodies.
+        if i >= 15 {
+            for (k, link) in genome.links.iter_mut().enumerate().skip(1).step_by(2) {
+                let beat = [40 * k as u8 % 255, 128 * (i % 2) as u8, 128, 200];
+                link[6..10].copy_from_slice(&[255 - 5 * k as u8, 90, 60 * (i % 4) as u8, 220]);
+                link[10..].copy_from_slice(&beat);
+            }
+        }
     }
     for i in 0..30 {
         // The last row repeats one animal at five moments, then shows game size.

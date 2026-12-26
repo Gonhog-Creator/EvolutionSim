@@ -50,8 +50,19 @@ pub struct Genome {
 }
 
 /// Genes of one body link: length, width, stiffness, muscle, delay of the
-/// stroke behind the link before it, and fin.
-pub type LinkGene = [u8; 6];
+/// stroke behind the link before it, and fin. Then those of its pair of limbs:
+/// length, thickness, blade, muscle, delay behind the link, delay of the right
+/// limb behind the left, resting angle, and how far the blade gives way.
+pub type LinkGene = [u8; LINK_GENES];
+pub const LINK_GENES: usize = 14;
+/// Links without limb genes, as in saves from before limbs.
+const LIMBLESS: usize = 6;
+/// First byte of a saved genome whose links have limb genes.
+const WITH_LIMBS: u8 = 2;
+/// Genes that go around a circle.
+const WRAPS: [usize; 3] = [LINK_LAG, 10, 11];
+/// No limbs yet, and average values for what they would be like.
+const NO_LIMBS: [u8; 8] = [100, 128, 128, 128, 0, 0, 128, 128];
 const LINK_LAG: usize = 4;
 /// Chance per birth that one link is copied, and that one is lost. The rate is
 /// an assumption. Equal chances leave the direction to selection.
@@ -68,6 +79,48 @@ pub struct Link {
     pub strength: f64,
     /// Delay behind the link before it, in radians.
     pub lag: f64,
+    pub limb: Option<Limb>,
+}
+
+/// A pair of limbs, one on each side of a link. Thickness and blade are widths
+/// as in `Link`. The blade stands across the plane of the body, like an oar's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Limb {
+    pub length: f64,
+    pub width: f64,
+    pub blade: f64,
+    pub stiffness: f64,
+    pub strength: f64,
+    /// Delay behind the rhythm of the link, for the left and the right limb.
+    pub lag: [f64; 2],
+    /// Resting angle from straight out, positive towards the head.
+    pub rest: f64,
+    /// Share of the blade that folds away when water pushes on its front.
+    pub give: f64,
+}
+
+impl Limb {
+    /// `None` in the lower half of the length gene, so a limb has to appear as
+    /// a bump before it can grow.
+    fn decode(gene: &[u8]) -> Option<Self> {
+        let g: [f64; 8] = std::array::from_fn(|i| f64::from(gene[i]) / 255.0);
+        let turn = |v: f64| v * 255.0 / 256.0 * std::f64::consts::TAU;
+        (g[0] > 0.5).then(|| Self {
+            length: 0.05 + (g[0] - 0.5) * 2.3,
+            width: 0.1 + g[1] * 0.7,
+            blade: g[2] * 1.5,
+            stiffness: 1.0,
+            strength: g[3] * 200.0,
+            lag: [turn(g[4]), turn(g[4]) + turn(g[5])],
+            rest: (g[6] - 0.5) * 2.0,
+            give: g[7] * 0.9,
+        })
+    }
+
+    /// Tissue in both limbs.
+    pub fn volume(&self) -> f64 {
+        2.0 * self.length * (self.width * self.width + FIN_TISSUE * self.blade)
+    }
 }
 
 /// Thickness of a fin, as a share of what a body of its width would weigh.
@@ -86,12 +139,15 @@ impl Link {
             lag: g[LINK_LAG] * 255.0 / 256.0 * std::f64::consts::TAU,
             // Nothing in the lower half, so a fin has to appear before it grows.
             fin: (g[5] - 0.5).max(0.0) * 3.0,
+            limb: Limb::decode(&gene[LIMBLESS..]),
         }
     }
 
+    /// Only for links read from the older genes, which have no limbs.
     fn encode(&self) -> LinkGene {
         let byte = |v: f64, lo: f64, hi: f64| ((v - lo) / (hi - lo) * 255.0).round() as u8;
-        [
+        let mut gene = [0; LINK_GENES];
+        gene[..LIMBLESS].copy_from_slice(&[
             byte(self.length, 0.2, 2.0),
             byte(self.width, 0.2, 2.0),
             byte(self.stiffness, 0.3, 2.0),
@@ -102,12 +158,19 @@ impl Link {
             } else {
                 100
             },
-        ]
+        ]);
+        gene[LIMBLESS..].copy_from_slice(&NO_LIMBS);
+        gene
     }
 
-    /// Tissue in this link. A link of length 1 and width 1 holds 1.
-    pub fn volume(&self) -> f64 {
+    /// Tissue in this link without its limbs.
+    pub fn trunk(&self) -> f64 {
         self.length * (self.width * self.width + FIN_TISSUE * self.fin)
+    }
+
+    /// Tissue in this link and its limbs. A link of length 1 and width 1 holds 1.
+    pub fn volume(&self) -> f64 {
+        self.trunk() + self.limb.map_or(0.0, |l| l.volume())
     }
 }
 
@@ -659,6 +722,7 @@ impl Genome {
                     } else {
                         0.0
                     },
+                    limb: None,
                 }
             })
             .collect()
@@ -707,7 +771,7 @@ impl Genome {
             for (i, byte) in gene.iter_mut().enumerate() {
                 if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
                     let delta = gaussian(rng, params.field_sigma);
-                    *byte = if i == LINK_LAG {
+                    *byte = if WRAPS.contains(&i) {
                         byte.wrapping_add_signed(delta)
                     } else {
                         byte.saturating_add_signed(delta)
@@ -725,22 +789,40 @@ impl Genome {
         }
     }
 
-    /// Everything a save has to keep.
+    /// Everything a save has to keep. The first byte says how long the genes of
+    /// a link are.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut all = self.bytes.to_vec();
-        all.extend(self.links.iter().flatten());
+        if !self.links.is_empty() {
+            all[OFF_VERSION] = WITH_LIMBS;
+            all.extend(self.links.iter().flatten());
+        }
         all
     }
 
     /// `None` when there are too few bytes, a broken link or too many links.
     pub fn from_bytes(all: &[u8]) -> Option<Self> {
         let (bytes, rest) = all.split_at_checked(128)?;
-        let links = rest.chunks(6).map(|gene| gene.try_into().ok());
-        Some(Self {
-            bytes: bytes.try_into().ok()?,
-            links: links.collect::<Option<Vec<LinkGene>>>()?,
-        })
-        .filter(|g| g.links.len() <= crate::chain::MOST)
+        let mut bytes: [u8; 128] = bytes.try_into().ok()?;
+        let size = if bytes[OFF_VERSION] == WITH_LIMBS && !rest.is_empty() {
+            bytes[OFF_VERSION] = 1;
+            LINK_GENES
+        } else {
+            LIMBLESS
+        };
+        if rest.len() % size != 0 || rest.len() / size > crate::chain::MOST {
+            return None;
+        }
+        let links = rest
+            .chunks(size)
+            .map(|genes| {
+                let mut link = [0; LINK_GENES];
+                link[LIMBLESS..].copy_from_slice(&NO_LIMBS);
+                link[..size].copy_from_slice(genes);
+                link
+            })
+            .collect();
+        Some(Self { bytes, links })
     }
 
     /// Sexual reproduction: uniform crossover with another parent, then mutate.
@@ -1049,12 +1131,20 @@ mod tests {
             assert_eq!(listed.links.len(), 3);
             let again = Genome::from_bytes(&listed.to_bytes()).unwrap();
             assert_eq!((again.bytes, &again.links), (listed.bytes, &listed.links));
+            // Written before limbs: six genes a link.
+            let mut earlier = listed.bytes.to_vec();
+            earlier.extend(listed.links.iter().flat_map(|l| &l[..LIMBLESS]));
+            let again = Genome::from_bytes(&earlier).unwrap();
+            for (a, b) in again.links.iter().zip(&listed.links) {
+                assert_eq!(a[..LIMBLESS], b[..LIMBLESS]);
+                assert!(Limb::decode(&a[LIMBLESS..]).is_none());
+            }
         }
         let whole = Genome::from_rng(&mut rng).to_bytes();
         assert_eq!(whole.len(), 128);
         assert!(Genome::from_bytes(&whole[..127]).is_none());
         assert!(Genome::from_bytes(&[whole.clone(), vec![0; 5]].concat()).is_none());
-        assert!(Genome::from_bytes(&[whole, vec![0; 25 * 6]].concat()).is_none());
+        assert!(Genome::from_bytes(&[whole, vec![0; 25 * LIMBLESS]].concat()).is_none());
     }
 
     #[test]

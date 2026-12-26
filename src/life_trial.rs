@@ -182,7 +182,7 @@ fn life_trial() {
                 way * crate::steer_trial::steering(l.brain.as_ref().unwrap(), sense, l.eyes)
             });
             Some(format!(
-                "swim,{seed},{id},{},{},{},{:.5},{:.5},{:.5},{:.5},{},{:.2},{:.3}",
+                "swim,{seed},{id},{},{},{},{:.5},{:.5},{:.5},{:.5},{},{:.2},{:.3},{},{:.3}",
                 l.generation,
                 l.children,
                 u8::from(l.alive),
@@ -193,11 +193,18 @@ fn life_trial() {
                 links.len(),
                 // Length in cube roots of the volume: how drawn out it is.
                 links.iter().map(|l| l.length).sum::<f64>() / volume.cbrt(),
-                links.iter().map(|l| l.fin).sum::<f64>() / links.len() as f64
+                links.iter().map(|l| l.fin).sum::<f64>() / links.len() as f64,
+                links.iter().filter(|l| l.limb.is_some()).count(),
+                links
+                    .iter()
+                    .filter_map(|l| l.limb.map(|m| m.length))
+                    .sum::<f64>()
             ))
         })
         .collect();
-    println!("swim,seed,id,generation,children,alive,speed,cost,sight,scent,links,slender,fin");
+    println!(
+        "swim,seed,id,generation,children,alive,speed,cost,sight,scent,links,slender,fin,limbs,reach"
+    );
     for row in swims {
         println!("{row}");
     }

@@ -34,6 +34,8 @@ pub(crate) struct Look<'a> {
     /// Inherited dark, warm and mirror pigment, each from 0 to 1.
     pub pigments: [f32; 3],
     pub links: &'a [Link],
+    /// Angles of the left and right limb of each link.
+    pub limbs: &'a [[f64; 2]],
     pub pattern: f32,
     pub eyes: usize,
 }
@@ -94,13 +96,25 @@ pub(crate) fn mesh(points: &[Vec2], unit: f32, look: &Look) -> Mesh {
         .iter()
         .map(|p| pos2(p.x * scale, p.y * scale))
         .collect();
-    let spine = Spine::of(&points, DETAIL, look.links);
+    let spine = Spine::of(&points, DETAIL, look.links, look.limbs, -1.0);
     let count = look.links.len();
     let mut pelt = Pelt {
         to_world: 1.0 / scale,
         pattern: look.pattern.clamp(0.0, 1.0),
         ..default()
     };
+    for limb in &spine.limbs {
+        for i in 0..=2 * FIN_ROWS {
+            let t = i as f32 / (2 * FIN_ROWS) as f32;
+            let (center, half) = limb.section(t);
+            for v in [-1.0, 0.0, 1.0] {
+                pelt.vertex(center + half * v, limb.out, Surface::Fin, t, v);
+            }
+            if i > 0 {
+                pelt.join(3);
+            }
+        }
+    }
     for (i, link) in look.links.iter().enumerate() {
         if link.fin > 0.0 {
             for sign in [-1.0, 1.0] {
@@ -187,12 +201,23 @@ mod tests {
                     stiffness: 1.0,
                     strength: 1.0,
                     lag: 0.0,
+                    limb: (i % 2 == 0).then_some(crate::genome::Limb {
+                        length: 0.8,
+                        width: 0.3,
+                        blade: 0.9,
+                        stiffness: 1.0,
+                        strength: 1.0,
+                        lag: [0.0; 2],
+                        rest: 0.0,
+                        give: 0.0,
+                    }),
                 });
                 points[i + 1] = points[i] + Vec2::from_angle(bend * i as f32) * 6.0;
             }
             let look = Look {
                 pigments: [0.5; 3],
                 links: &links,
+                limbs: &vec![[0.4, -1.2]; count],
                 pattern: 0.4,
                 eyes,
             };

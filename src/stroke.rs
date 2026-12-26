@@ -77,6 +77,17 @@ impl Water {
         self.creep[1] * v + self.skin * width * v.abs().sqrt() * v
     }
 
+    /// Empty space, for tests of what a body can do without water.
+    #[cfg(test)]
+    pub(crate) fn none() -> Self {
+        Self {
+            creep: [0.0; 2],
+            skin: 0.0,
+            crossflow: 0.0,
+            added: 0.0,
+        }
+    }
+
     /// `size` is body length relative to a 4 cm animal. Water is thicker to a
     /// smaller body. Below a tenth of size 1 the game's step is too coarse.
     pub fn around(size: f64) -> Self {

@@ -20,6 +20,8 @@ use crate::world::WorldGrid;
 
 const MOVES: [&str; 4] = ["own", "limp", "food", "scent"];
 const GAITS: [&str; 2] = ["own", "good"];
+/// Links that the `LINKS` trial adds to an animal's own body.
+const EXTRA: [i32; 4] = [-1, 0, 1, 3];
 const MOUTHS: [&str; 2] = ["own", "open"];
 
 #[derive(Component, Clone, Default)]
@@ -32,6 +34,7 @@ struct Arm {
     /// Which way the head turns when the left side pulls, and which end leads.
     turn: f32,
     ahead: f32,
+    extra: usize,
     before: f32,
     eaten: f64,
     ticks: u32,
@@ -43,6 +46,29 @@ struct Arm {
 /// Leave every animal its own brain, mouth and stroke.
 #[derive(Resource)]
 struct Natural(bool);
+
+/// Give every animal its own body with a link more or less, drawn from its ID.
+/// Copies sit beside the middle link, as a mutation would put them.
+#[derive(Resource)]
+struct Lengths(bool);
+
+fn lengthen(genome: &Genome, extra: i32) -> Genome {
+    let mut genome = genome.clone();
+    genome.list_links();
+    let middle = genome.links.len() / 2;
+    if extra < 0 {
+        if genome.links.len() > 1 {
+            genome.links.remove(middle);
+        }
+    } else {
+        for _ in 0..extra {
+            if genome.links.len() < crate::chain::MOST {
+                genome.links.insert(middle, genome.links[middle]);
+            }
+        }
+    }
+    genome
+}
 
 /// The fastest head-first swimmer among 2,000 random genomes.
 #[derive(Resource)]
@@ -76,6 +102,7 @@ fn assign(
     >,
     good: Res<GoodStroke>,
     natural: Res<Natural>,
+    lengths: Res<Lengths>,
 ) {
     for (entity, line, genome, brain, plan, pos, mut body) in &mut animals {
         let draw = if natural.0 {
@@ -85,6 +112,13 @@ fn assign(
         };
         let gait = (draw / 8 % 2) as usize;
         let mut swim = SwimTrial::run(&genome.0);
+        let mut extra = 1;
+        if lengths.0 {
+            extra = (pulse_rank(line.id ^ 0x1e55) % 4) as usize;
+            let other = lengthen(&genome.0, EXTRA[extra]);
+            *body = body.with_gait_of(&other);
+            swim = SwimTrial::run(&other);
+        }
         if gait == 1 {
             *body = body.with_gait_of(&good.0);
             swim = SwimTrial::run(&good.0);
@@ -93,6 +127,7 @@ fn assign(
             steer: (draw % 4) as usize,
             mouth: (draw / 4 % 2) as usize,
             gait,
+            extra,
             speed: swim.speed as f32,
             cost: swim.cost as f32,
             turn: (swim.turn as f32).signum(),
@@ -212,7 +247,9 @@ fn steer_trial() {
     let (seed, minutes) = (number("SEED", 42), number("MINUTES", 10));
     let mut app = crate::testing::generated_ocean(seed);
     app.insert_resource(good_stroke());
-    app.insert_resource(Natural(std::env::var("NATURAL").is_ok()));
+    let lengths = std::env::var("LINKS").is_ok();
+    app.insert_resource(Natural(lengths || std::env::var("NATURAL").is_ok()));
+    app.insert_resource(Lengths(lengths));
     app.add_systems(
         FixedUpdate,
         (
@@ -255,7 +292,7 @@ fn steer_trial() {
         }
     }
     println!(
-        "steer,seed,id,generation,diet,size,move,mouth,seconds,eaten,travel,children,alive,food_gain,scent_gain,ahead,gait,speed,cost,parent,mate,mate_gap,root,mate_root,turn"
+        "steer,seed,id,generation,diet,size,move,mouth,seconds,eaten,travel,children,alive,food_gain,scent_gain,ahead,gait,speed,cost,parent,mate,mate_gap,root,mate_root,turn,extra"
     );
     for (id, (line, diet, size, arm, children, alive, _)) in &lives {
         let (parent, mate) = (lives.get(&line.parent), lives.get(&line.mate));
@@ -264,7 +301,7 @@ fn steer_trial() {
             _ => -1,
         };
         println!(
-            "steer,{seed},{id},{},{},{size:.3},{},{},{:.2},{:.3},{:.1},{children},{},{:.4},{:.4},{},{},{:.4},{:.5},{},{},{gap},{},{},{}",
+            "steer,{seed},{id},{},{},{size:.3},{},{},{:.2},{:.3},{:.1},{children},{},{:.4},{:.4},{},{},{:.4},{:.5},{},{},{gap},{},{},{},{}",
             line.generation,
             diet & (FoodType::Plant.mask() | FoodType::Meat.mask() | FoodType::Nutrient.mask()),
             MOVES[arm.steer],
@@ -284,6 +321,7 @@ fn steer_trial() {
             line.root,
             mate.map_or(0, |m| m.0.root),
             arm.turn,
+            EXTRA[arm.extra],
         );
     }
 }

@@ -46,6 +46,29 @@ Fins are a real trade-off in this water, each at its best of 27 rhythms, on a bo
 
 Speed in lengths of a standard link per second. Distance per unit of work is lower with nearly every fin, so fins buy speed and not economy.
 
+## Limbs
+
+Any link can carry a pair of limbs. No animal starts with them.
+
+- **Genes.** Eight per link: length, thickness, blade, muscle, delay behind the link, delay of the right limb behind the left, resting angle, and how far the blade folds. Half of the length gene's range means no limb, so one has to appear as a bump before it can grow. A copied link copies its limbs.
+- **Rowing alike or in turn.** The delay between left and right is inherited, so limbs may beat together or alternate.
+- **Physics.** A limb is a branch of the body with weight, carried water, drag, muscle and tissue, by the same laws as the trunk. Its flesh counts towards the animal's fixed weight, and its work is billed at the same price.
+- **Steering.** The brain tenses each side, as it does for the trunk. Rowing harder on one side turns the body.
+- **Relatives in nature.** In the largest early arthropods the swimming flaps on the belly side [are the same organ as walking legs](https://doi.org/10.1038/nature14256) (abstract read). Muskrats [reshape the foot on the way back](https://math.wcupa.edu/sciences-mathematics/biology/fFish/documents/1984JEBMuskratMechanics.pdf) to lose less to drag, with an efficiency of up to 0.33 (search excerpt read).
+
+**A loophole found before evolution did.** The first version left out the inertia of limbs. A search for the best body then chose clubs as thick as the genes allow, with no blade, that held over half of the animal's flesh and moved it as fast as a tail at a quarter of the cost. With inertia the same search finds this:
+
+| Best of a search, same weight | Speed, world units per second | Work compared with upkeep |
+|---|---:|---:|
+| Trunk only, for speed | 24.7 to 27.9 | 2.2 to 2.4 |
+| Limbs only, for speed | 10.6 to 14.4 | 0.7 to 1.0 |
+| Trunk only, for economy | 16.1 to 20.3 | 0.4 to 0.8 |
+| Limbs only, for economy | 8.6 to 9.4 | 0.2 to 0.3 |
+
+Rowers are slower and cheaper, and the search gives them large blades that fold on the way forward, as real rowers have. When both are allowed, the best bodies use the trunk alone. [Rows](../../experiments/reef/jointed/limb_survey.csv), `jointed::tests::limb_survey`.
+
+**Checks.** Without water no muscle can move or turn the animal as a whole, measured from positions alone. 6000 random bodies with limbs stay whole for 15 seconds at full effort. A step that runs away is repeated with finer steps, and if that fails the body keeps its pose and stops turning.
+
 ## Does shape evolve?
 
 **Yes, bodies get longer.** 24 generated oceans ran for an hour, each twice. In one arm animals swim with their own links. In the other each animal gets the body of a stranger with three links, while its own genes still mutate and pass on, so only chance can change them. The main test was fixed before the run: the mean number of links of living animals born in the ocean.
@@ -62,6 +85,14 @@ Speed in lengths of a standard link per second. Distance per unit of work is low
 
 **What it does not show.** Swimming speed did not change, so extra links are not favored for speed in still water. What they are good for is unknown. A longer body holds its mouth farther out and sweeps more water, which would be a real advantage, but a fault in the rules that rewards length is just as possible until tested. Nothing as long as a snake appeared: no living animal had more than 6 links, so the limit of 24 played no part. The smell result of the earlier trial did not repeat, 15 of 24, p 0.31.
 
+**It happened again.** In 24 new oceans, now with limbs allowed, own bodies had more links in 18, p 0.02. Together that is 39 of 48.
+
+**Turning toward smells is probably real too.** Brains that drive their own bodies turn toward food they smell more than brains in strangers' bodies: 19 of 24 oceans in the first hour-long trial, then 15 and 19 of 24 in the next two. The first raised the question, so only the next two count as a test: 34 of 48, p 0.006.
+
+**Limbs are neutral so far.** In the same 24 new oceans limbs appeared by mutation and spread to 16% of the living animals born there. Among animals in strangers' bodies, where only chance acts, it was 19%. Own bodies had more pairs in 10 of 24, p 0.54. That was the main test, fixed beforehand. So nothing favors or removes limbs clearly yet. A small stub does little, a good oar needs several genes to fit, and 25 generations are few. [Rows](../../experiments/reef/jointed/limbs_hour.csv).
+
+**The food in these oceans.** Most plant beds get no light, and spores never sprout, both found on the same day. Animals lived mainly on microbes, carcasses and dissolved food. What pays may change when plants grow.
+
 **Next test.** Give one brain and stroke bodies of 2, 3, 4 and 6 links, and count meals, reach, collisions and swimming cost.
 
 ## Limits
@@ -69,7 +100,8 @@ Speed in lengths of a standard link per second. Distance per unit of work is low
 - All links are straight rods and lie in one plane.
 - Muscle is a single band on each side. Its strength per area is inherited and not yet charged as tissue.
 - A body does not collide with itself.
-- Fins are fixed to their link. They cannot flap on their own, so legs and paddles cannot arise yet.
+- Limbs do not feel the floor. Only the trunk stops at rock, so walking cannot arise yet.
+- A limb has one hinge. It cannot fold at a knee or grip.
 - Eyes, mouth and brain sit on the last link.
 - Species are still told apart by the older genes, so a snake and its three-link cousin may count as one species.
 

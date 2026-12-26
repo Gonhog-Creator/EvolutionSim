@@ -3920,6 +3920,7 @@ mod tests {
         // Five links, two of them copies.
         genome.list_links();
         genome.links.extend([genome.links[0], genome.links[2]]);
+        genome.links[1][6..].copy_from_slice(&[255, 100, 170, 200, 0, 90, 128, 220]);
         let mut world = bare_world();
         load_world(&mut world, mapped_fixture_data(0.0));
         world.insert_resource(JointedWorld(true));
@@ -3989,6 +3990,7 @@ mod tests {
         // Five links, two of them copies.
         genome.list_links();
         genome.links.extend([genome.links[0], genome.links[2]]);
+        genome.links[1][6..].copy_from_slice(&[255, 100, 170, 200, 0, 90, 128, 220]);
         let mut world = bare_world();
         load_world(&mut world, mapped_fixture_data(0.0));
         world.insert_resource(JointedWorld(true));

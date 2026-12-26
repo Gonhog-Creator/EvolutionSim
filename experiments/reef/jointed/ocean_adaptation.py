@@ -16,7 +16,11 @@ one side, above zero, or away.
 Every founder starts with three links. Copies and losses are equally likely, so
 the scrambled arm shows where chance alone leads. For that run the primary test,
 fixed beforehand, is the mean number of links of living animals born there.
-Slender is length over the cube root of volume. About `sight` and `scent`: In the scrambled arm the body that a genome
+Slender is length over the cube root of volume.
+
+`limbs` (`limbs_hour.csv`) counts pairs of limbs. No founder has any. For that
+run the primary test, fixed beforehand, is the mean number of pairs on living
+animals born there. `reach` is their length and `limbed` the share with any. About `sight` and `scent`: In the scrambled arm the body that a genome
 codes is not the one its brain drives, so brain and stroke cannot fit together.
 
     python ocean_adaptation.py TEST_BINARY OUTPUT.csv [--minutes 30]
@@ -35,7 +39,8 @@ ARMS = ("heritable", "scrambled")
 FIELDS = ("arm", "seed", "minutes", "animals", "born_here", "deepest", "births",
           "founder_speed", "speed", "founder_cost", "cost", "parent_gap",
           "founder_sight", "sight", "founder_scent", "scent",
-          "links", "fewest", "most", "founder_slender", "slender", "founder_fin", "fin")
+          "links", "fewest", "most", "founder_slender", "slender", "founder_fin", "fin",
+          "limbs", "reach", "limbed")
 
 
 def run(job):
@@ -50,7 +55,7 @@ def run(job):
     rows = [r.split(",") for r in out.stdout.splitlines()
             if r.startswith("swim,") and not r.startswith("swim,seed")]
     # swim, seed, id, generation, children, alive, speed, cost, sight, scent,
-    # links, slender, fin
+    # links, slender, fin, limbs, reach
     data = [(int(r[3]), int(r[4]), int(r[5]), *map(float, r[6:])) for r in rows]
     founders = [d for d in data if d[0] == 0]
     here = [d for d in data if d[0] > 0 and d[2]]
@@ -75,7 +80,10 @@ def run(job):
                 founder_slender=average([d[8] for d in founders]),
                 slender=average([d[8] for d in here]),
                 founder_fin=average([d[9] for d in founders]),
-                fin=average([d[9] for d in here]))
+                fin=average([d[9] for d in here]),
+                limbs=average([d[10] for d in here]),
+                reach=average([d[11] for d in here]),
+                limbed=average([float(d[10] > 0) for d in here]))
 
 
 def report(rows):
@@ -98,10 +106,13 @@ def report(rows):
               f"{min(r['fewest'] for r in group if r['links'] != ''):.0f} to "
               f"{max(r['most'] for r in group if r['links'] != ''):.0f}; "
               f"{sign_test([v - 3 for v in links])}")
+        for key in ("limbs", "limbed", "reach"):
+            values = [r[key] for r in group if r[key] != ""]
+            print(f"  {key}: living descendants {mean(values):.3f}")
         gaps = [r["parent_gap"] for r in group if r["parent_gap"] != ""]
         print(f"  founders that bred minus the rest, speed: {mean(gaps):.4f}; "
               f"{sign_test(gaps)}")
-    for key in ("links", "slender", "fin", "speed", "cost", "sight", "scent", "animals", "births", "deepest"):
+    for key in ("limbs", "limbed", "reach", "links", "slender", "fin", "speed", "cost", "sight", "scent", "animals", "births", "deepest"):
         gaps = [at["heritable", s][key] - at["scrambled", s][key] for s in seeds
                 if "" not in (at["heritable", s][key], at["scrambled", s][key])]
         print(f"heritable - scrambled, {key}: median {median(gaps):.4f}; "
