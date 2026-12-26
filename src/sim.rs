@@ -3624,7 +3624,7 @@ pub fn spawn_body_plan_segments(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::components::{FoodTextures, MEAT_MAX_COUNT, MeatDecay};
     use crate::creature_ai::{NeuralActions, neural_attack_system, signal_emission_system};
@@ -3831,7 +3831,7 @@ mod tests {
         }
     }
 
-    fn control_gaits(app: &mut App, control: &str) {
+    pub(crate) fn control_gaits(app: &mut App, control: &str) {
         use crate::jointed::attach_bodies;
         let set = OceanPhase::Animals;
         match control {

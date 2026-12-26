@@ -15,12 +15,37 @@ Written 25 December 2026. It sets the optional [real energy budget](../../src/bu
 | Rot | Nutrients added even when all energy became meat | Only from what is left uneaten | Conservation |
 | Specialist diet | Keeps up to 140% of a bite | Eats up to 40% faster, keeps at most 100% | Conservation |
 | Eating meat or microbes | 100% kept, and microbes counted three times | 90.6% kept, and the microbe loses three times as much | Lang et al. 2017 |
+| Growth when hungry | Fixed speed, to the point of starving | Slows as the reserve empties | Dynamic energy budget theory |
+| Signalling | 0.5 on every tick, about 30 per second | 1% of upkeep at full strength | Bagøien and Kiørboe 2005 for "small". The 1% is an assumption |
+| Striking | 8, or 5 on every tick when the brain drives it | 8.8 at size 1, one strike per attack time | Harper and Blake 1991 |
+| Water beside rock | Rock absorbs nutrients and gases | Nothing crosses | Conservation |
 
 Stored energy means usable energy, like the number on a food label. Plants and dissolved food are priced after digestion, so only animal and microbial tissue pays the 90.6%.
 
 **How much is a body worth?** An adult of size 1 holds 20 energy. Fish turn about 10% of what they absorb into new tissue, and invertebrates other than insects 21 to 27%. Upkeep over a full life in the game is 124, so 20 is 14% of the two together. A newborn holds 35% of its adult body, the size at which it is drawn. Body energy grows as size to the 0.75, like upkeep.
 
+**What a strike costs.** A pike's lunge at prey costs 18.6 J/kg, or about 9.3 mJ for the 0.50 g reference animal. That is 32 seconds of its resting metabolism, which is 8.8 game energy. A muscle does about the same work per kilogram in one contraction at any size, so the price grows with mass. The old price of 8 was close. Charging it 60 times a second was the error.
+
+## What this did to generated oceans
+
+Six oceans of 30 minutes with jointed bodies and real energy, before and after the last four rows. Medians. [Rows](../../experiments/reef/ocean_life/results.csv).
+
+| | Before | After | After, with currents and heritable microbes |
+|---|---:|---:|---:|
+| Animals at the end | 60 | 140 | 69 |
+| Births | 174 | 413 | 140 |
+| Founders from microbes | 1,004 | 580 | 472 |
+| Life of an animal born in the ocean, seconds | 40 | 288 | 414 |
+| Deepest generation | 6 | 16 | 9 |
+
+An earlier note blamed scarcity for the starvation. Much of it was these faults. A signalling founder spent its whole reserve in under a second, then grew itself to death. Rock absorbed 58% of all nutrients. Real scarcity remains: animals find food in their tile about 40% of the time. The last column changes two rules at once. Heritable microbes took more nutrients than animals did there, which probably explains the smaller populations.
+
+`life_trial` in `src/life_trial.rs` prints each animal's life and the ledger. SEED, MINUTES, JOINTED, ENERGY, CURRENTS and MICROBES select the run.
+
 ## Still not physical
+
+- **Upkeep of the young.** A newborn pays an adult's upkeep.
+- **Automatic attacks.** Meat eaters strike any other species in reach, hungry or not.
 
 - **What a nutrient unit is.** Animals and microbes get 12 energy from one unit, and plants use the same unit as building material. Real water separates dissolved minerals from edible organic matter. This is the largest open question.
 - **Arrivals.** A respawned microbe brings 30 energy from outside.
@@ -35,3 +60,6 @@ Stored energy means usable energy, like the number on a food label. Plants and d
 - **McGarvey, Dowling and Cohen 2016.** Longer food chains in pelagic ecosystems. *American Naturalist*. [PDF](https://lab.rockefeller.edu/cohenje/assets/file/414McGarveyDowlingCohenPelagicTerrestrialFoodWebsAmNat2016.pdf). Read: the passage quoting Humphreys 1979, table 7. New tissue as a share of absorbed food: fish about 10%, invertebrate herbivores other than insects 20.8%, carnivores 27.2%, birds and mammals 1.3 to 3.1%.
 - **FAO, food energy conversion factors.** [Chapter 3](https://www.fao.org/4/y5022e/y5022e04.htm). Read: in part. Usable energy of 17 kJ/g for protein and carbohydrate and 37 kJ/g for fat, after losses in digestion and urine.
 - **Ecological efficiency.** [Wikipedia](https://en.wikipedia.org/wiki/Ecological_efficiency). About 10% passes between feeding levels, with a wide range. Not used to set a rule. A check for later.
+- **Harper and Blake 1991.** Energetics of piscivorous predator–prey interactions. [UBC library](https://open.library.ubc.ca/collections/831/items/1.0100459). Read: the abstract only. Pike fast starts cost 26.5 J/kg for escapes and 18.6 J/kg for lunges.
+- **Bagøien and Kiørboe 2005.** Blind dating: mate finding in planktonic copepods I. *Marine Ecology Progress Series* 300. [PDF](https://imr.brage.unit.no/imr-xmlui/bitstream/handle/11250/108713/Blind%20dating%E2%80%94mate%20finding%20in%20planktonic%20copepods.%20I.%20Tracking%20the%20pheromone%20trail%20of%20Centropages%20typicus.pdf?sequence=1). Read: the abstract as quoted by a search. The download failed. Pheromone costs "only a small fraction of the females' ingestion and metabolic rate".
+- **Dynamic energy budgets.** [Ledder, a basic model](https://math.unl.edu/faculty/Ledder/DEB_LIB.pdf). Read: a search excerpt. Upkeep is paid first and growth gets the rest. A *Daphnia* experiment in the same search saw growth continue under starvation, so slowing rather than stopping growth is the cautious choice.

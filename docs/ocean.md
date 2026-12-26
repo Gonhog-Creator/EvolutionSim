@@ -92,7 +92,16 @@ Jointed animals went from 1,569 with the first stroke to 7,811, and now outnumbe
 
 Heritable beat scrambled in 8 of 23 usable seeds, p 0.21. By then each reef descends from one to six founders, so a few families set each average. The scrambled gain is that kind of luck, because those animals never use their own gait. The cost of swimming fell in every arm, including the controls, so that is not adaptation of the stroke either. Runs passed about 13 generations and most sat at the population cap.
 
-So slow bodies were not the whole reason. In this test reef 94 to 95% of the nutrient inflow is lost at the ceiling, so food is nearly everywhere and an animal gains little by travelling. **That is a property of the test reef, not of the game.** `reef_trial` refills tiles with a simple test function and never runs the game's water. In eight generated oceans of ten minutes, with jointed bodies and real energy, at most 5.7% was lost. There about 95% of deaths are starvation, births replace only about one death in seven, and founders from microbes supply the rest. Selection has few generations to act on. Results from the test reef about adaptation and population size should not be assumed to hold in generated oceans.
+So slow bodies were not the whole reason. In this test reef 94 to 95% of the nutrient inflow is lost at the ceiling, so food is nearly everywhere and an animal gains little by travelling. **That is a property of the test reef, not of the game.** `reef_trial` refills tiles with a simple test function and never runs the game's water. In eight generated oceans of ten minutes, with jointed bodies and real energy, at most 5.7% was lost. There about 95% of deaths were starvation, births replaced only about one death in seven, and founders from microbes supplied the rest. Much of that starvation came from [faults in the energy rules](research/energetics.md#what-this-did-to-generated-oceans), now fixed. Results from the test reef about adaptation and population size should not be assumed to hold in generated oceans.
+
+**In generated oceans, bodies adapt and strokes still do not.** With the energy faults fixed, the trial ran again with the game's own water and spawners: 24 seeds, 30 minutes, main test fixed beforehand. New founders kept arriving, so only animals born in the ocean count. [Rows](../experiments/reef/jointed/ocean_adaptation.csv), [script](../experiments/reef/jointed/ocean_adaptation.py).
+
+| Living animals born in the ocean | Founders | Heritable | Scrambled gait |
+|---|---:|---:|---:|
+| Forward speed in still water | 0.00 | 0.016 | 0.020 |
+| Cost of swimming | 0.58 to 0.60 | 0.077 | 0.085 |
+
+Heritable beat scrambled in 12 of 24 seeds, p 1.0. The cost fell in every ocean in both arms, so the stroke is not the reason. Body size probably is. In six other oceans, founders that bred averaged size 0.78 to 0.95 and the rest 1.46 to 1.51, in all six. Living descendants averaged 0.82. So selection now acts within 30 minutes, on size and not on the stroke. Why travel does not pay is still open.
 
 The founder follow-ups gave one weak hint. With food everywhere, founders with a faster forward stroke left living families slightly more often (p 0.018). The scrambled control, where such a link can only be chance, gave p 0.018 and 0.04 for two other traits, and patchy food did not repeat it (p 0.41). Treat it as unproven.
 

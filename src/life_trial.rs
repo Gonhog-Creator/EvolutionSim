@@ -28,9 +28,11 @@ struct Life {
     samples: u32,
     children: u32,
     alive: bool,
+    genome: Option<crate::genome::Genome>,
 }
 
-/// SEED and MINUTES, plus the rules of `testing::generated_ocean`.
+/// SEED and MINUTES, plus the rules of `testing::generated_ocean`. GAIT set to
+/// heritable, frozen or scrambled also swims every genome in still water.
 #[test]
 #[ignore = "measurement"]
 fn life_trial() {
@@ -39,13 +41,19 @@ fn life_trial() {
     let (seed, minutes) = (number("SEED", 42), number("MINUTES", 10));
     let mut app = crate::testing::generated_ocean(seed);
     app.init_resource::<FamilyAudit>();
+    let gait = std::env::var("GAIT").ok();
+    let swim = gait.is_some();
+    crate::sim::tests::control_gaits(&mut app, gait.as_deref().unwrap_or(""));
     let sim = &app.world().resource::<Settings>().simulation;
     let (w, h) = (sim.world_width, sim.world_height);
+    let mut clock = std::time::Duration::ZERO;
     let mut lives = BTreeMap::<u64, Life>::new();
     println!("minute,seed,minute,animals,families,births,deaths");
     for minute in 1..=minutes {
         for _ in 0..3600 {
+            let start = std::time::Instant::now();
             app.update();
+            clock += start.elapsed();
             let world = app.world_mut();
             world.resource::<Ledger>().assert_balanced();
             let mut query = world.query_filtered::<(
@@ -54,13 +62,14 @@ fn life_trial() {
                 &Energy,
                 &Age,
                 &CreaturePhenotype,
+                &CreatureGenome,
             ), With<Creature>>();
             for life in lives.values_mut() {
                 life.alive = false;
             }
             let mut parents = Vec::new();
             let mut roots = Vec::new();
-            for (line, pos, energy, age, body) in query.iter(world) {
+            for (line, pos, energy, age, body, genome) in query.iter(world) {
                 let life = lives.entry(line.id).or_insert_with(|| {
                     parents.push(line.parent);
                     roots.push(line.root);
@@ -72,6 +81,7 @@ fn life_trial() {
                         max: energy.max,
                         birth_cost: energy.max * body.0.maternal_investment * 1.25,
                         start: energy.current,
+                        genome: swim.then(|| genome.0.clone()),
                         ..default()
                     }
                 });
@@ -124,7 +134,49 @@ fn life_trial() {
             u8::from(l.alive)
         );
     }
-    let seconds: f64 = lives.values().map(|l| f64::from(l.samples) / 60.0).sum();
+    // Meaningful only when nothing else is running.
+    let mut spent: Vec<_> = app
+        .world_mut()
+        .resource_mut::<crate::state::SystemTimings>()
+        .take_accumulated()
+        .into_iter()
+        .collect();
+    spent.sort_by_key(|(_, t)| std::cmp::Reverse(t.sum));
+    let ticks = (minutes * 3600) as f64;
+    println!("time,seed,system,us_per_tick,max_us");
+    println!(
+        "time,{seed},whole tick,{:.2},",
+        clock.as_secs_f64() * 1e6 / ticks
+    );
+    for (name, t) in spent {
+        println!(
+            "time,{seed},{name},{:.2},{}",
+            t.sum.as_secs_f64() * 1e6 / ticks,
+            t.max.as_micros()
+        );
+    }
+
+    use rayon::prelude::*;
+    let lives: Vec<_> = lives.into_iter().collect();
+    let swims: Vec<_> = lives
+        .par_iter()
+        .filter_map(|(id, l)| {
+            let t = crate::jointed::SwimTrial::run(l.genome.as_ref()?);
+            Some(format!(
+                "swim,{seed},{id},{},{},{},{:.5},{:.5}",
+                l.generation,
+                l.children,
+                u8::from(l.alive),
+                t.speed,
+                t.cost
+            ))
+        })
+        .collect();
+    println!("swim,seed,id,generation,children,alive,speed,cost");
+    for row in swims {
+        println!("{row}");
+    }
+    let seconds: f64 = lives.iter().map(|(_, l)| f64::from(l.samples) / 60.0).sum();
     println!("seconds,{seed},{seconds:.1}");
     let world = app.world();
     for ((pool, cause), amount) in &world.resource::<Ledger>().totals {

@@ -32,16 +32,29 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-1 | [Jointed swimmers in the main ocean](docs/ocean.md#jointed-swimmers-in-the-main-ocean) | Opt-in world rule with inherited skeletons, muscle costs, contact, mouth position, saves and skins. Thirty reef seeds stay populated. Open: play test in the desktop game, then JOINT-2. |
 | JOINT-2 | [Does swimming adapt?](docs/ocean.md#jointed-swimmers-in-the-main-ocean) | No. Twenty-four seeds with two controls show no gain in speed, and faster founders leave no more descendants, even with patchy food. Typical bodies need half a minute to cross a tile. |
 | JOINT-3 | [A stroke worth paying for](docs/research/locomotion.md) | Done. Water, muscle and price now come from measurements, and the best bodies swim like slow eels. Jointed reefs hold five times as many animals. Swimming still does not adapt, so speed was not the only obstacle. |
-| JOINT-4 | Families that last in a generated ocean | Reef trials use simplified water and hide this: in generated oceans most animals starve and founders replace them, so nothing has time to adapt. Find where the energy goes and why births fail, using the game's own water and spawners. Do not tune to survival. Then repeat JOINT-2 there. Separately, test whether five or more links close the gap to a real body wave. |
+| JOINT-4 | [Families that last in a generated ocean](docs/research/energetics.md#what-this-did-to-generated-oceans) | Done for worlds with a real energy budget. Three faults caused much of the starvation: signals and brain-driven strikes charged on every tick, growth that ignored hunger, and rock that absorbed 58% of nutrients. Median births per 30 minutes rose from 174 to 413 and the deepest family from 6 to 16 generations. Repeating JOINT-2 there showed selection for small bodies but none for swimming, p 1.0. |
+| JOINT-5 | Why travel does not pay | Animals find food in their tile about 40% of the time, and eat on about a fifth of their attempts. Measure, for each animal, whether moving raises its intake and whether its brain steers toward food at all. If steering is random, a better stroke cannot help. Then test five or more links. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
 | LEDGER-2 | [Account for heritable microbes](docs/cycles.md#ledger-2--heritable-microbes-and-colonies) | Done. Nine reefs close on every tick. |
-| ENERGY-1 | [Real energy budget](docs/research/energetics.md) | Opt-in world rule. Bodies are paid for, corpses hold what they contain, and meals never return more than was eaten. Nine audited reefs close. Open: nutrient unit, spores, arrivals, starving animals burning their own body, then make it the default. |
+| ENERGY-1 | [Real energy budget](docs/research/energetics.md) | Opt-in world rule. Bodies are paid for, corpses hold what they contain, meals never return more than was eaten, strikes and signals have measured or stated prices, and rock keeps out of the water's budget. The ledger closes on every tick of 18 half-hour oceans. Open: nutrient unit, spores, arrivals, upkeep of the young, starving animals burning their own body, then make it the default. |
 | MICROBE-1 | [Heritable microbes](docs/origins.md#heritable-microbes-in-the-main-ocean) | Opt-in world rule. Cells inherit a budget, pay for it and split their energy. Sixteen paired chambers show a response to selection, and 40-minute reefs still found animals. Open: play test. |
 | MICROBE-2 | [Colonies](docs/origins.md#colonies) | Second opt-in switch. Daughters can stay attached, share energy and move as one body. Selection reduced attachment in 15 of 16 seeds. |
 | MICROBE-3 | Grazers with small mouths | Limit what an animal can swallow by mouth and colony size, then repeat the colony trial with and without grazers. Later, found animals from a colony's inherited traits instead of a random genome. |
 | ECO-11 | Adaptation experiments | Reverse gradients and transplant clones over at least 16 paired seeds. Compare inherited trait mismatch and offspring within families against controls. Report extinction and immigration. |
 | ECO-12 | Performance and visual checks | Profile fixed updates and rendering separately at 50/200/600 plants and 500/2000/5000 animals. Report achieved counts and caps. Review selection, motion, pod sway, terrain seams and zoom with the [rubric](visual_baselines/RUBRIC.md). |
 | ECO-13 | [Vision](docs/vision.md) and [pigmentation](docs/pigmentation.md) | Compare brightness, two-band and scrambled reflectance with a no-predation control. Keep display colour independent of neural inputs. |
+
+### Progress and reasoning
+
+Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**26 December 2026, generated oceans starved for reasons that were not ecological (JOINT-4, ENERGY-1).**
+
+- **Found by** a new `life_trial`, which follows every animal in a generated ocean and prints the ledger beside it. Founders lived about 10 seconds. The largest running cost was signalling, at three times upkeep, because its price had no time step.
+- **Fix the physics, not the survival rate.** Each price came from a measurement or a conservation law before its effect was known. The strike price barely moved, because a pike's lunge supports it. Only its frequency was wrong. The 1% for signals is an assumption and is marked as one.
+- **Kept inside the real energy rule**, so older worlds, saves and golden snapshots are unchanged. Old worlds still have these faults.
+- **Speed.** Closing off rock costs nothing measurable: 93 to 114 microseconds per tick with it or without it, three runs each. At about 100 animals the water takes 213 microseconds a tick over ten minutes, pheromones 126, and no animal system more than 45. Pheromones are the first thing to speed up (PERF-1).
+- **Next** is JOINT-5. Size adapts and swimming does not, so find out whether brains steer toward food before touching bodies again.
 
 **Verify the founding fix** from the checkout in PowerShell with golden regeneration disabled.
 
