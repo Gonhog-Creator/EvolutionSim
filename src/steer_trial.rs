@@ -52,6 +52,11 @@ struct Natural(bool);
 #[derive(Resource)]
 struct Lengths(bool);
 
+/// Mixed into every draw. IDs start at one in each ocean, so without it the
+/// same founders would get the same rules in all of them.
+#[derive(Resource)]
+struct Draw(u64);
+
 fn lengthen(genome: &Genome, extra: i32) -> Genome {
     let mut genome = genome.clone();
     genome.list_links();
@@ -103,18 +108,19 @@ fn assign(
     good: Res<GoodStroke>,
     natural: Res<Natural>,
     lengths: Res<Lengths>,
+    ocean: Res<Draw>,
 ) {
     for (entity, line, genome, brain, plan, pos, mut body) in &mut animals {
         let draw = if natural.0 {
             0
         } else {
-            pulse_rank(line.id ^ 0x5eed)
+            pulse_rank(line.id ^ ocean.0)
         };
         let gait = (draw / 8 % 2) as usize;
         let mut swim = SwimTrial::run(&genome.0);
         let mut extra = 1;
         if lengths.0 {
-            extra = (pulse_rank(line.id ^ 0x1e55) % 4) as usize;
+            extra = (pulse_rank(line.id ^ ocean.0) % 4) as usize;
             let other = lengthen(&genome.0, EXTRA[extra]);
             *body = body.with_gait_of(&other);
             swim = SwimTrial::run(&other);
@@ -250,6 +256,7 @@ fn steer_trial() {
     let lengths = std::env::var("LINKS").is_ok();
     app.insert_resource(Natural(lengths || std::env::var("NATURAL").is_ok()));
     app.insert_resource(Lengths(lengths));
+    app.insert_resource(Draw(pulse_rank(seed ^ 0x5eed)));
     app.add_systems(
         FixedUpdate,
         (

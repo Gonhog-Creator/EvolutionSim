@@ -2,7 +2,9 @@
 
 Every animal gets its own body with one link less, unchanged, with one link
 copied or with three copied, drawn from its ID. Weight is the same for all. Its
-own genes pass on unchanged, so the draw is independent of family.
+own genes pass on unchanged, so the draw is independent of family. The draw also
+depends on the ocean: a first run on seeds 601 to 624 gave the same founders the
+same body in every ocean, so its tests were void and it was thrown away.
 
 Primary test, fixed before the run: food eaten per second of life by animals
 with one copied link against unchanged ones, paired by ocean, two-sided sign
@@ -14,7 +16,7 @@ import argparse
 import csv
 import os
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from statistics import mean, median
 
@@ -68,19 +70,26 @@ def main():
     parser.add_argument("binary")
     parser.add_argument("output")
     parser.add_argument("--minutes", type=int, default=20)
-    parser.add_argument("--seeds", default="601-624")
+    parser.add_argument("--seeds", default="701-724")
     parser.add_argument("--jobs", type=int, default=6)
     args = parser.parse_args()
     first, last = map(int, args.seeds.split("-"))
     binary = str(Path(args.binary).resolve())
-    jobs = [(binary, seed, args.minutes) for seed in range(first, last + 1)]
-    rows = []
-    with open(args.output, "w", newline="") as f, ThreadPoolExecutor(args.jobs) as pool:
+    output, rows = Path(args.output), []
+    if output.exists():  # Go on where a stopped run ended.
+        with output.open(newline="") as f:
+            rows = [{k: float(v) if "." in v else int(v) for k, v in r.items()}
+                    for r in csv.DictReader(f)]
+    done = {r["seed"] for r in rows}
+    jobs = [(binary, seed, args.minutes) for seed in range(first, last + 1)
+            if seed not in done]
+    with output.open("a", newline="") as f, ThreadPoolExecutor(args.jobs) as pool:
         writer = csv.DictWriter(f, FIELDS, lineterminator="\n")
-        writer.writeheader()
-        for group in pool.map(run, jobs):
-            rows += group
-            writer.writerows(group)
+        if not rows:
+            writer.writeheader()
+        for group in as_completed([pool.submit(run, job) for job in jobs]):
+            rows += group.result()
+            writer.writerows(group.result())
             f.flush()
     report(rows)
 

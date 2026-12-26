@@ -93,7 +93,25 @@ Rowers are slower and cheaper, and the search gives them large blades that fold 
 
 **The food in these oceans.** Most plant beds get no light, and spores never sprout, both found on the same day. Animals lived mainly on microbes, carcasses and dissolved food. What pays may change when plants grow.
 
-**Next test.** Give one brain and stroke bodies of 2, 3, 4 and 6 links, and count meals, reach, collisions and swimming cost.
+## Why do longer bodies win?
+
+Mostly because shorter ones fail. In 24 oceans every animal got its own body with one link less, unchanged, with one link copied or with three copied, at the same weight. The main test, fixed beforehand, was food per second with one more link.
+
+| Median of 24 oceans | One less | Unchanged | One more | Three more |
+|---|---:|---:|---:|---:|
+| Speed in still water, links per second | 0.07 | 0.63 | 0.78 | 1.01 |
+| Travel, units per second | 0.58 | 0.98 | 0.98 | 0.92 |
+| Food per second | 0.096 | 0.138 | 0.142 | 0.142 |
+| Young per animal | 0.24 | 0.49 | 0.48 | 0.50 |
+
+- **One more link brings no more food,** 13 of 24 oceans, p 0.84. It brings no clear gain in young either, 15 of 24.
+- **One less is a disaster.** Food fell in 23 of 24 oceans and young in all 24. Most animals have three links, and two links share a single hinge. Such a body can only open and close, which [barely moves a small swimmer](https://doi.org/10.1119/1.10903).
+- **So the average drifts up.** Losses are removed, copies cost little and stay. A wall on one side is enough, and no gain from length is needed.
+- **Extra speed does not pay.** Longer bodies are faster in still water in 21 to 24 of 24 oceans and still eat no more. Why is open.
+
+[Rows](../../experiments/reef/jointed/extra_links.csv), [script](../../experiments/reef/jointed/extra_links.py).
+
+**A void first run.** Bodies were drawn from animal IDs, which start at one in every ocean, so the same founders got the same body in all 24. The draw now depends on the ocean too.
 
 ## Limits
 

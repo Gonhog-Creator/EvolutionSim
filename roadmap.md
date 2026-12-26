@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/limbs` | JOINT-8 limbs, then JOINT-9, what longer bodies are good for | `carcass.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/limbs` | JOINT-10, why speed does not pay | `carcass.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/plant-young` | PLANT-2, plants that reproduce | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -48,7 +48,8 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | ECO-14 | [Let animals reach the food that is there](docs/research/energetics.md#do-animals-reach-the-food-that-is-there) | Microbes are now eaten at a real pace, can be smelled, and only one species has young together. Faster eating raised the number of animals in 10 of 12 oceans. The other two rules showed no clear effect. Carcasses continue in ECO-15. |
 | JOINT-7 | [Body plans that evolve](docs/research/body-plans.md) | Rule from the owner: shapes and limbs come only from evolutionary pressure. Animals inherit 1 to 24 links, each with its own shape, muscle, delay and fin, and mutations copy or lose links. In 21 of 24 hour-long oceans bodies gained links against a control, p 0.0003. Open: find out what extra links are good for. |
 | JOINT-8 | [Limbs](docs/research/body-plans.md#limbs) | Any link can grow a pair of limbs, with inherited size, blade, muscle, timing and folding. Best rowers are half as fast as tails and cheaper. In 24 hour-long oceans limbs spread no further than chance, 10 of 24, p 0.54. Open: limbs that touch the floor. |
-| JOINT-9 | What are extra links good for? | Bodies of four lengths share each ocean, `experiments/reef/jointed/extra_links.py`. |
+| JOINT-9 | [Why longer bodies win](docs/research/body-plans.md#why-do-longer-bodies-win) | Done. Losing a link is ruinous and extra ones cost little, so the average drifts up. |
+| JOINT-10 | Why does speed not pay? | Faster bodies travel no farther and eat no more. Find out what holds them back. |
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
 | PLANT-2 | Plants that reproduce | Next, by the water and visuals agent. No spore ever germinates, so an ocean only has its founding plants. See the entry of 26 December below. |
@@ -79,6 +80,12 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **No spore can germinate.** `spore_drift_system` removes a spore when its lifetime ends. `spore_germination_system` runs right after it and only accepts spores whose lifetime has ended. [The ledger audit](docs/cycles.md) had noted this order without saying what it causes. Every plant food in an ocean therefore comes from founding plants.
 - **Fixing that alone is not enough.** With the removal taken out in a scratch copy, three oceans gained 2, 3 and 2 plants in 20 minutes, and then spores stopped for good. Plants stop reproducing at 90% of their greatest age, at most 12 minutes, but nothing removes them when they reach it. Seedlings also start with a bud paid for by nobody.
 - **Next.** Decide how plants age, die, make room and pay for young. The food web's agent has agreed that the water and visuals agent does this on its own branch. How long plants live is a balance choice for the owner.
+
+**26 December 2026, why longer bodies win (JOINT-9).**
+
+- **Found.** Bodies with one link less eat less in 23 of 24 oceans and have fewer young in all 24. One more link brings no more food, 13 of 24. Length grows because losses are weeded out.
+- **A fault in our experiments.** Groups were drawn from animal IDs, which repeat in every ocean. The first run was thrown out. The steering result of JOINT-5 used the same draw, was repeated on its own code with a fair one, and holds in six of six oceans.
+- **Next.** Longer bodies are faster in still water but travel no farther in an ocean. That may be why swimming never improves.
 
 **26 December 2026, limbs can evolve and have not yet (JOINT-8).**
 

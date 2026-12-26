@@ -119,6 +119,8 @@ Moving pays: animals with their own muscles eat twice as much as relaxed ones. B
 
 With mirrored halves, the good stroke pays without help: 0.57 young per life against 0.48, higher in five of six oceans and level in one. Before, it was higher in two of six.
 
+**Checked again with a fair draw.** In the runs above the same IDs got the same rules in every ocean, so the six oceans were not independent. The same code with a new draw for each ocean agrees: with paired nerves, a good stroke gave 0.60 young per life against 0.38, and with steering toward scent 1.35 against 0.62, each in six of six oceans. The bodies of today do not repeat it, 0.61 against 0.88 with steering. The good stroke is the fastest of 2,000 random bodies, and since links vary that is a sprinter: in one ocean it burned 3.7 energy per second, against 0.06 for a typical animal. [Rows](../experiments/reef/jointed/steering_fair_draw.csv).
+
 **Swimming still did not adapt within 30 minutes.** The 24-ocean trial above, repeated unchanged, gave 0.073 links per second for living descendants against 0.006 for founders. Heritable strokes beat scrambled ones in 12 of 24 oceans, p 1.0, the same count as before. Brains do not yet turn toward food more often than chance either. Runs reach about 13 generations. [Rows](../experiments/reef/jointed/ocean_adaptation_paired.csv).
 
 Jointed worlds saved before this change load, but their animals now move with mirrored halves. Ordinary worlds are unchanged.
