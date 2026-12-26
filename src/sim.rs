@@ -188,7 +188,7 @@ impl MicrobeRespawnTimer {
 }
 
 #[derive(Resource)]
-struct ClosedFounders;
+pub(crate) struct ClosedFounders;
 
 /// Ticks covered by the quiet-minute veto after an ordinary founding: the
 /// supplemental check is skipped until more than one simulated minute has
@@ -2060,6 +2060,9 @@ pub fn microbe_system(
         *biome_counts.entry(biome).or_insert(0) += 1;
     }
 
+    // A unit of dissolved food feeds a microbe as well as it feeds an animal.
+    // Older worlds give the microbe a twelfth.
+    let worth = if budget.real() { TILE_FORAGE_RATE } else { 1.0 };
     let population = query.iter().count();
     let mut clone_positions: Vec<(Vec2, MicrobeType)> = Vec::new();
     let mut evolve_positions: Vec<(Entity, Vec2, MicrobeType, u32, u32, f32)> = Vec::new();
@@ -2091,17 +2094,17 @@ pub fn microbe_system(
                 MicrobeType::Nutrient => {
                     let absorbed = (tile.nutrients * MICROBE_ABSORB_RATE * dt)
                         .min(tile.nutrients)
-                        .min((energy.max - energy.current).max(0.0));
+                        .min((energy.max - energy.current).max(0.0) / worth);
                     let before = tile.nutrients;
                     tile.nutrients -= absorbed;
                     meter.change(Nutrient, "microbial uptake", before, tile.nutrients);
                     let before = energy.current;
-                    energy.current = (energy.current + absorbed).min(energy.max);
+                    energy.current = (energy.current + absorbed * worth).min(energy.max);
                     meter.credit(
                         Microbial,
                         "uptake",
                         before,
-                        before + absorbed,
+                        before + absorbed * worth,
                         energy.current,
                     );
                 }
@@ -2458,7 +2461,13 @@ pub fn microbe_system(
                 let light: f32 = env.light_grid.light(tx, ty).spectrum.bands.iter().sum();
                 // Founding charge: the tile pays half its nutrient store, the
                 // same rule spawn_initial_microbes uses; any surplus stays.
-                // The 30 energy grant below is an explicit outside subsidy.
+                // Older worlds then grant 30 energy from outside. With a real
+                // energy budget the cell holds what the tile paid for.
+                let charge = if budget.real() {
+                    (tile.nutrients * 0.5 * TILE_FORAGE_RATE).min(30.0)
+                } else {
+                    30.0
+                };
                 let microbe_type = if tile.kind.is_water()
                     && tile.nutrients >= MICROBE_SPAWN_PHOTO_NUTRIENT_THRESHOLD
                     && light >= MICROBE_SPAWN_LIGHT_THRESHOLD
@@ -2485,7 +2494,7 @@ pub fn microbe_system(
                     None
                 };
                 if let Some(mt) = microbe_type {
-                    meter.change(Microbial, "respawn", 0., 30.);
+                    meter.change(Microbial, "respawn", 0., charge);
                     let pos = Vec2::new(
                         (tx as f32 + 0.5) * tile_w - half_w,
                         half_h - (ty as f32 + 0.5) * tile_h,
@@ -2504,7 +2513,7 @@ pub fn microbe_system(
                         Position(pos),
                         Velocity(Vec2::ZERO),
                         Energy {
-                            current: 30.0,
+                            current: charge,
                             max: MICROBE_MAX_ENERGY,
                         },
                         Sprite {
@@ -7626,7 +7635,18 @@ pub(crate) mod tests {
 
     #[test]
     fn nutrient_uptake_debit_matches_credit_at_capacity() {
+        uptake_at_capacity(false, 1.0);
+    }
+
+    /// One unit feeds a microbe as well as it feeds an animal.
+    #[test]
+    fn real_uptake_is_worth_what_animals_get() {
+        uptake_at_capacity(true, TILE_FORAGE_RATE);
+    }
+
+    fn uptake_at_capacity(real: bool, worth: f32) {
         let mut app = test_app();
+        app.insert_resource(crate::budget::RealEnergy(real));
         let initial = 100.0f32;
         {
             let mut grid = app.world_mut().resource_mut::<WorldGrid>();
@@ -7656,7 +7676,7 @@ pub(crate) mod tests {
         let debit = initial - nutrients;
         let credit = energy - start;
         assert!(
-            (debit - credit).abs() < 1e-4,
+            (debit * worth - credit).abs() < 2e-4,
             "tile debit must equal credited uptake, debit {} credit {}",
             debit,
             credit
@@ -7922,7 +7942,19 @@ pub(crate) mod tests {
 
     #[test]
     fn respawn_rich_dark_water_spawns_chemotroph_leaving_surplus() {
+        respawn_in_dark_water(false, 30.0);
+    }
+
+    /// With a real budget the cell holds what the tile gave up, half a unit of
+    /// food at twelve energy each, and no outside grant.
+    #[test]
+    fn respawned_cells_hold_only_what_their_tile_paid() {
+        respawn_in_dark_water(true, 0.5 * TILE_FORAGE_RATE);
+    }
+
+    fn respawn_in_dark_water(real: bool, charge: f32) {
         let mut app = test_app();
+        app.insert_resource(crate::budget::RealEnergy(real));
         {
             let mut grid = app.world_mut().resource_mut::<WorldGrid>();
             for ty in 60..62 {
@@ -7954,7 +7986,7 @@ pub(crate) mod tests {
             .query::<(&MicrobeType, &Position, &Energy)>();
         let (microbe_type, pos, energy) = q.iter(app.world()).next().unwrap();
         assert_eq!(*microbe_type, MicrobeType::Nutrient);
-        assert_eq!(energy.current, 30.0);
+        assert_eq!(energy.current, charge);
         let grid = app.world().resource::<WorldGrid>();
         let (tx, ty) = grid.world_to_tile(pos.0, 2400.0, 2400.0);
         assert!((60..62).contains(&ty));

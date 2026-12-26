@@ -49,7 +49,12 @@ fn life_trial() {
     let mut clock = std::time::Duration::ZERO;
     let mut lives = BTreeMap::<u64, Life>::new();
     println!("minute,seed,minute,animals,families,births,deaths");
+    // CLOSE stops new founders after that many minutes.
+    let close = number("CLOSE", u64::MAX);
     for minute in 1..=minutes {
+        if minute > close {
+            app.insert_resource(crate::sim::ClosedFounders);
+        }
         for _ in 0..3600 {
             let start = std::time::Instant::now();
             app.update();

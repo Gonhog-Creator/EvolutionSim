@@ -40,6 +40,10 @@ struct Arm {
     travel: f32,
 }
 
+/// Leave every animal its own brain, mouth and stroke.
+#[derive(Resource)]
+struct Natural(bool);
+
 /// The fastest head-first swimmer among 2,000 random genomes.
 #[derive(Resource)]
 struct GoodStroke(Genome);
@@ -63,15 +67,22 @@ fn assign(
             Entity,
             &Lineage,
             &CreatureGenome,
+            &CreatureBrain,
+            &CreaturePhenotype,
             &Position,
             &mut JointedBody,
         ),
         Without<Arm>,
     >,
     good: Res<GoodStroke>,
+    natural: Res<Natural>,
 ) {
-    for (entity, line, genome, pos, mut body) in &mut animals {
-        let draw = pulse_rank(line.id ^ 0x5eed);
+    for (entity, line, genome, brain, plan, pos, mut body) in &mut animals {
+        let draw = if natural.0 {
+            0
+        } else {
+            pulse_rank(line.id ^ 0x5eed)
+        };
         let gait = (draw / 8 % 2) as usize;
         let mut swim = SwimTrial::run(&genome.0);
         if gait == 1 {
@@ -87,9 +98,39 @@ fn assign(
             turn: (swim.turn as f32).signum(),
             ahead: (swim.speed as f32).signum(),
             from: pos.0,
+            gain: [13, 24].map(|sensor| {
+                steering(brain, sensor, plan.0.eye_count.min(2))
+                    * (swim.turn as f32).signum()
+                    * (swim.speed as f32).signum()
+            }),
             ..default()
         });
     }
+}
+
+/// How hard a brain pulls to the left when a sense reports food on the left,
+/// averaged over 32 fixed situations.
+fn steering(brain: &CreatureBrain, sensor: usize, eyes: usize) -> f32 {
+    let CreatureBrain::Fixed(brain) = brain else {
+        return 0.0;
+    };
+    let mut total = 0.0;
+    for case in 0..32u64 {
+        let mut seen = std::array::from_fn(|i| {
+            (pulse_rank(case * 64 + i as u64) as f64 / u64::MAX as f64) as f32
+        });
+        for i in [6, 7, 12, 13, 14, 15, 19, 24, 27] {
+            seen[i] = seen[i] * 2.0 - 1.0;
+        }
+        for (side, sign) in [(0.5, 1.0), (-0.5, -1.0)] {
+            seen[sensor] = side;
+            let mut fresh = brain.clone();
+            fresh.reset_latch_state();
+            let out = fresh.forward_paired(&seen, &crate::creature_ai::mirrored(&seen, eyes));
+            total += sign * (out[motor::LEFT] - out[motor::RIGHT]);
+        }
+    }
+    total / 64.0
 }
 
 fn steer(
@@ -99,33 +140,14 @@ fn steer(
         &Position,
         &JointedBody,
         &SensorArray,
-        &CreatureBrain,
-        &CreaturePhenotype,
         &mut NeuralOutputs,
         &mut Arm,
     )>,
 ) {
     let sim = &settings.simulation;
     let (w, h) = (sim.world_width, sim.world_height);
-    for (pos, body, senses, brain, body_plan, mut out, mut arm) in &mut animals {
+    for (pos, body, senses, mut out, mut arm) in &mut animals {
         arm.ticks += 1;
-        if arm.ticks == 120 {
-            // How hard this brain turns toward food on its left, two seconds in.
-            let CreatureBrain::Fixed(brain) = brain else {
-                continue;
-            };
-            for (slot, sensor) in [(0, 13), (1, 24)] {
-                let mut pull = [0.0; 2];
-                for (value, side) in pull.iter_mut().zip([0.5, -0.5]) {
-                    let mut seen = senses.data;
-                    seen[sensor] = side;
-                    let right = crate::creature_ai::mirrored(&seen, body_plan.0.eye_count.min(2));
-                    let out = brain.clone().forward_paired(&seen, &right);
-                    *value = out[motor::LEFT] - out[motor::RIGHT];
-                }
-                arm.gain[slot] = (pull[0] - pull[1]) * 0.5 * arm.turn * arm.ahead;
-            }
-        }
         if arm.ticks.is_multiple_of(60) {
             arm.travel += arm.from.distance(pos.0);
             arm.from = pos.0;
@@ -190,6 +212,7 @@ fn steer_trial() {
     let (seed, minutes) = (number("SEED", 42), number("MINUTES", 10));
     let mut app = crate::testing::generated_ocean(seed);
     app.insert_resource(good_stroke());
+    app.insert_resource(Natural(std::env::var("NATURAL").is_ok()));
     app.add_systems(
         FixedUpdate,
         (
@@ -202,17 +225,25 @@ fn steer_trial() {
         )
             .in_set(OceanPhase::Animals),
     );
-    let mut lives = BTreeMap::<u64, (Lineage, u8, f32, Arm, u32, bool)>::new();
+    let mut lives = BTreeMap::<u64, (Lineage, u8, f32, Arm, u32, bool, Genome)>::new();
     for _ in 0..minutes * 3600 {
         app.update();
         let world = app.world_mut();
-        let mut query = world.query::<(&Lineage, &CreaturePhenotype, &Arm)>();
+        let mut query = world.query::<(&Lineage, &CreaturePhenotype, &Arm, &CreatureGenome)>();
         lives.values_mut().for_each(|l| l.5 = false);
         let mut mothers = Vec::new();
-        for (line, body, arm) in query.iter(world) {
+        for (line, body, arm, genome) in query.iter(world) {
             let life = lives.entry(line.id).or_insert_with(|| {
                 mothers.push(line.parent);
-                (*line, body.0.food_mask, body.0.size, default(), 0, true)
+                (
+                    *line,
+                    body.0.food_mask,
+                    body.0.size,
+                    default(),
+                    0,
+                    true,
+                    genome.0.clone(),
+                )
             });
             life.3.clone_from(arm);
             life.5 = true;
@@ -224,11 +255,16 @@ fn steer_trial() {
         }
     }
     println!(
-        "steer,seed,id,generation,diet,size,move,mouth,seconds,eaten,travel,children,alive,food_gain,scent_gain,ahead,gait,speed,cost"
+        "steer,seed,id,generation,diet,size,move,mouth,seconds,eaten,travel,children,alive,food_gain,scent_gain,ahead,gait,speed,cost,parent,mate,mate_gap,root,mate_root,turn"
     );
-    for (id, (line, diet, size, arm, children, alive)) in &lives {
+    for (id, (line, diet, size, arm, children, alive, _)) in &lives {
+        let (parent, mate) = (lives.get(&line.parent), lives.get(&line.mate));
+        let gap = match (parent, mate) {
+            (Some(a), Some(b)) => crate::genome::SpeciesId::genome_distance(&a.6, &b.6) as i32,
+            _ => -1,
+        };
         println!(
-            "steer,{seed},{id},{},{},{size:.3},{},{},{:.2},{:.3},{:.1},{children},{},{:.4},{:.4},{},{},{:.4},{:.5}",
+            "steer,{seed},{id},{},{},{size:.3},{},{},{:.2},{:.3},{:.1},{children},{},{:.4},{:.4},{},{},{:.4},{:.5},{},{},{gap},{},{},{}",
             line.generation,
             diet & (FoodType::Plant.mask() | FoodType::Meat.mask() | FoodType::Nutrient.mask()),
             MOVES[arm.steer],
@@ -243,6 +279,11 @@ fn steer_trial() {
             GAITS[arm.gait],
             arm.speed,
             arm.cost,
+            line.parent,
+            line.mate,
+            line.root,
+            mate.map_or(0, |m| m.0.root),
+            arm.turn,
         );
     }
 }

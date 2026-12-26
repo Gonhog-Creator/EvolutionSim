@@ -34,7 +34,8 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-3 | [A stroke worth paying for](docs/research/locomotion.md) | Done. Water, muscle and price now come from measurements, and the best bodies swim like slow eels. Jointed reefs hold five times as many animals. Swimming still does not adapt, so speed was not the only obstacle. |
 | JOINT-4 | [Families that last in a generated ocean](docs/research/energetics.md#what-this-did-to-generated-oceans) | Done for worlds with a real energy budget. Three faults caused much of the starvation: signals and brain-driven strikes charged on every tick, growth that ignored hunger, and rock that absorbed 58% of nutrients. Median births per 30 minutes rose from 174 to 413 and the deepest family from 6 to 16 generations. Repeating JOINT-2 there showed selection for small bodies but none for swimming, p 1.0. |
 | JOINT-5 | [Why travel does not pay](docs/ocean.md#jointed-swimmers-in-the-main-ocean) | Done. A good stroke and good steering are worth little apart and 3.6 times the young together. Mirrored brain halves and a sense for the slope of dissolved food make a good stroke pay by itself. Swimming still did not adapt in 30 minutes, 12 of 24 oceans, p 1.0. |
-| JOINT-6 | Does steering evolve when given time? | Runs so far reach about 13 generations. Follow the share of brains that turn toward food, and the still-water speed, over several hours in a few oceans. First estimate from the measured gain of a good stroke how many generations selection needs. Then test five or more links. |
+| JOINT-6 | [Does steering evolve when given time?](docs/research/energetics.md#newcomers-hide-how-few-families-last) | Diagnosed. Brains and strokes are inherited well (correlation 0.8 and 0.96 without a mate). Selection on stroke is weak beside luck, because few animals breed and two thirds of all animals are newcomers. Raise the number of resident animals through the food web first, then repeat the trial. |
+| ECO-14 | Let animals reach the food that is there | Animals cannot sense microbes, which take about 30 to 60% of all dissolved food, and about nine tenths of carcasses rot uneaten. Real oceans feed animals through both. Also give mating a species barrier: nearly half of all matings are between unrelated families, and their young keep almost nothing of either parent's steering. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Open: growth should cost the plant energy, and plants should bend with the currents. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
 | LEDGER-2 | [Account for heritable microbes](docs/cycles.md#ledger-2--heritable-microbes-and-colonies) | Done. Nine reefs close on every tick. |
@@ -74,6 +75,14 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 ```sh
 JOINTED=1 CURRENTS=1 SECONDS=10 cargo test --locked --release --lib crowd_trial -- --ignored --nocapture
 ```
+
+**26 December 2026, newcomers lived on energy from nowhere (JOINT-6, ENERGY-1).**
+
+- **A wrong guess, measured first.** Mating mixes two brains connection by connection, with any animal nearby. That does erase steering between families (correlation 0.10 to 0.16), but only 6% of births are of that kind. It does not explain why steering fails to evolve.
+- **Selection is weak beside luck.** In six oceans small bodies win strongly and no other trait does. Few animals breed in each generation. A good stroke is worth an estimated 6% more young per standard deviation of speed, too little to stand out in 13 generations.
+- **Newcomers fill the ocean.** Two thirds of all animals came from microbes that arrived with 30 free energy. Under the real energy rule they now hold what their tile paid, and dissolved food is worth the same to everyone.
+- **What it shows.** With newcomers stopped, an ocean keeps only 30 to 65 animals. More residents, not more arrivals, is what evolution needs. ECO-14 is next.
+- **Speed.** Two multiplications per microbe. Ordinary worlds and all golden snapshots are unchanged.
 
 **26 December 2026, rock hides the smoke behind it (VISUAL-1).**
 
