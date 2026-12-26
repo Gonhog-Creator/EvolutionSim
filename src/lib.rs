@@ -14,6 +14,7 @@ pub mod journal;
 pub mod lab;
 pub mod lighting;
 pub mod lineage;
+pub mod microbes;
 pub mod neat;
 pub mod neural;
 pub mod plant_growth;

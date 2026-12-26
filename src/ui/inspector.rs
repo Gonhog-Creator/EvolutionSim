@@ -44,7 +44,15 @@ pub fn inspector_panel_system(
         ),
         With<Creature>,
     >,
-    microbe_query: Query<(&Energy, &Position, &MicrobeType), With<Microbe>>,
+    microbe_query: Query<
+        (
+            &Energy,
+            &Position,
+            &MicrobeType,
+            Option<&crate::microbes::Cell>,
+        ),
+        With<Microbe>,
+    >,
     food_query: Query<(&FoodBud, &Position), With<FoodBud>>,
     plant_query: Query<(&PlantPhenotype, &Position, &PlantSpecies, &PlantGrowth), With<Plant>>,
     mut follow: ResMut<FollowSelected>,
@@ -153,8 +161,8 @@ pub fn inspector_panel_system(
                         );
                         return;
                     }
-                    if let Ok((energy, pos, microbe_type)) = microbe_query.get(entity) {
-                        draw_microbe(ui, energy, pos, microbe_type);
+                    if let Ok((energy, pos, microbe_type, cell)) = microbe_query.get(entity) {
+                        draw_microbe(ui, energy, pos, microbe_type, cell);
                         return;
                     }
                     ui.label("Selected entity is gone.");
@@ -463,7 +471,13 @@ fn draw_brain_stats(ui: &mut egui::Ui, brain: &CreatureBrain, nn_data: &NeuralNe
     );
 }
 
-fn draw_microbe(ui: &mut egui::Ui, energy: &Energy, pos: &Position, microbe_type: &MicrobeType) {
+fn draw_microbe(
+    ui: &mut egui::Ui,
+    energy: &Energy,
+    pos: &Position,
+    microbe_type: &MicrobeType,
+    cell: Option<&crate::microbes::Cell>,
+) {
     let (type_name, type_desc) = match microbe_type {
         MicrobeType::Nutrient => (
             "Nutrient (Chemotroph)",
@@ -485,6 +499,21 @@ fn draw_microbe(ui: &mut egui::Ui, energy: &Energy, pos: &Position, microbe_type
         energy.max,
         egui::Color32::from_rgb(50, 180, 80),
     );
+    if let Some(cell) = cell {
+        let build = cell.genes.build();
+        stat_row(ui, "Generation", &cell.generation.to_string());
+        stat_row(ui, "Family", &format!("#{}", cell.root));
+        ui.label("Share of its budget spent on");
+        for (part, share) in [
+            ("Catching light", build.light),
+            ("Absorbing nutrients", build.uptake),
+            ("Swimming", build.motor),
+            ("Sensing", build.sense),
+        ] {
+            stat_row(ui, part, &format!("{:.0}%", share * 100.0));
+        }
+        stat_row(ui, "Divides at", &format!("{:.0} energy", build.divide));
+    }
 }
 
 fn draw_food(ui: &mut egui::Ui, bud: &FoodBud, pos: &Position) {

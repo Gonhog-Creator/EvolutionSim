@@ -352,6 +352,7 @@ impl Plugin for SimulationPlugin {
             .init_resource::<NeatSpeciation>()
             .init_resource::<MicrobeRespawnTimer>()
             .init_resource::<crate::jointed::JointedWorld>()
+            .init_resource::<crate::microbes::LivingMicrobes>()
             .insert_resource(crate::neat::BrainLevelUnlock::default_progression())
             .add_systems(
                 OnEnter(AppState::InGame),
@@ -390,7 +391,12 @@ impl Plugin for SimulationPlugin {
                         neural_attack_system,
                         reproduction_system,
                         death_system,
-                        microbe_system,
+                        (
+                            crate::microbes::attach_cells,
+                            crate::microbes::living_microbe_system,
+                            microbe_system,
+                        )
+                            .chain(),
                         corpse_system,
                         meat_fall_system,
                         meat_decay_system,
@@ -1956,6 +1962,7 @@ pub fn microbe_system(
             &mut Position,
             &mut Velocity,
             &mut Energy,
+            Has<crate::microbes::Cell>,
         ),
         (With<Microbe>, Without<Creature>, Without<FoodBud>),
     >,
@@ -1997,14 +2004,16 @@ pub fn microbe_system(
         false
     };
 
-    for (entity, microbe_type, mut pos, mut vel, mut energy) in query.iter_mut() {
+    for (entity, microbe_type, mut pos, mut vel, mut energy, living) in query.iter_mut() {
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
         let tile_biome;
         {
             let tile = grid.tile_mut(tx, ty);
             tile_biome = tile.biome;
-            // Energy gain depends on microbe metabolic strategy.
+            // Energy gain depends on microbe metabolic strategy. Living cells
+            // feed, move, divide and die in `microbes.rs`.
             match microbe_type {
+                _ if living => {}
                 MicrobeType::Nutrient => {
                     let absorbed = (tile.nutrients * MICROBE_ABSORB_RATE * dt)
                         .min(tile.nutrients)
@@ -2020,34 +2029,37 @@ pub fn microbe_system(
             }
         }
 
-        // Brownian motion: small random drift.
-        vel.0.x += rng.0.random_range(-1.0..1.0) * MICROBE_DRIFT * dt;
-        vel.0.y += rng.0.random_range(-1.0..1.0) * MICROBE_DRIFT * dt;
-        // Damp velocity to prevent runaway drift.
-        vel.0 *= 0.95;
+        if !living {
+            // Brownian motion: small random drift.
+            vel.0.x += rng.0.random_range(-1.0..1.0) * MICROBE_DRIFT * dt;
+            vel.0.y += rng.0.random_range(-1.0..1.0) * MICROBE_DRIFT * dt;
+            // Damp velocity to prevent runaway drift.
+            vel.0 *= 0.95;
 
-        // Resolve each axis independently so microbes slide along solid walls.
-        let half_w = world_width / 2.0;
-        let half_h = world_height / 2.0;
-        let try_x = Vec2::new(pos.0.x + vel.0.x * dt, pos.0.y);
-        if grid.is_blocked_at(try_x, world_width, world_height) {
-            vel.0.x = 0.0;
-        } else {
-            pos.0.x = try_x.x;
-        }
-        let try_y = Vec2::new(pos.0.x, pos.0.y + vel.0.y * dt);
-        if grid.is_blocked_at(try_y, world_width, world_height) {
-            vel.0.y = 0.0;
-        } else {
-            pos.0.y = try_y.y;
-        }
+            // Resolve each axis independently so microbes slide along solid walls.
+            let half_w = world_width / 2.0;
+            let half_h = world_height / 2.0;
+            let try_x = Vec2::new(pos.0.x + vel.0.x * dt, pos.0.y);
+            if grid.is_blocked_at(try_x, world_width, world_height) {
+                vel.0.x = 0.0;
+            } else {
+                pos.0.x = try_x.x;
+            }
+            let try_y = Vec2::new(pos.0.x, pos.0.y + vel.0.y * dt);
+            if grid.is_blocked_at(try_y, world_width, world_height) {
+                vel.0.y = 0.0;
+            } else {
+                pos.0.y = try_y.y;
+            }
 
-        // World-bound safety net.
-        pos.0.x = pos.0.x.clamp(-half_w, half_w);
-        pos.0.y = pos.0.y.clamp(-half_h, half_h);
+            // World-bound safety net.
+            pos.0.x = pos.0.x.clamp(-half_w, half_w);
+            pos.0.y = pos.0.y.clamp(-half_h, half_h);
+        }
 
         // Clone if energy is high enough and not too crowded.
-        if energy.current >= MICROBE_CLONE_THRESHOLD
+        if !living
+            && energy.current >= MICROBE_CLONE_THRESHOLD
             && population + clone_positions.len() < MICROBE_MAX_POPULATION
         {
             env.spatial.query_nearby_to_vec(pos.0, 20.0, nearby_buf);
@@ -3929,6 +3941,9 @@ mod tests {
             }
             if std::env::var("REEF_JOINTED").as_deref() == Ok("1") {
                 app.insert_resource(crate::jointed::JointedWorld(true));
+            }
+            if std::env::var("REEF_MICROBES").as_deref() == Ok("1") {
+                app.insert_resource(crate::microbes::LivingMicrobes::new(true));
             }
             control_gaits(
                 &mut app,

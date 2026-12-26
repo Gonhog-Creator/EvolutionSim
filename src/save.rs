@@ -15,6 +15,7 @@ use crate::config::Settings;
 use crate::genome::{Genome, PlantGenome, PlantSpeciesId};
 use crate::jointed::{JointedBody, JointedWorld, Pose};
 use crate::lineage::Lineage;
+use crate::microbes::{Cell, LivingMicrobes, cell_bundle};
 use crate::neat::{BrainLevelUnlock, InnovationTracker, NeatSpeciation};
 use crate::plants::{self, BudTimer};
 use crate::sim::{MicrobeRespawnTimer, SupplementalFounding};
@@ -220,6 +221,9 @@ pub(crate) struct MicrobeRecord {
     /// this field (they were rendered green, matching the phototroph color).
     #[serde(default = "default_microbe_type")]
     microbe_type: MicrobeType,
+    /// Genes and memory of a living cell.
+    #[serde(default)]
+    cell: Option<Cell>,
 }
 
 fn default_microbe_type() -> MicrobeType {
@@ -294,6 +298,9 @@ pub(crate) struct SaveData {
     /// Movement rule of this world.
     #[serde(default)]
     jointed: bool,
+    /// Heritable microbe rule and its counters.
+    #[serde(default)]
+    living_microbes: LivingMicrobes,
 }
 
 /// Capture the full simulation state into a `SaveData` without writing to disk.
@@ -310,6 +317,10 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
     let microbe_respawn_timer = world.resource::<MicrobeRespawnTimer>().0;
     let supplemental_founding = world.get_resource::<SupplementalFounding>().cloned();
     let jointed = world.get_resource::<JointedWorld>().is_some_and(|r| r.0);
+    let living_microbes = world
+        .get_resource::<LivingMicrobes>()
+        .cloned()
+        .unwrap_or_default();
     let world_record = {
         let grid = world.resource::<WorldGrid>();
         let (w, h, tiles) = grid.export_tiles();
@@ -498,16 +509,17 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
     drop(buds_query);
 
     let mut microbes_query =
-        world.query_filtered::<(&Position, &Velocity, &Energy, &MicrobeType), With<Microbe>>();
+        world.query_filtered::<(&Position, &Velocity, &Energy, &MicrobeType, Option<&Cell>), With<Microbe>>();
     let microbes: Vec<MicrobeRecord> = microbes_query
         .iter(world)
-        .map(|(pos, vel, energy, microbe_type)| MicrobeRecord {
+        .map(|(pos, vel, energy, microbe_type, cell)| MicrobeRecord {
             x: pos.0.x,
             y: pos.0.y,
             vx: vel.0.x,
             vy: vel.0.y,
             energy: energy.current,
             microbe_type: *microbe_type,
+            cell: cell.copied(),
         })
         .collect();
 
@@ -548,6 +560,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         microbe_respawn_timer,
         supplemental_founding,
         jointed,
+        living_microbes,
     }
 }
 
@@ -679,6 +692,7 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
     world.insert_resource(data.neat_speciation.clone());
     world.insert_resource(MicrobeRespawnTimer::from_save(data.microbe_respawn_timer));
     world.insert_resource(JointedWorld(data.jointed));
+    world.insert_resource(data.living_microbes.clone());
     match SupplementalFounding::from_save(data.supplemental_founding) {
         Some(supp) => world.insert_resource(supp),
         None => {
@@ -988,7 +1002,7 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
     // Restore microbes.
     for rec in &data.microbes {
         let pos = Vec2::new(rec.x, rec.y);
-        world.spawn((
+        let mut entity = world.spawn((
             Microbe,
             rec.microbe_type,
             Position(pos),
@@ -1013,6 +1027,14 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
             },
             DespawnOnExit(AppState::InGame),
         ));
+        if let Some(cell) = Cell::from_save(rec.cell) {
+            let image = match rec.microbe_type {
+                MicrobeType::Nutrient => microbe_chemotroph.clone(),
+                MicrobeType::Photosynthetic => microbe_phototroph.clone(),
+            };
+            let vel = Vec2::new(rec.vx, rec.vy);
+            entity.insert(cell_bundle(cell, pos, vel, rec.energy, image));
+        }
     }
 
     // Restore drifting spores.
@@ -1189,6 +1211,7 @@ fn build_save_data(
     respawn: &MicrobeRespawnTimer,
     supplemental: Option<&SupplementalFounding>,
     jointed: bool,
+    living: Option<&LivingMicrobes>,
     stats: &SimStats,
     analytics: &AnalyticsData,
     performance_metrics: &PerformanceMetrics,
@@ -1235,7 +1258,10 @@ fn build_save_data(
         Option<&FoodCluster>,
         Option<&Inedible>,
     )>,
-    microbe_query: &Query<(&Position, &Velocity, &Energy, &MicrobeType), With<Microbe>>,
+    microbe_query: &Query<
+        (&Position, &Velocity, &Energy, &MicrobeType, Option<&Cell>),
+        With<Microbe>,
+    >,
     spore_query: &Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
 ) -> SaveData {
     let creatures: Vec<CreatureRecord> = creature_query
@@ -1373,13 +1399,14 @@ fn build_save_data(
 
     let microbes: Vec<MicrobeRecord> = microbe_query
         .iter()
-        .map(|(pos, vel, energy, microbe_type)| MicrobeRecord {
+        .map(|(pos, vel, energy, microbe_type, cell)| MicrobeRecord {
             x: pos.0.x,
             y: pos.0.y,
             vx: vel.0.x,
             vy: vel.0.y,
             energy: energy.current,
             microbe_type: *microbe_type,
+            cell: cell.copied(),
         })
         .collect();
 
@@ -1430,6 +1457,7 @@ fn build_save_data(
         microbe_respawn_timer: respawn.0,
         supplemental_founding: supplemental.cloned(),
         jointed,
+        living_microbes: living.cloned().unwrap_or_default(),
     }
 }
 
@@ -1467,11 +1495,12 @@ fn autosave_system(
     stats: Res<SimStats>,
     mut timer: ResMut<AutosaveTimer>,
     mut slot: ResMut<AutosaveSlot>,
-    (rng, respawn, supplemental, jointed): (
+    (rng, respawn, supplemental, jointed, living): (
         Res<crate::sim::SimRng>,
         Res<MicrobeRespawnTimer>,
         Option<Res<SupplementalFounding>>,
         Option<Res<JointedWorld>>,
+        Option<Res<LivingMicrobes>>,
     ),
     analytics: Res<AnalyticsData>,
     performance_metrics: Res<PerformanceMetrics>,
@@ -1522,7 +1551,7 @@ fn autosave_system(
             Option<&FoodCluster>,
             Option<&Inedible>,
         )>,
-        Query<(&Position, &Velocity, &Energy, &MicrobeType), With<Microbe>>,
+        Query<(&Position, &Velocity, &Energy, &MicrobeType, Option<&Cell>), With<Microbe>>,
         Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
     ),
 ) {
@@ -1547,6 +1576,7 @@ fn autosave_system(
         &respawn,
         supplemental.as_deref(),
         jointed.is_some_and(|r| r.0),
+        living.as_deref(),
         &stats,
         &analytics,
         &performance_metrics,
@@ -1589,11 +1619,12 @@ fn handle_save_request(
     keys: Res<ButtonInput<KeyCode>>,
     mut next_state: ResMut<NextState<AppState>>,
     // Paired to stay within Bevy's 16-parameter limit.
-    (rng, respawn, supplemental, jointed): (
+    (rng, respawn, supplemental, jointed, living): (
         Res<crate::sim::SimRng>,
         Res<MicrobeRespawnTimer>,
         Option<Res<SupplementalFounding>>,
         Option<Res<JointedWorld>>,
+        Option<Res<LivingMicrobes>>,
     ),
     stats: Res<SimStats>,
     analytics: Res<AnalyticsData>,
@@ -1645,7 +1676,7 @@ fn handle_save_request(
             Option<&FoodCluster>,
             Option<&Inedible>,
         )>,
-        Query<(&Position, &Velocity, &Energy, &MicrobeType), With<Microbe>>,
+        Query<(&Position, &Velocity, &Energy, &MicrobeType, Option<&Cell>), With<Microbe>>,
         Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
     ),
 ) {
@@ -1662,6 +1693,7 @@ fn handle_save_request(
         &respawn,
         supplemental.as_deref(),
         jointed.is_some_and(|r| r.0),
+        living.as_deref(),
         &stats,
         &analytics,
         &performance_metrics,
@@ -2094,7 +2126,7 @@ fn load_system(
     let microbe_count = data.microbes.len();
     for rec in &data.microbes {
         let pos = Vec2::new(rec.x, rec.y);
-        commands.spawn((
+        let mut entity = commands.spawn((
             Microbe,
             rec.microbe_type,
             Position(pos),
@@ -2119,6 +2151,14 @@ fn load_system(
             },
             DespawnOnExit(AppState::InGame),
         ));
+        if let Some(cell) = Cell::from_save(rec.cell) {
+            let image = match rec.microbe_type {
+                MicrobeType::Nutrient => creature_textures.microbe_chemotroph.clone(),
+                MicrobeType::Photosynthetic => creature_textures.microbe_phototroph.clone(),
+            };
+            let vel = Vec2::new(rec.vx, rec.vy);
+            entity.insert(cell_bundle(cell, pos, vel, rec.energy, image));
+        }
     }
 
     // ── Restore drifting spores ──
@@ -2133,6 +2173,7 @@ fn load_system(
     *rng = data.rng.clone();
     *respawn = MicrobeRespawnTimer::from_save(data.microbe_respawn_timer);
     commands.insert_resource(JointedWorld(data.jointed));
+    commands.insert_resource(data.living_microbes.clone());
     match SupplementalFounding::from_save(data.supplemental_founding.clone()) {
         Some(supp) => commands.insert_resource(supp),
         None => commands.remove_resource::<SupplementalFounding>(),
@@ -2823,6 +2864,7 @@ mod tests {
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
             jointed: false,
+            living_microbes: LivingMicrobes::default(),
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2869,6 +2911,7 @@ mod tests {
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
             jointed: false,
+            living_microbes: LivingMicrobes::default(),
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2912,6 +2955,7 @@ mod tests {
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
             jointed: false,
+            living_microbes: LivingMicrobes::default(),
         };
 
         let text = ron::ser::to_string_pretty(&data, ron::ser::PrettyConfig::default()).unwrap();
@@ -2957,6 +3001,7 @@ mod tests {
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
             jointed: false,
+            living_microbes: LivingMicrobes::default(),
         };
 
         assert!(verify_save_version(&make_data(SAVE_VERSION), &mut log, 0.0));
@@ -3259,6 +3304,7 @@ mod tests {
             vy: 0.0,
             energy: 30.0,
             microbe_type: MicrobeType::Nutrient,
+            cell: None,
         };
 
         let spore = SporeRecord {
@@ -3293,6 +3339,7 @@ mod tests {
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
             jointed: false,
+            living_microbes: LivingMicrobes::default(),
         }
     }
 
@@ -3366,11 +3413,12 @@ mod tests {
     /// Run the capture used by manual saves and autosaves.
     fn capture_for_disk(
         settings: Res<Settings>,
-        (rng, respawn, supplemental, jointed): (
+        (rng, respawn, supplemental, jointed, living): (
             Res<crate::sim::SimRng>,
             Res<MicrobeRespawnTimer>,
             Option<Res<SupplementalFounding>>,
             Option<Res<JointedWorld>>,
+            Option<Res<LivingMicrobes>>,
         ),
         stats: Res<SimStats>,
         analytics: Res<AnalyticsData>,
@@ -3418,7 +3466,10 @@ mod tests {
             Option<&FoodCluster>,
             Option<&Inedible>,
         )>,
-        microbes: Query<(&Position, &Velocity, &Energy, &MicrobeType), With<Microbe>>,
+        microbes: Query<
+            (&Position, &Velocity, &Energy, &MicrobeType, Option<&Cell>),
+            With<Microbe>,
+        >,
         spores: Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
     ) -> SaveData {
         build_save_data(
@@ -3427,6 +3478,7 @@ mod tests {
             &respawn,
             supplemental.as_deref(),
             jointed.is_some_and(|r| r.0),
+            living.as_deref(),
             &stats,
             &analytics,
             &metrics,
@@ -3496,6 +3548,7 @@ mod tests {
             vy: -0.75,
             energy,
             microbe_type,
+            cell: None,
         };
         data.microbes = vec![
             source(-300.25, 35.5, MicrobeType::Nutrient),
@@ -3702,6 +3755,83 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn living_microbes_survive_both_captures_and_every_restore() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = bare_world();
+        load_world(&mut world, mapped_fixture_data(0.0));
+        world.insert_resource(LivingMicrobes::new(true));
+        world.insert_resource(crate::world::LightGrid::new(120, 120));
+        world.init_resource::<Time>();
+        let step = |world: &mut World| {
+            world
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_secs_f32(1.0 / 60.0));
+            world
+                .run_system_once(crate::microbes::attach_cells)
+                .unwrap();
+            world
+                .run_system_once(crate::microbes::living_microbe_system)
+                .unwrap();
+        };
+        for _ in 0..30 {
+            step(&mut world);
+        }
+        let record = |world: &mut World| {
+            let mut cells: Vec<_> = world
+                .query::<(&Cell, &Position, &Velocity, &Energy, &MicrobeType)>()
+                .iter(world)
+                .map(|(c, p, v, e, kind)| (*c, p.0.to_array(), v.0.to_array(), e.current, *kind))
+                .collect();
+            cells.sort_by_key(|c| c.0.id);
+            assert!(!cells.is_empty());
+            let rule = world.resource::<LivingMicrobes>();
+            ron::to_string(&(cells, rule)).unwrap()
+        };
+        let disk = world.run_system_once(capture_for_disk).unwrap();
+        let memory = save_world(&mut world);
+        let now = record(&mut world);
+        for _ in 0..30 {
+            step(&mut world);
+        }
+        let later = record(&mut world);
+        assert_ne!(now, later);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cells.ron");
+        for data in [&disk, &memory] {
+            fs::write(&path, ron::to_string(data).unwrap()).unwrap();
+            for (name, restore) in RESTORE_PATHS {
+                let mut world = bare_world();
+                world.init_resource::<MicrobeRespawnTimer>();
+                world.insert_resource(crate::world::LightGrid::new(120, 120));
+                world.init_resource::<Time>();
+                world.resource_mut::<PendingLoad>().path = Some(path.to_str().unwrap().into());
+                restore(&mut world);
+                assert_eq!(record(&mut world), now, "{name}");
+                // The unused system path does not restore the terrain.
+                if name == "system" {
+                    continue;
+                }
+                for _ in 0..30 {
+                    step(&mut world);
+                }
+                assert_eq!(record(&mut world), later, "{name}");
+            }
+        }
+        // An older save has neither field and loads with simple microbes.
+        let mut old = ron::to_string(&memory).unwrap();
+        while let Some(start) = old.find(",cell:Some(") {
+            let end = start + old[start..].find("))").unwrap() + 2;
+            old.replace_range(start..end, "");
+        }
+        let start = old.find(",living_microbes:(").unwrap();
+        let end = start + old[start..].find(')').unwrap() + 1;
+        old.replace_range(start..end, "");
+        let old: SaveData = ron::from_str(&old).unwrap();
+        assert!(!old.living_microbes.enabled);
+        assert!(old.microbes.iter().all(|m| m.cell.is_none()));
     }
 
     #[test]
