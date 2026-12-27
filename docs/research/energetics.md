@@ -157,6 +157,23 @@ Four oceans, seeds 1501 to 1504, with `AIR`, `TEMPER` and `CELLS` all old or all
 - **Where the energy goes.** An animal pays 0.27 upkeep a second, not 0.07, and eats 0.52, not 0.29. The whole ocean yields a third less food to them. So most of the loss is the end of the discount: the old numbers rested on animals that paid a quarter of their upkeep.
 - **Still open:** why one family wins, and why families drift away from their preference.
 
+### Grazing had been left out
+
+- **The fault.** Food dissolved in the water is most of what animals eat, and they took it up at full speed in any temperature. Those living 6 to 9 °C from their preference had 1.03 young, those within 3 °C had 0.81. Almost none lived too warm. Families evolved to prefer water warmer than their own, since that lowers upkeep.
+- **Changed.** Grazing, growth and healing now slow like the muscles. Digestion in real fish slows more steeply still, 2.9 to 6.6 times with 10 °C, so this is the mild end.
+
+Four oceans of 40 minutes, seeds 1601 to 1604, [rows](../../experiments/breathing/grazing.csv). Both expectations were written down first.
+
+| | Result | Expected | Met |
+|---|---|---|---|
+| Animals from the fifth generation on live closer to their preference than the first two born | In 2 of 4 oceans | At least 3 | **No** |
+| Young of animals within 3 °C, against those 6 to 9 °C away | 0.75 against 0.82 | More | **No** |
+| Animals at the end, old and new rule | 848 and 352 | Not set | |
+| Largest family's share of the animals, new rule | 28, 33, 60, 28% | Not set | |
+
+- **Why it still pays.** Of the time that animals try to graze, the water is already empty 47 to 57%. A slow eater then gets nearly as much as a fast one, and low upkeep helps always. A body made for warm water lives thriftily in cold water.
+- **What is missing.** Real animals chilled far below their range stop moving and die. Nothing here does that.
+
 ## Still not physical
 
 
