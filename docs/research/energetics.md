@@ -148,13 +148,14 @@ Four oceans, seeds 1501 to 1504, with `AIR`, `TEMPER` and `CELLS` all old or all
 |---|---:|---:|
 | Animals | 1,406 | 462 |
 | Living families of 3 or more generations | 28 | 11 |
-| Oceans where one family holds over 90% of the animals | 0 | 3 |
+| Share of animals in the largest family, by ocean | 32, 51, 43, 30% | 78, 99, 93, 29% |
 | Kelp | 91 | 95 |
 | Tubeworms | 109 | 141 |
 
 - **A few families win.** Life goes on for 15 to 30 generations, but with little variety. Kelp gains nothing from fewer grazers.
 - **No adaptation within families.** Animals live 5.4 °C from their preference in the second generation and 8.0 °C from the fifth on.
-- **So this stays off the main game** until it is clear why.
+- **Where the energy goes.** An animal pays 0.27 upkeep a second, not 0.07, and eats 0.52, not 0.29. The whole ocean yields a third less food to them. So most of the loss is the end of the discount: the old numbers rested on animals that paid a quarter of their upkeep.
+- **Still open:** why one family wins, and why families drift away from their preference.
 
 ## Still not physical
 
