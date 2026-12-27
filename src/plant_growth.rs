@@ -225,13 +225,24 @@ impl SpaceColonization {
             }
         }
 
-        // Step 3: Create new nodes in the calculated directions
+        // Step 3: Create new nodes in the calculated directions. A branch that
+        // cannot get closer to its points would grow the same twig again on every
+        // round and never finish, so a twig that is there already is left out.
+        let twig = |parent: usize, at: Vec3| (parent, at.to_array().map(f32::to_bits));
+        let there: HashSet<_> = self
+            .nodes
+            .iter()
+            .filter_map(|node| Some(twig(node.parent?, node.position)))
+            .collect();
         for (node_idx, direction) in node_directions.iter().enumerate() {
             if let Some(dir) = direction
                 && node_point_counts[node_idx] > 0
             {
                 let parent = &self.nodes[node_idx];
                 let new_position = parent.position + dir * self.parameters.segment_length;
+                if there.contains(&twig(node_idx, new_position)) {
+                    continue;
+                }
 
                 // Decrease thickness with distance from root
                 let thickness = parent.thickness * 0.95;
@@ -329,6 +340,24 @@ mod tests {
 
         assert!(!sca.attraction_points.is_empty());
         assert!(sca.attraction_points.len() <= 500);
+    }
+
+    #[test]
+    fn a_branch_that_cannot_reach_its_point_stops() {
+        let params = ScaParameters {
+            influence_radius: 70.0,
+            segment_length: 18.0,
+            kill_radius: 2.0,
+            ..ScaParameters::default()
+        };
+        let mut sca = SpaceColonization::new(Vec3::ZERO, params);
+        // Every twig oversteps this point, and the root stays closest to it.
+        sca.attraction_points.push(AttractionPoint {
+            position: Vec3::new(5.0, 0.0, 0.0),
+            associated_node: None,
+        });
+        assert_eq!(sca.grow(), 1);
+        assert!(sca.growth_complete);
     }
 
     #[test]

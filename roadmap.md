@@ -144,6 +144,7 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Test changed.** The test for flicking stems counts each plant once at a time, since one bend moves all segments above it. Eight seeds had 27 such events before and 25 after.
 - **Cost.** Growing fruit takes 3 to 5 µs a tick more, of about 500 for the whole tick. Measured on a busy machine, scaled by the cost of swaying.
 - **Limit.** Stalactites live in five of six oceans after 20 minutes and in one after 40. No spores arrive from outside, so what dies out stays out.
+- **Faster checks.** One test took 70 to 130 seconds. A branch that could not reach its point grew the same twig on itself for up to 4,000 rounds. It now stops, and all plant tests take under 3 seconds. Only the developer scene with test plants uses this.
 - **Seeds.** Oceans play out differently from before.
 - **Not tested by hand.** Checked in a picture and in tests.
 
