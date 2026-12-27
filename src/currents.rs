@@ -27,6 +27,9 @@ const EVERY: u32 = 6;
 /// Over-relaxation of the pressure solve.
 const RELAX: f32 = 1.85;
 const SWEEPS: usize = 60;
+/// How far the first guess of the pressure follows its last change where a tide
+/// runs. Saves a third of the sweeps. Near 0.8 the guesses run away.
+const TREND: f32 = 0.5;
 /// Fewest rows worth handing to another thread.
 const ROWS: usize = 15;
 /// Largest net flow left in a tile, in tile volumes per second.
@@ -58,6 +61,9 @@ pub struct Currents {
     /// Push that balances the flow, in tiles per second. The starting guess
     /// for the next solve. Saved so a reload continues exactly.
     pressure: Vec<f32>,
+    /// The pressure one solve earlier, kept only with a tide.
+    #[serde(default)]
+    before: Vec<f32>,
     ticks: u32,
     /// Whether upper and deep water slide past each other and back, as an
     /// internal tide does. A closed basin cannot have any other: a push that is
@@ -360,6 +366,7 @@ impl Currents {
             && [&self.right, &self.up, &self.pressure]
                 .into_iter()
                 .flatten()
+                .chain(&self.before)
                 .all(|v| v.is_finite());
         if !sound {
             *self = Self {
@@ -369,6 +376,7 @@ impl Currents {
                 right: vec![0.0; (w + 1) * h],
                 up: vec![0.0; w * (h + 1)],
                 pressure: vec![0.0; w * h],
+                before: Vec::new(),
                 ticks: 0,
                 tide: self.tide,
                 tide_clock: 0.0,
@@ -402,12 +410,31 @@ impl Currents {
         now * TIDE_SPEED * CONVECT_DAMPING * dt
     }
 
+    /// Guess the next pressure. A tide changes it steadily, so it goes on halfway
+    /// the way it went. The flow over changed rock says nothing about a trend.
+    fn guess(&mut self, rock_changed: bool) {
+        if !self.tide {
+            return;
+        }
+        if rock_changed || self.before.len() != self.pressure.len() {
+            self.before.clone_from(&self.pressure);
+        }
+        for (push, before) in self.pressure.iter_mut().zip(&mut self.before) {
+            let last = *push;
+            *push += TREND * (last - *before);
+            *before = last;
+        }
+    }
+
     fn solve(&mut self, grid: &WorldGrid, dt: f32) {
         use rayon::prelude::*;
         let (w, h) = (self.width, self.height);
         let tiles = grid.export_tiles().2;
         let mut plan = std::mem::take(&mut self.plan);
-        if plan.fit(grid) {
+        // A plan is not saved. Its first one after loading is no change of rock.
+        let fresh = plan.open.is_empty();
+        let refit = plan.fit(grid);
+        if refit {
             for (push, open) in self.pressure.iter_mut().zip(&plan.open) {
                 *push *= f32::from(u8::from(*open));
             }
@@ -415,10 +442,11 @@ impl Currents {
         if self.tide {
             plan.chart_tide(grid);
         }
+        self.guess(refit && !fresh);
         plan.old_right.clone_from(&self.right);
         plan.old_up.clone_from(&self.up);
         let (open, right, up) = (&plan.open, &plan.old_right, &plan.old_up);
-        // Start from the last answer, which is nearly right.
+        // Start from a guess that is nearly right.
         let pressure = &self.pressure;
 
         // Water carries its own motion. Trace each face back to where its
@@ -946,13 +974,14 @@ mod tests {
     /// The first, unhurried solver. The fast one must match it to the bit.
     /// It knows nothing of plants.
     impl Currents {
-        fn plain_solve(&mut self, grid: &WorldGrid, dt: f32) {
+        fn plain_solve(&mut self, grid: &WorldGrid, dt: f32, rock_changed: bool) {
             let (w, h) = (self.width, self.height);
             let (_, _, tiles) = grid.export_tiles();
             let open: Vec<bool> = tiles.iter().map(|t| t.kind.is_water()).collect();
 
             // Water carries its own motion. Trace each face back to where its
             // water came from, then push it with buoyancy and slow it with drag.
+            self.guess(rock_changed);
             let old = self.clone();
             let keep = 1.0 / (1.0 + CONVECT_DAMPING * dt);
             let mut chart = Plan::default();
@@ -1005,7 +1034,7 @@ mod tests {
                     }
                 })
                 .collect();
-            // Start from the last answer, which is nearly right.
+            // Start from a guess that is nearly right.
             for (i, push) in old.pressure.iter().enumerate() {
                 if doors[i] == 0.0 {
                     self.pressure[i] = 0.0;
@@ -1068,13 +1097,16 @@ mod tests {
             let mut plain = fast.clone();
             for round in 0..40 {
                 // Rock can be painted while the water moves.
+                let mut changed = false;
                 if round == 20 {
-                    grid.tile_mut(60, 60).kind = TileKind::Stone;
-                    grid.tile_mut(30, 70).kind = TileKind::Stone;
+                    for (x, y) in [(60, 60), (30, 70)] {
+                        changed |= grid.tile(x, y).kind.is_water();
+                        grid.tile_mut(x, y).kind = TileKind::Stone;
+                    }
                 }
                 plain.tide_clock = fast.tide_clock;
                 fast.solve(&grid, DT * EVERY as f32);
-                plain.plain_solve(&grid, DT * EVERY as f32);
+                plain.plain_solve(&grid, DT * EVERY as f32, changed);
                 let bits = |f: &Currents| -> Vec<u32> {
                     let all = f.right.iter().chain(&f.up).chain(&f.pressure);
                     // Closed faces may differ in the sign of zero.
@@ -1291,7 +1323,7 @@ mod tests {
             println!("cost,{name},median {:?},p95 {:?}", spent[1000], spent[1900]);
         };
         let mut other = flow.clone();
-        time("solve, plain", &mut || other.plain_solve(&grid, dt));
+        time("solve, plain", &mut || other.plain_solve(&grid, dt, false));
         let mut other = flow.clone();
         time("solve", &mut || other.solve(&grid, dt));
         time("tide chart", &mut || {
@@ -1416,21 +1448,28 @@ mod tests {
 
     #[test]
     fn a_saved_flow_continues_exactly() {
-        let mut grid = tank(30, 24);
-        grid.tile_mut(9, 22).heat_source = 0.5;
-        let mut flow = Currents::new(true);
-        run(&mut grid, &mut flow, 1003);
-        let text = ron::to_string(&flow).unwrap();
-        let mut loaded: Currents = ron::from_str(&text).unwrap();
-        assert_eq!(loaded, flow);
-        let mut copy = grid.clone();
-        run(&mut grid, &mut flow, 500);
-        run(&mut copy, &mut loaded, 500);
-        assert_eq!(loaded, flow);
-        for (a, b) in grid.export_tiles().2.iter().zip(copy.export_tiles().2) {
-            assert_eq!(a.temperature.to_bits(), b.temperature.to_bits());
+        let mut heated = tank(30, 24);
+        heated.tile_mut(9, 22).heat_source = 0.5;
+        let ocean = crate::world_gen::generate_basin(7, 120, 120);
+        for (mut grid, tide) in [(ocean, true), (heated, false)] {
+            let mut flow = Currents::new(true).with_tide(tide);
+            run(&mut grid, &mut flow, 1003);
+            assert_eq!(flow.before.is_empty(), !tide);
+            let text = ron::to_string(&flow).unwrap();
+            let mut loaded: Currents = ron::from_str(&text).unwrap();
+            assert_eq!(loaded, flow);
+            let mut copy = grid.clone();
+            run(&mut grid, &mut flow, 500);
+            run(&mut copy, &mut loaded, 500);
+            assert_eq!(loaded, flow);
+            for (a, b) in grid.export_tiles().2.iter().zip(copy.export_tiles().2) {
+                assert_eq!(a.temperature.to_bits(), b.temperature.to_bits());
+            }
         }
         // Damaged fields fall back to still water.
+        let mut copy = tank(30, 24);
+        let mut loaded = Currents::new(true);
+        run(&mut copy, &mut loaded, 60);
         loaded.up[40] = f32::NAN;
         run(&mut copy, &mut loaded, 60);
         assert!(loaded.up.iter().all(|v| v.is_finite()));

@@ -32,7 +32,7 @@ Ten samples over 30 simulated minutes, water and heat only, no life.
 
 Speeds are world units per second at the end of each three-minute interval. The cheapest stroke found for a size 1 jointed swimmer covers nearly one body length per second, about 14 units ([locomotion](locomotion.md)). Most random founders are far slower, so a plume can carry a weak swimmer and a strong one can leave it. Most water away from vents barely moves.
 
-The solver takes about 0.2 ms every sixth tick on a 120 by 120 basin. Drift takes about 0.04 ms a tick with 500 animals. See PERF-1 in [the roadmap](../../roadmap.md).
+The solver takes about 0.2 ms every sixth tick on a 120 by 120 basin, and about 0.4 ms with a tide. With a tide its first guess follows the last change of pressure halfway. Over six seeds that cut the sweeps from 25 to 17 on average at the same tolerance. Following it by 0.8 or more made the flow run away, and without a tide any trend costs sweeps. Drift takes about 0.04 ms a tick with 500 animals. See PERF-1 in [the roadmap](../../roadmap.md).
 
 ```sh
 SEED=42 cargo test --locked --release --lib basin_report -- --ignored --nocapture

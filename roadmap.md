@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/limbs` | CELL-1 is done. Next: ORIGIN-1, then cells for the oxygen ocean | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/sunlit-forest` | PLANT-3, sunlight in the Kelp Forest | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/fast-water` | PERF-2, a cheaper tide, then OXYGEN-1, an ocean that makes its own oxygen | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -76,6 +76,13 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**26 December 2026, the tide costs less (PERF-2).**
+
+- **What changed.** Each solve of the water starts from a guess of the pressure. With a tide the guess now goes on halfway the way the pressure went, so a third fewer sweeps are needed. The accuracy asked for is the same.
+- **Speed.** 1 to 3% less time in all six paired oceans of six minutes, seeds 5, 7, 42, 99, 314 and 777. It wins back about half of what the skylights cost.
+- **Why stop here.** Water is now about a tenth of a tick, so the next gains are elsewhere.
+- **Saves** keep the last two pressures, so a reload goes on exactly.
+
 **27 December 2026, cells can eat cells, and then stay together (CELL-1).**
 
 - **Change of plan.** MICROBE-3 would have limited which clumps an animal can swallow. A 4 cm animal's mouth is far wider than any clump, so that would have been invented physics. In the algae experiments the hunter was a single cell.
@@ -99,7 +106,7 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Result.** After 50 minutes with currents and tides, all six seeds hold both kelp (22 to 57) and tubeworms (8 to 51). Without skylights one seed had lost its kelp, one its tubeworms, and one had a single tubeworm left.
 - **Less than hoped.** Light gave 25,000 energy to fruit over the six oceans against 21,000, and falls in three of them. Chemicals still give over 90%.
 - **Animals.** Eight paired oceans of ten minutes hold 103 against 114, within the noise.
-- **Speed.** Slower by 3 to 9% over 12 minutes of seeds 42, 7 and 314, one run each on a busy machine. Without tides it is 1%, so most of it comes from the water, probably because the sea that the tide moves is larger. Next is a better first guess in the pressure solve, which would help every ocean.
+- **Speed.** Slower by 3 to 9% over 12 minutes of seeds 42, 7 and 314, one run each on a busy machine. Without tides it is 1%, so most of it comes from the water, probably because the sea that the tide moves is larger. PERF-2 above wins about half of it back.
 - **Open.** Stalactites still die out. Whether light can feed kelp as well as chemicals do needs a look at how much light plants get through a day.
 
 **26 December 2026, plants live on light or chemicals, breed and die (PLANT-2).**
