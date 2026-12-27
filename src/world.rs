@@ -125,6 +125,7 @@ const D_O2: f32 = 1.5e-5; // m²/s oxygen diffusivity
 const D_CO2: f32 = 1.9e-5; // m²/s CO2 diffusivity (slightly higher than O2)
 const D_NUTRIENTS: f32 = 0.01; // m²/s nutrient diffusivity (boosted for gameplay)
 const D_H2S: f32 = 1.0e-5; // m²/s hydrogen sulfide diffusivity
+const D_H2: f32 = 3.0e-5; // m²/s hydrogen, about three times as fast as the sulfide
 const D_CH4: f32 = 1.2e-5; // m²/s methane diffusivity
 const DX: f32 = 1.0; // tile size in metres
 const GAS_TRANSFER_K: f32 = 0.01; // surface reaeration rate
@@ -263,9 +264,12 @@ pub struct Tile {
     pub co2: f32,         // mg/L dissolved CO₂
     pub h2s: f32,         // mg/L dissolved hydrogen sulfide (chemosynthesis)
     pub ch4: f32,         // mg/L dissolved methane (chemosynthesis)
-    pub pressure: f32,    // Pa (hydrostatic + dynamic)
-    pub depth: f32,       // m
-    pub nutrients: f32,   // arbitrary food energy [0, 1]
+    /// mg/L dissolved hydrogen. Only a young ocean has any.
+    #[serde(default)]
+    pub h2: f32,
+    pub pressure: f32,  // Pa (hydrostatic + dynamic)
+    pub depth: f32,     // m
+    pub nutrients: f32, // arbitrary food energy [0, 1]
     pub terrain_flags: u16,
     pub heat_source: f32,       // °C/s added (vents, sunlight)
     pub nutrient_regen: f32,    // nutrients/s regeneration rate
@@ -284,6 +288,7 @@ impl Tile {
             co2: 0.0,
             h2s: 0.0,
             ch4: 0.0,
+            h2: 0.0,
             pressure: P_ATM,
             depth: 0.0,
             nutrients: 0.0,
@@ -304,6 +309,7 @@ impl Tile {
             co2: 0.5, // Baseline CO2 in mg/L
             h2s: 0.0, // Baseline H2S in mg/L (vents will increase this)
             ch4: 0.0, // Baseline CH4 in mg/L (cold seeps will increase this)
+            h2: 0.0,
             pressure: P_ATM + RHO_WATER * G * depth,
             depth,
             nutrients: 0.0,
@@ -316,6 +322,45 @@ impl Tile {
             biome: crate::biomes::Biome::OpenOcean,
         }
     }
+}
+
+/// Hydrogen in one tile after it spreads and drifts for `dt` seconds. Kept apart
+/// so that only a young ocean pays for it.
+fn hydrogen(
+    tiles: &[Tile],
+    (w, h): (usize, usize),
+    (x, y): (usize, usize),
+    dt: f32,
+    flow: Option<&crate::currents::Currents>,
+    rise: f32,
+) -> f32 {
+    let i = y * w + x;
+    let here = tiles[i].h2;
+    if !tiles[i].kind.is_water() {
+        return 0.0;
+    }
+    // Nothing crosses into rock or air here. `YoungOcean` lets gas out on top.
+    let near = |inside: bool, j: usize| {
+        if inside && tiles[j].kind.is_water() {
+            tiles[j].h2
+        } else {
+            here
+        }
+    };
+    let above = near(y > 0, i.wrapping_sub(w));
+    let below = near(y + 1 < h, i + w);
+    let sides = near(x > 0, i.wrapping_sub(1)) + near(x + 1 < w, i + 1);
+    let spread = D_H2 * (sides + above + below - 4.0 * here) / (DX * DX);
+    let drift = if let Some(flow) = flow {
+        let (speed, from) = flow.sources(x, y);
+        let brought = speed.iter().zip(from).map(|(v, j)| v * tiles[j].h2);
+        brought.sum::<f32>()
+    } else if rise > 0.0 {
+        -rise * (below - here) / DX
+    } else {
+        -rise * (here - above) / DX
+    };
+    (here + dt * (spread + drift)).max(0.0)
 }
 
 /// Dissolved O₂ saturation (mg/L) as function of temperature °C.
@@ -918,6 +963,15 @@ impl WorldGrid {
                 rows[y].get_or_init(|| water);
             }
         });
+        // A pass of its own, so the loop above stays quick for every other ocean.
+        if young {
+            let next = self.next.par_chunks_exact_mut(w).with_min_len(8);
+            next.enumerate().for_each(|(y, next)| {
+                for (x, n) in next.iter_mut().enumerate() {
+                    n.h2 = hydrogen(tiles, (w, h), (x, y), dt, flow, n.vertical_velocity);
+                }
+            });
+        }
         if let Some(rows) = rows {
             for row in rows {
                 meter.water(row.into_inner().unwrap());
@@ -1775,6 +1829,20 @@ mod tests {
             }
         }
         assert!(lit > 100);
+    }
+
+    /// Milliseconds for a tick of water without currents, best of many.
+    #[test]
+    #[ignore = "measurement"]
+    fn water_cost_report() {
+        let mut grid = crate::world_gen::generate_basin(42, 120, 120);
+        let mut best = f64::MAX;
+        for _ in 0..40 {
+            let start = std::time::Instant::now();
+            (0..300).for_each(|_| grid.physics_step(1.0 / 60.0));
+            best = best.min(start.elapsed().as_secs_f64() / 0.3);
+        }
+        println!("water,{best:.4}");
     }
 
     #[test]

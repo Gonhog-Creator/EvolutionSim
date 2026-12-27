@@ -97,7 +97,8 @@ pub fn assert_no_orphans(world: &mut World) {
 
 /// A generated ocean filled the way the game fills it, with its real water and
 /// an energy ledger. CURRENTS, TIDES, JOINTED, ENERGY and MICROBES set to 1 turn on
-/// rules. One update is one fixed tick.
+/// rules. FIRST_SEA=1 takes the open sea with a volcano, and YOUNG=1 begins
+/// without oxygen. One update is one fixed tick.
 pub fn generated_ocean(seed: u64) -> App {
     use crate::analytics::AnalyticsData;
     use crate::components::{CreaturePartTextures, CreatureTextures, FoodTextures};
@@ -121,12 +122,16 @@ pub fn generated_ocean(seed: u64) -> App {
         sim.world_width = sim.world_tiles_width as f32 * 20.0;
     }
     let (w, h) = (sim.world_tiles_width, sim.world_tiles_height);
+    let mut grid = sim.map.generate(seed, w, h);
+    if on("YOUNG") {
+        grid.make_young();
+    }
     let mut app = App::new();
     app.add_plugins((TimePlugin, SimulationPlugin, crate::plants::PlantsPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
         .insert_resource(Time::<Fixed>::from_hz(60.0))
         .insert_resource(State::new(AppState::InGame))
-        .insert_resource(sim.map.generate(seed, w, h))
+        .insert_resource(grid)
         .insert_resource(LightGrid::new(w, h))
         .insert_resource(SignalGrid::new(w, h))
         .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))

@@ -4,7 +4,7 @@
 //! the sea fills, and vent gases and dissolved iron use oxygen up. Nothing here
 //! makes oxygen or waits for a date. See `docs/research/oxygen.md`.
 
-use crate::world::{Tile, TileKind, do_saturation};
+use crate::world::{Tile, TileKind, do_saturation, flags};
 use serde::{Deserialize, Serialize};
 
 /// Ticks between two rounds of chemistry.
@@ -21,6 +21,11 @@ const BURNT: f32 = 2.75;
 const IRON: f32 = 5.0;
 /// Speed of exchange between air and water, as in `world.rs`.
 const EXCHANGE: f32 = 0.01;
+/// Hydrogen from each hot vent, in mg/L a second. Thirteen molecules for each of
+/// hydrogen sulfide, as at vents in iron-rich rock. Such rock was common early on.
+const HYDROGEN: f32 = 0.077;
+/// Hydrogen over sulfide in the water that a new ocean starts with, in mg.
+const HYDROGEN_SHARE: f32 = HYDROGEN / 0.1;
 /// Oxygen the air holds at today's level, in mg/L for each tile of water. The
 /// sea of today holds about as much. Real air holds far more, which would take
 /// years of play to fill.
@@ -34,6 +39,14 @@ pub struct Used {
     pub iron: f64,
 }
 
+/// Hydrogen since the ocean began, in mg/L times tiles. What came minus what
+/// escaped and what is still in the water is what cells have eaten.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Hydrogen {
+    pub came: f64,
+    pub escaped: f64,
+}
+
 /// World rule. Absent in every ocean that has today's air.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct YoungOcean {
@@ -43,15 +56,23 @@ pub struct YoungOcean {
     /// Iron dissolved in each tile. It does not drift with the water.
     iron: Vec<f32>,
     pub used: Used,
+    pub hydrogen: Hydrogen,
     ticks: u32,
 }
 
 impl YoungOcean {
-    /// Take all oxygen out of an ocean and fill it with iron.
+    /// Take all oxygen out of an ocean and fill it with iron. Water that holds
+    /// vent sulfide gets the hydrogen that comes with it.
     pub(crate) fn begin(tiles: &mut [Tile]) -> Self {
         let mut water = 0;
+        let mut hydrogen = Hydrogen::default();
         for tile in tiles.iter_mut() {
             tile.oxygen = 0.0;
+            tile.h2 = 0.0;
+            if tile.kind.is_water() {
+                tile.h2 = tile.h2s * HYDROGEN_SHARE;
+                hydrogen.came += f64::from(tile.h2);
+            }
             water += usize::from(tile.kind.is_water());
         }
         Self {
@@ -59,6 +80,7 @@ impl YoungOcean {
             full: water as f64 * AIR,
             iron: vec![IRON; tiles.len()],
             used: Used::default(),
+            hydrogen,
             ticks: 0,
         }
     }
@@ -94,8 +116,16 @@ impl YoungOcean {
                 let before = tile.oxygen;
                 tile.oxygen = (before + taken).max(0.0);
                 self.air -= f64::from(tile.oxygen - before);
+                // Hydrogen that reaches the air rises to space.
+                let gone = tile.h2 * (EXCHANGE * dt);
+                tile.h2 -= gone;
+                self.hydrogen.escaped += f64::from(gone);
             }
             let tile = &mut tiles[i];
+            if tile.terrain_flags & (flags::VENT | flags::HOT_VENT) != 0 {
+                tile.h2 += HYDROGEN * dt;
+                self.hydrogen.came += f64::from(HYDROGEN * dt);
+            }
             if tile.oxygen > 0.0 {
                 self.react(tile, i, dt);
             }
@@ -227,6 +257,74 @@ mod tests {
                 share(&has(VENT | HOT_VENT)),
                 share(&has(COLD_VENT))
             );
+        }
+    }
+
+    #[test]
+    fn hydrogen_from_vents_drifts_and_is_accounted_for() {
+        use crate::first_sea::Shape::Volcano;
+        use crate::world_gen::Map;
+        for flowing in [true, false] {
+            let mut grid = Map::FirstSea(Volcano).generate(7, 160, 120);
+            grid.make_young();
+            let held = |grid: &WorldGrid| -> f64 {
+                grid.export_tiles().2.iter().map(|t| f64::from(t.h2)).sum()
+            };
+            let start = held(&grid);
+            let mut flow = Currents::new(true).with_tide(true);
+            for _ in 0..60 * 60 {
+                if flowing {
+                    grid.flowing_step(DT, &mut flow);
+                } else {
+                    grid.physics_step(DT);
+                }
+            }
+            let account = grid.young.as_ref().unwrap().hydrogen;
+            assert!(account.came > start + 50.0);
+            let tiles = grid.export_tiles().2;
+            assert!(tiles.iter().all(|t| t.h2 == 0.0 || t.kind.is_water()));
+            let gap = (held(&grid) + account.escaped) / account.came - 1.0;
+            println!("flowing {flowing}: {account:?} gap {gap}");
+            // Still water has no real flow, so only currents must balance.
+            assert!(!flowing || gap.abs() < 0.02, "{gap}");
+            assert!(!flowing || account.escaped > 0.0);
+        }
+    }
+
+    /// Gas in the water next to hot vents of the first sea, minute by minute.
+    #[test]
+    #[ignore = "measurement"]
+    fn vent_gas_report() {
+        use crate::first_sea::Shape::Volcano;
+        for seed in [42, 7, 314] {
+            let mut grid = crate::world_gen::Map::FirstSea(Volcano).generate(seed, 160, 120);
+            grid.make_young();
+            let mut flow = Currents::new(true).with_tide(true);
+            let mut spent = 0.0;
+            for minute in 0..=10 {
+                let (w, _, tiles) = grid.export_tiles();
+                let hot = |i: usize| tiles[i].terrain_flags & (flags::VENT | flags::HOT_VENT) != 0;
+                let vents = (0..tiles.len()).filter(|i| tiles[*i].kind.is_water() && hot(*i));
+                let vents: Vec<usize> = vents.collect();
+                let lit = |i: &&usize| crate::world::noon_light(&grid, *i % w, *i / w) > 1.0;
+                let mean = |of: fn(&Tile) -> f32, all: &[usize]| {
+                    all.iter().map(|i| of(&tiles[*i])).sum::<f32>() / all.len() as f32
+                };
+                let bright: Vec<usize> = vents.iter().filter(lit).copied().collect();
+                let rich = |least: f32| tiles.iter().filter(|t| t.h2s >= least).count();
+                println!(
+                    "gas,{seed},{minute},vent h2s {:.2} h2 {:.2},lit vent h2s {:.2} h2 {:.2},tiles h2s>2 {} >0.5 {},ms {spent:.3}",
+                    mean(|t| t.h2s, &vents),
+                    mean(|t| t.h2, &vents),
+                    mean(|t| t.h2s, &bright),
+                    mean(|t| t.h2, &bright),
+                    rich(2.0),
+                    rich(0.5),
+                );
+                let start = std::time::Instant::now();
+                (0..3600).for_each(|_| grid.flowing_step(DT, &mut flow));
+                spent = start.elapsed().as_secs_f64() / 3.6;
+            }
         }
     }
 

@@ -4145,7 +4145,7 @@ mod tests {
         let state = |grid: &WorldGrid| {
             let tiles = grid.export_tiles().2.iter();
             let tiles: Vec<_> = tiles
-                .map(|t| (t.oxygen.to_bits(), t.h2s.to_bits()))
+                .map(|t| (t.oxygen.to_bits(), t.h2s.to_bits(), t.h2.to_bits()))
                 .collect();
             (grid.young.clone().unwrap(), tiles)
         };

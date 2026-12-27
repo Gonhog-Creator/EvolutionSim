@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/limbs` | CELL-1 is done. Next: ORIGIN-1, then cells for the oxygen ocean | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/first-sea` | MAP-1, a first sea, then OXYGEN-1 on it | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/vent-hydrogen` | MAP-1 is done. OXYGEN-1 on it | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -58,7 +58,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. Open: stalactites and glowferns die out, and kelp lives mostly on chemicals. |
 | MAP-1 | [A first sea](docs/research/first-sea.md) | Built, in the New Ocean screen. Open: which of three shapes to keep, for the owner. |
 | MAP-2 | [Points that open new waters](docs/research/first-sea.md#opening-the-other-waters) | Proposal. Open: the owner decides on names, prices and what is hidden. Needs a record of cell families. |
-| OXYGEN-1 | [An ocean that makes its own oxygen](docs/research/oxygen.md) | Air, vent gases and iron are built and off. The owner chose a map of its own (MAP-1). Cells and breathing follow from the food web agent. |
+| OXYGEN-1 | [An ocean that makes its own oxygen](docs/research/oxygen.md) | Air, vent gases, hydrogen and iron are built and off. The owner chose a map of its own (MAP-1). Cells and breathing follow from the food web agent. |
 | PLANT-3 | Sunlight in the Kelp Forest | Done. Skylights in new oceans. Open: chemicals still feed plants far more than light does. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
 | LEDGER-2 | [Account for heritable microbes](docs/cycles.md#ledger-2--heritable-microbes-and-colonies) | Done. Nine reefs close on every tick. |
@@ -78,6 +78,13 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**27 December 2026, vents breathe hydrogen in a young ocean (OXYGEN-1).**
+
+- **Why.** Without oxygen, sulfide alone feeds almost no cells, so the dark start would die out. Hydrogen is also the likelier first food on Earth.
+- **What changed.** In a young ocean every hot vent gives off hydrogen as well. It drifts with the water and escapes to the air, and is accounted for to one part in a million over a minute.
+- **Found.** Sunlit vents of the volcano hold enough gas for the first cells from the start, so water need not run ahead of life.
+- **Speed.** Only a young ocean computes it, in a pass of its own. Inside the main loop it seemed to slow every ocean. Now a tick of water takes 0.071 against 0.070 ms in the others, eight runs each.
 
 **27 December 2026, a first sea with a volcano (MAP-1).**
 
