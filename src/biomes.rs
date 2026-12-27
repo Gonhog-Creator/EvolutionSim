@@ -459,6 +459,7 @@ pub fn generate_world_biomes(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) 
     place_biome_solids(grid, rng, seed);
     place_oval_blobs(grid, rng);
     place_biome_features(grid, rng, seed);
+    open_kelp_forest(grid, seed);
     mark_biome_plant_zones(grid);
 
     // Bottom smoothing: ensure the bottom 2 rows are uniformly Stone
@@ -1070,6 +1071,70 @@ fn place_biome_features(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) {
     }
 }
 
+/// Skylights over a kelp forest, their width in tiles, and how far apart their
+/// middles are at least.
+const SKYLIGHTS: usize = 3;
+const SKYLIGHT_WIDTH: usize = 9;
+const SKYLIGHT_SPACING: usize = 13;
+
+/// Open the rock above the kelp forest where it is thinnest. Kelp lives on
+/// sunlight, and the forest lies in a chamber with a roof.
+fn open_kelp_forest(grid: &mut WorldGrid, seed: u64) {
+    let half = SKYLIGHT_WIDTH / 2;
+    // For each column, the first row of water in the forest and the rock above.
+    let roofs: Vec<Option<(usize, usize)>> = (0..grid.width)
+        .map(|x| {
+            let top = (0..grid.height).find(|y| {
+                let tile = grid.tile(x, *y);
+                tile.biome == Biome::KelpForest && tile.kind.is_water()
+            })?;
+            let rock = (0..top).filter(|y| grid.tile(x, *y).kind.is_solid());
+            Some((top, rock.count()))
+        })
+        .collect();
+    let mut places: Vec<(usize, usize)> = (half..grid.width.saturating_sub(half))
+        .filter_map(|x| {
+            let above = roofs[x - half..=x + half].iter();
+            let rock = above.map(|roof| roof.map(|r| r.1)).sum::<Option<usize>>()?;
+            Some((rock, x))
+        })
+        .collect();
+    places.sort_unstable();
+    let mut opened: Vec<usize> = Vec::new();
+    for (_, x) in places {
+        if opened.len() == SKYLIGHTS {
+            break;
+        }
+        if opened.iter().any(|o| o.abs_diff(x) < SKYLIGHT_SPACING) {
+            continue;
+        }
+        opened.push(x);
+        for column in x.saturating_sub(half + 2)..(x + half + 3).min(grid.width) {
+            // Beyond the end of the chamber, as deep as its last column.
+            let Some((top, _)) = roofs[column].or(roofs[column.clamp(x - half, x + half)]) else {
+                continue;
+            };
+            for y in 0..top {
+                // The sides are ragged, up to two tiles further out.
+                let side = column.abs_diff(x);
+                let rim = hash_noise((column > x) as i32, y as i32 / 2, seed ^ x as u64) * 3.;
+                if !grid.tile(column, y).kind.is_solid() || side > half + rim as usize {
+                    continue;
+                }
+                let tile = grid.tile_mut(column, y);
+                let biome = tile.biome;
+                tile.kind = biome.fluid_kind();
+                tile.terrain_flags = 0;
+                tile.nutrients = biome.initial_nutrients();
+                tile.nutrient_regen = biome.nutrient_regen();
+                tile.heat_source = 0.0;
+                tile.h2s = biome.h2s_baseline();
+                tile.ch4 = biome.ch4_baseline();
+            }
+        }
+    }
+}
+
 /// Mark every fluid tile that touches a solid as eligible for a biome plant.
 fn mark_biome_plant_zones(grid: &mut WorldGrid) {
     let w = grid.width;
@@ -1145,6 +1210,29 @@ mod tests {
             for _ in 0..4 {
                 assert!(first == tiles(seed), "seed {seed} changed between runs");
             }
+        }
+    }
+
+    #[test]
+    fn sunlight_reaches_the_floor_of_the_kelp_forest() {
+        for seed in [42, 7, 314, 5, 99, 777] {
+            let grid = generated_world(seed);
+            let all = (0..grid.width).flat_map(|x| (0..grid.height - 1).map(move |y| (x, y)));
+            let floor: Vec<f32> = all
+                .filter(|(x, y)| {
+                    let tile = grid.tile(*x, *y);
+                    tile.biome == Biome::KelpForest
+                        && tile.kind.is_water()
+                        && grid.tile(*x, y + 1).kind.is_solid()
+                })
+                .map(|(x, y)| crate::world::noon_light(&grid, x, y))
+                .collect();
+            let lit = floor.iter().filter(|light| **light > 0.4).count();
+            assert!(
+                lit * 4 > floor.len(),
+                "seed {seed}: {lit} of {}",
+                floor.len()
+            );
         }
     }
 

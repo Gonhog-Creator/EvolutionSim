@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/limbs` | JOINT-10, why speed does not pay | `carcass.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/plant-young` | PLANT-2, plants that reproduce | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/sunlit-forest` | PLANT-3, sunlight in the Kelp Forest | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -53,6 +53,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
 | PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. Open: stalactites and glowferns die out, and kelp lives mostly on chemicals. |
+| PLANT-3 | Sunlight in the Kelp Forest | Done. Skylights in new oceans. Open: chemicals still feed plants far more than light does. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
 | LEDGER-2 | [Account for heritable microbes](docs/cycles.md#ledger-2--heritable-microbes-and-colonies) | Done. Nine reefs close on every tick. |
 | ENERGY-1 | [Real energy budget](docs/research/energetics.md) | Opt-in world rule. Bodies are paid for, corpses hold what they contain, meals never return more than was eaten, strikes and signals have measured or stated prices, and rock keeps out of the water's budget. The ledger closes on every tick of 18 half-hour oceans. Open: nutrient unit, spores, arrivals, upkeep of the young, starving animals burning their own body, then make it the default. |
@@ -71,6 +72,16 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**26 December 2026, sunlight reaches the Kelp Forest (PLANT-3).**
+
+- **Why.** The forest lay under about ten tiles of rock in complete darkness, while kelp is a plant of sunlit water.
+- **What changed.** World generation opens up to three skylights, nine tiles wide with ragged sides, where the rock is thinnest. Arches stay between them. More than a quarter of the forest floor gets light in seeds 42, 7, 314, 5, 99 and 777. Animals and tides can pass between forest and sea.
+- **Result.** After 50 minutes with currents and tides, all six seeds hold both kelp (22 to 57) and tubeworms (8 to 51). Without skylights one seed had lost its kelp, one its tubeworms, and one had a single tubeworm left.
+- **Less than hoped.** Light gave 25,000 energy to fruit over the six oceans against 21,000, and falls in three of them. Chemicals still give over 90%.
+- **Animals.** Eight paired oceans of ten minutes hold 103 against 114, within the noise.
+- **Speed.** Slower by 3 to 9% over 12 minutes of seeds 42, 7 and 314, one run each on a busy machine. Without tides it is 1%, so most of it comes from the water, probably because the sea that the tide moves is larger. Next is a better first guess in the pressure solve, which would help every ocean.
+- **Open.** Stalactites still die out. Whether light can feed kelp as well as chemicals do needs a look at how much light plants get through a day.
 
 **26 December 2026, plants live on light or chemicals, breed and die (PLANT-2).**
 
