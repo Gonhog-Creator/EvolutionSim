@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/breathing` | BREATH-1, oxygen limits animals. Next: temperature as a cost, then a wide range of cell sizes | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/shade-plants` | PLANT-2, plants of the dark caves | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/spore-drift` | PLANT-2, spores that rest | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -56,7 +56,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | ORIGIN-1 | [Animals from their cells](docs/origins.md#from-cells-to-animals) | An animal grows from a whole colony and inherits the body genes its cells carried. 35% of them have young, against 29% before. Open: lines are only 2.4 divisions long, and cells do not divide their work. |
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
-| PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. [Stalactites grow and breed](docs/plants.md#why-stalactites-died-out). Open: stalactites and glowferns are few and still die out by chance, since no spores arrive from outside. |
+| PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. [Stalactites grow and breed](docs/plants.md#why-stalactites-died-out). [Spores rest](docs/plants.md#spores-that-rest) until a place comes free. Open: stalactites still die out in half of the oceans, and fruit is about 3% of what animals eat. |
 | MAP-1 | [A first sea](docs/research/first-sea.md) | Built. The volcano with a kelp forest is the default map. |
 | MAP-2 | [Points that open new waters](docs/research/first-sea.md#opening-the-other-waters) | Built. Points from the journal break walls, shut waters are dark. Open: hand test, longer oceans with walls broken, and what the owner thinks of name and prices. |
 | GAS-1 | [Vent gas that breaks down](docs/research/first-sea.md#vent-gas-that-breaks-down) | Done. Sulfide and methane break down at the measured pace, so they stay near vents. Oxygen is not charged for it, since that emptied the sea. |
@@ -135,6 +135,21 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Not found.** Light users did not evolve, not even with vents in brighter water, which I had predicted. In a closed box gas is everywhere and pays better. The yield of light stays as it is, and the question moves to a whole sea.
 - **Journal.** It notes the first cell to divide on gas, on light and on water, the first to swallow another, and generation records of cell families.
 - **Speed.** At most 7 µs a tick for 500 cells, about the noise.
+
+**27 December 2026, spores that rest (PLANT-2).**
+
+- **Problem.** A kind of plant lost from a cave never came back, and a dying plant left no young behind.
+- **Rule.** A spore on ground that suits it waits for room and food until its energy is spent, as kelp does. [Rule, source and numbers](docs/plants.md#spores-that-rest).
+- **Result.** Seeds 2101 to 2108, 40 minutes: more plants in eight of eight oceans, 368 and 544 in all. Stalactites live on in four oceans instead of one.
+- **Rejected.** Spores that drift in from the open sea. Caves are sealed, and newcomers would hide extinctions.
+- **Cap.** Three of the eight oceans now reach 500 animals. None did before.
+- **Families.** Largest share after 40 minutes, seeds as above: 63% at fefdbe1, 61% with plants of the dark caves, 60% with rest. One ocean moves 23 points between versions, so eight pairs show only large effects.
+- **Seeds.** Oceans play out differently from before.
+- **Not tested by hand.**
+
+```sh
+SEED=2101 MINUTES=40 cargo test --locked --release --lib forest_report -- --ignored --nocapture
+```
 
 **27 December 2026, plants of the dark caves (PLANT-2).**
 

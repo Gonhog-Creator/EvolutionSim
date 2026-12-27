@@ -4159,6 +4159,10 @@ pub const MAX_PLANT_TOTAL_LENGTH: f32 = 360.0;
 /// Seconds a spore lives on one unit of energy. The longest-lived drift for 48
 /// seconds, which is ten hours of the day here.
 const SPORE_ENDURANCE: f32 = 8.;
+/// Seconds a settled spore can wait for room and food on one unit of energy, at
+/// most three minutes. Kelp waits at least seven months in the field, about a
+/// quarter of its life. Plants here live for about 450 seconds on average.
+const SPORE_REST: f32 = 30.;
 /// A spore costs a plant at most this share of its fruit. One that is grazed
 /// nearly bare has no young.
 const SHARED: f32 = 0.25;
@@ -4300,6 +4304,10 @@ fn spore_drift_system(
     let world_h = settings.simulation.world_height;
     for (mut spore, dispersal, mut pos, vel) in query.iter_mut() {
         spore.age += dt;
+        // One that lay still before this tick stays where it is.
+        if spore.age - dt >= dispersal.lifetime {
+            continue;
+        }
         let next = pos.0 + vel.0 * dt;
         let (tx, ty) = grid.world_to_tile(next, world_w, world_h);
         if tx == 0
@@ -4316,14 +4324,17 @@ fn spore_drift_system(
     timings.record("spore_drift", _start.elapsed());
 }
 
-/// Germinate spores that have settled. The spore carries the parent's species
-/// and needs a tile beside rock, in a biome native to that species, with room
-/// around it. Its energy becomes the first fruit. The rest, and everything in a
-/// spore that fails, dissolves.
+/// Sprout spores that have settled. The spore carries the parent's species and
+/// needs a tile beside rock, in a biome native to that species, with room around
+/// it and enough to live on. Its energy becomes the first fruit.
+///
+/// On ground that suits its species, a spore waits for room and food until its
+/// energy is spent, one to a tile. So a plant that dies leaves young behind.
+/// Everything in a spore that fails dissolves.
 fn spore_germination_system(
     mut meter: Meter,
     mut commands: Commands,
-    settings: Res<Settings>,
+    (time, settings): (Res<Time>, Res<Settings>),
     mut grid: ResMut<WorldGrid>,
     food_textures: Res<FoodTextures>,
     rng: ResMut<crate::sim::SimRng>,
@@ -4346,12 +4357,18 @@ fn spore_germination_system(
     let mut rng_wrapper = RngWrapper::SimRng(rng);
     // Filled only on ticks when a spore settles. Sprouts of this tick count too.
     let mut taken: Option<Vec<Vec2>> = None;
+    // Tiles in which a spore rests. Filled only on ticks when one more settles.
+    let mut beds: Option<std::collections::HashSet<(usize, usize)>> = None;
+    let dt = time.delta_secs();
+    // Not known yet for one that touched ground on this tick.
+    let rested = |spore: &Spore, way: &SporeDispersal| spore.age - way.lifetime;
 
     for (entity, spore, pos, dispersal, species) in &spore_query {
-        if spore.age < dispersal.lifetime {
+        // A resting spore looks around once a second.
+        let waited = rested(spore, dispersal);
+        if waited < 0. || waited % 1. >= dt {
             continue;
         }
-        commands.entity(entity).try_despawn();
         let taken = taken.get_or_insert_with(|| plant_positions.iter().map(|pos| pos.0).collect());
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
         let child_pos = Vec2::new(
@@ -4359,24 +4376,42 @@ fn spore_germination_system(
             half_h - (ty as f32 + 0.5) * tile_h,
         );
         let tile = grid.tile(tx, ty);
-        let fits = tile.terrain_flags & crate::world::flags::BIOME_PLANT_ZONE != 0
-            && tile.kind.is_water()
-            && tile.biome.plants().contains(species)
-            && taken.iter().all(|at| at.distance(child_pos) >= min_spacing);
+        let ground =
+            tile.terrain_flags & crate::world::flags::BIOME_PLANT_ZONE != 0 && tile.kind.is_water();
+        let native = tile.biome.plants().contains(species);
+        let room = taken.iter().all(|at| at.distance(child_pos) >= min_spacing);
+        let fits = ground
+            && native
+            && room
+            && livelihood(&spore.genome.decode(), &grid, tx, ty) >= LEAST_LIVELIHOOD;
         let full = taken.len() >= PLANT_POPULATION_CAP;
         if fits && full && !*was_full {
             log.push(
                 stats.elapsed,
-                &format!("PLANTS: {PLANT_POPULATION_CAP}, the most allowed; spores die"),
+                &format!("PLANTS: {PLANT_POPULATION_CAP}, the most allowed; spores wait"),
             );
         }
         *was_full = full;
-        let cause = match (fits, full) {
-            (true, false) => "settlement",
-            (true, true) => "plant cap",
-            _ if tile.terrain_flags & crate::world::flags::BIOME_PLANT_ZONE == 0 => "no ground",
-            _ if !tile.biome.plants().contains(species) => "wrong biome",
-            _ => "no room",
+        if ground && native && (!fits || full) && waited < spore.energy * SPORE_REST {
+            let beds = beds.get_or_insert_with(|| {
+                let resting = spore_query.iter().filter(|s| rested(s.1, s.3) >= dt);
+                resting
+                    .map(|s| grid.world_to_tile(s.2.0, world_width, world_height))
+                    .collect()
+            });
+            // The first to lie on a tile keeps it.
+            if waited >= dt || beds.insert((tx, ty)) {
+                continue;
+            }
+        }
+        commands.entity(entity).try_despawn();
+        let cause = match () {
+            _ if fits && !full => "settlement",
+            _ if fits => "plant cap",
+            _ if !ground => "no ground",
+            _ if !native => "wrong biome",
+            _ if !room => "no room",
+            _ => "no food",
         };
         meter.change(Spores, cause, spore.energy, 0.);
         let mut spare = spore.energy;
@@ -4762,7 +4797,7 @@ mod tests {
             },
             SporeDispersal {
                 drift_speed: 0.,
-                lifetime: 0.,
+                lifetime: 0.01,
             },
             PlantSpecies::Kelp,
             Position(at),
@@ -4794,17 +4829,19 @@ mod tests {
     }
 
     #[test]
-    fn spores_sprout_beside_rock_and_dissolve_elsewhere() {
+    fn spores_sprout_beside_rock_wait_for_room_and_dissolve_elsewhere() {
         let mut app = crate::testing::generated_ocean(42);
+        app.insert_resource(Currents::new(true).with_tide(true));
         app.update();
         let world = app.world_mut();
         let before = plants_at(world);
         let [edge, open] = beds(world);
         let free = |at: &&Vec2| before.iter().all(|(_, p)| p.distance(**at) > 60.);
         let bed = *edge.iter().find(free).expect("room for a plant");
-        // Two on one spot: only one can grow.
-        drop_spore(world, bed, 12.);
-        drop_spore(world, bed, 12.);
+        // Three on one spot: one grows, one waits, one finds the bed taken.
+        for _ in 0..3 {
+            drop_spore(world, bed, 12.);
+        }
         drop_spore(world, open[0], 12.);
         app.update();
         let world = app.world_mut();
@@ -4821,8 +4858,36 @@ mod tests {
             .map(|bud| bud.remaining)
             .sum();
         assert!((held - 12.).abs() < 0.1, "{held}");
-        let spores = world.query::<&Spore>().iter(world).count();
-        assert_eq!(spores, 0);
+        let waiting = |world: &mut World| -> Vec<Vec2> {
+            let mut spores = world.query_filtered::<&Position, With<Spore>>();
+            let all = spores.iter(world).map(|at| at.0);
+            // Plants elsewhere have spores of their own.
+            all.filter(|at| at.distance(bed) < 5.).collect()
+        };
+        let place = waiting(world);
+        assert!(place.len() == 1 && place[0].distance(bed) < 0.1);
+
+        // It lies still beside the plant, and grows once that is gone.
+        (0..300).for_each(|_| app.update());
+        let world = app.world_mut();
+        assert_eq!(waiting(world), place);
+        assert!(plants_at(world).contains(young[0]));
+        world.despawn(young[0].0);
+        (0..61).for_each(|_| app.update());
+        let world = app.world_mut();
+        world.resource::<crate::ledger::Ledger>().assert_balanced();
+        assert!(waiting(world).is_empty());
+        assert!(plants_at(world).iter().any(|p| p.1 == bed && p != young[0]));
+
+        // Another waits in vain until its energy is spent.
+        drop_spore(world, bed, 0.1);
+        app.update();
+        assert_eq!(waiting(app.world_mut()).len(), 1);
+        (0..300).for_each(|_| app.update());
+        assert!(waiting(app.world_mut()).is_empty());
+        app.world()
+            .resource::<crate::ledger::Ledger>()
+            .assert_balanced();
     }
 
     #[test]

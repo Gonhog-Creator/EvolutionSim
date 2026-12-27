@@ -529,6 +529,13 @@ pub struct SporeDispersal {
     pub lifetime: f32,
 }
 
+impl Spore {
+    /// Whether it has stopped drifting and lies where it settled.
+    pub fn settled(&self, dispersal: &SporeDispersal) -> bool {
+        self.age >= dispersal.lifetime
+    }
+}
+
 /// One node in a plant's stem skeleton. A node is a joint where segments meet,
 /// branches split, and food buds can attach. The segment leading *to* this node
 /// is stored implicitly through the parent/child links in `StemSkeleton`.

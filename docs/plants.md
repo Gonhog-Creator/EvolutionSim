@@ -90,7 +90,8 @@ Measure 50, 200 and 600 plants at several visible node counts. Include a dense g
 - **Stalactites grow away from their rock.** They hang from a roof and stand up on a floor, like the chimney of a seep.
 - **Where plants begin.** A new ocean only places a plant where it can feed itself. Dark caverns without a vent or seep have none.
 - **Starving.** A plant that has nothing to live on dies after about a minute. The length of that reserve is an assumption.
-- **Spores are paid for in fruit.** A spore takes its energy from the fruit of its parent, at most a quarter of all it has. It drifts until it touches rock, and sprouts if the ground suits its species and no plant stands too close. What it has left becomes the first fruit. A spore that fails gives its nutrients back.
+- **Spores are paid for in fruit.** A spore takes its energy from the fruit of its parent, at most a quarter of all it has. It drifts until it touches rock, and sprouts if the ground suits its species, feeds it, and no plant stands too close. What it has left becomes the first fruit. A spore that fails gives its nutrients back.
+- **Spores rest.** On ground of its own biome a spore waits for room and food until its energy is spent, at most three minutes, one spore to a tile. [Why](#spores-that-rest).
 - **Death.** A plant dies at its greatest age and thins shortly before. Its fruit dissolves into the water.
 - **Carbon.** Vents and seeps give off carbon dioxide, and dead plants return theirs. Without that, plants in closed caverns used it up within half an hour.
 - **The cap** of 600 plants stands, and the log says when it first turns a spore away.
@@ -120,7 +121,26 @@ What is left is chance. A cave has a few seeps, a handful of plants, and nothing
 
 A segment that rock stopped was also still drawn, inside the rock. In four of eight oceans the test for stems in rock would have found it, but it looked at seed 42 alone.
 
-Not modelled: roots, stems and leaves cost no energy, and no dormant stages wait in the ground.
+Not modelled: roots, stems and leaves cost no energy.
+
+### Spores that rest
+
+A kind of plant lost from a sealed cave stayed lost, because a spore that found no room died at once. Now it lies where it settled and looks around once a second. Kelp does the same: resting stages were still there [at least seven months](https://biology.sdsu.edu/pub/andy/Carney2013.pdf) after the parents had gone. Only kinds that already live in an ocean return this way. Nothing arrives from outside, so no loss is hidden.
+
+Eight new oceans, seeds 2101 to 2108, first sea with every rule, without and with rest:
+
+| Alive in all eight | 20 minutes | 40 minutes | Oceans that still have it after 40 |
+|---|---|---|---|
+| Kelp | 175, 205 | 198, 195 | 8, 8 |
+| Glowfern | 84, 142 | 82, 165 | 5, 8 |
+| Tubeworm | 65, 131 | 85, 159 | 6, 7 |
+| Stalactite | 8, 31 | 3, 25 | 1, 4 |
+| Animals | 1843, 2507 | 2288, 3220 | 8, 8 |
+
+- **Plants after 40 minutes were more in all eight oceans**, 368 and 544 together. Kinds per ocean rose in six and fell in none.
+- **Animals: read with care.** Three of the oceans with rest reached the cap of 500, one of them for 16 minutes, and none of the others did. The gain could be larger or partly chance.
+- **Cost.** A tick took 2.41 ms without and 2.59 ms with rest, on a busy machine, with 41% more animals. Not measured apart.
+- **Assumed.** How long a unit of energy lasts a spore. No measured rate was found that fits a plant that lives for minutes.
 
 ## ECO-9 • Bud constructor inventory (2026-12-21, `ec66e4c`)
 

@@ -12,7 +12,9 @@ use rand::{RngExt, SeedableRng};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use crate::components::{Corpse, Creature, FoodBud, Microbe, Position, Spore, StemSegment};
+use crate::components::{
+    Corpse, Creature, FoodBud, Microbe, Position, Spore, SporeDispersal, StemSegment,
+};
 use crate::config::Settings;
 use crate::jointed::JointedBody;
 use crate::microbes::Cell;
@@ -649,6 +651,7 @@ pub(crate) fn drift_system(
             Option<&JointedBody>,
             Option<&Cell>,
             Option<&FoodBud>,
+            Option<(&Spore, &SporeDispersal)>,
         ),
         (Afloat, Without<StemSegment>),
     >,
@@ -677,7 +680,7 @@ pub(crate) fn drift_system(
 
     // A colony is one rigid raft, carried by the average flow around it.
     colonies.clear();
-    for (pos, _, cell, _) in &afloat {
+    for (pos, _, cell, ..) in &afloat {
         if let Some(id) = colony(cell) {
             let raft = colonies.entry(id).or_default();
             raft.0 += currents.at(pos.0, world) * dt;
@@ -688,7 +691,7 @@ pub(crate) fn drift_system(
         raft.0 /= raft.1;
     }
     if !colonies.is_empty() {
-        for (pos, _, cell, _) in &afloat {
+        for (pos, _, cell, ..) in &afloat {
             if let Some(raft) = colony(cell).and_then(|id| colonies.get_mut(&id)) {
                 raft.2[0] |= wall(pos.0 + Vec2::new(raft.0.x, 0.0));
                 raft.2[1] |= wall(pos.0 + raft.0);
@@ -700,8 +703,9 @@ pub(crate) fn drift_system(
     let colonies = &*colonies;
     afloat
         .par_iter_mut()
-        .for_each(|(mut pos, body, cell, bud)| {
-            if bud.is_some_and(|b| b.plant.is_some()) {
+        .for_each(|(mut pos, body, cell, bud, spore)| {
+            let rests = spore.is_some_and(|(spore, way)| spore.settled(way));
+            if rests || bud.is_some_and(|b| b.plant.is_some()) {
                 return;
             }
             if let Some(raft) = colony(cell).and_then(|id| colonies.get(&id)) {
