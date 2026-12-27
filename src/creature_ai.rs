@@ -777,8 +777,8 @@ pub fn signal_emission_system(
 }
 
 /// Neural-driven attack: creatures with high ATTACK output damage nearby creatures.
-/// Older worlds strike and pay on every tick. Under the real energy budget a
-/// strike takes time, so the next one waits for the animal's attack speed.
+/// Older worlds strike and pay on every tick. Under the real energy budget
+/// `hunting_system` does this instead.
 #[allow(clippy::type_complexity)]
 pub fn neural_attack_system(
     (mut meter, budget): (Meter, Budget),
@@ -797,9 +797,12 @@ pub fn neural_attack_system(
         With<Creature>,
     >,
     mut victim_query: Query<(&mut Health, &JuvenileState, &Position), With<Creature>>,
-    mut attacker_energy: Query<(&mut Energy, &mut AttackState), With<Creature>>,
+    mut attacker_energy: Query<&mut Energy, With<Creature>>,
     mut nearby_buf: Local<Vec<Entity>>,
 ) {
+    if budget.real() {
+        return;
+    }
     let _start = std::time::Instant::now();
     const NEURAL_ATTACK_RANGE: f32 = 25.0;
     const NEURAL_ATTACK_COST: f32 = 5.0;
@@ -810,14 +813,10 @@ pub fn neural_attack_system(
             continue;
         }
 
-        let Ok((mut energy, mut state)) = attacker_energy.get_mut(entity) else {
+        let Ok(mut energy) = attacker_energy.get_mut(entity) else {
             continue;
         };
-        let cost = budget.strike(phenotype.0.size, NEURAL_ATTACK_COST);
-        if budget.real() && state.cooldown_elapsed < phenotype.0.attack_speed {
-            continue;
-        }
-        if energy.current < cost {
+        if energy.current < NEURAL_ATTACK_COST {
             continue;
         }
 
@@ -850,10 +849,7 @@ pub fn neural_attack_system(
 
         if attacked {
             let before = energy.current;
-            energy.current -= cost;
-            if budget.real() {
-                state.cooldown_elapsed = 0.0;
-            }
+            energy.current -= NEURAL_ATTACK_COST;
             meter.change(Animal, "neural attack", before, energy.current);
         }
     }

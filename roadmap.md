@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/limbs` | PRED-1, hunting by physics | `carcass.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/limbs` | CELL-1, cells that eat cells | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/sunlit-forest` | PLANT-3, sunlight in the Kelp Forest | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -51,7 +51,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-9 | [Why longer bodies win](docs/research/body-plans.md#why-do-longer-bodies-win) | Done. Losing a link is ruinous and extra ones cost little, so the average drifts up. |
 | JOINT-10 | Why does speed not pay? | Faster bodies travel no farther and eat no more. Find out what holds them back. |
 | LIFE-1 | [Our ocean beside the history of life](docs/research/history-of-life.md) | Done. Bodies can evolve, but hunting never pays, cells cannot become animals and clumping protects nobody. |
-| PRED-1 | [Hunting by physics](docs/research/history-of-life.md#what-to-repair-in-order) | Next. Health from flesh, mouths that swallow what fits, and a lunge priced on the clock of the body. |
+| PRED-1 | [Hunting by physics](docs/research/hunting.md) | Done, in worlds with a real energy budget. Health is flesh, a mouth swallows what fits, and only the brain strikes. Hunters last in all 24 hour-long oceans. Prey did not get faster, 10 of 24, p 0.54. Open: only about 6% of deaths are kills. |
 | ORIGIN-1 | [Animals from their cells](docs/research/history-of-life.md#what-to-repair-in-order) | After MICROBE-3. Newcomers inherit what their cell or colony evolved. |
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
@@ -75,6 +75,14 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**27 December 2026, animals can hunt (PRED-1).**
+
+- **Why it failed before.** Hit points ignored size, nothing could be swallowed, and a lunge cost 32 seconds of upkeep while a whole body holds 73.
+- **What changed.** Health is the flesh a body still has. Bites move flesh from prey to hunter, and prey that fits through the mouth goes down whole. The head limits the mouth and the trunk decides what fits, so shape matters without a rule about shape.
+- **Found.** Of random pairs 58% now pay when the hunter is 2 to 4 times larger, against none before. Hunters kill in all 24 hour-long oceans, and flesh rose from 6.7 to 10.5% of food.
+- **Not found.** Prey are no faster, bigger or thicker than in the same oceans without hunting.
+- **Speed.** Faster. With 500 animals the hunting step takes 95 µs, and the two attack systems it replaces took 188. The whole tick fell from 1.76 to 1.63 ms.
 
 **26 December 2026, sunlight reaches the Kelp Forest (PLANT-3).**
 

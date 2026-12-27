@@ -143,8 +143,8 @@ impl Link {
         }
     }
 
-    /// Only for links read from the older genes, which have no limbs.
-    fn encode(&self) -> LinkGene {
+    /// Only for links without limbs, such as those of the older genes.
+    pub(crate) fn encode(&self) -> LinkGene {
         let byte = |v: f64, lo: f64, hi: f64| ((v - lo) / (hi - lo) * 255.0).round() as u8;
         let mut gene = [0; LINK_GENES];
         gene[..LIMBLESS].copy_from_slice(&[

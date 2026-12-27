@@ -310,6 +310,24 @@ impl JointedBody {
         self.body.length() as f32 * self.unit
     }
 
+    /// Length, width of the head, greatest width and volume of the trunk of an
+    /// adult, in world units.
+    pub(crate) fn build(&self) -> [f32; 4] {
+        // The lab draws and drags a link of width 1 as 0.3 links thick.
+        const THICK: f64 = 0.3;
+        let links = &self.gait.links;
+        let widest = links.iter().map(|l| l.width).fold(0.0, f64::max);
+        let volume: f64 = links.iter().map(Link::volume).sum();
+        let unit = f64::from(self.unit);
+        [
+            self.body.length() * unit,
+            links.last().unwrap().width * THICK * unit,
+            widest * THICK * unit,
+            volume * std::f64::consts::FRAC_PI_4 * THICK * THICK * unit.powi(3),
+        ]
+        .map(|v| v as f32)
+    }
+
     /// Squared distance from the nearest link, if within reach of the skin.
     pub fn pick_distance(&self, delta: Vec2, pad: f32) -> Option<f32> {
         let joints = self.joints();

@@ -9,7 +9,8 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use crate::components::JuvenileState;
+use crate::components::{Health, JuvenileState};
+use crate::hunting::LETHAL;
 
 /// Energy rule of the current world. Saved, and off in older saves.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -26,10 +27,6 @@ pub const FLESH_ABSORBED: f32 = 0.906;
 /// Upkeep per second of an animal of size 1. Its real counterpart is a 0.50 g
 /// fish resting on 2.9e-4 W.
 const UPKEEP: f32 = 0.275;
-/// Energy of one lunge at size 1. A pike's S-start costs 18.6 J/kg (Harper &
-/// Blake 1991), and muscle does about the same work per kilogram in one
-/// contraction at any size.
-const STRIKE: f32 = 18.6 * 0.50e-3 * (UPKEEP / 2.9e-4);
 /// Share of upkeep that a full chemical signal costs. Copepod pheromones are
 /// modelled as a small fraction of metabolism (Bagoien & Kiorboe 2005). The
 /// value itself is an assumption.
@@ -61,17 +58,6 @@ impl Budget<'_> {
         [efficiency.max(1.0), efficiency.min(1.0) * absorbed]
     }
 
-    /// Energy for one strike. Joules grow with mass, as length cubed, and the
-    /// desktop's upkeep grows slower than real upkeep by a power of 1.5.
-    /// Older worlds pay the flat price.
-    pub fn strike(&self, size: f32, flat: f32) -> f32 {
-        if self.real() {
-            STRIKE * size.powf(1.5)
-        } else {
-            flat
-        }
-    }
-
     /// Energy for signalling at this strength for one tick. Older worlds pay
     /// the flat price on every tick, about 30 energy per second.
     pub fn signal(&self, size: f32, strength: f32, dt: f32, flat: f32) -> f32 {
@@ -94,10 +80,12 @@ impl Budget<'_> {
         }
     }
 
-    /// Tissue in this body, or nothing where the rule is off.
-    pub fn body(&self, size: f32, growth: &JuvenileState) -> f32 {
+    /// Tissue in this body, or nothing where the rule is off. Wounds are
+    /// missing flesh, and health is what is left above the deadly share.
+    pub fn body(&self, size: f32, growth: &JuvenileState, health: &Health) -> f32 {
         if self.real() {
-            tissue(size, growth)
+            let wounds = 1.0 - (health.current / health.max).clamp(0.0, 1.0);
+            tissue(size, growth) * (1.0 - LETHAL * wounds)
         } else {
             0.0
         }
@@ -110,59 +98,6 @@ mod tests {
     use crate::components::*;
     use crate::ledger::{Ledger, Pool, audit_chamber};
     use crate::sim;
-
-    /// Can a hunt pay? Random adult pairs, a prey that never flees and a hunter
-    /// that never misses. Both kinds of strike land as often as they can.
-    #[test]
-    #[ignore = "measurement"]
-    fn hunt_survey() {
-        use crate::genome::{FoodType, Genome};
-        use rand::{SeedableRng, rngs::StdRng};
-        let animal = |i: u64| Genome::from_rng(&mut StdRng::seed_from_u64(i)).decode();
-        println!("hunt,size_ratio,pairs,can_kill,seconds,strikes,energy_spent,flesh,pays");
-        let mut groups = std::collections::BTreeMap::<u32, Vec<[f32; 5]>>::new();
-        for i in 0..40_000 {
-            let (hunter, prey) = (animal(2 * i), animal(2 * i + 1));
-            if hunter.food_mask & FoodType::Meat.mask() == 0 {
-                continue;
-            }
-            let ratio = hunter.size / prey.size;
-            let bite = (5.0 * hunter.size * ratio.clamp(0.25, 2.0)).min(10.0 * hunter.size);
-            // The rule in `attack_system` and the one driven by the brain.
-            let rates = [1.0 / (hunter.attack_speed + 0.2), 1.0 / hunter.attack_speed];
-            let harm = bite * rates[0] + 3.0 * hunter.attack_power * rates[1];
-            let net = harm - prey.regeneration;
-            let time = prey.max_health / net;
-            let strikes = (rates[0] + rates[1]) * time;
-            let group = [0.5, 1.0, 2.0, 4.0].iter().filter(|r| ratio >= **r).count();
-            groups.entry(group as u32).or_default().push([
-                f32::from(u8::from(net > 0.0)),
-                time,
-                strikes,
-                strikes * STRIKE * hunter.size.powf(1.5),
-                ADULT_TISSUE * prey.size.powf(0.75) * FLESH_ABSORBED,
-            ]);
-        }
-        for (group, pairs) in groups {
-            let kills: Vec<_> = pairs.iter().filter(|p| p[0] > 0.0).collect();
-            let middle = |k: usize| {
-                let mut all: Vec<f32> = kills.iter().map(|p| p[k]).collect();
-                all.sort_by(f32::total_cmp);
-                all.get(all.len() / 2).copied().unwrap_or(f32::NAN)
-            };
-            let name = ["under 0.5", "0.5 to 1", "1 to 2", "2 to 4", "over 4"][group as usize];
-            let paid = kills.iter().filter(|p| p[4] > p[3]).count();
-            println!(
-                "hunt,{name},{},{:.2},{:.0},{:.0},{:.0},{:.1},{paid}",
-                pairs.len(),
-                kills.len() as f32 / pairs.len() as f32,
-                middle(1),
-                middle(2),
-                middle(3),
-                middle(4)
-            );
-        }
-    }
     use rand::SeedableRng;
     use rand::rngs::StdRng;
 
@@ -195,7 +130,7 @@ mod tests {
 
     fn corpse(real: bool, reserve: f32, elapsed: f32) -> f32 {
         let (mut app, id) = chamber(real, reserve, elapsed);
-        app.world_mut().get_mut::<Health>(id).unwrap().current = 0.0;
+        app.world_mut().get_mut::<Age>(id).unwrap().0 = sim::MAX_AGE;
         app.update();
         app.world().resource::<Ledger>().assert_balanced();
         app.world().get::<Corpse>(id).unwrap().meat_energy
@@ -218,7 +153,7 @@ mod tests {
         let genome = app.world().get::<CreatureGenome>(id).unwrap().0.clone();
         let body = crate::jointed::JointedBody::new(&genome, 0.4);
         app.world_mut().entity_mut(id).insert(body.clone());
-        app.world_mut().get_mut::<Health>(id).unwrap().current = 0.0;
+        app.world_mut().get_mut::<Age>(id).unwrap().0 = sim::MAX_AGE;
         app.update();
         app.world().resource::<Ledger>().assert_balanced();
         let dead = app.world().entity(id);

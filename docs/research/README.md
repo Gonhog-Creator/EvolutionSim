@@ -12,6 +12,7 @@ Evidence behind the rules of EvolutionSim: what a source says, whether we read i
 | [Locomotion](locomotion.md) | Swimming from single cells to fish, and the numbers behind the jointed stroke and its price |
 | [Energetics](energetics.md) | What bodies, meals and corpses may hold, and what is still not physical |
 | [Our ocean beside the history of life](history-of-life.md) | What complex cells, many-celled bodies and the Cambrian needed, and what is failing here |
+| [Hunting by physics](hunting.md) | Mouths, bites, flesh and lunges, and what they did to the ocean |
 | [Body plans](body-plans.md) | Links, fins and limbs that evolve |
 | [Carcasses](carcasses.md) | How dead animals sink, rot and get eaten |
 | [Heat-driven currents](currents.md) | How vents move water, measured speeds and cost, and open questions |

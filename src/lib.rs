@@ -15,6 +15,7 @@ pub mod creature_inspect;
 mod crowd_trial;
 pub mod currents;
 pub mod genome;
+pub mod hunting;
 pub mod jointed;
 pub mod journal;
 pub mod lab;

@@ -46,11 +46,14 @@ fn life_trial() {
     let gait = std::env::var("GAIT").ok();
     let swim = gait.is_some();
     crate::sim::tests::control_gaits(&mut app, gait.as_deref().unwrap_or(""));
+    if std::env::var("PEACE").as_deref() == Ok("1") {
+        crate::hunting::tests::keep_the_peace(&mut app);
+    }
     let sim = &app.world().resource::<Settings>().simulation;
     let (w, h) = (sim.world_width, sim.world_height);
     let mut clock = std::time::Duration::ZERO;
     let mut lives = BTreeMap::<u64, Life>::new();
-    println!("minute,seed,minute,animals,families,births,deaths");
+    println!("minute,seed,minute,animals,families,births,deaths,killed");
     // CLOSE stops new founders after that many minutes.
     let close = number("CLOSE", u64::MAX);
     for minute in 1..=minutes {
@@ -117,11 +120,12 @@ fn life_trial() {
         let mut query = world.query_filtered::<&Lineage, With<Creature>>();
         let roots: Vec<u64> = query.iter(world).map(|l| l.root).collect();
         println!(
-            "minute,{seed},{minute},{},{},{},{}",
+            "minute,{seed},{minute},{},{},{},{},{}",
             roots.len(),
             roots.iter().collect::<BTreeSet<_>>().len(),
             world.resource::<AnalyticsData>().families.descendants,
             world.resource::<crate::state::SimStats>().deaths,
+            world.resource::<crate::state::SimStats>().combat_deaths,
         );
     }
     println!(
@@ -174,6 +178,8 @@ fn life_trial() {
             let genome = l.genome.as_ref()?;
             let t = crate::jointed::SwimTrial::run(genome);
             let links = genome.body_links();
+            let plan = genome.build_body_plan();
+            let thick = links.iter().map(|l| l.width).fold(0.0, f64::max);
             let volume: f64 = links.iter().map(crate::genome::Link::volume).sum();
             // Positive when this brain turns this body toward food it sees
             // (sense 13) or smells (24) at one side.
@@ -182,7 +188,7 @@ fn life_trial() {
                 way * crate::steer_trial::steering(l.brain.as_ref().unwrap(), sense, l.eyes)
             });
             Some(format!(
-                "swim,{seed},{id},{},{},{},{:.5},{:.5},{:.5},{:.5},{},{:.2},{:.3},{},{:.3}",
+                "swim,{seed},{id},{},{},{},{:.5},{:.5},{:.5},{:.5},{},{:.2},{:.3},{},{:.3},{:.3},{:.3},{:.3},{}",
                 l.generation,
                 l.children,
                 u8::from(l.alive),
@@ -198,12 +204,17 @@ fn life_trial() {
                 links
                     .iter()
                     .filter_map(|l| l.limb.map(|m| m.length))
-                    .sum::<f64>()
+                    .sum::<f64>(),
+                plan.mouth_size,
+                plan.jaw_size,
+                // Greatest width, in cube roots of the volume.
+                thick * 0.3 / volume.cbrt(),
+                l.eyes
             ))
         })
         .collect();
     println!(
-        "swim,seed,id,generation,children,alive,speed,cost,sight,scent,links,slender,fin,limbs,reach"
+        "swim,seed,id,generation,children,alive,speed,cost,sight,scent,links,slender,fin,limbs,reach,mouth,jaw,girth,eyes"
     );
     for row in swims {
         println!("{row}");

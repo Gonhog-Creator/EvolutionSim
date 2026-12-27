@@ -59,7 +59,7 @@ const REPRO_OVERHEAD: f32 = 0.25;
 /// meat is a rare, ephemeral resource and predators need a large payoff.
 const MEAT_ENERGY_MULTIPLIER: f32 = 4.0;
 /// Maximum lifespan in seconds (creature dies of old age).
-const MAX_AGE: f32 = 450.0;
+pub(crate) const MAX_AGE: f32 = 450.0;
 /// Movement drag coefficient — larger/faster creatures burn more energy.
 const DRAG_COEFF: f32 = 0.025;
 /// Buoyancy force strength — controls how strongly buoyancy affects vertical drift.
@@ -412,6 +412,7 @@ impl Plugin for SimulationPlugin {
                         health_regen_system,
                         attack_system,
                         neural_attack_system,
+                        crate::hunting::hunting_system,
                         reproduction_system,
                         death_system,
                         (
@@ -1856,14 +1857,31 @@ pub fn reproduction_system(
     timings.record("reproduction", _start.elapsed());
 }
 
+/// Older worlds sell health at a flat price. Where bodies are made of tissue, a
+/// wound is missing flesh, and it closes like any other growth: paid for, and
+/// slower on an empty reserve.
 pub fn health_regen_system(
-    mut meter: Meter,
+    (mut meter, budget): (Meter, Budget),
     time: Res<Time>,
-    mut query: Query<(&mut Health, &mut Energy, &CreaturePhenotype), With<Creature>>,
+    mut query: Query<
+        (&mut Health, &mut Energy, &CreaturePhenotype, &JuvenileState),
+        With<Creature>,
+    >,
 ) {
     let dt = time.delta_secs();
-    for (mut health, mut energy, phenotype) in query.iter_mut() {
-        if health.current < health.max {
+    for (mut health, mut energy, phenotype, growth) in query.iter_mut() {
+        if health.current < health.max && budget.real() {
+            let size = phenotype.0.size;
+            let old = budget.body(size, growth, &health);
+            let speed = budget.growth(energy.current, energy.max);
+            let healed = phenotype.0.regeneration * dt * speed;
+            health.current = (health.current + healed).min(health.max);
+            let new = budget.body(size, growth, &health);
+            let before = energy.current;
+            energy.current -= (new - old) * (1.0 + REPRO_OVERHEAD);
+            meter.change(Animal, "healing", before, energy.current);
+            meter.change(Tissue, "healing", old, new);
+        } else if health.current < health.max {
             let regen = phenotype.0.regeneration * dt;
             health.current = (health.current + regen).min(health.max);
             // Regeneration costs a small amount of energy (healing takes resources).
@@ -1911,6 +1929,10 @@ pub fn attack_system(
     mut nearby_buf: Local<Vec<Entity>>,
     mut timings: ResMut<SystemTimings>,
 ) {
+    // `hunting_system` takes over where bodies are made of tissue.
+    if budget.real() {
+        return;
+    }
     let _start = std::time::Instant::now();
     let dt = time.delta_secs();
 
@@ -1935,7 +1957,7 @@ pub fn attack_system(
             if state.charge_elapsed >= phenotype.0.attack_speed {
                 // Attack animation finishes — pay cost even on miss.
                 let before = energy.current;
-                energy.current -= budget.strike(phenotype.0.size, ATTACK_COST);
+                energy.current -= ATTACK_COST;
                 meter.change(Animal, "attack", before, energy.current);
                 state.charge_elapsed = 0.0;
                 state.charge_target = None;
@@ -1964,9 +1986,7 @@ pub fn attack_system(
         }
 
         // --- ACQUISITION PHASE: pick a target and begin charging ---
-        if state.cooldown_elapsed < 0.2
-            || energy.current < budget.strike(phenotype.0.size, ATTACK_COST)
-        {
+        if state.cooldown_elapsed < 0.2 || energy.current < ATTACK_COST {
             continue;
         }
 
@@ -2594,12 +2614,14 @@ pub fn death_system(
             &crate::lineage::Lineage,
             &JuvenileState,
             Option<&crate::jointed::JointedBody>,
+            Has<crate::hunting::Swallowed>,
         ),
         With<Creature>,
     >,
 ) {
     let _start = std::time::Instant::now();
-    for (entity, energy, age, health, phenotype, species_id, line, growth, jointed) in query.iter()
+    for (entity, energy, age, health, phenotype, species_id, line, growth, jointed, swallowed) in
+        query.iter()
     {
         if energy.current <= 0.0 || age.0 >= MAX_AGE || health.current <= 0.0 {
             analytics.families.death(*line, stats.elapsed);
@@ -2634,6 +2656,14 @@ pub fn death_system(
                 ),
             );
 
+            analytics.register_death(stats.elapsed, *species_id);
+            stats.deaths += 1;
+            if swallowed {
+                // `hunting_system` has moved everything to the hunter.
+                commands.entity(entity).despawn();
+                continue;
+            }
+
             // Convert the creature into a corpse. The entity keeps its sprite,
             // body plan segments, position, and velocity. We remove the Creature
             // marker so other systems stop processing it, and add a Corpse
@@ -2641,7 +2671,7 @@ pub fn death_system(
             // Where bodies are made of tissue, even a starved one leaves its body.
             // Older worlds multiply the reserve and leave nothing of the starved.
             let reserve = energy.current.max(0.);
-            let body = budget.body(phenotype.0.size, growth);
+            let body = budget.body(phenotype.0.size, growth, health);
             let (scaled, meat_energy) = if budget.real() {
                 (reserve + body, reserve + body)
             } else if energy.current <= 0.0 {
@@ -2673,9 +2703,6 @@ pub fn death_system(
                     meat_energy,
                 });
             }
-
-            analytics.register_death(stats.elapsed, *species_id);
-            stats.deaths += 1;
         }
     }
     timings.record("death", _start.elapsed());
@@ -2922,17 +2949,20 @@ pub fn meat_decay_system(
 pub fn juvenile_growth_system(
     (mut meter, budget): (Meter, Budget),
     time: Res<Time>,
-    mut query: Query<(&mut JuvenileState, &CreaturePhenotype, &mut Energy), With<Creature>>,
+    mut query: Query<
+        (&mut JuvenileState, &CreaturePhenotype, &mut Energy, &Health),
+        With<Creature>,
+    >,
 ) {
     let dt = time.delta_secs();
-    for (mut juv, phenotype, mut energy) in query.iter_mut() {
+    for (mut juv, phenotype, mut energy, health) in query.iter_mut() {
         if juv.elapsed < juv.period {
             let size = phenotype.0.size;
-            let old = budget.body(size, &juv);
+            let old = budget.body(size, &juv, health);
             let speed = budget.growth(energy.current, energy.max);
             juv.elapsed = (juv.elapsed + dt * speed).min(juv.period);
             if budget.real() {
-                let new = budget.body(size, &juv);
+                let new = budget.body(size, &juv, health);
                 let before = energy.current;
                 energy.current -= (new - old) * (1.0 + REPRO_OVERHEAD);
                 meter.change(Animal, "growth", before, energy.current);
@@ -6484,8 +6514,7 @@ pub(crate) mod tests {
             let ledger = app.world().resource::<crate::ledger::Ledger>();
             let paid = |cause| -ledger.totals[&(crate::ledger::Pool::Animal, cause)];
             if real {
-                // One lunge of 18.6 J/kg, and a hundredth of upkeep.
-                assert!((paid("neural attack") - 8.8).abs() < 0.1);
+                // A hundredth of upkeep. `hunting` prices the strikes.
                 assert!((paid("signal") - 0.00275).abs() < 2e-4);
             } else {
                 assert!(paid("neural attack") > 50.0 && paid("signal") > 5.0);

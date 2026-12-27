@@ -156,6 +156,18 @@ pub struct DietaryLock {
     pub dominant_type: Option<FoodType>,
 }
 
+impl DietaryLock {
+    /// Haste and absorption of this food, before `Budget::bite` splits them.
+    pub fn efficiency(&self, food: FoodType, outside_mask: bool) -> f32 {
+        match self.dominant_type {
+            _ if outside_mask => 0.1,
+            Some(usual) if usual == food => 1.0 + self.specialization * 0.4,
+            Some(_) => (1.0 - self.specialization * 0.6).max(0.15),
+            None => 1.0,
+        }
+    }
+}
+
 /// Axis-aligned bounding box half-extents for collision detection.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct BoundingBox {
@@ -1000,7 +1012,7 @@ impl CreatureBundle {
     /// world's energy rule asks for one.
     pub(crate) fn bind_tissue(&mut self, budget: &Budget, meter: &mut Meter) {
         if budget.real() {
-            let body = budget.body(self.phenotype.0.size, &self.juvenile);
+            let body = budget.body(self.phenotype.0.size, &self.juvenile, &self.health);
             let before = self.energy.current;
             self.energy.current -= body;
             meter.change(Pool::Animal, "newborn body", before, self.energy.current);

@@ -252,6 +252,7 @@ struct Stocks<'w, 's> {
             &'static Energy,
             Option<&'static CreaturePhenotype>,
             Option<&'static JuvenileState>,
+            Option<&'static Health>,
         ),
         With<Creature>,
     >,
@@ -265,10 +266,10 @@ struct Stocks<'w, 's> {
 impl Stocks<'_, '_> {
     fn read(&self) -> Inventory {
         let mut a = [0.; POOLS.len()];
-        for (energy, body, growth) in &self.animals {
+        for (energy, body, growth, health) in &self.animals {
             a[Animal as usize] += energy.current as f64;
-            if let (Some(body), Some(growth)) = (body, growth) {
-                a[Tissue as usize] += self.budget.body(body.0.size, growth) as f64;
+            if let (Some(body), Some(growth), Some(health)) = (body, growth, health) {
+                a[Tissue as usize] += self.budget.body(body.0.size, growth, health) as f64;
             }
         }
         a[Microbial as usize] = self.microbes.iter().map(|x| x.current as f64).sum();
