@@ -23,6 +23,21 @@ pub struct Family {
     pub total: u64,
     pub depth: u32,
     pub ended: Option<f32>,
+    /// Energy that all members together got from food, and how much of it was
+    /// flesh of the dead and of living prey. What a hunter comes back to after
+    /// the kill counts as dead.
+    #[serde(default)]
+    pub food: f64,
+    #[serde(default)]
+    pub carrion: f64,
+    #[serde(default)]
+    pub prey: f64,
+}
+impl Family {
+    /// Share of all food that this family tore from living animals.
+    pub fn hunted(&self) -> f64 {
+        self.prey / self.food.max(f64::MIN_POSITIVE)
+    }
 }
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
@@ -51,6 +66,9 @@ impl Families {
                 total: 1,
                 depth: 0,
                 ended: None,
+                food: 0.0,
+                carrion: 0.0,
+                prey: 0.0,
             },
         );
         Lineage {
@@ -90,6 +108,14 @@ impl Families {
             generation,
         }
     }
+    /// A member of this family gained energy, some of it from flesh.
+    pub fn meal(&mut self, root: u64, food: f32, carrion: f32, prey: f32) {
+        if let Some(f) = self.active.get_mut(&root) {
+            f.food += f64::from(food);
+            f.carrion += f64::from(carrion);
+            f.prey += f64::from(prey);
+        }
+    }
     pub fn death(&mut self, line: Lineage, time: f32) {
         if let Some(f) = self.active.get_mut(&line.root) {
             f.living -= 1;
@@ -124,6 +150,8 @@ fn pin_survives_extinction_and_reload() {
         (c.root, c.parent, c.mate, c.generation),
         (a.id, a.id, b.id, 1)
     );
+    f.meal(a.root, 6., 2., 0.);
+    f.meal(c.root, 2., 0., 2.);
     f.toggle(a.root);
     for x in [a, b, c] {
         f.death(x, 5.);
@@ -131,6 +159,9 @@ fn pin_survives_extinction_and_reload() {
     let mut f: Families = ron::from_str(&ron::to_string(&f).unwrap()).unwrap();
     assert_eq!(f.active.len(), 1);
     assert_eq!(f.active[&a.root].peak, 2);
+    let family = &f.active[&a.root];
+    assert_eq!((family.food, family.carrion, family.prey), (8., 2., 2.));
+    assert_eq!(family.hunted(), 0.25);
     assert_eq!(f.extinct, 2);
     f.toggle(a.root);
     assert!(f.active.is_empty());

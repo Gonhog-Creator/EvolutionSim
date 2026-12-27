@@ -245,6 +245,13 @@ fn life_trial() {
         share(&|g| g.mouth),
         genes.iter().filter(|(_, colony)| *colony != 0).count()
     );
+    // Living families, and what share of their food was hunted or found dead.
+    let families = &world.resource::<AnalyticsData>().families;
+    for (root, f) in families.active.iter().filter(|(_, f)| f.living > 0) {
+        let dead = f.carrion / f.food.max(f64::MIN_POSITIVE);
+        let (living, depth, hunted) = (f.living, f.depth, f.hunted());
+        println!("family,{seed},{root},{living},{depth},{hunted:.3},{dead:.3}");
+    }
     let stats = world.resource::<crate::state::SimStats>();
     println!(
         "deaths,{seed},{},{},{}",

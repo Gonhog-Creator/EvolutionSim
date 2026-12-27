@@ -66,7 +66,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | MICROBE-1 | [Heritable microbes](docs/origins.md#heritable-microbes-in-the-main-ocean) | Opt-in world rule. Cells inherit a budget, pay for it and split their energy. Sixteen paired chambers show a response to selection, and 40-minute reefs still found animals. Open: play test. |
 | MICROBE-2 | [Colonies](docs/origins.md#colonies) | Second opt-in switch. Daughters can stay attached, share energy and move as one body. Selection reduced attachment in 15 of 16 seeds. |
 | CELL-1 | [Cells that eat cells](docs/origins.md#cells-that-eat-cells) | Done, third opt-in switch. Replaces MICROBE-3, because an animal's mouth cannot tell a cell from a clump. Against predators cells stay together more, 19 of 24 seeds, p 0.007, and grow bigger, 21 of 24, p 0.0003. Open: partners that stay alive inside. |
-| CELL-2 | [Life on vent gas](docs/research/vent-life.md) | Built, off, not in the menu. Vent gas alone keeps cells alive for five hours if vents give seven times today's food. Using light did not evolve in a closed box. Open: hydrogen, the same test in a whole sea, food from flesh for each family. |
+| CELL-2 | [Life on vent gas](docs/research/vent-life.md) | Built, off, not in the menu. Vent gas alone keeps cells alive for five hours if vents give seven times today's food. Using light did not evolve in a closed box. Open: hydrogen, and the same test in a whole sea. |
 | FLOW-1 | [Heat-driven currents](docs/research/currents.md) | Opt-in world rule. Vents drive circulation that carries heat, gases, nutrients and everything afloat. Eight paired ten-minute oceans show no effect on life beyond chance. Open: play test, longer trials with more seeds. |
 | FLOW-2 | [Tides](docs/research/currents.md#tides) | Opt-in, on top of FLOW-1. Seas open to the sky have a tide, sealed caverns do not, and plants lean with it. Spores travel further. No other effect on life beyond chance in ten minutes. Open: play test, longer trials. |
 | FLOW-3 | [Plants slow the water](docs/research/currents.md#plants-slow-the-water) | Done, where currents are on. Water among plants moves 2 to 5% slower, because plants are few. Matters more once PLANT-2 is solved. |
@@ -79,6 +79,11 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**27 December 2026, every family records what it hunts.**
+
+- **Why.** Points for opening new waters should reward a family of hunters, not the first lucky bite, and nothing told the two apart.
+- **Found.** [No living family lives by hunting](docs/research/hunting.md#does-a-family-live-by-hunting) in five half-hour oceans, though all had kills.
 
 **27 December 2026, cells that live on vent gas (CELL-2).**
 

@@ -56,6 +56,10 @@ Before, not one pair paid. Nibbling means bites that feed the hunter while the p
 - **Likely reason: too few are killed.** Kills are a median of 6% of all deaths. An animal that escapes better gains little when hunger and age take nearly everyone. This is a guess, not a test.
 - Only the speed row was a test planned beforehand. The p for flesh is one of many looked at.
 
+## Does a family live by hunting?
+
+Each family now records how much energy it got from food, from flesh found dead and from flesh torn from the living. In five half-hour oceans, seeds 901 to 905, no living family got a quarter of its food by hunting. The most was 17%, in a family of three. Kills are common and hunters are not: strikes are chance meals of animals that live on something else. What a hunter comes back to after a kill counts as found dead, so its share is a little low.
+
 ## Limits
 
 - **Losing half the flesh is a guess.** No source was found for how much an animal can lose.

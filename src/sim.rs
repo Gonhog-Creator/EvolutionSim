@@ -807,7 +807,7 @@ pub fn forage_system(
     settings: Res<Settings>,
     spatial: Res<SpatialHash>,
     mut stats: ResMut<SimStats>,
-    mut audit: Option<ResMut<FamilyAudit>>,
+    (mut audit, mut analytics): (Option<ResMut<FamilyAudit>>, Option<ResMut<AnalyticsData>>),
     mut timings: ResMut<SystemTimings>,
     mut creature_forage: Query<
         (
@@ -1214,6 +1214,10 @@ pub fn forage_system(
 
         if ate_this_frame {
             eating_entities.insert(creature_entity);
+            if let Some(analytics) = &mut analytics {
+                let food = gained_plant + gained_meat + gained_nutrient;
+                analytics.families.meal(line.root, food, gained_meat, 0.0);
+            }
         }
         if let Some(rec) = record {
             rec.edible_encounters += u64::from(sources != 0);

@@ -7,6 +7,7 @@
 //! `docs/research/hunting.md`. Older worlds keep the systems in `sim`.
 use bevy::prelude::*;
 
+use crate::analytics::AnalyticsData;
 use crate::budget::{Budget, tissue};
 use crate::components::*;
 use crate::config::Settings;
@@ -17,6 +18,7 @@ use crate::ledger::{
     Meter,
     Pool::{Animal, Nutrient, Tissue},
 };
+use crate::lineage::Lineage;
 use crate::spatial::SpatialHash;
 use crate::state::{SimStats, SystemTimings};
 use crate::world::WorldGrid;
@@ -82,6 +84,7 @@ type Party = (
     &'static mut Health,
     &'static mut AttackState,
     &'static DietaryLock,
+    &'static Lineage,
     Option<&'static JointedBody>,
 );
 
@@ -94,7 +97,7 @@ pub fn hunting_system(
     settings: Res<Settings>,
     spatial: Res<SpatialHash>,
     mut grid: ResMut<WorldGrid>,
-    mut stats: ResMut<SimStats>,
+    (mut stats, mut analytics): (ResMut<SimStats>, ResMut<AnalyticsData>),
     mut timings: ResMut<SystemTimings>,
     mut animals: Query<Party, With<Creature>>,
     mut ready: Local<Vec<Entity>>,
@@ -125,7 +128,7 @@ pub fn hunting_system(
     let longest = if ready.is_empty() {
         0.0
     } else {
-        let lengths = animals.iter().map(|a| a.10.map_or(0.0, |j| j.length()));
+        let lengths = animals.iter().map(|a| a.11.map_or(0.0, |j| j.length()));
         lengths.fold(0.0, f32::max)
     };
     for &hunter in ready.iter() {
@@ -137,7 +140,7 @@ pub fn hunting_system(
         let Ok([hunter, victim]) = animals.get_many_mut([hunter, prey]) else {
             continue;
         };
-        let (_, body, plan, growth, _, _, mut energy, _, mut state, lock, _) = hunter;
+        let (_, body, plan, growth, _, _, mut energy, _, mut state, lock, line, _) = hunter;
         let (place, prey_body, _, prey_growth, _, _, mut reserve, mut health, ..) = victim;
         state.cooldown_elapsed = 0.0;
         let before = energy.current;
@@ -173,6 +176,7 @@ pub fn hunting_system(
         meter.meal(crate::ledger::Pool::Meat, &energy, taken, gained);
         energy.current = (energy.current + gained).min(energy.max * 2.0);
         stats.meat_eaten += gained;
+        analytics.families.meal(line.root, gained, 0.0, gained);
         // What is not absorbed feeds the water, as after any other meal.
         let sim = &settings.simulation;
         let (x, y) = grid.world_to_tile(place.0, sim.world_width, sim.world_height);
@@ -312,6 +316,8 @@ pub(crate) mod tests {
             animal.body_plan.0.jaw_size = 1.0;
             animal.juvenile = adult();
             animal.dietary_lock.dominant_type = None;
+            let mut data = app.world_mut().resource_mut::<AnalyticsData>();
+            animal.lineage = data.families.imported();
             animal.neural_actions.attack = if i == 0 { 1.0 } else { 0.0 };
             let mut body = JointedBody::new(&genome, 0.0);
             body.unit = 4.8 * sizes[i];
@@ -343,6 +349,9 @@ pub(crate) mod tests {
         let eaten = ADULT_TISSUE * 0.5_f32.powf(0.75) + 30.0;
         let gained = energy(&app, hunter) - 30.0;
         assert!((gained - eaten * FLESH_ABSORBED).abs() < 1e-3, "{gained}");
+        let family = &app.world().resource::<AnalyticsData>().families.active[&1];
+        assert!((family.prey - f64::from(eaten * FLESH_ABSORBED)).abs() < 1e-3);
+        assert_eq!((family.hunted(), family.carrion), (1.0, 0.0));
         let stats = app.world().resource::<SimStats>();
         assert_eq!((stats.deaths, stats.combat_deaths), (1, 1));
     }
