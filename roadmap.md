@@ -89,8 +89,8 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Corrected.** The first runs stood at the cap of 500 cells and showed a wide range of sizes in 8 of 8. With room for 1,500, where food is the limit, it is 5 of 8, so that was mostly the cap. The colonies stayed.
 - **Limits.** It is not shown that the gene for staying attached is favored. About 1,000 cells cost 0.44 ms a tick, 500 cost 0.28.
 - **Jobs again.** [No gain with many sizes either](docs/origins.md#cells-with-different-jobs), 24 seeds. At the cap a lot decides who divides and almost nobody starves, so earning more is worth nothing.
-- **Next.** Jobs once more, now that food is the limit.
-- **One family holds most animals.** After 40 minutes the largest has 54% on average before the gas rule (GAS-1) and 70% after, seeds 1801 to 1808. Higher in 6 of 8, where 7 were asked for, so the rule is not shown to cause it.
+- **Jobs a third time.** No gain with food as the limit either, 24 seeds. Jobs stay off until something pays for a split.
+- **One family holds most animals.** After 40 minutes the largest has 54% on average before the gas rule (GAS-1) and 70% after, seeds 1801 to 1808. Higher in 6 of 8, where 7 were asked for. The share of one ocean differs by 23 points between two versions anyway (seeds 2101 to 2108), so this neither blames nor clears the rule. Next time use the mean of the last 10 to 20 minutes.
 
 **27 December 2026, the camera stays on the map.** The owner could move and zoom far into the void. Now the part of the window that no panel covers shows only map, so a side panel never hides an edge. Zooming out stops when the map just fills the view. On a wide screen that is its full width and about three quarters of its height, because showing all of it would leave black strips at the sides. It only looks at the world and costs nothing measurable.
 

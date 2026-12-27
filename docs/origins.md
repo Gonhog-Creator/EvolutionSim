@@ -217,7 +217,17 @@ Eight chambers of an hour with mouths and colonies, seeds 501 to 508. `MICROBE_S
 | Largest colony, cells | 5.6 | 6.4 | 5 / 15 | |
 
 - **The cap spoils this test.** Every chamber stood at 500 cells. One or two cells starved in two hours, and 8,900 died by accident. When a place falls free, a lot decides which of the many waiting cells divides. A cell that earns more then gains almost nothing, so no way of life that pays in food can be favored, jobs included.
-- **Before another try,** food must limit cells instead of the cap. It now does, see above.
+
+**A third time, with food as the limit.** Same measures and bar, cap of 1,500, seeds 725 to 748, [rows](../experiments/microbes/jobs-food.csv). About 1,040 cells lived in each chamber and almost no division was refused. No gain again.
+
+| Mean after 120 minutes | Jobs work | Control | Seeds up / down | p |
+|---|---:|---:|---:|---:|
+| **Use of two jobs** | 0.153 | 0.171 | 11 / 13 | 0.84 |
+| **Glue gene** | 0.360 | 0.426 | 8 / 16 | 0.15 |
+| Share of cells at a second job | 0.111 | 0.187 | 5 / 19 | 0.007, not a measure set beforehand |
+
+- **The cap was not the reason.** Where a second job really changes a cell, fewer cells hold one. In these chambers it seems to cost more than it brings.
+- **Settled for now.** Three tests of 24 seeds say the same. Jobs stay off. Try again only when something pays for a split, such as a cell that cannot feed and swim at once, or colonies far above 10 cells.
 
 ### From cells to animals
 
