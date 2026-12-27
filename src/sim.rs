@@ -847,6 +847,7 @@ pub fn forage_system(
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
+    let warmth = budget.warmth();
     // A mouth can reach the limb of a carcass whose middle is farther away.
     let limbs = carcasses.iter().map(|(_, body)| body.span());
     let limbs = limbs.fold(0.0, f32::max);
@@ -881,6 +882,14 @@ pub fn forage_system(
         let critical_hunger = energy.current < energy.max * 0.1;
         let eat_effort = actions.eat.clamp(0.0, 1.0);
         let attempting = eat_effort >= 0.01;
+        // A mouth is as slow as the other muscles in water of a wrong warmth.
+        let eat_effort = if warmth {
+            let (x, y) = grid.world_to_tile(pos.0, world_width, world_height);
+            let water = grid.tile(x, y).temperature;
+            eat_effort * crate::budget::vigor(water, phenotype.0.thermal_pref)
+        } else {
+            eat_effort
+        };
         let mut record = audit.as_mut().and_then(|a| a.families.get_mut(&line.root));
         if let Some(rec) = record.as_mut() {
             rec.observed_ticks += 1;
@@ -1267,15 +1276,9 @@ pub fn forage_system(
     timings.record("forage", _start.elapsed());
 }
 
-/// Control for experiments: airless water halves upkeep, as in older worlds.
-#[cfg(test)]
-#[derive(Resource)]
-pub struct AirlessDiscount;
-
 pub fn metabolism_system(
     mut meter: Meter,
     budget: Budget,
-    #[cfg(test)] discount: Option<Res<AirlessDiscount>>,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
     settings: Res<Settings>,
@@ -1295,9 +1298,8 @@ pub fn metabolism_system(
 ) {
     let _start = std::time::Instant::now();
     let dt = time.delta_secs();
-    let breathing = budget.real();
-    #[cfg(test)]
-    let breathing = breathing && discount.is_none();
+    let breathing = budget.breathing();
+    let warmth = budget.warmth();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let max_depth = settings.simulation.world_tiles_height as f32 * 0.5;
@@ -1311,7 +1313,12 @@ pub fn metabolism_system(
         // Arrhenius-style metabolic multiplier based on thermal preference
         let sigma_t: f32 = 8.0;
         let dt_temp = tile.temperature - phenotype.0.thermal_pref;
-        let thermo_mult = (-dt_temp * dt_temp / (2.0 * sigma_t * sigma_t)).exp();
+        // Older worlds charge less the further from it the water is.
+        let thermo_mult = if warmth {
+            crate::budget::warmth(tile.temperature, phenotype.0.thermal_pref)
+        } else {
+            (-dt_temp * dt_temp / (2.0 * sigma_t * sigma_t)).exp()
+        };
 
         // O₂ stress multiplier
         let sat = do_saturation(tile.temperature).max(0.001);
@@ -5239,11 +5246,44 @@ pub(crate) mod tests {
         assert!(rec.energy_credited > 0.0);
     }
 
+    /// Water of the warmth that this animal prefers, so that nothing slows it.
+    fn comfort(app: &mut App, animal: Entity) {
+        let ideal = app.world().get::<CreaturePhenotype>(animal).unwrap().0;
+        let ideal = ideal.thermal_pref;
+        let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+        let (x, y) = grid.world_to_tile(Vec2::ZERO, 2400.0, 2400.0);
+        for (x, y) in (x - 2..=x + 2).flat_map(|x| (y - 2..=y + 2).map(move |y| (x, y))) {
+            grid.tile_mut(x, y).temperature = ideal;
+        }
+    }
+
+    /// A mouth is slower in cold water, and slower still in water too hot.
+    #[test]
+    fn the_wrong_temperature_slows_a_mouth() {
+        let eaten = |real: bool, off: f32| {
+            let (mut app, eater) = forage_setup(false, 1.0, 20.0, FOOD_NUTRIENT, 0.0);
+            app.insert_resource(crate::budget::RealEnergy(real));
+            comfort(&mut app, eater);
+            let mut body = app.world_mut().get_mut::<CreaturePhenotype>(eater).unwrap();
+            body.0.thermal_pref -= off;
+            let prey = spawn_microbe(&mut app, Vec2::ZERO, MicrobeType::Photosynthetic, 30.0);
+            step(&mut app, 20);
+            30.0 - app.world().get::<Energy>(prey).unwrap().current
+        };
+        let [cold, ideal, hot] = [-10.0, 0.0, 10.0].map(|off| eaten(true, off));
+        assert!(
+            hot < 0.6 * cold && cold < 0.7 * ideal,
+            "{hot} {cold} {ideal}"
+        );
+        assert_eq!(eaten(false, 10.0), eaten(false, 0.0));
+    }
+
     /// A mouth at the tail of a long body eats the tail, and only the tail.
     #[test]
     fn a_carcass_is_eaten_limb_by_limb() {
         let (mut app, eater) = forage_setup(false, 1.0, 20.0, crate::genome::FOOD_MEAT, 0.0);
         app.insert_resource(crate::budget::RealEnergy(true));
+        comfort(&mut app, eater);
         let genome = Genome::from_rng(&mut StdRng::seed_from_u64(3));
         let body = crate::jointed::JointedBody::new(&genome, 0.0);
         let carcass = crate::carcass::Carcass::new(&body, 50.0, 1.0);
@@ -5273,8 +5313,9 @@ pub(crate) mod tests {
     #[test]
     fn microbes_are_eaten_like_other_solid_food() {
         let left = |real: bool| {
-            let (mut app, _) = forage_setup(false, 1.0, 20.0, FOOD_NUTRIENT, 0.0);
+            let (mut app, eater) = forage_setup(false, 1.0, 20.0, FOOD_NUTRIENT, 0.0);
             app.insert_resource(crate::budget::RealEnergy(real));
+            comfort(&mut app, eater);
             let prey = spawn_microbe(&mut app, Vec2::ZERO, MicrobeType::Photosynthetic, 30.0);
             step(&mut app, 60);
             app.world()

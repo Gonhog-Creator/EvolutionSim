@@ -25,6 +25,9 @@ struct Life {
     peak: f32,
     /// Sum over samples of dissolved food in the animal's tile.
     nutrients: f64,
+    /// Sum over samples of the distance to its preferred temperature.
+    off: f64,
+    liking: f32,
     samples: u32,
     children: u32,
     alive: bool,
@@ -54,10 +57,13 @@ fn life_trial() {
             .resource_mut::<crate::microbes::LivingMicrobes>()
             .unrelated = true;
     }
-    // AIR=old halves upkeep in airless water, as before.
-    if std::env::var("AIR").as_deref() == Ok("old") {
-        app.insert_resource(crate::sim::AirlessDiscount);
-    }
+    // AIR=old and TEMPER=old make life cheaper in water without oxygen, or of a
+    // wrong temperature, as before.
+    let old = |name: &str| std::env::var(name).as_deref() == Ok("old");
+    app.insert_resource(crate::budget::OldRules {
+        air: old("AIR"),
+        warmth: old("TEMPER"),
+    });
     // Animal seconds by quarter of saturation, and by region.
     let mut breaths = [0u64; 4];
     let mut regions = BTreeMap::<String, (u64, f64, [f64; 5])>::new();
@@ -128,6 +134,8 @@ fn life_trial() {
                 breaths[((air * 4.0) as usize).min(3)] += 1;
                 let region = regions.entry(format!("{:?}", tile.biome)).or_default();
                 let off = tile.temperature - body.0.thermal_pref;
+                life.off += f64::from(off.abs());
+                life.liking = body.0.thermal_pref;
                 let heat = (-off * off / 128.0).exp();
                 region.0 += 1;
                 region.1 += f64::from(air);
@@ -204,6 +212,12 @@ fn life_trial() {
             l.children,
             u8::from(l.alive)
         );
+    }
+    for (id, l) in &lives {
+        let off = l.off / f64::from(l.samples.max(1));
+        let (generation, liking) = (l.generation, l.liking);
+        let (seconds, alive) = (l.samples / 60, u8::from(l.alive));
+        println!("place,{seed},{id},{generation},{liking:.1},{off:.2},{seconds},{alive}");
     }
     // Animals that grew from cells: their fate, and how alike relatives are.
     let first: Vec<_> = lives.values().filter(|l| l.cell.is_some()).collect();

@@ -378,7 +378,7 @@ impl JointedBody {
         sink: f32,
         blocked: impl Fn(Vec2) -> bool,
     ) -> Vec2 {
-        swim(pos, self, [-1.0; 2], -sink, blocked);
+        swim(pos, self, [-1.0; 2], 1.0, -sink, blocked);
         let (count, length) = (self.body.count(), self.body.length());
         let now = &mut self.body.now;
         if now.speed[1] == 0.0 {
@@ -509,6 +509,7 @@ pub(crate) fn swim_system(
     time: Res<Time>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
+    budget: crate::budget::Budget,
     mut animals: Query<
         (
             &mut Position,
@@ -532,15 +533,23 @@ pub(crate) fn swim_system(
         settings.simulation.world_height,
     );
     let grid = &*grid;
+    let warmth = budget.warmth();
     // Each animal writes only its own state.
     animals
         .par_iter_mut()
         .for_each(|(mut pos, mut vel, mut energy, ph, outputs, mut jointed)| {
             let lift = ph.0.buoyancy * crate::sim::BUOYANCY_FORCE * dt;
+            let vigor = if warmth {
+                let (x, y) = grid.world_to_tile(pos.0, w, h);
+                crate::budget::vigor(grid.tile(x, y).temperature, ph.0.thermal_pref)
+            } else {
+                1.0
+            };
             let cost = swim(
                 &mut pos.0,
                 &mut jointed,
-                [outputs.values[motor::LEFT], outputs.values[motor::RIGHT]],
+                [motor::LEFT, motor::RIGHT].map(|side| outputs.values[side]),
+                f64::from(vigor),
                 lift,
                 |p| grid.is_blocked_at(p, w, h),
             );
@@ -557,6 +566,7 @@ fn swim(
     pos: &mut Vec2,
     jointed: &mut JointedBody,
     muscles: [f32; 2],
+    vigor: f64,
     lift: f32,
     blocked: impl Fn(Vec2) -> bool,
 ) -> f64 {
@@ -564,7 +574,7 @@ fn swim(
     let old = jointed.body.now;
     jointed.body.now.at = [0.0; 2];
     jointed.body.now.speed[1] += f64::from(lift / unit);
-    let cost = jointed.stroke(tension(muscles[0]), tension(muscles[1]));
+    let cost = jointed.stroke(tension(muscles[0]) * vigor, tension(muscles[1]) * vigor);
     let step = Vec2::from(jointed.body.now.at.map(|v| v as f32)) * unit;
     let bent = jointed.joints();
     if contacts(&bent, *pos + step, &blocked) == 0 {
@@ -781,7 +791,7 @@ mod tests {
         let mut pos = Vec2::ZERO;
         let mut cost = 0.0;
         for _ in 0..ticks {
-            cost += swim(&mut pos, jointed, muscles, 0.0, |_| false);
+            cost += swim(&mut pos, jointed, muscles, 1.0, 0.0, |_| false);
         }
         (pos, cost)
     }
@@ -971,16 +981,16 @@ mod tests {
             let mut pos = Vec2::ZERO;
             for tick in 0..3600 {
                 let lift = [0.3, -0.3][tick / 1800];
-                swim(&mut pos, &mut jointed, [1.0, 0.2], lift, rock);
+                swim(&mut pos, &mut jointed, [1.0, 0.2], 1.0, lift, rock);
                 assert_eq!(contacts(&jointed.joints(), pos, rock), 0, "{seed} {tick}");
             }
             // Resting on the floor, a relaxed body comes to a stop.
             for _ in 0..7200 {
-                swim(&mut pos, &mut jointed, RELAXED, -0.3, rock);
+                swim(&mut pos, &mut jointed, RELAXED, 1.0, -0.3, rock);
             }
             let before = pos;
             for _ in 0..600 {
-                swim(&mut pos, &mut jointed, RELAXED, -0.3, rock);
+                swim(&mut pos, &mut jointed, RELAXED, 1.0, -0.3, rock);
             }
             assert!(pos.distance(before) < 0.1, "{seed}: {before} to {pos}");
         }
@@ -994,7 +1004,7 @@ mod tests {
         let mut buried = contacts(&jointed.joints(), pos, rock);
         assert_ne!(buried, 0);
         for _ in 0..3600 {
-            swim(&mut pos, &mut jointed, [1.0; 2], 0.0, rock);
+            swim(&mut pos, &mut jointed, [1.0; 2], 1.0, 0.0, rock);
             let now = contacts(&jointed.joints(), pos, rock);
             assert_eq!(now & !buried, 0);
             buried = now;

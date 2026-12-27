@@ -17,6 +17,7 @@ Written 25 December 2026. It sets the optional [real energy budget](../../src/bu
 | Eating meat or microbes | 100% kept, and microbes counted three times | 90.6% kept, and the microbe loses three times as much | Lang et al. 2017 |
 | Growth when hungry | Fixed speed, to the point of starving | Slows as the reserve empties | Dynamic energy budget theory |
 | Air short of oxygen | Upkeep falls, to half in airless water | Power that oxygen cannot carry costs 15 times the food | [Breathing](#breathing) |
+| Water of a wrong warmth | Upkeep falls, whether too cold or too warm | Upkeep follows the warmth. Muscles and mouth weaken | [Temperature](#temperature) |
 | Signalling | 0.5 on every tick, about 30 per second | 1% of upkeep at full strength | Bagøien and Kiørboe 2005 for "small". The 1% is an assumption |
 | Striking | 8, or 5 on every tick when the brain drives it | Five millionths of the body, one strike per attack time | [Hunting by physics](hunting.md) |
 | Water beside rock | Rock absorbs nutrients and gases | Nothing crosses | Conservation |
@@ -98,17 +99,33 @@ Six oceans of 12 minutes, seeds 1201 to 1206, with the old and the new rule. `AI
 
 - Single oceans vary far more than this. In seed 1205 the well-aired time halved. Two runs of 12 minutes also differ by chance once anything in them differs.
 - All the low-oxygen time is in the slime cavern, at 30% of saturation. Animals still live there. Fermenting took 3% of what all animals spent on living and swimming.
-- **Why so mild:** upkeep there is already far below that of a well-placed animal, see the next section.
+- **Why so mild:** upkeep there is already far below that of a well-placed animal, see [Temperature](#temperature).
 - Hunted food was 2.1% against 2.7% of the diet, killed animals 173 against 348. Two oceans make up most of that, so it shows nothing yet about hunters and oxygen.
 - The step took no measurable time.
 
-### The wrong temperature is a discount too
+## Temperature
 
-Upkeep falls with the distance between the water and the temperature an animal prefers, by the same curve whether the water is too warm or too cold. In four oceans of 8 minutes (seeds 1201, 1203, 1204, 1205) animals spent 88% of their time more than 5 °C from their preference and paid 39% of full upkeep on average. The open ocean charged 19%. Nothing else was found that charges for a wrong temperature, so genes for the right one are not worth having. This is next.
+Every animal inherits a temperature it prefers. Older worlds charge less upkeep the further the water is from it, too cold or too warm alike. In four oceans of 8 minutes (seeds 1201, 1203, 1204, 1205) animals spent 88% of their time more than 5 °C away and paid 39% of full upkeep on average. Nothing else charged for a wrong temperature.
+
+- **Upkeep** grows 2.4 times with 10 °C above the preferred temperature and falls as much below it, the median within fish species. A kind made for warm water pays 1.83 times more in its own water than one made for water 10 °C colder, the mean between species. The reference animal lives at 20 °C.
+- **Muscles and mouth** are strongest at the preferred temperature. In colder water they weaken along 0.52 eV, to 0.48 at 10 °C below, the slope of freely chosen speed. In warmer water along 1.15 eV, to 0.22 at 10 °C above, the mean of measured falls.
+- **No limit is set** for deadly heat. In hot water upkeep outgrows what oxygen can carry, and the animal ferments its reserve away.
+- **Assumed.** A mouth and a muscle's pull slow like speed does. The rhythm of the stroke, growth and healing do not depend on temperature yet.
+
+Six oceans of 15 minutes, seeds 1301 to 1306. `TEMPER=old` in `life_trial`, [rows](../../experiments/breathing/temperature.csv). Both expectations were written down first.
+
+| | Old | New | Expected | Met |
+|---|---:|---:|---|---|
+| Animals born there live closer to their preference | 16.2 °C off | 11.5 °C off | In at least 5 of 6 oceans | Yes, 5 |
+| Oceans with animals born there alive at the end | 6 | 6 | At least 5 | Yes |
+| Animals at the end, all six | 1,075 | 380 | Not set | |
+
+- **The price is high.** A third as many animals, and swimming takes an eighth of the energy.
+- **Why.** Founders are still 13 °C away from their preference on average. They inherit it from cells, and no cell pays for a wrong one.
 
 ## Still not physical
 
-- **Temperature.** Being out of place is cheap, see above.
+- **Cells** do not feel temperature, so they hand random preferences to animals.
 
 - **Upkeep of the young.** A newborn pays an adult's upkeep.
 
@@ -128,5 +145,7 @@ Upkeep falls with the distance between the water and the temperature an animal p
 - **Harper and Blake 1991.** Energetics of piscivorous predator–prey interactions. [UBC library](https://open.library.ubc.ca/collections/831/items/1.0100459). Read: the abstract only. Pike fast starts cost 26.5 J/kg for escapes and 18.6 J/kg for lunges.
 - **Bagøien and Kiørboe 2005.** Blind dating: mate finding in planktonic copepods I. *Marine Ecology Progress Series* 300. [PDF](https://imr.brage.unit.no/imr-xmlui/bitstream/handle/11250/108713/Blind%20dating%E2%80%94mate%20finding%20in%20planktonic%20copepods.%20I.%20Tracking%20the%20pheromone%20trail%20of%20Centropages%20typicus.pdf?sequence=1). Read: the abstract as quoted by a search. The download failed. Pheromone costs "only a small fraction of the females' ingestion and metabolic rate".
 - **Rogers et al. 2016.** Critical oxygen levels in fishes. *Conservation Physiology* 4, cow012. [PMC4849809](https://pmc.ncbi.nlm.nih.gov/articles/PMC4849809). Read: the mean of 5.15 ± 2.21 kPa over 151 species, and that uptake falls in proportion below it. Larger bodies and other animals differ widely.
+- **Clarke and Johnston 1999.** Scaling of metabolic rate with body mass and temperature in teleost fish. *Journal of Animal Ecology* 68, 893. [Abstract](https://nora.nerc.ac.uk/id/eprint/503085). Read: search excerpts. Q10 of 1.83 between 69 species over 0 to 30 °C, median 2.40 within species.
+- **Dell, Pawar and Savage 2011.** Systematic variation in the temperature dependence of physiological and ecological traits. *PNAS*. [PMC3127911](https://pmc.ncbi.nlm.nih.gov/articles/PMC3127911). Read: the results. Freely chosen speed rises along 0.52 ± 0.09 eV. Falls have a mean of 1.15 ± 0.39 eV and a median of 0.65 eV.
 - **Sperling et al. 2013.** Oxygen, ecology, and the Cambrian radiation of animals. *PNAS*. [PMC3746845](https://pmc.ncbi.nlm.nih.gov/articles/PMC3746845). Read: in part. Hunting worms are missing only below 0.34 mL/L. A comparison for later, not used to set a rule.
 - **Dynamic energy budgets.** [Ledder, a basic model](https://math.unl.edu/faculty/Ledder/DEB_LIB.pdf). Read: a search excerpt. Upkeep is paid first and growth gets the rest. A *Daphnia* experiment in the same search saw growth continue under starvation, so slowing rather than stopping growth is the cautious choice.

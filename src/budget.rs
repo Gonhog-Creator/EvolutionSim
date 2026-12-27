@@ -38,6 +38,29 @@ const FERMENTED: f32 = 15.0;
 /// An assumption, of the order of a sprint.
 const STORES: f32 = 10.0;
 
+/// Growth of resting upkeep with 10 °C, between fish species of cold and warm
+/// waters (Clarke & Johnston 1999), and within a species away from home.
+const SPECIES_Q10: f32 = 1.83;
+const OWN_Q10: f32 = 2.4;
+/// Water that the reference animal lives in.
+const HOME: f32 = 20.0;
+/// How speed rises toward the best temperature and falls beyond it, as
+/// activation energy over Boltzmann's constant, in kelvin. 0.52 eV for freely
+/// chosen speed, 1.15 eV for falls (Dell et al. 2011).
+const RISE: f32 = 0.52 / 8.617e-5;
+const FALL: f32 = 1.15 / 8.617e-5;
+
+/// Resting upkeep in this water, over that of the reference animal at home.
+pub fn warmth(water: f32, liking: f32) -> f32 {
+    SPECIES_Q10.powf((liking - HOME) * 0.1) * OWN_Q10.powf((water - liking) * 0.1)
+}
+
+/// Share of their full strength that muscles and mouth have in this water.
+pub fn vigor(water: f32, liking: f32) -> f32 {
+    let off = 1.0 / (liking + 273.15) - 1.0 / (water + 273.15);
+    (if off < 0.0 { RISE * off } else { -FALL * off }).exp()
+}
+
 /// Share of the last seconds' muscle power that this tick replaces.
 pub fn recent(old: f32, spent: f32, dt: f32) -> f32 {
     old + (spent / dt - old) * (dt / STORES).min(1.0)
@@ -63,11 +86,41 @@ pub fn tissue(size: f32, growth: &JuvenileState) -> f32 {
 
 /// The rule as systems read it.
 #[derive(SystemParam)]
-pub struct Budget<'w>(Option<Res<'w, RealEnergy>>);
+pub struct Budget<'w>(
+    Option<Res<'w, RealEnergy>>,
+    #[cfg(test)] Option<Res<'w, OldRules>>,
+);
+
+/// Controls for experiments. Water without oxygen, or of the wrong warmth,
+/// makes life cheaper, as in older worlds.
+#[cfg(test)]
+#[derive(Resource, Default)]
+pub struct OldRules {
+    pub air: bool,
+    pub warmth: bool,
+}
 
 impl Budget<'_> {
     pub fn real(&self) -> bool {
         self.0.as_ref().is_some_and(|r| r.0)
+    }
+
+    /// Whether animals pay for power that oxygen cannot carry.
+    pub fn breathing(&self) -> bool {
+        #[cfg(test)]
+        if self.1.as_ref().is_some_and(|old| old.air) {
+            return false;
+        }
+        self.real()
+    }
+
+    /// Whether the wrong warmth costs an animal.
+    pub fn warmth(&self) -> bool {
+        #[cfg(test)]
+        if self.1.as_ref().is_some_and(|old| old.warmth) {
+            return false;
+        }
+        self.real()
     }
 
     /// How fast an animal bites and how much of the bite it keeps, from its
@@ -274,5 +327,17 @@ mod tests {
             mean = recent(mean, 2.0 * dt, dt);
         }
         assert!((mean - 2.0).abs() < 0.01, "{mean}");
+    }
+
+    #[test]
+    fn the_wrong_temperature_costs_an_animal() {
+        assert_eq!((warmth(20.0, 20.0), vigor(12.0, 12.0)), (1.0, 1.0));
+        // Warm water always costs more, and animals made for it pay less there.
+        assert!((warmth(30.0, 20.0) - OWN_Q10).abs() < 1e-5);
+        assert!((warmth(30.0, 30.0) - SPECIES_Q10).abs() < 1e-5);
+        // Too cold is slow. Too warm is slower still.
+        let (cold, warm) = (vigor(10.0, 20.0), vigor(30.0, 20.0));
+        assert!((0.4..0.6).contains(&cold), "{cold}");
+        assert!((0.15..0.3).contains(&warm), "{warm}");
     }
 }
