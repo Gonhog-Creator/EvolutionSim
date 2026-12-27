@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/temperature` | BREATH-1 and TEMP-1, animals pay for bad water. Next: cells feel temperature, then a wide range of cell sizes | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/cell-warmth` | BREATH-1 and TEMP-1, animals and cells pay for bad water. Next: a wide range of cell sizes | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/spore-drift` | PLANT-2, spores that rest | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -87,7 +87,9 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Found.** Upkeep fell with the distance from the preferred temperature, so genes for the right water were worth nothing.
 - **Changed.** Under real energy, [upkeep follows the warmth of the water, and muscles and mouth weaken away from home](docs/research/energetics.md#temperature), with slopes measured in real animals.
 - **Result.** Animals born in the ocean live 11.5 °C from their preference, not 16.2. Closer in 5 of 6 oceans, as expected. A third as many animals live.
-- **Next.** Founders still arrive with random preferences, because cells do not feel temperature. The same law for cells comes before anyone tunes food.
+- **Cells too.** Founders arrived with random preferences, because cells did not feel temperature. [Now they do](docs/research/energetics.md#cells-feel-it-too), and founders are 5.8 °C from theirs, not 11.7. Animals rose from 362 to 469 in all, but in only 4 of 6 oceans, where 5 were expected.
+- **Speed.** No measurable cost.
+- **Open.** Oceans hold fewer animals than under the old discount. No food was added to hide that.
 
 **27 December 2026, hunters of all sizes make larger colonies (CELL-4).**
 

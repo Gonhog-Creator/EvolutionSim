@@ -566,7 +566,8 @@ impl Cell {
     }
 }
 
-/// Genes for the body of an animal, carried by a cell that never uses them.
+/// Genes for the body of an animal, carried by a cell. It uses only one of
+/// them itself: the temperature it is made for.
 /// They copy and mutate at each division like the cell's own. An animal that
 /// grows from the cell inherits them, so animals descend from their cells.
 #[derive(Component, Debug, Clone)]
@@ -840,10 +841,11 @@ pub(crate) fn living_microbe_system(
     mut crowd: Local<HashMap<(usize, usize), u32>>,
     mut ready: Local<Vec<(u64, Entity)>>,
     mut bodies: Local<HashMap<u64, Body>>,
-    mut asleep: Query<&mut BodyGenes>,
+    (mut asleep, budget): (Query<&mut BodyGenes>, crate::budget::Budget),
     jointed: Option<Res<crate::jointed::JointedWorld>>,
 ) {
     let jointed = jointed.is_some_and(|j| j.0);
+    let feels = budget.cell_warmth();
     let Some(mut rule) = rule.filter(|r| r.enabled) else {
         return;
     };
@@ -888,6 +890,18 @@ pub(crate) fn living_microbe_system(
         // Neighbors in a tile split its light. Nutrients run out by themselves.
         let bright: f32 = light.light(tx, ty).spectrum.bands.iter().sum();
         let tile = grid.tile_mut(tx, ty);
+        // Everything a cell does slows in water it is not made for, and its
+        // upkeep follows the warmth, as in animals.
+        let mut upkeep = UPKEEP;
+        if let Some(genes) = asleep.get(entity).ok().filter(|_| feels) {
+            let liking = genes.0.thermal_pref();
+            let vigor = crate::budget::vigor(tile.temperature, liking);
+            upkeep *= crate::budget::warmth(tile.temperature, liking);
+            build.light *= vigor;
+            build.uptake *= vigor;
+            build.vent *= vigor;
+            build.motor *= vigor;
+        }
         let pace = if rule.chemistry {
             FERMENTING + (1.0 - FERMENTING) * share(tile.oxygen)
         } else {
@@ -1366,6 +1380,29 @@ mod tests {
             let same = now.iter().zip(&before).filter(|(a, b)| a == b).count();
             assert!(same > 100, "{same} of 128");
         }
+    }
+
+    /// Under real energy, a cell gains most in water it is made for.
+    #[test]
+    fn the_wrong_temperature_slows_a_cell() {
+        let gain = |real: bool, off: f32| {
+            let mut app = chamber(20, 1);
+            app.insert_resource(crate::budget::RealEnergy(real));
+            let cell = put(&mut app, 1, Vec2::ZERO, 30.0, genes(0, 255, 0, 0));
+            let world = app.world_mut();
+            let liking = world.get::<BodyGenes>(cell).unwrap().0.thermal_pref();
+            let mut grid = world.resource_mut::<WorldGrid>();
+            each_water(&mut grid, |tile| {
+                (tile.temperature, tile.nutrients) = (liking + off, 1.0);
+            });
+            for _ in 0..30 {
+                app.update();
+            }
+            app.world().get::<Energy>(cell).unwrap().current - 30.0
+        };
+        let [cold, home, hot] = [-10.0, 0.0, 10.0].map(|off| gain(true, off));
+        assert!(hot < cold && cold < home, "{hot} {cold} {home}");
+        assert_eq!(gain(false, 10.0), gain(false, 0.0));
     }
 
     #[test]

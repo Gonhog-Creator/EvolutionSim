@@ -98,6 +98,8 @@ pub struct Budget<'w>(
 pub struct OldRules {
     pub air: bool,
     pub warmth: bool,
+    /// For cells only.
+    pub cells: bool,
 }
 
 impl Budget<'_> {
@@ -109,6 +111,15 @@ impl Budget<'_> {
     pub fn breathing(&self) -> bool {
         #[cfg(test)]
         if self.1.as_ref().is_some_and(|old| old.air) {
+            return false;
+        }
+        self.real()
+    }
+
+    /// Whether the wrong warmth costs a cell.
+    pub fn cell_warmth(&self) -> bool {
+        #[cfg(test)]
+        if self.1.as_ref().is_some_and(|old| old.cells) {
             return false;
         }
         self.real()

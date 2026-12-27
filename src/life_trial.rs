@@ -63,6 +63,8 @@ fn life_trial() {
     app.insert_resource(crate::budget::OldRules {
         air: old("AIR"),
         warmth: old("TEMPER"),
+        // CELLS=old leaves cells without a sense of temperature.
+        cells: old("CELLS"),
     });
     // Animal seconds by quarter of saturation, and by region.
     let mut breaths = [0u64; 4];

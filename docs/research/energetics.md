@@ -121,11 +121,27 @@ Six oceans of 15 minutes, seeds 1301 to 1306. `TEMPER=old` in `life_trial`, [row
 | Animals at the end, all six | 1,075 | 380 | Not set | |
 
 - **The price is high.** A third as many animals, and swimming takes an eighth of the energy.
-- **Why.** Founders are still 13 °C away from their preference on average. They inherit it from cells, and no cell pays for a wrong one.
+- **Why, in part.** Founders are still 13 °C away from their preference on average. They inherit it from cells, and no cell paid for a wrong one.
+
+### Cells feel it too
+
+A cell already carried the preference as one of the body genes it hands on. Now its upkeep, feeding, light and swimming follow the same law, so cells in the wrong water starve or divide late, and animals grow from the others. Real plankton species also broadly match their home waters. The slopes are those of animals, an assumption. Swallowing does not slow yet.
+
+Six oceans of 15 minutes, seeds 1401 to 1406. `CELLS=old` in `life_trial` keeps cells as they were, [rows](../../experiments/breathing/cell-temperature.csv). Both expectations were written down first.
+
+| | Only animals feel it | Cells too | Expected | Met |
+|---|---:|---:|---|---|
+| Founders' distance from their preference | 11.7 °C | 5.8 °C | Closer in at least 5 of 6 oceans | Yes, all 6 |
+| Animals at the end, all six | 362 | 469 | More in at least 5 of 6 oceans | **No, in 4 of 6** |
+| Animals born there, distance | 10.6 °C | 6.2 °C | Not set | |
+
+- Numbers were still rising at 15 minutes with the new rule and level without it, so longer runs may differ more.
+- Still fewer than the 1,075 of the old discount, on other seeds. That world let animals live on 39% of upkeep.
+- **Not shown:** that families adapt within an ocean. Sorting of arriving cells explains this result alone.
+- The whole tick took 863 against 903 µs, with more animals and fewer cells.
 
 ## Still not physical
 
-- **Cells** do not feel temperature, so they hand random preferences to animals.
 
 - **Upkeep of the young.** A newborn pays an adult's upkeep.
 
@@ -146,6 +162,7 @@ Six oceans of 15 minutes, seeds 1301 to 1306. `TEMPER=old` in `life_trial`, [row
 - **Bagøien and Kiørboe 2005.** Blind dating: mate finding in planktonic copepods I. *Marine Ecology Progress Series* 300. [PDF](https://imr.brage.unit.no/imr-xmlui/bitstream/handle/11250/108713/Blind%20dating%E2%80%94mate%20finding%20in%20planktonic%20copepods.%20I.%20Tracking%20the%20pheromone%20trail%20of%20Centropages%20typicus.pdf?sequence=1). Read: the abstract as quoted by a search. The download failed. Pheromone costs "only a small fraction of the females' ingestion and metabolic rate".
 - **Rogers et al. 2016.** Critical oxygen levels in fishes. *Conservation Physiology* 4, cow012. [PMC4849809](https://pmc.ncbi.nlm.nih.gov/articles/PMC4849809). Read: the mean of 5.15 ± 2.21 kPa over 151 species, and that uptake falls in proportion below it. Larger bodies and other animals differ widely.
 - **Clarke and Johnston 1999.** Scaling of metabolic rate with body mass and temperature in teleost fish. *Journal of Animal Ecology* 68, 893. [Abstract](https://nora.nerc.ac.uk/id/eprint/503085). Read: search excerpts. Q10 of 1.83 between 69 species over 0 to 30 °C, median 2.40 within species.
+- **Plankton at home.** A [review](https://pmc.ncbi.nlm.nih.gov/articles/PMC8571312) says that the thermal physiology of phytoplankton species broadly matches the mean temperature of their climate zone. Read: a search excerpt, which cites Thomas et al. 2012.
 - **Dell, Pawar and Savage 2011.** Systematic variation in the temperature dependence of physiological and ecological traits. *PNAS*. [PMC3127911](https://pmc.ncbi.nlm.nih.gov/articles/PMC3127911). Read: the results. Freely chosen speed rises along 0.52 ± 0.09 eV. Falls have a mean of 1.15 ± 0.39 eV and a median of 0.65 eV.
 - **Sperling et al. 2013.** Oxygen, ecology, and the Cambrian radiation of animals. *PNAS*. [PMC3746845](https://pmc.ncbi.nlm.nih.gov/articles/PMC3746845). Read: in part. Hunting worms are missing only below 0.34 mL/L. A comparison for later, not used to set a rule.
 - **Dynamic energy budgets.** [Ledder, a basic model](https://math.unl.edu/faculty/Ledder/DEB_LIB.pdf). Read: a search excerpt. Upkeep is paid first and growth gets the rest. A *Daphnia* experiment in the same search saw growth continue under starvation, so slowing rather than stopping growth is the cautious choice.

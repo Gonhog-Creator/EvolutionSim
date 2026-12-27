@@ -514,6 +514,11 @@ impl Genome {
         }
     }
 
+    /// Preferred temperature in °C, without decoding the rest.
+    pub fn thermal_pref(&self) -> f32 {
+        map_byte(self.bytes[OFF_THERMAL_PREF], 0.0, 40.0)
+    }
+
     pub fn decode(&self) -> Phenotype {
         let size = map_byte(self.bytes[OFF_SIZE], 0.3, 2.5);
         Phenotype {
@@ -522,7 +527,7 @@ impl Genome {
             metabolism: map_byte(self.bytes[OFF_METABOLISM], 0.5, 5.0),
             gill_efficiency: map_byte(self.bytes[OFF_GILL_EFF], 0.5, 3.0),
             buoyancy: map_byte(self.bytes[OFF_BUOYANCY], -1.0, 1.0),
-            thermal_pref: map_byte(self.bytes[OFF_THERMAL_PREF], 0.0, 40.0),
+            thermal_pref: self.thermal_pref(),
             pressure_tolerance: map_byte(self.bytes[OFF_PRESSURE_TOL], 0.0, 1.0),
             personal_space: map_byte(self.bytes[OFF_PERSONAL_SPACE], 10.0, 60.0),
             forage_threshold: map_byte(self.bytes[OFF_FORAGE_THRESHOLD], 0.1, 0.9),
