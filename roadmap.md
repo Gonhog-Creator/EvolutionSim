@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/limbs` | CELL-2 is built and off. Next: light users in the first sea once sulfide can leave the water. ORIGIN-1 waits for the owner | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/limbs` | CELL-2 is built and off. Next: why light users do not hold the top of the sea. ORIGIN-1 waits for the owner | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/mature-speed` | PERF-3, speed of a grown ocean | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -66,7 +66,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | MICROBE-1 | [Heritable microbes](docs/origins.md#heritable-microbes-in-the-main-ocean) | Opt-in world rule. Cells inherit a budget, pay for it and split their energy. Sixteen paired chambers show a response to selection, and 40-minute reefs still found animals. Open: play test. |
 | MICROBE-2 | [Colonies](docs/origins.md#colonies) | Second opt-in switch. Daughters can stay attached, share energy and move as one body. Selection reduced attachment in 15 of 16 seeds. |
 | CELL-1 | [Cells that eat cells](docs/origins.md#cells-that-eat-cells) | Done, third opt-in switch. Replaces MICROBE-3, because an animal's mouth cannot tell a cell from a clump. Against predators cells stay together more, 19 of 24 seeds, p 0.007, and grow bigger, 21 of 24, p 0.0003. Open: partners that stay alive inside. |
-| CELL-2 | [Life on vent gas](docs/research/vent-life.md) | Built, off, not in the menu. In the first sea vent gas with hydrogen keeps cells alive in 8 of 8 seeds for three hours. Light users can live there but did not evolve. Open: the same test once sulfide can leave the water. |
+| CELL-2 | [Life on vent gas](docs/research/vent-life.md) | Built, off, not in the menu. In the first sea vent gas with hydrogen keeps cells alive in 8 of 8 seeds for three hours. Light users can live there but did not evolve. A way out for sulfide did not change that. Open: why light users do not hold the sunlit water. |
 | FLOW-1 | [Heat-driven currents](docs/research/currents.md) | Opt-in world rule. Vents drive circulation that carries heat, gases, nutrients and everything afloat. Eight paired ten-minute oceans show no effect on life beyond chance. Open: play test, longer trials with more seeds. |
 | FLOW-2 | [Tides](docs/research/currents.md#tides) | Opt-in, on top of FLOW-1. Seas open to the sky have a tide, sealed caverns do not, and plants lean with it. Spores travel further. No other effect on life beyond chance in ten minutes. Open: play test, longer trials. |
 | FLOW-3 | [Plants slow the water](docs/research/currents.md#plants-slow-the-water) | Done, where currents are on. Water among plants moves 2 to 5% slower, because plants are few. Matters more once PLANT-2 is solved. |
@@ -79,6 +79,11 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**27 December 2026, first light needs more than clear water (CELL-2).**
+
+- **Found.** With a way out for sulfide, light users still evolved in none of eight seas. First cells with random light genes keep them, but water splitting does not follow. Cells that can split water from the start do not fill the open sunlit water either.
+- **Meaning.** Nothing makes lasting oxygen yet, so an ocean without oxygen stays off. The next question is how cells stay in the light, not how much it pays.
 
 **27 December 2026, cells live on vent hydrogen in the first sea (CELL-2).**
 

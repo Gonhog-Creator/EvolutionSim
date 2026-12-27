@@ -1521,9 +1521,11 @@ mod tests {
     /// GAS_FLOW=1 multiplies what the vents give.
     /// GAS_SEA=1 takes the whole first sea with a volcano instead, without
     /// oxygen and with hydrogen from its vents.
+    /// GAS_SEEP=0.1 lets its sunny floor seep a tenth of a vent's gas a tile.
+    /// GAS_SPREAD=1 puts its first cells anywhere in the water, not at vents.
     /// GAS_TOP=18 is the row of the shallowest vent. Water begins at row 10.
-    /// GAS_ARM=all|mixed|unsplit|dark|sealed: nothing withheld, first cells
-    /// with random light genes, no cell can learn to split water, no light, or
+    /// GAS_ARM=all|mixed|random|unsplit|dark|sealed: nothing withheld, first
+    /// cells with random light genes, the same and random water splitting, no cell can learn to split water, no light, or
     /// no gas.
     #[test]
     #[ignore = "longitudinal chamber, see docs/research/vent-life.md"]
@@ -1534,12 +1536,14 @@ mod tests {
         let top: usize = var("GAS_TOP", "18").parse().unwrap();
         // The first sea: a volcano that climbs into the light, with hydrogen.
         let sea = var("GAS_SEA", "0") == "1";
+        // Gas from each tile of sunny floor, as a share of a vent's.
+        let seep: f32 = var("GAS_SEEP", "0").parse().unwrap();
         // Gas from each vent, as a multiple of what `world.rs` gives.
         let flow: f32 = var("GAS_FLOW", "1").parse().unwrap();
         // The vents ran long before the first cell.
         let old: f32 = var("GAS_START", "5").parse().unwrap();
         let arm = var("GAS_ARM", "all");
-        assert!(["all", "mixed", "unsplit", "dark", "sealed"].contains(&arm.as_str()));
+        assert!(["all", "mixed", "random", "unsplit", "dark", "sealed"].contains(&arm.as_str()));
         println!("step,seed,cells,pays,light_per_share,income,mean_gain,tenth,ninetieth");
         println!(
             "gas,arm,seed,minute,cells,roots,generation,light,vent,split,light_users,splitters,deep,oxygen,sulfide,made,used,taken,starved,accidents,refused,hydrogen,eaten,sunny,poor,up"
@@ -1553,12 +1557,20 @@ mod tests {
             rule.unsplit = arm == "unsplit";
             let floor = |x: usize| top + x * (56 - top) / 59;
             let mut fields = Vec::new();
+            let mut seeps = Vec::new();
             if sea {
                 use crate::{first_sea::Shape::Volcano, world_gen::Map::FirstSea};
                 let mut grid = FirstSea(Volcano).generate(seed, 160, 120);
                 grid.make_young();
                 for i in 0..160 * 120 {
                     let (x, y) = (i % 160, i / 160);
+                    let floor = y < 119 && grid.tile(x, y + 1).kind.is_solid();
+                    if seep > 0.0 && floor && grid.tile(x, y).kind.is_water() {
+                        let vent = grid.tile(x, y).terrain_flags & flags::HOT_VENT != 0;
+                        if !vent && crate::world::noon_light(&grid, x, y) > 2.0 {
+                            seeps.push((x, y));
+                        }
+                    }
                     let tile = grid.tile_mut(x, y);
                     // Nothing but the vents feeds this sea.
                     (tile.nutrients, tile.nutrient_regen) = (0.0, 0.0);
@@ -1566,6 +1578,12 @@ mod tests {
                     if tile.kind.is_water() && hot {
                         fields.push((x, y));
                     }
+                }
+                fields.extend(&seeps);
+                if var("GAS_SPREAD", "0") == "1" {
+                    let all = (0..160 * 120).map(|i| (i % 160, i / 160));
+                    let wet = |at: &(usize, usize)| grid.tile(at.0, at.1).kind.is_water();
+                    fields = all.filter(wet).collect();
                 }
                 app.insert_resource(grid)
                     .insert_resource(LightGrid::new(160, 120));
@@ -1610,6 +1628,11 @@ mod tests {
                     *tick += 1;
                     grid.flowing_step(DT, &mut current);
                     if sea {
+                        for &(x, y) in &seeps {
+                            let tile = grid.tile_mut(x, y);
+                            tile.h2s += 0.1 * seep * DT;
+                            tile.h2 += 0.077 * seep * DT;
+                        }
                         return;
                     }
                     each_water(&mut grid, |tile| {
@@ -1647,12 +1670,16 @@ mod tests {
                     },
                 ));
             }
+            println!("sources,{seed},{}", fields.len());
             app.update();
-            if arm == "mixed" {
+            if arm == "mixed" || arm == "random" {
                 let world = app.world_mut();
                 for mut cell in world.query::<&mut Cell>().iter_mut(world) {
                     let mut luck = Luck::new(seed, cell.id, 0, 98);
                     cell.genes.light = (luck.next() * 256.0) as u8;
+                    if arm == "random" {
+                        cell.genes.split = (luck.next() * 256.0) as u8;
+                    }
                 }
             }
             for minute in 0..=minutes {

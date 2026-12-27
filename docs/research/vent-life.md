@@ -76,7 +76,24 @@ So the starting value is not too small. Its sign is wrong for nine cells in ten,
 
 **The sea filled with gas.** Sunny tiles with under 0.1 mg/L of gas fell from about 2,100 to about 500 in three hours. The rest are probably in the sealed waters. A real sea loses sulfide to the air and to dissolved iron.
 
-**Next:** the same seeds with those two ways out. If light users still do not arise, look at how new abilities arise, for instance genes passed between cells, which is common in microbes, before touching any yield.
+## With a way out for sulfide
+
+Sulfide now escapes to the air and binds to iron. Same map without oxygen, closed to arrivals. [Rows](../../experiments/microbes/first-light.csv). Only the first line had its measure fixed beforehand. The others are short looks at four seeds or fewer.
+
+| First cells | Seas, time | What happened |
+|---|---|---|
+| No light genes | 8, 3 hours | **No light users in any,** the same bar as before. Budget for light 0.025 at the end, against 0.017 without the way out. |
+| No light genes, weak seeps on the sunny floor | 2 seeds at two strengths, 1 hour | No light users. Cells did not stay at the seeps. |
+| Random light genes | 4, 5 hours | Light users were 77%, 2%, 0% and 0% of the cells at the end. Water splitting did not evolve. |
+| Random genes for light and water | 4, 1 hour | Cells that split water were 8% in one sea and gone in three. |
+| The same, spread through the water | 4, 1 hour | They were 25%, 11%, 6% and 0%. |
+
+- **Each new way of life starts behind a dip.** A little of it costs more than it earns, for light and again for water.
+- **The open sunlit water stayed nearly empty** even where cells could already split water. By the rules, half a budget of light earns more than upkeep only where light averages above 1, in about the top three meters, and cells swim out of it. I have not tested that explanation.
+- **Oxygen.** At most 90 mg/L times tiles was made in a sea, over 60% of it was usually used at once by the cells themselves, and nothing built up.
+- **Genes passed between cells** would spread an ability and not create the first one, so they are no answer here.
+
+**Next:** find out why light users do not hold the top of the sea, for instance by letting cells float or stay put, as real ones do. Only then does it matter how the first ones arise.
 
 ```sh
 GAS_SEA=1 GAS_MINUTES=180 GAS_SEEDS=1001,1002,1003,1004,1005,1006,1007,1008 \
