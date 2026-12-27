@@ -88,6 +88,14 @@ fn crowd_trial() {
         .resource_mut::<Settings>()
         .simulation
         .population_cap = usize::MAX;
+    // An ocean that has grown for WARM minutes is another load than a new one.
+    // With CROWD=0 nobody is added, so it shows an ocean as it is played.
+    for _ in 0..number("WARM", 0) * 3600 {
+        app.update();
+    }
+    app.world_mut()
+        .resource_mut::<SystemTimings>()
+        .take_accumulated();
     // The step alone, without the drawing systems that run once a frame.
     #[derive(Resource)]
     struct Begun(std::time::Instant);
@@ -116,6 +124,17 @@ fn crowd_trial() {
         );
     }
     let ticks = (seconds * 60) as f64;
+    let world = app.world_mut();
+    let n = world.query::<&Creature>().iter(world).count();
+    println!("count,animals,{n}");
+    let n = world.query::<&Microbe>().iter(world).count();
+    println!("count,microbes,{n}");
+    let n = world.query::<&Plant>().iter(world).count();
+    println!("count,plants,{n}");
+    let n = world.query::<&StemSegment>().iter(world).count();
+    println!("count,stem pieces,{n}");
+    let n = world.query::<&FoodBud>().iter(world).count();
+    println!("count,fruit,{n}");
     let mut timings = app.world_mut().resource_mut::<SystemTimings>();
     let mut costs: Vec<_> = timings.take_accumulated().into_iter().collect();
     costs.sort_by_key(|(_, t)| std::cmp::Reverse(t.sum));

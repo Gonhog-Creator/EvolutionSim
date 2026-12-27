@@ -24,6 +24,9 @@ use crate::world::{ALPHA_THERMAL, CONVECT_DAMPING, DAY_LENGTH, G, TileKind, Worl
 const TILE_METRES: f32 = 0.04 * 20.0 / 14.4;
 /// Ticks between solves. Transport and drift use the latest flow every tick.
 const EVERY: u32 = 6;
+/// Ticks between two rounds of carrying heat and gases along. At the highest speed
+/// water crosses a fifth of a tile meanwhile.
+const CARRY: u32 = 3;
 /// Over-relaxation of the pressure solve.
 const RELAX: f32 = 1.85;
 const SWEEPS: usize = 60;
@@ -402,6 +405,12 @@ impl Currents {
             self.solve(grid, dt * EVERY as f32);
         }
         self.ticks = (self.ticks + 1) % EVERY;
+    }
+
+    /// How many ticks of heat and gases to carry now, if it is time. Never in the
+    /// tick of a solve, which is the longest already.
+    pub(crate) fn carries(&self) -> Option<u32> {
+        (self.ticks % CARRY == CARRY - 1).then_some(CARRY)
     }
 
     /// Speed the tide adds during one solve where it runs at full strength.
@@ -1297,46 +1306,60 @@ mod tests {
     #[test]
     #[ignore = "measurement"]
     fn water_costs() {
-        let mut grid = crate::world_gen::generate_basin(42, 120, 120);
-        let mut flow = Currents::new(true);
-        run(&mut grid, &mut flow, 1200);
-        let mut signals = crate::world::SignalGrid::new(120, 120);
-        for i in 0..200 {
-            signals.emit(i * 37 % 120, i * 53 % 120, 1.0);
-        }
-        let solid: Vec<bool> = grid
-            .export_tiles()
-            .2
-            .iter()
-            .map(|t| t.kind.is_solid())
-            .collect();
-        let dt = DT * EVERY as f32;
-        let time = |name: &str, work: &mut dyn FnMut()| {
-            let mut spent: Vec<_> = (0..2000)
-                .map(|_| {
-                    let t = std::time::Instant::now();
-                    work();
-                    t.elapsed()
-                })
+        use crate::world_gen::Map;
+        let volcano = Map::FirstSea(crate::first_sea::Shape::Volcano);
+        for (name, map) in [("chambers", Map::Chambers), ("volcano", volcano)] {
+            println!("{name}");
+            let w = map.width(120);
+            let mut grid = map.generate(42, w, 120);
+            let mut flow = Currents::new(true).with_tide(true);
+            run(&mut grid, &mut flow, 1200);
+            let mut signals = crate::world::SignalGrid::new(w, 120);
+            for i in 0..200 {
+                signals.emit(i * 37 % w, i * 53 % 120, 1.0);
+            }
+            let solid: Vec<bool> = grid
+                .export_tiles()
+                .2
+                .iter()
+                .map(|t| t.kind.is_solid())
                 .collect();
-            spent.sort();
-            println!("cost,{name},median {:?},p95 {:?}", spent[1000], spent[1900]);
-        };
-        let mut other = flow.clone();
-        time("solve, plain", &mut || other.plain_solve(&grid, dt, false));
-        let mut other = flow.clone();
-        time("solve", &mut || other.solve(&grid, dt));
-        time("tide chart", &mut || {
-            let mut plan = Plan::default();
-            plan.fit(&grid);
-            plan.chart_tide(&grid);
-        });
-        let mut other = flow.clone().with_tide(true);
-        time("solve, tide", &mut || other.solve(&grid, dt));
-        time("signals", &mut || signals.step(&solid));
-        let mut still = grid.clone();
-        time("water, vertical only", &mut || still.physics_step(DT));
-        time("water, flowing", &mut || grid.flowing_step(DT, &mut flow));
+            let dt = DT * EVERY as f32;
+            let time = |name: &str, rounds: usize, work: &mut dyn FnMut()| {
+                let mut spent: Vec<_> = (0..rounds)
+                    .map(|_| {
+                        let t = std::time::Instant::now();
+                        work();
+                        t.elapsed()
+                    })
+                    .collect();
+                spent.sort();
+                println!(
+                    "cost,{name},median {:?},p95 {:?}",
+                    spent[rounds / 2],
+                    spent[rounds * 95 / 100]
+                );
+            };
+            let mut other = flow.clone();
+            time("solve, plain", 400, &mut || {
+                other.plain_solve(&grid, dt, false)
+            });
+            let mut other = flow.clone().with_tide(false);
+            time("solve", 400, &mut || other.solve(&grid, dt));
+            time("tide chart", 5, &mut || {
+                let mut plan = Plan::default();
+                plan.fit(&grid);
+                plan.chart_tide(&grid);
+            });
+            let mut other = flow.clone().with_tide(true);
+            time("solve, tide", 400, &mut || other.solve(&grid, dt));
+            time("signals", 400, &mut || signals.step(&solid));
+            let mut still = grid.clone();
+            time("water, vertical only", 400, &mut || still.physics_step(DT));
+            time("water, flowing", 400, &mut || {
+                grid.flowing_step(DT, &mut flow)
+            });
+        }
     }
 
     /// A closed tank with rock on all sides.

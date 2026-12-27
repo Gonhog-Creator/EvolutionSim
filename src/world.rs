@@ -735,11 +735,25 @@ impl WorldGrid {
         self.measured_step(dt, &mut crate::ledger::Meter::default(), None, false);
     }
 
+    /// Move the water, and every few ticks what it carries. The flow is worked out
+    /// anew only every sixth tick, so carrying in smaller steps gains nothing.
+    fn circulate(
+        &mut self,
+        dt: f32,
+        meter: &mut crate::ledger::Meter,
+        flow: &mut crate::currents::Currents,
+        sealed: bool,
+    ) {
+        flow.step(self, dt);
+        if let Some(ticks) = flow.carries() {
+            self.measured_step(dt * ticks as f32, meter, Some(flow), sealed);
+        }
+    }
+
     /// `physics_step` with water that circulates.
     #[cfg(test)]
     pub(crate) fn flowing_step(&mut self, dt: f32, flow: &mut crate::currents::Currents) {
-        flow.step(self, dt);
-        self.measured_step(dt, &mut crate::ledger::Meter::default(), Some(flow), false);
+        self.circulate(dt, &mut crate::ledger::Meter::default(), flow, false);
     }
 
     /// With `flow`, moving water carries heat and chemicals. Without it, a warm
@@ -1215,6 +1229,16 @@ pub(crate) fn noon_light(grid: &WorldGrid, x: usize, y: usize) -> f32 {
 /// How fast water swallows each color of light, for each half tile.
 const EXTINCTION: [f32; N_SPECTRAL_BANDS] = [0.25, 0.20, 0.15, 0.10, 0.12, 0.18, 0.25, 0.35];
 
+/// Share of each color that is left below this many rows of water.
+fn fade(rows: usize) -> [f32; N_SPECTRAL_BANDS] {
+    EXTINCTION.map(|k| (-k * (rows as f32 * 0.5)).exp())
+}
+
+/// `fade` for every depth of the maps on offer, instead of ten thousand
+/// exponentials each tick.
+static FADED: std::sync::LazyLock<Vec<[f32; N_SPECTRAL_BANDS]>> =
+    std::sync::LazyLock::new(|| (0..256).map(fade).collect());
+
 /// Fill `light_grid` for one moment of the day. Pure, so the renderer can light
 /// a world that has not ticked yet without touching simulation state.
 pub(crate) fn march_light(light_grid: &mut LightGrid, grid: &WorldGrid, elapsed: f32) {
@@ -1263,8 +1287,13 @@ pub(crate) fn march_light(light_grid: &mut LightGrid, grid: &WorldGrid, elapsed:
     // March rays from the top edge downward at the sun angle.
     let dx_per_row = light_dx / light_dy;
 
+    let faded = |rows: usize| match FADED.get(rows) {
+        Some(faded) => *faded,
+        None => fade(rows),
+    };
     for x_start in 0..w {
-        let mut water_depth_traveled: f32 = 0.0;
+        // Rows of water above, half a tile of path each.
+        let mut water: usize = 0;
         let mut cur_x = x_start as f32;
 
         for y in 0..h {
@@ -1284,11 +1313,11 @@ pub(crate) fn march_light(light_grid: &mut LightGrid, grid: &WorldGrid, elapsed:
             if tile.kind == TileKind::Air {
                 level.spectrum = surface_spectrum;
             } else {
+                let left = faded(water);
                 for (i, band) in level.spectrum.bands.iter_mut().enumerate() {
-                    *band =
-                        surface_spectrum.bands[i] * (-EXTINCTION[i] * water_depth_traveled).exp();
+                    *band = surface_spectrum.bands[i] * left[i];
                 }
-                water_depth_traveled += 0.5;
+                water += 1;
             }
 
             cur_x += dx_per_row;
@@ -1746,10 +1775,10 @@ pub(crate) fn step_world_physics(
     let _start = std::time::Instant::now();
     let dt = time.delta_secs();
     let mut currents = currents.filter(|c| c.enabled);
-    if let Some(currents) = &mut currents {
-        currents.step(&grid, dt);
+    match &mut currents {
+        Some(currents) => grid.circulate(dt, &mut meter, currents, budget.real()),
+        None => grid.measured_step(dt, &mut meter, None, budget.real()),
     }
-    grid.measured_step(dt, &mut meter, currents.as_deref(), budget.real());
     timings.record("world_physics", _start.elapsed());
 }
 
@@ -1843,6 +1872,18 @@ mod tests {
             best = best.min(start.elapsed().as_secs_f64() / 0.3);
         }
         println!("water,{best:.4}");
+    }
+
+    #[test]
+    fn light_fades_with_depth_as_the_formula_says() {
+        let mut depth: f32 = 0.0;
+        for rows in 0..300 {
+            let table = FADED.get(rows).copied().unwrap_or_else(|| fade(rows));
+            for (k, left) in EXTINCTION.iter().zip(table) {
+                assert_eq!(left.to_bits(), (-k * depth).exp().to_bits(), "{rows}");
+            }
+            depth += 0.5;
+        }
     }
 
     #[test]

@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/limbs` | CELL-1 is done. Next: ORIGIN-1, then cells for the oxygen ocean | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/all-on` | MAP-1, every rule on in new oceans. Done. Now `agent/sulfide-sink`, then speed | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/mature-speed` | PERF-3, speed of a grown ocean | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -78,6 +78,15 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**27 December 2026, cheaper water and light (PERF-3).**
+
+- **Why.** A grown first sea missed the 1.67 ms a tick that 10 times speed needs. Its water was the largest cost, a quarter of a tick, because it has three times the open sea.
+- **Water.** The flow is worked out every sixth tick, yet heat and gases were carried along on every tick. Now every third, in steps three times as long. Vent gases after 20 minutes agree within 1% in seeds 42 and 7.
+- **Light.** What is left at each depth comes from a table instead of ten thousand exponentials a tick. Bit for bit the same.
+- **Speed.** With 250 animals in the first sea a tick takes 1.84 against 2.07 ms, seeds 7 and 314, two runs each. Seed 42 is unclear: 1.83 twice against 1.70 and 2.05. In the chambers 1.64 against 1.78 ms.
+- **Unchanged.** An ocean without currents ends in exactly the same state.
+- **Open.** Still short of 1.67 ms at 250 animals. The rest is spread thin: brains, corpses, food search, swimming and senses at 70 to 95 µs each, and the pressure solve at about 190.
 
 **27 December 2026, vent sulfide has a way out (OXYGEN-1).**
 
