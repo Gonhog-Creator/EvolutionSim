@@ -90,15 +90,16 @@ Sulfide now escapes to the air and binds to iron. Same map without oxygen, close
 | The same, spread out and without a motor | 4, 1 hour | 0%, 38%, 2% and 35%. |
 | Nothing but light and water splitting, large cells | 4, 1 hour | 0, 33, 27 and 7 cells left. |
 | Nothing but light and water splitting, **small cells** | 4, 1 hour | **500 cells in all four, the cap, and oxygen builds up.** |
+| The same small cells, carried by the currents | 4, 1 hour | 500 cells in all four, with 0.07 to 0.15 mg/L of oxygen. |
 
 - **Each new way of life starts behind a dip.** A little of it costs more than it earns, for light and again for water.
 - **The open sunlit water can feed cells, and light pays enough.** Small cells made only for light and water filled it within 40 minutes. Large ones barely replaced their losses: they take about 250 seconds to double, and an accident takes a cell after 400 on average. Small ones at the surface take about 90, or 1.3 doublings a day.
-- **An idea of mine that was wrong.** I had guessed that cells cannot stay in the light. The small ones stay there without any help. In these trials the currents do not carry cells, so the game itself, where they do, still has to be checked.
+- **An idea of mine that was wrong.** I had guessed that cells cannot stay in the light. The small ones stay there without any help. That holds when the currents carry them too, as in the game, though less oxygen builds up. In the rows above the last one the currents did not carry cells.
 - **Oxygen.** With the small cells the water held 0.17 to 0.22 mg/L after an hour, still rising, against about 10 in today's sea. The cap of 500 cells limited how fast. In the seas where cells had to evolve or began at random, at most 90 mg/L times tiles was made, and nothing built up.
 - **So only the path is missing:** from a cell that lives on gas to a small one that lives on light and water. Three things have to come together, and half of each earns less than none.
 - **Genes passed between cells** would spread an ability and not create the first one, so they are no answer here.
 
-**Next:** the same small cells carried by the currents, and then a path that evolution can walk. How the first ones arise is a choice for the owner.
+**Next:** a path that evolution can walk. How the first ones arise is a choice for the owner.
 
 ## Limits
 

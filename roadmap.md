@@ -83,7 +83,7 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 **27 December 2026, first light needs more than clear water (CELL-2).**
 
 - **Found.** With a way out for sulfide, light users still evolved in none of eight seas. First cells with random light genes keep them, but water splitting does not follow. Random genes for both do not fill the sunlit water either.
-- **It can be filled.** Small cells made only for light and water reached the cap of 500 in four of four seas, and oxygen built up. So yields, light and map are good enough, and only the path there is missing.
+- **It can be filled.** Small cells made only for light and water reached the cap of 500 in four of four seas, and oxygen built up. They also did when the currents carried them. So yields, light and map are good enough, and only the path there is missing.
 - **Meaning.** Nothing that evolved makes lasting oxygen yet, so an ocean without oxygen stays off.
 
 **27 December 2026, cells live on vent hydrogen in the first sea (CELL-2).**

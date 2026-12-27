@@ -1524,11 +1524,12 @@ mod tests {
     /// GAS_SEEP=0.1 lets its sunny floor seep a tenth of a vent's gas a tile.
     /// GAS_SPREAD=1 puts its first cells anywhere in the water, not at vents.
     /// GAS_STILL=1 gives the first cells of the last two arms no motor.
+    /// GAS_DRIFT=1 lets the currents carry the cells, as in the game.
     /// GAS_TOP=18 is the row of the shallowest vent. Water begins at row 10.
-    /// GAS_ARM=all|mixed|random|ideal|unsplit|dark|sealed: nothing withheld, first
-    /// cells with random light genes, the same and random water splitting,
-    /// nothing but small cells that live on light and water, no cell can learn to split water, no light, or
-    /// no gas.
+    /// GAS_ARM=all|mixed|random|ideal|unsplit|dark|sealed: nothing withheld,
+    /// first cells with random light genes, the same and random water
+    /// splitting, nothing but small cells that live on light and water, no
+    /// cell can learn to split water, no light, or no gas.
     #[test]
     #[ignore = "longitudinal chamber, see docs/research/vent-life.md"]
     fn gas_trial() {
@@ -1657,6 +1658,9 @@ mod tests {
                     });
                 },
             );
+            if var("GAS_DRIFT", "0") == "1" {
+                app.add_systems(PostUpdate, crate::currents::drift_system);
+            }
             let (w, h) = if sea {
                 (160.0, 120.0)
             } else {
