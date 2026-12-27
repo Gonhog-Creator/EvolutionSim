@@ -164,6 +164,16 @@ fn life_trial() {
         let world = app.world_mut();
         let mut query = world.query_filtered::<&Lineage, With<Creature>>();
         let roots: Vec<u64> = query.iter(world).map(|l| l.root).collect();
+        let mut plants = BTreeMap::<String, u32>::new();
+        for species in world
+            .query_filtered::<&PlantSpecies, With<RootedPlant>>()
+            .iter(world)
+        {
+            *plants.entry(format!("{species:?}")).or_default() += 1;
+        }
+        for (species, n) in &plants {
+            println!("plants,{seed},{minute},{species},{n}");
+        }
         // Colonies: how many, their largest, and the energy they hold.
         let mut held = BTreeMap::<u64, (u32, f32, u32)>::new();
         let mut cells = world.query::<(&crate::microbes::Cell, &Energy)>();
