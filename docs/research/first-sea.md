@@ -61,7 +61,20 @@ None comes near the cap of 500 animals. With the older microbes on an earlier ma
 
 With animals growing from colonies, seeds 42, 7, 314 and 1001 have 16 points after 8 to 14 minutes and the 40 for two such walls after 25 to 30. After forty minutes they earned 47 to 62, with three or four lasting families, and nothing was opened in these runs. The best hunters got 0 to 23% of their food alive. The prices are a first guess from four oceans.
 
-**What flows through.** Seed 42, five minutes after the slime cavern was opened: its water cooled from 21.0 to 19.8 °C and its oxygen rose from 2.7 to 4.2 mg/L. The same ocean left alone stayed at 21.0 and 2.7. The frozen sea behind its long tunnel changed by 0.2 °C. One seed and five minutes, so nothing yet about life.
+**What flows through.** Seed 42, five minutes after the slime cavern was opened: its water cooled from 21.0 to 19.8 °C and its oxygen rose from 2.7 to 4.2 mg/L. The same ocean left alone stayed at 21.0 and 2.7. The frozen sea behind its long tunnel changed by 0.2 °C.
+
+Four pairs of 30 minutes, slime cavern opened after ten or never (`passages::tests::opening_trial`). Each pair is the same until the wall breaks.
+
+| Seed | Oxygen in the cavern, shut and open | Animals in the cavern | Animals in the whole ocean |
+|---|---|---|---|
+| 42 | 2.7 and 5.9 mg/L | 44 and 44 | 291 and 297 |
+| 7 | 2.7 and 6.1 | 9 and 46 | 438 and 189 |
+| 314 | 2.7 and 7.6 | 10 and 39 | 247 and 478 |
+| 1001 | 2.7 and 7.2 | 78 and 55 | 258 and 195 |
+
+The water changes every time: more oxygen, 2 °C cooler, and vent gas from the sea. Life changes too, but not in one direction, so four pairs cannot say whether opening helps.
+
+**Vent gas has no way out.** With every wall shut, sulfide in the open sea rose in a straight line, from 0.2 mg/L after five minutes to 0.8 to 1.1 after thirty, and the frozen sea with its cold vents did the same. Only plants take any, and only a young ocean lets it escape or react. Real sulfide does not last in water with oxygen.
 
 From then on nature decides. Water, heat and chemicals flow both ways. The slime cavern brings food and foul water, the frozen one cools the sea around its mouth. So each opening is a choice with a price beyond the points, and a mistake is possible.
 

@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/breathing` | BREATH-1, oxygen limits animals. Next: temperature as a cost, then a wide range of cell sizes | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/passages` | MAP-2, walls that break. Next: what moves through them | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/old-gas` | GAS-1, a way out for vent gas in ordinary oceans | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -59,6 +59,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. Open: stalactites and glowferns die out, and kelp lives mostly on chemicals. |
 | MAP-1 | [A first sea](docs/research/first-sea.md) | Built. The volcano with a kelp forest is the default map. |
 | MAP-2 | [Points that open new waters](docs/research/first-sea.md#opening-the-other-waters) | Built. Points from the journal break walls, shut waters are dark. Open: hand test, longer oceans with walls broken, and what the owner thinks of name and prices. |
+| GAS-1 | [Vent gas without a way out](docs/research/first-sea.md#what-a-wall-costs) | Found. In an ordinary ocean sulfide rises for as long as one plays, up to a limit of 10 mg/L. Next: let it react with oxygen as in a young ocean, and see what that does to plants that live on it. |
 | OXYGEN-1 | [An ocean that makes its own oxygen](docs/research/oxygen.md) | Air, vent gases, hydrogen and iron are built and off. The owner chose a map of its own (MAP-1). Cells and breathing follow from the food web agent. |
 | PLANT-3 | Sunlight in the Kelp Forest | Done. Skylights in new oceans. Open: chemicals still feed plants far more than light does. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
