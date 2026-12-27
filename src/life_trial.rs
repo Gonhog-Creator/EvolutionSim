@@ -219,6 +219,11 @@ fn life_trial() {
         };
         println!("flow,{seed},{pool:?},{cause},{amount:.2},{share:.5}");
     }
+    let stats = world.resource::<crate::state::SimStats>();
+    println!(
+        "deaths,{seed},{},{},{}",
+        stats.starvation_deaths, stats.age_deaths, stats.combat_deaths
+    );
     let mut sum = [0u64; 13];
     for r in world.resource::<FamilyAudit>().families.values() {
         for (total, value) in sum.iter_mut().zip([

@@ -11,6 +11,9 @@ Evidence behind the rules of EvolutionSim: what a source says, whether we read i
 | [Stroke limits](stroke-limits.md) | How far one stroke moves the jointed swimmer, compared with a worm and with fish |
 | [Locomotion](locomotion.md) | Swimming from single cells to fish, and the numbers behind the jointed stroke and its price |
 | [Energetics](energetics.md) | What bodies, meals and corpses may hold, and what is still not physical |
+| [Our ocean beside the history of life](history-of-life.md) | What complex cells, many-celled bodies and the Cambrian needed, and what is failing here |
+| [Body plans](body-plans.md) | Links, fins and limbs that evolve |
+| [Carcasses](carcasses.md) | How dead animals sink, rot and get eaten |
 | [Heat-driven currents](currents.md) | How vents move water, measured speeds and cost, and open questions |
 
 Older notes that rest on published work: [origins](../origins.md), [anatomy](../anatomy.md), [cycles](../cycles.md), [vision](../vision.md), [pigmentation](../pigmentation.md) and [scale](../scale.md).

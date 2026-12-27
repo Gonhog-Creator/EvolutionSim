@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/limbs` | JOINT-10, why speed does not pay | `carcass.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/limbs` | PRED-1, hunting by physics | `carcass.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/sunlit-forest` | PLANT-3, sunlight in the Kelp Forest | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -50,6 +50,9 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-8 | [Limbs](docs/research/body-plans.md#limbs) | Any link can grow a pair of limbs, with inherited size, blade, muscle, timing and folding. Best rowers are half as fast as tails and cheaper. In 24 hour-long oceans limbs spread no further than chance, 10 of 24, p 0.54. Open: limbs that touch the floor. |
 | JOINT-9 | [Why longer bodies win](docs/research/body-plans.md#why-do-longer-bodies-win) | Done. Losing a link is ruinous and extra ones cost little, so the average drifts up. |
 | JOINT-10 | Why does speed not pay? | Faster bodies travel no farther and eat no more. Find out what holds them back. |
+| LIFE-1 | [Our ocean beside the history of life](docs/research/history-of-life.md) | Done. Bodies can evolve, but hunting never pays, cells cannot become animals and clumping protects nobody. |
+| PRED-1 | [Hunting by physics](docs/research/history-of-life.md#what-to-repair-in-order) | Next. Health from flesh, mouths that swallow what fits, and a lunge priced on the clock of the body. |
+| ORIGIN-1 | [Animals from their cells](docs/research/history-of-life.md#what-to-repair-in-order) | After MICROBE-3. Newcomers inherit what their cell or colony evolved. |
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
 | PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. Open: stalactites and glowferns die out, and kelp lives mostly on chemicals. |
@@ -103,6 +106,13 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **No spore can germinate.** `spore_drift_system` removes a spore when its lifetime ends. `spore_germination_system` runs right after it and only accepts spores whose lifetime has ended. [The ledger audit](docs/cycles.md) had noted this order without saying what it causes. Every plant food in an ocean therefore comes from founding plants.
 - **Fixing that alone is not enough.** With the removal taken out in a scratch copy, three oceans gained 2, 3 and 2 plants in 20 minutes, and then spores stopped for good. Plants stop reproducing at 90% of their greatest age, at most 12 minutes, but nothing removes them when they reach it. Seedlings also start with a bud paid for by nobody.
 - **Next.** Decide how plants age, die, make room and pay for young. The food web's agent has agreed that the water and visuals agent does this on its own branch. How long plants live is a balance choice for the owner.
+
+**26 December 2026, what early life had that our ocean lacks (LIFE-1).**
+
+- **Found.** Animals killed no other animal in most of 12 half-hour oceans. Among 29,847 random pairs not one hunt pays, even if the prey holds still.
+- **Why it matters.** Predators made algae multicellular in the lab and probably shaped the Cambrian. Without them our bodies have a toolkit and no reason to use it.
+- **Order chosen.** Hunting first, then mouths against colonies, then animals that inherit from their cells. Long runs last, since they only show what the rules allow.
+- **Speed.** Nothing in the game changed.
 
 **26 December 2026, why longer bodies win (JOINT-9).**
 

@@ -110,6 +110,59 @@ mod tests {
     use crate::components::*;
     use crate::ledger::{Ledger, Pool, audit_chamber};
     use crate::sim;
+
+    /// Can a hunt pay? Random adult pairs, a prey that never flees and a hunter
+    /// that never misses. Both kinds of strike land as often as they can.
+    #[test]
+    #[ignore = "measurement"]
+    fn hunt_survey() {
+        use crate::genome::{FoodType, Genome};
+        use rand::{SeedableRng, rngs::StdRng};
+        let animal = |i: u64| Genome::from_rng(&mut StdRng::seed_from_u64(i)).decode();
+        println!("hunt,size_ratio,pairs,can_kill,seconds,strikes,energy_spent,flesh,pays");
+        let mut groups = std::collections::BTreeMap::<u32, Vec<[f32; 5]>>::new();
+        for i in 0..40_000 {
+            let (hunter, prey) = (animal(2 * i), animal(2 * i + 1));
+            if hunter.food_mask & FoodType::Meat.mask() == 0 {
+                continue;
+            }
+            let ratio = hunter.size / prey.size;
+            let bite = (5.0 * hunter.size * ratio.clamp(0.25, 2.0)).min(10.0 * hunter.size);
+            // The rule in `attack_system` and the one driven by the brain.
+            let rates = [1.0 / (hunter.attack_speed + 0.2), 1.0 / hunter.attack_speed];
+            let harm = bite * rates[0] + 3.0 * hunter.attack_power * rates[1];
+            let net = harm - prey.regeneration;
+            let time = prey.max_health / net;
+            let strikes = (rates[0] + rates[1]) * time;
+            let group = [0.5, 1.0, 2.0, 4.0].iter().filter(|r| ratio >= **r).count();
+            groups.entry(group as u32).or_default().push([
+                f32::from(u8::from(net > 0.0)),
+                time,
+                strikes,
+                strikes * STRIKE * hunter.size.powf(1.5),
+                ADULT_TISSUE * prey.size.powf(0.75) * FLESH_ABSORBED,
+            ]);
+        }
+        for (group, pairs) in groups {
+            let kills: Vec<_> = pairs.iter().filter(|p| p[0] > 0.0).collect();
+            let middle = |k: usize| {
+                let mut all: Vec<f32> = kills.iter().map(|p| p[k]).collect();
+                all.sort_by(f32::total_cmp);
+                all.get(all.len() / 2).copied().unwrap_or(f32::NAN)
+            };
+            let name = ["under 0.5", "0.5 to 1", "1 to 2", "2 to 4", "over 4"][group as usize];
+            let paid = kills.iter().filter(|p| p[4] > p[3]).count();
+            println!(
+                "hunt,{name},{},{:.2},{:.0},{:.0},{:.0},{:.1},{paid}",
+                pairs.len(),
+                kills.len() as f32 / pairs.len() as f32,
+                middle(1),
+                middle(2),
+                middle(3),
+                middle(4)
+            );
+        }
+    }
     use rand::SeedableRng;
     use rand::rngs::StdRng;
 
