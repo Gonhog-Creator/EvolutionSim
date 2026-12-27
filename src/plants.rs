@@ -4886,6 +4886,18 @@ mod tests {
                 "forest,{seed},{minute},{},{},{},{},{spores},{fruit:.0},{animals},{microbes},{spent:.3}",
                 n[0], n[1], n[2], n[3]
             );
+            let s = world.resource::<crate::state::SimStats>();
+            println!(
+                "lives,{seed},{minute},born {},arrived {},starved {},old {},killed {},ate food {:.0} meat {:.0} microbes {:.0}",
+                s.births,
+                s.biogenesis,
+                s.starvation_deaths,
+                s.age_deaths,
+                s.combat_deaths,
+                s.food_eaten,
+                s.meat_eaten,
+                s.nutrients_eaten
+            );
         }
         for ((pool, cause), sum) in &app.world().resource::<Ledger>().totals {
             if matches!(pool, Spores | Bud) || *cause == "plant remains" {

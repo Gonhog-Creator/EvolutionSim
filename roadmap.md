@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/limbs` | CELL-1 is done. Next: ORIGIN-1, then cells for the oxygen ocean | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/vent-hydrogen` | MAP-1 is done. OXYGEN-1 on it | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/all-on` | MAP-1, every rule on in new oceans. Next: vent sulfide needs a way out, then speed | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -56,7 +56,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
 | PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. Open: stalactites and glowferns die out, and kelp lives mostly on chemicals. |
-| MAP-1 | [A first sea](docs/research/first-sea.md) | Built, in the New Ocean screen. Open: which of three shapes to keep, for the owner. |
+| MAP-1 | [A first sea](docs/research/first-sea.md) | Built. The volcano with a kelp forest is the default map. |
 | MAP-2 | [Points that open new waters](docs/research/first-sea.md#opening-the-other-waters) | Proposal. Open: the owner decides on names, prices and what is hidden. Needs a record of cell families. |
 | OXYGEN-1 | [An ocean that makes its own oxygen](docs/research/oxygen.md) | Air, vent gases, hydrogen and iron are built and off. The owner chose a map of its own (MAP-1). Cells and breathing follow from the food web agent. |
 | PLANT-3 | Sunlight in the Kelp Forest | Done. Skylights in new oceans. Open: chemicals still feed plants far more than light does. |
@@ -78,6 +78,15 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**27 December 2026, every finished rule is on (MAP-1).**
+
+- **Why.** The owner asked why things are built to stay off. A rule starts off so that oceans with and without it can be compared. Once it passes, new oceans should have it.
+- **What changed.** A new ocean starts as the volcano with jointed swimmers, real energy, currents, tides, heritable microbes, colonies and cells eating cells. The boxes are under Advanced rules. Defaults in code and tests stay as they were.
+- **Kelp in the open.** The first sea now has a kelp forest on a sunlit shelf beside the volcano, in the same water.
+- **Found.** After 40 minutes seeds 42, 7 and 314 hold 342, 212 and 259 animals, clear of the cap, and 31, 31 and 24 kelp. [Numbers](docs/research/first-sea.md#forty-minutes-with-every-rule-on).
+- **Speed.** Alone on the machine, seed 42 takes 2.5 ms a tick after 14 minutes with every rule, and 2.75 without the three microbe rules. **Both are too slow for 10 times speed, which needs 1.67.** That is the next work on speed.
+- **Still off.** An ocean without oxygen, because nothing makes oxygen yet.
 
 **27 December 2026, vents breathe hydrogen in a young ocean (OXYGEN-1).**
 

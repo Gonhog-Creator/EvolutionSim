@@ -1,22 +1,36 @@
 # A first sea, and waters to open
 
-**MAP-1, map built. MAP-2, points and passages, is a proposal.** The owner's idea: begin in one large open sea, and unlock new areas with points gathered over time. A young ocean needs such a map too, because [vents and sunlight never meet](oxygen.md#what-our-oceans-do-today) on the others.
+**MAP-1, map built and the default. MAP-2, points and passages, is a proposal.** The owner's idea: begin in one large open sea, and unlock new areas with points gathered over time. A young ocean needs such a map too, because [vents and sunlight never meet](oxygen.md#what-our-oceans-do-today) on the others.
 
 ## The map
 
-One large open sea takes up most of the water. Hot vents climb from the dark into the light, and seven other waters lie sealed in rock around it: kelp and coral lagoons under the sky, and frozen, salt, fossil, abyssal and slime caverns below. The map is a third wider than high. Built in `src/first_sea.rs`, chosen under **Map** in the New Ocean screen. Three shapes to compare:
+One large open sea takes up most of the water. Hot vents climb from the dark into the light, and beside them a kelp forest grows on a sunlit shelf. Six other waters lie sealed in rock around it: a coral lagoon under the sky, and frozen, salt, fossil, abyssal and slime caverns below. The map is a third wider than high. Built in `src/first_sea.rs`, chosen under **Map** in the New Ocean screen. Three shapes to compare:
 
 | Shape | Idea | Hot vents | With bright light at noon | Nearly dark |
 |---|---|---:|---:|---:|
-| **Volcano**, recommended | One peak from the deep plain to just under the surface, with its magma pipe in view | 28 to 41 | 6 to 12 | 9 to 17 |
-| Terraces | A beach steps down to a deep vent field | 20 to 27 | 0 | 13 to 23 |
-| Chimneys | Four thin towers of different heights | 75 to 101 | 3 to 9 | 46 to 73 |
+| **Volcano**, the default | One peak from the deep plain to just under the surface, with its magma pipe in view | 28 to 36 | 6 to 11 | 10 to 16 |
+| Terraces | A beach steps down to a deep vent field | 17 to 25 | 0 | 10 to 22 |
+| Chimneys | Four thin towers of different heights | 79 to 102 | 5 to 7 | 46 to 72 |
 
 Counts from seeds 42, 7, 314, 5, 99, 777, 1001 and 2026 at 160 by 120 tiles (`first_sea::tests::sea_report`). Bright means over 1 of at most 8, nearly dark under 0.2.
 
 **Why a volcano.** A flat world has no sideways, so distance has to be told by height. A single flank then shows the whole story at a glance: gas at the foot, light at the top, and every step between them on the way. Light with hydrogen sulfide can evolve only where the two overlap, and here they do.
 
-A test checks 72 maps, every shape at every size and eight seeds: all vents open into the one sea, some deep and, on the volcano, some lit, and all seven other waters are sealed, whole and apart.
+A test checks 72 maps, every shape at every size and eight seeds: all vents open into the one sea, some deep and, on the volcano, some lit, over three quarters of the forest floor in sunlight, and all six other waters are sealed, whole and apart.
+
+### Forty minutes with every rule on
+
+Jointed swimmers, real energy, currents, tides, heritable microbes, colonies and cells eating cells, all together on the volcano. Ledgers balance on every tick.
+
+| Seed | Animals at 40 minutes | Highest | Kelp, start to end | Tubeworms |
+|---|---:|---:|---:|---:|
+| 42 | 342 | 344 | 35 to 31 | 9 to 34 |
+| 7 | 212 | 245 | 34 to 31 | 12 to 26 |
+| 314 | 259 | 268 | 38 to 24 | 16 to 48 |
+
+None comes near the cap of 500 animals. With the older microbes on an earlier map without the open forest, all three reached 500, one stayed there, and kelp fell to 2 and 3 plants in two of them. Map and microbes changed together, so this does not say which one helped.
+
+**Heritable microbes feed fewer animals.** In four paired oceans of 12 minutes animals took 18,000 to 29,000 units of energy from microbes, against 39,000 to 57,000. The older microbes grow without paying for it. Stalactites die out as before.
 
 ## Opening the other waters
 
@@ -39,13 +53,13 @@ The journal already saves firsts and generation records, and families keep their
 ### What to be careful about
 
 - **An empty start.** The first sea has to be a good game before anything opens. It should take a first point within minutes.
-- **Paying for luck.** A first kill happens in every trial ocean. A family that lives mostly on flesh over several generations is a sign of a real hunter.
+- **Paying for luck.** A first kill happens in every trial ocean. A family several generations deep that gets a quarter of its food by hunting would be a real first: the food web agent saw 17% at most in five oceans. The quarter is a suggestion.
 - **Rich get richer.** Each opened water brings new firsts. Prices have to rise faster than they do.
 - **Free digging.** The tile editor can already paint any rock away. With points it belongs to a sandbox mode, and an ocean says which of the two it is.
 
 ### What the owner decides
 
-1. Which shape to keep, or all three.
+1. Whether the terraces and chimneys stay as extras. The volcano is the first map.
 2. The name: genetic points, discovery points, or another.
 3. Whether the locked waters are visible from the start or hidden until opened. Proposed: a dark outline, so there is something to wonder about.
 4. Whether the player picks the wall to break or only the water to open. Proposed: the wall, because where it opens changes what flows in.

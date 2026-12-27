@@ -1,5 +1,5 @@
 //! One large open sea to begin in, where hot vents climb from the dark into
-//! sunlit water. Around it lie smaller waters behind rock, each a world of its
+//! sunlit water, beside a kelp forest on a sunlit shelf. Around it lie smaller waters behind rock, each a world of its
 //! own that can be opened later. The other maps grow sealed chambers instead,
 //! and no vent there ever opens into the light.
 use bevy::prelude::*;
@@ -32,25 +32,28 @@ impl Shape {
             let t = ((u - a) / (b - a)).clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
         };
-        match self {
+        let deep = match self {
             Shape::Volcano => {
-                let bowl = 0.10 + 0.64 * ramp(0.20, 0.32) - 0.50 * ramp(0.80, 0.86);
+                let bowl = 0.18 + 0.56 * ramp(FOREST, 0.37) - 0.50 * ramp(0.83, 0.88);
                 // Steep at the top and flat at the foot, like real ones.
                 let from_rim = ((u - VOLCANO).abs() - 0.02).max(0.0);
                 bowl.min(0.10 + 0.70 * (1.0 - (-from_rim / 0.075).exp()))
             }
             Shape::Terraces => {
-                0.09 + 0.17 * ramp(0.28, 0.32) + 0.22 * ramp(0.43, 0.48) + 0.26 * ramp(0.60, 0.65)
+                0.18 + 0.12 * ramp(FOREST, 0.32) + 0.18 * ramp(0.43, 0.48) + 0.26 * ramp(0.60, 0.65)
                     - 0.50 * ramp(0.82, 0.87)
             }
             Shape::Chimneys => {
-                let bowl = 0.10 + 0.62 * (ramp(0.19, 0.30) - ramp(0.76, 0.86));
+                let bowl = 0.18 + 0.54 * ramp(FOREST, 0.35) - 0.62 * ramp(0.78, 0.87);
                 let tower = |(at, top, half): (f32, f32, f32)| {
                     top + 14.0 * ((u - at).abs() - half).max(0.0)
                 };
                 TOWERS.into_iter().map(tower).fold(bowl, f32::min)
             }
-        }
+        };
+        // Stacks of rock on the shelf give kelp more to hold on to.
+        let stack = |(at, top): (f32, f32)| top + 9.0 * ((u - at).abs() - 0.008).max(0.0);
+        STACKS.into_iter().map(stack).fold(deep, f32::min)
     }
 
     /// Whether hot rock lies under the floor at `u`.
@@ -77,11 +80,15 @@ impl Shape {
     }
 }
 
+/// The sunlit shelf with the kelp forest ends here. The deep begins beside it.
+const FOREST: f32 = 0.28;
+/// Middle and depth of the top of the rocks on the shelf.
+const STACKS: [(f32, f32); 3] = [(0.065, 0.07), (0.145, 0.10), (0.225, 0.08)];
 /// Where the volcano stands.
-const VOLCANO: f32 = 0.62;
+const VOLCANO: f32 = 0.64;
 /// Middle, depth of the top, and half the width of each chimney.
 const TOWERS: [(f32, f32, f32); 4] = [
-    (0.36, 0.40, 0.012),
+    (0.38, 0.40, 0.012),
     (0.47, 0.13, 0.020),
     (0.58, 0.50, 0.010),
     (0.68, 0.27, 0.016),
@@ -94,9 +101,8 @@ struct Pocket {
     half: Vec2,
 }
 
-/// Two lagoons under the open sky, and five caverns below the sea.
-const POCKETS: [Pocket; 7] = [
-    pocket(Biome::KelpForest, 0.09, 0.13, 0.062, 0.17),
+/// A lagoon under the open sky, and five caverns below the sea.
+const POCKETS: [Pocket; 6] = [
     pocket(Biome::CoralReef, 0.93, 0.10, 0.045, 0.13),
     pocket(Biome::FrozenSea, 0.12, 0.54, 0.085, 0.12),
     pocket(Biome::SaltFlats, 0.13, 0.87, 0.09, 0.075),
@@ -187,6 +193,7 @@ pub(crate) fn generate(grid: &mut WorldGrid, shape: Shape, seed: u64) {
         let is_hot = shape.hot(u) && outside > LINING;
         tile.biome = match () {
             _ if outside < LINING => behind,
+            _ if u + rough * 0.004 < FOREST && v < 0.34 => Biome::KelpForest,
             _ if v < 0.22 => Biome::SunlitShallows,
             _ => Biome::OpenOcean,
         };
@@ -202,7 +209,11 @@ pub(crate) fn generate(grid: &mut WorldGrid, shape: Shape, seed: u64) {
         } else if is_hot && below < 14.0 {
             TileKind::Basalt
         } else if below < LINING + rough && outside > WALL + LINING {
-            TileKind::Sand
+            if tile.biome == Biome::KelpForest {
+                lining[(pick * lining.len() as f32) as usize % lining.len()]
+            } else {
+                TileKind::Sand
+            }
         } else {
             TileKind::Stone
         };
@@ -345,6 +356,7 @@ mod tests {
                 let place = format!("{shape:?} {seed} {h}: {sizes:?}");
                 let sea = (0..sizes.len()).max_by_key(|i| sizes[*i]).unwrap();
                 assert!(sizes[sea] * 2 > sizes.iter().sum(), "{place}");
+                let lit = |i: &usize| crate::world::noon_light(&grid, i % w, i / w);
                 // Every other water is one whole pocket of its own kind.
                 assert_eq!(sizes.len(), POCKETS.len() + 1, "{place}");
                 for pocket in &POCKETS {
@@ -354,16 +366,22 @@ mod tests {
                         .collect();
                     assert!(homes.len() == 1 && !homes.contains(&sea), "{place}");
                 }
+                let floor: Vec<usize> = (0..tiles.len() - w)
+                    .filter(|i| tiles[*i].biome == Biome::KelpForest && of[*i].is_some())
+                    .filter(|i| tiles[i + w].kind.is_solid())
+                    .collect();
+                assert!(floor.iter().all(|i| of[*i] == Some(sea)), "{place}");
+                let sunny = floor.iter().filter(|i| lit(i) > 0.4).count();
+                assert!(sunny * 4 > floor.len() * 3, "{place}: {sunny} sunny");
                 let vents: Vec<usize> = (0..tiles.len())
                     .filter(|i| tiles[*i].terrain_flags & (flags::VENT | flags::HOT_VENT) != 0)
                     .filter(|i| tiles[*i].h2s > 2.0)
                     .collect();
                 assert!(vents.iter().all(|i| of[*i] == Some(sea)), "{place}");
-                let light = |i: &usize| crate::world::noon_light(&grid, i % w, i / w);
-                let dark = vents.iter().filter(|i| light(i) < 0.4).count();
+                let dark = vents.iter().filter(|i| lit(i) < 0.4).count();
                 assert!(dark >= 3, "{place}: {dark} dark");
                 if shape == Shape::Volcano {
-                    let lit = vents.iter().filter(|i| light(i) > 1.0).count();
+                    let lit = vents.iter().filter(|i| lit(i) > 1.0).count();
                     assert!(lit >= 2, "{place}: {lit} lit");
                 }
             }

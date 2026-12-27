@@ -292,14 +292,9 @@ impl WorldSizePreset {
 /// The places a new ocean can be, with what to expect there.
 const MAPS: [(Map, &str, &str); 4] = [
     (
-        Map::Chambers,
-        "Chambers",
-        "Ten habitats, each in its own chamber of rock.",
-    ),
-    (
         Map::FirstSea(Shape::Volcano),
         "First sea: Volcano",
-        "One large open sea. Vents climb a volcano from the dark into sunlight. Other waters lie behind rock.",
+        "One large open sea. Vents climb a volcano from the dark into sunlight, beside a kelp forest. Other waters lie behind rock.",
     ),
     (
         Map::FirstSea(Shape::Terraces),
@@ -310,6 +305,11 @@ const MAPS: [(Map, &str, &str); 4] = [
         Map::FirstSea(Shape::Chimneys),
         "First sea: Chimneys",
         "One large open sea with thin vent towers. The tallest reaches sunlight.",
+    ),
+    (
+        Map::Chambers,
+        "Chambers",
+        "Ten habitats, each in its own chamber of rock.",
     ),
 ];
 
@@ -334,19 +334,19 @@ pub struct Survey {
     )>,
 }
 
-/// Currents start ticked, because plants fade in still water.
+/// A new ocean has every finished rule, in the sea made for beginners.
 impl Default for Survey {
     fn default() -> Self {
         Self {
-            map: default(),
+            map: Map::FirstSea(Shape::Volcano),
             size: default(),
-            jointed: false,
-            real_energy: false,
+            jointed: true,
+            real_energy: true,
             currents: true,
             tide: true,
-            microbes: false,
-            colonies: false,
-            engulfing: false,
+            microbes: true,
+            colonies: true,
+            engulfing: true,
             layer: 0,
             preview: None,
         }
@@ -483,19 +483,20 @@ fn draw_survey(
                     );
                 }
                 ui.add_space(16.);
-                ui.strong("Experiments");
-                ui.checkbox(&mut survey.jointed, "Jointed swimmers (experimental)")
+                egui::CollapsingHeader::new("Advanced rules").show(ui, |ui| {
+                ui.weak("All on. Untick a rule to see an ocean without it.");
+                ui.checkbox(&mut survey.jointed, "Jointed swimmers")
                     .on_hover_text("Brains pull muscles on a three-part body, and water resistance moves it. Cannot be changed after the ocean is created.");
-                ui.checkbox(&mut survey.real_energy, "Real energy budget (experimental)")
+                ui.checkbox(&mut survey.real_energy, "Real energy budget")
                     .on_hover_text("Bodies are built from food, and a corpse holds what the animal was made of. Eating never yields more than was eaten. Cannot be changed after the ocean is created.");
-                ui.checkbox(&mut survey.currents, "Heat-driven currents (experimental)")
+                ui.checkbox(&mut survey.currents, "Heat-driven currents")
                     .on_hover_text("Hot vents push warm water up and draw cool water in. The flow carries heat, gases, nutrients and anything afloat. Without it, vents feed few plants. Cannot be changed after the ocean is created.");
                 ui.add_enabled(
                     survey.currents,
                     egui::Checkbox::new(&mut survey.tide, "Tides"),
                 )
                 .on_hover_text("Seas open to the sky slide back and forth, twice a day. Water sealed in rock stays still until something digs it open.");
-                ui.checkbox(&mut survey.microbes, "Heritable microbes (experimental)")
+                ui.checkbox(&mut survey.microbes, "Heritable microbes")
                     .on_hover_text("Microbes have genes, pay for what they build, and can evolve to swim. Animals still start with random genes. Cannot be changed after the ocean is created.");
                 ui.add_enabled(
                     survey.microbes,
@@ -507,6 +508,7 @@ fn draw_survey(
                     egui::Checkbox::new(&mut survey.engulfing, "Microbes can eat each other"),
                 )
                 .on_hover_text("An inherited trait builds a mouth. A cell then takes in any other cell or colony it touches that is smaller than itself.");
+                });
                 ui.add_space(20.);
                 ui.label("Hover over the survey to inspect a tile. The world starts paused.");
                 ui.add_space(12.);
