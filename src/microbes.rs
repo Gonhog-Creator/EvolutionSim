@@ -1523,9 +1523,11 @@ mod tests {
     /// oxygen and with hydrogen from its vents.
     /// GAS_SEEP=0.1 lets its sunny floor seep a tenth of a vent's gas a tile.
     /// GAS_SPREAD=1 puts its first cells anywhere in the water, not at vents.
+    /// GAS_STILL=1 gives the first cells of the last two arms no motor.
     /// GAS_TOP=18 is the row of the shallowest vent. Water begins at row 10.
-    /// GAS_ARM=all|mixed|random|unsplit|dark|sealed: nothing withheld, first
-    /// cells with random light genes, the same and random water splitting, no cell can learn to split water, no light, or
+    /// GAS_ARM=all|mixed|random|ideal|unsplit|dark|sealed: nothing withheld, first
+    /// cells with random light genes, the same and random water splitting,
+    /// nothing but small cells that live on light and water, no cell can learn to split water, no light, or
     /// no gas.
     #[test]
     #[ignore = "longitudinal chamber, see docs/research/vent-life.md"]
@@ -1536,6 +1538,7 @@ mod tests {
         let top: usize = var("GAS_TOP", "18").parse().unwrap();
         // The first sea: a volcano that climbs into the light, with hydrogen.
         let sea = var("GAS_SEA", "0") == "1";
+        let still = var("GAS_STILL", "0") == "1";
         // Gas from each tile of sunny floor, as a share of a vent's.
         let seep: f32 = var("GAS_SEEP", "0").parse().unwrap();
         // Gas from each vent, as a multiple of what `world.rs` gives.
@@ -1543,7 +1546,12 @@ mod tests {
         // The vents ran long before the first cell.
         let old: f32 = var("GAS_START", "5").parse().unwrap();
         let arm = var("GAS_ARM", "all");
-        assert!(["all", "mixed", "random", "unsplit", "dark", "sealed"].contains(&arm.as_str()));
+        assert!(
+            [
+                "all", "mixed", "random", "ideal", "unsplit", "dark", "sealed"
+            ]
+            .contains(&arm.as_str())
+        );
         println!("step,seed,cells,pays,light_per_share,income,mean_gain,tenth,ninetieth");
         println!(
             "gas,arm,seed,minute,cells,roots,generation,light,vent,split,light_users,splitters,deep,oxygen,sulfide,made,used,taken,starved,accidents,refused,hydrogen,eaten,sunny,poor,up"
@@ -1672,11 +1680,22 @@ mod tests {
             }
             println!("sources,{seed},{}", fields.len());
             app.update();
-            if arm == "mixed" || arm == "random" {
+            if ["mixed", "random", "ideal"].contains(&arm.as_str()) {
                 let world = app.world_mut();
                 for mut cell in world.query::<&mut Cell>().iter_mut(world) {
                     let mut luck = Luck::new(seed, cell.id, 0, 98);
                     cell.genes.light = (luck.next() * 256.0) as u8;
+                    if arm == "ideal" {
+                        cell.genes = Genes {
+                            split: 255,
+                            divide: 0,
+                            ..genes(255, 0, 0, 0)
+                        };
+                        continue;
+                    }
+                    if still {
+                        cell.genes.motor = 0;
+                    }
                     if arm == "random" {
                         cell.genes.split = (luck.next() * 256.0) as u8;
                     }

@@ -87,24 +87,22 @@ Sulfide now escapes to the air and binds to iron. Same map without oxygen, close
 | Random light genes | 4, 5 hours | Light users were 77%, 2%, 0% and 0% of the cells at the end. Water splitting did not evolve. |
 | Random genes for light and water | 4, 1 hour | Cells that split water were 8% in one sea and gone in three. |
 | The same, spread through the water | 4, 1 hour | They were 25%, 11%, 6% and 0%. |
+| The same, spread out and without a motor | 4, 1 hour | 0%, 38%, 2% and 35%. |
+| Nothing but light and water splitting, large cells | 4, 1 hour | 0, 33, 27 and 7 cells left. |
+| Nothing but light and water splitting, **small cells** | 4, 1 hour | **500 cells in all four, the cap, and oxygen builds up.** |
 
 - **Each new way of life starts behind a dip.** A little of it costs more than it earns, for light and again for water.
-- **The open sunlit water stayed nearly empty** even where cells could already split water. By the rules, half a budget of light earns more than upkeep only where light averages above 1, in about the top three meters, and cells swim out of it. I have not tested that explanation.
-- **Oxygen.** At most 90 mg/L times tiles was made in a sea, over 60% of it was usually used at once by the cells themselves, and nothing built up.
+- **The open sunlit water can feed cells, and light pays enough.** Small cells made only for light and water filled it within 40 minutes. Large ones barely replaced their losses: they take about 250 seconds to double, and an accident takes a cell after 400 on average. Small ones at the surface take about 90, or 1.3 doublings a day.
+- **An idea of mine that was wrong.** I had guessed that cells cannot stay in the light. The small ones stay there without any help. In these trials the currents do not carry cells, so the game itself, where they do, still has to be checked.
+- **Oxygen.** With the small cells the water held 0.17 to 0.22 mg/L after an hour, still rising, against about 10 in today's sea. The cap of 500 cells limited how fast. In the seas where cells had to evolve or began at random, at most 90 mg/L times tiles was made, and nothing built up.
+- **So only the path is missing:** from a cell that lives on gas to a small one that lives on light and water. Three things have to come together, and half of each earns less than none.
 - **Genes passed between cells** would spread an ability and not create the first one, so they are no answer here.
 
-**Next:** find out why light users do not hold the top of the sea, for instance by letting cells float or stay put, as real ones do. Only then does it matter how the first ones arise.
-
-```sh
-GAS_SEA=1 GAS_MINUTES=180 GAS_SEEDS=1001,1002,1003,1004,1005,1006,1007,1008 \
-  cargo test --release --lib gas_trial -- --ignored --nocapture
-```
-
-**Speed.** Before hydrogen, 500 cells take 38 to 61 µs a tick without the rule and 45 to 60 µs with it. Nothing changes where it is off.
+**Next:** the same small cells carried by the currents, and then a path that evolution can walk. How the first ones arise is a choice for the owner.
 
 ## Limits
 
-- Splitting water has only been tested in a single tile. No trial ocean has kept any oxygen yet.
+- Oxygen has built up only where every first cell was made for light and water. It has never followed from evolution.
 
 - Water splitting is a slope here: a cell can be 10% good at it. In reality it needed two linked light reactions and a new enzyme, and may have been a rare accident.
 - Cells that swallow others do not use oxygen for it yet. Oxygen harms no one yet. Animals do not breathe by these rules.
