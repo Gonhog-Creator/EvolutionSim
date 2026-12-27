@@ -1380,6 +1380,9 @@ mod tests {
             time("water, flowing", 400, &mut || {
                 grid.flowing_step(DT, &mut flow)
             });
+            time("water, flowing, gas breaks down", 400, &mut || {
+                grid.burning_step(DT, &mut flow)
+            });
         }
     }
 

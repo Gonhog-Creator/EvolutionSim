@@ -821,7 +821,8 @@ fn draw_families(
         });
         if let Some((kind, biome)) = family.origin {
             ui.label(format!(
-                "{kind:?} · {biome:?} · began at {:.0}s",
+                "{kind:?} · {} · began at {:.0}s",
+                biome.name(),
                 family.started
             ));
         } else {
@@ -831,6 +832,17 @@ fn draw_families(
             "Peak {} · All members {} · Deepest generation {}",
             family.peak, family.total, family.depth
         ));
+        if let Some((cell, generation)) = family.cell {
+            ui.label(format!(
+                "Grew from generation {generation} of cell family #{cell}"
+            ));
+        }
+        if let Some([grazed, dead, hunted]) = family.diet() {
+            ui.label(format!(
+                "Food {grazed}% grazed · {dead}% found dead · {hunted}% hunted"
+            ))
+            .on_hover_text("What all members together have eaten. What a hunter comes back to after the kill counts as found dead.");
+        }
         if let Some(end) = family.ended {
             ui.label(format!("Extinct at {end:.0}s"));
         }

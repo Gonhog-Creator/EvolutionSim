@@ -756,6 +756,12 @@ impl WorldGrid {
         self.circulate(dt, &mut crate::ledger::Meter::default(), flow, false);
     }
 
+    /// The same with a real energy budget, where vent gases break down.
+    #[cfg(test)]
+    pub(crate) fn burning_step(&mut self, dt: f32, flow: &mut crate::currents::Currents) {
+        self.circulate(dt, &mut crate::ledger::Meter::default(), flow, true);
+    }
+
     /// With `flow`, moving water carries heat and chemicals. Without it, a warm
     /// tile only exchanges with the tiles directly above and below.
     ///
@@ -775,6 +781,9 @@ impl WorldGrid {
         let h = self.height;
         // A young ocean keeps its own account of oxygen, so none may seep away.
         let young = self.young.is_some();
+        // Only oceans with a real energy budget let oxygen break down vent
+        // gases. A young ocean does so by itself.
+        let burning = sealed && !young;
         let sealed = sealed || young;
         let dx2 = DX * DX;
         let inv_dx = 1.0 / DX;
@@ -948,6 +957,11 @@ impl WorldGrid {
                 let new_co2 = (new_co2 + dt * 0.3 * (h2s_emission + ch4_emission)).clamp(0.0, 5.0);
                 let new_h2s = (new_h2s + dt * h2s_emission).clamp(0.0, 10.0);
                 let new_ch4 = (new_ch4 + dt * ch4_emission).clamp(0.0, 10.0);
+                let [new_h2s, new_ch4, new_co2] = if burning && tiles[i].kind.is_water() {
+                    crate::young_ocean::burn([new_h2s, new_ch4, new_co2], new_o2, dt)
+                } else {
+                    [new_h2s, new_ch4, new_co2]
+                };
 
                 // ---- Dynamic pressure ----
                 let rho_local = RHO_WATER * (1.0 - ALPHA_THERMAL * (tt - 4.0));

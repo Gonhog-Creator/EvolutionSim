@@ -12,6 +12,10 @@ const EVERY: u32 = 6;
 /// Share of a gas that one mg/L of oxygen uses up each second. An assumption. It
 /// makes the two disappear within a minute of meeting, half a day here.
 const REACTION: f32 = 0.01;
+/// The same in an ocean with today's air, whose water holds hardly any iron to
+/// speed it up. Sulfide halves in 50 hours at 25 °C (Millero and others 1987), or
+/// 250 seconds here, at about 7 mg/L of oxygen.
+const CALM_REACTION: f32 = 0.0004;
 /// Oxygen used up by each mg of hydrogen sulfide, methane and dissolved iron.
 /// Two molecules of oxygen for each of the gases, one for four atoms of iron.
 const NEED: [f32; 3] = [1.88, 4.0, 0.143];
@@ -56,6 +60,23 @@ pub struct Sulfide {
     pub escaped: f64,
     /// Bound to iron.
     pub sunk: f64,
+}
+
+/// Let oxygen break down vent gases for `dt` seconds in one tile of an ocean with
+/// today's air. Takes hydrogen sulfide, methane and carbon dioxide, and returns
+/// what they become.
+///
+/// The oxygen is not taken from the water. The map is a small slice of a sea, with
+/// far more vents for its water than a real one, and charging for them empties the
+/// sea of oxygen within hours. See `docs/research/first-sea.md`.
+#[inline]
+pub(crate) fn burn([sulfide, methane, carbon]: [f32; 3], oxygen: f32, dt: f32) -> [f32; 3] {
+    let met = (CALM_REACTION * oxygen * dt).clamp(0.0, 1.0);
+    [
+        sulfide * (1.0 - met),
+        methane * (1.0 - met),
+        (carbon + methane * met * BURNT).min(5.0),
+    ]
 }
 
 /// World rule. Absent in every ocean that has today's air.
@@ -189,6 +210,24 @@ mod tests {
     use crate::world::WorldGrid;
 
     const DT: f32 = 1.0 / 60.0;
+
+    #[test]
+    fn oxygen_burns_vent_gas_at_the_measured_pace() {
+        // Sulfide halves in 50 hours of a 24-hour day, 250 seconds of ours.
+        let mut water = [1.0, 0.0, 0.4];
+        for _ in 0..250 {
+            water = burn(water, 7.0, 1.0);
+        }
+        assert!((water[0] - 0.5).abs() < 0.02, "{water:?}");
+        assert_eq!(water[2], 0.4);
+
+        // Methane leaves carbon dioxide, and nothing burns without oxygen.
+        let after = burn([1.0, 0.5, 0.4], 7.0, 10.0);
+        assert!(after[1] < 0.5);
+        assert!((after[2] - 0.4 - (0.5 - after[1]) * BURNT).abs() < 1e-6);
+        assert_eq!(burn([3.0, 3.0, 0.4], 0.0, 60.0), [3.0, 3.0, 0.4]);
+        assert_eq!(burn([3.0, 0.0, 0.4], 10.0, 1e5)[0], 0.0);
+    }
 
     /// Run a young ocean in which sunlit water gains oxygen, `made` mg/L a second.
     fn run(grid: &mut WorldGrid, flow: &mut Currents, made: f32, seconds: usize) -> f64 {

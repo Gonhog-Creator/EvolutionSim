@@ -133,6 +133,18 @@ fn energy_sources(p: &crate::genome::PlantPhenotype, light: f32, h2s: f32, ch4: 
     ]
 }
 
+/// What `livelihood` is made of: light, sulfide and methane.
+#[cfg(test)]
+pub(crate) fn means(
+    p: &crate::genome::PlantPhenotype,
+    grid: &WorldGrid,
+    x: usize,
+    y: usize,
+) -> [f32; 3] {
+    let tile = grid.tile(x, y);
+    energy_sources(p, crate::world::noon_light(grid, x, y), tile.h2s, tile.ch4)
+}
+
 /// The best a plant can do in a tile: at noon, with the chemicals there now.
 fn livelihood(p: &crate::genome::PlantPhenotype, grid: &WorldGrid, x: usize, y: usize) -> f32 {
     let tile = grid.tile(x, y);

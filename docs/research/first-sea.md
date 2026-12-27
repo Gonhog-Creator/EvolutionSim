@@ -74,9 +74,45 @@ Four pairs of 30 minutes, slime cavern opened after ten or never (`passages::tes
 
 The water changes every time: more oxygen, 2 °C cooler, and vent gas from the sea. Life changes too, but not in one direction, so four pairs cannot say whether opening helps.
 
-**Vent gas has no way out.** With every wall shut, sulfide in the open sea rose in a straight line, from 0.2 mg/L after five minutes to 0.8 to 1.1 after thirty, and the frozen sea with its cold vents did the same. Only plants take any, and only a young ocean lets it escape or react. Real sulfide does not last in water with oxygen.
+**Vent gas has no way out.** With every wall shut, sulfide in the open sea rose in a straight line, from 0.2 mg/L after five minutes to 0.8 to 1.1 after thirty, and the frozen sea with its cold vents did the same. Only plants took any. [It now breaks down](#vent-gas-that-breaks-down).
 
 From then on nature decides. Water, heat and chemicals flow both ways. The slime cavern brings food and foul water, the frozen one cools the sea around its mouth. So each opening is a choice with a price beyond the points, and a mistake is possible.
+
+### Vent gas that breaks down
+
+In every ocean with a real energy budget, oxygen breaks sulfide and methane down in the water (`young_ocean::burn`).
+
+**Pace.** Half of it in 50 hours of a real day at about 7 mg/L of oxygen, or 250 seconds here, and in proportion to oxygen.
+
+- Sulfide in air-saturated seawater halves in 50 ± 16 hours at 25 °C, and takes about 99 at 4 °C (Millero, Hubinger, Fernandez and Garnett 1987, *Environmental Science & Technology* 21:439-443, quoted by later papers, original not read). The game uses the warm value everywhere.
+- In plumes with iron it goes faster, 0.1 to 0.7 of it per hour (quoted from [a study of an Atlantic plume](https://archimer.ifremer.fr/doc/00000/688/354.pdf), search extract only). A young ocean, full of iron, uses a pace 25 times that of an ordinary one.
+- Methane is eaten by microbes in 0.3 to 3.7 days above seeps and in about 100 days elsewhere (search extracts only). Using one pace for both puts it at about three days.
+
+**The oxygen is not charged.** Charging it was the first version. Without life, oxygen in the open sea fell from 10.9 to between 2 and 3 mg/L in four hours of play and was still falling.
+
+| Air exchange | Vents | Oxygen in the open sea after four hours, from 7.6 mg/L |
+|---|---|---|
+| 10 times as fast | as they are | 2.0 mg/L |
+| 60 times as fast, near the real pace for a day this short | as they are | 2.0 |
+| 60 times | half | 3.8 |
+| 60 times | a fifth | 6.2 |
+
+So the surface is not the limit. Water does not carry oxygen down fast enough for this many vents. The map is a small slice of a sea with far more vents for its water than a real one, so charging them for oxygen would be wrong by orders of magnitude.
+
+**With the rule.** Sulfide in the open sea settles at 0.12 to 0.15 mg/L within 20 minutes and stays there for four hours, and oxygen stays above 10 (seeds 42, 7 and 1001, `passages::tests::old_gas`). Before, it rose without end.
+
+A pace 25 times faster, that of the young ocean, killed every vent plant in three of four oceans.
+
+Eight pairs of 30 minutes with every rule on, without and with the rule (`opening_trial`, seeds 42, 7, 314, 1001, 3, 11, 23 and 77):
+
+| | Without | With | Pairs in which it fell |
+|---|---|---|---|
+| Kelp in the open sea | 169 | 151 | 5 of 8 |
+| Kelp in shut waters | 48 | 13 | 3 of 3 that had any |
+| Tubeworms | 213 | 120 | 8 of 8 |
+| Animals | 1922 | 1886 | 4 of 8 |
+
+Vent plants thin out, as they should. Kelp in the open sea and animals show no clear change. Kelp died out in seed 1001, where it was scarce without the rule too, with 7 plants.
 
 ### What earns points
 

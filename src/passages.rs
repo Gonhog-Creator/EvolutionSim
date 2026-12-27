@@ -375,6 +375,53 @@ mod tests {
 
     /// What comes through a wall. OPEN names the water to open after WARM minutes,
     /// or none. SEED, MINUTES and the rules of `generated_ocean`.
+    /// Oxygen and vent gas over hours of play, in water without life.
+    #[test]
+    #[ignore = "measurement"]
+    fn old_gas() {
+        let number =
+            |name: &str, other: f32| std::env::var(name).map_or(other, |v| v.parse().unwrap());
+        let seed = number("SEED", 42.0) as u64;
+        let map = crate::world_gen::Map::FirstSea(crate::first_sea::Shape::Volcano);
+        let mut grid = map.generate(seed, map.width(120), 120);
+        let walls = Walls::survey(&grid);
+        let start = number("OXYGEN", 1.0);
+        for y in 0..grid.height {
+            for x in 0..grid.width {
+                grid.tile_mut(x, y).oxygen *= start;
+            }
+        }
+        let mut flow = crate::currents::Currents::new(true).with_tide(true);
+        for minute in 0..=number("MINUTES", 240.0) as u32 {
+            if minute % 20 == 0 {
+                let (w, _, tiles) = grid.export_tiles();
+                // Sea near the surface, all of it, and the deepest third; then
+                // every shut water together.
+                let mut sums = [[0.0_f64; 4]; 4];
+                for (i, tile) in tiles.iter().enumerate().filter(|(_, t)| t.kind.is_water()) {
+                    let sea = walls.water[i] == Some(walls.sea);
+                    let top = i >= w && tiles[i - w].kind == crate::world::TileKind::Air;
+                    let deep = i / w > 85;
+                    for (n, here) in [sea && top, sea, sea && deep, !sea].into_iter().enumerate() {
+                        if here {
+                            let row = [1.0, tile.oxygen, tile.h2s, tile.ch4];
+                            sums[n]
+                                .iter_mut()
+                                .zip(row)
+                                .for_each(|(s, v)| *s += f64::from(v));
+                        }
+                    }
+                }
+                let [top, sea, deep, shut] =
+                    sums.map(|[n, o, s, m]| format!("{:.2}/{:.2}/{:.2}", o / n, s / n, m / n));
+                println!("gas,{seed},{start},{minute},top {top},sea {sea},deep {deep},shut {shut}");
+            }
+            for _ in 0..3600 {
+                grid.burning_step(1.0 / 60.0, &mut flow);
+            }
+        }
+    }
+
     #[test]
     #[ignore = "measurement"]
     fn opening_trial() {
@@ -439,6 +486,37 @@ mod tests {
                 "life,{seed},{minute},animals {},microbes {},slowest tick {worst:.1} ms",
                 all[0], all[1]
             );
+            let mut plants: HashMap<String, [u32; 2]> = HashMap::new();
+            let mut means: HashMap<String, (f32, [f32; 5])> = HashMap::new();
+            for (at, kind, body) in world
+                .query_filtered::<(
+                    &Position,
+                    &crate::components::PlantSpecies,
+                    &crate::components::PlantPhenotype,
+                ), With<Plant>>()
+                .iter(world)
+            {
+                let now = world.resource::<WorldGrid>();
+                let (x, y) = now.world_to_tile(at.0, size.0, size.1);
+                let [a, b, c] = crate::plants::means(&body.0, now, x, y);
+                let light = crate::world::noon_light(now, x, y);
+                let sum = means.entry(format!("{kind:?}")).or_default();
+                sum.0 += 1.0;
+                let row = [a, b, c, light, body.0.photosynthesis_efficiency];
+                sum.1.iter_mut().zip(row).for_each(|(s, v)| *s += v);
+                let (x, y) = grid.world_to_tile(at.0, size.0, size.1);
+                let shut = usize::from(walls.water[y * w + x] != Some(walls.sea));
+                plants.entry(format!("{kind:?}")).or_default()[shut] += 1;
+            }
+            let mut plants: Vec<_> = plants.into_iter().collect();
+            plants.sort();
+            for (kind, (n, sum)) in means {
+                let [light, sulfide, methane, sun, photo] = sum.map(|v| v / n);
+                println!(
+                    "food,{seed},{minute},{kind},{n},light {light:.3},sulfide {sulfide:.3},methane {methane:.3},noon {sun:.2},photo {photo:.2}"
+                );
+            }
+            println!("plants in the sea and elsewhere,{seed},{minute},{plants:?}");
             let now = world.resource::<WorldGrid>().export_tiles().2;
             let mut list: Vec<usize> = kinds.keys().copied().chain([walls.sea]).collect();
             list.sort_unstable();

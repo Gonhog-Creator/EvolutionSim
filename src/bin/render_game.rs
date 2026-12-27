@@ -9,7 +9,7 @@
 //! PREVIEW_ZOOM=0.2 alone selects the most central animal and shows it at that camera scale.
 //! PREVIEW_CARCASS=0.5 follows the dead body with nearest that share of its flesh left.
 //! PREVIEW_CROWD=500 keeps that many animals alive and prints frame times without vsync.
-//! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers or journal the right panel.
+//! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers, journal or families the right panel.
 //! PREVIEW_WALL=edge outlines the thinnest wall of a shut water, and PREVIEW_WALL=open breaks it.
 //! PREVIEW_SPEED=1 sets the simulation speed, 10 by default.
 use bevy::prelude::*;
@@ -279,6 +279,7 @@ fn run(
     let tab = match panel.as_str() {
         "layers" => Some(ui::layout::RightTab::Layers),
         "journal" => Some(ui::layout::RightTab::Journal),
+        "families" => Some(ui::layout::RightTab::Families),
         _ => None,
     };
     if let Some(tab) = tab {

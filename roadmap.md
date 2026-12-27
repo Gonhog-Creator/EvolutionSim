@@ -59,7 +59,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. Open: stalactites and glowferns die out, and kelp lives mostly on chemicals. |
 | MAP-1 | [A first sea](docs/research/first-sea.md) | Built. The volcano with a kelp forest is the default map. |
 | MAP-2 | [Points that open new waters](docs/research/first-sea.md#opening-the-other-waters) | Built. Points from the journal break walls, shut waters are dark. Open: hand test, longer oceans with walls broken, and what the owner thinks of name and prices. |
-| GAS-1 | [Vent gas without a way out](docs/research/first-sea.md#what-a-wall-costs) | Found. In an ordinary ocean sulfide rises for as long as one plays, up to a limit of 10 mg/L. Next: let it react with oxygen as in a young ocean, and see what that does to plants that live on it. |
+| GAS-1 | [Vent gas that breaks down](docs/research/first-sea.md#vent-gas-that-breaks-down) | Done. Sulfide and methane break down at the measured pace, so they stay near vents. Oxygen is not charged for it, since that emptied the sea. |
 | OXYGEN-1 | [An ocean that makes its own oxygen](docs/research/oxygen.md) | Air, vent gases, hydrogen and iron are built and off. The owner chose a map of its own (MAP-1). Cells and breathing follow from the food web agent. |
 | PLANT-3 | Sunlight in the Kelp Forest | Done. Skylights in new oceans. Open: chemicals still feed plants far more than light does. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
@@ -135,6 +135,20 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Not found.** Light users did not evolve, not even with vents in brighter water, which I had predicted. In a closed box gas is everywhere and pays better. The yield of light stays as it is, and the question moves to a whole sea.
 - **Journal.** It notes the first cell to divide on gas, on light and on water, the first to swallow another, and generation records of cell families.
 - **Speed.** At most 7 µs a tick for 500 cells, about the noise.
+
+**27 December 2026, vent gas that breaks down (GAS-1).**
+
+- **Problem.** Vent gas had no way out of an ordinary ocean. It rose for as long as one played, so gas fed plants everywhere and light mattered less and less.
+- **Rule.** Oxygen breaks it down at the pace measured in seawater. [Numbers, sources and what was tried](docs/research/first-sea.md#vent-gas-that-breaks-down).
+- **Rejected.** Charging the oxygen. The open sea lost most of it within four hours, with any strength of air exchange.
+- **Cost.** About 5 µs a tick, 120 against 115 for all water of the first sea (`water_costs`, one run).
+- **Seeds.** Oceans play out differently from before.
+- **Also new.** The family panel shows which cell family a line grew from, and how much of its food was grazed, found dead or hunted. Checked in a picture and a test, not by hand.
+
+```sh
+SEED=42 cargo test --locked --release --lib old_gas -- --ignored --nocapture
+PREVIEW_PANEL=families PREVIEW_FIRST_SEA=1 cargo run --locked --release --bin render_game -- 60 families.png
+```
 
 **27 December 2026, walls that break (MAP-2).**
 

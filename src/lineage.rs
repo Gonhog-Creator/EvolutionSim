@@ -42,6 +42,18 @@ impl Family {
     pub fn hunted(&self) -> f64 {
         self.prey / self.food.max(f64::MIN_POSITIVE)
     }
+
+    /// Food of all members so far in whole percent: grazed, found dead and
+    /// hunted. None before the first meal.
+    pub fn diet(&self) -> Option<[u32; 3]> {
+        if self.food <= 0.0 {
+            return None;
+        }
+        let share = |part: f64| (100.0 * part / self.food).round().clamp(0.0, 100.0) as u32;
+        let dead = share(self.carrion);
+        let hunted = share(self.prey).min(100 - dead);
+        Some([100 - dead - hunted, dead, hunted])
+    }
 }
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
@@ -167,8 +179,11 @@ fn pin_survives_extinction_and_reload() {
     let family = &f.active[&a.root];
     assert_eq!((family.food, family.carrion, family.prey), (8., 2., 2.));
     assert_eq!(family.hunted(), 0.25);
+    assert_eq!(family.diet(), Some([50, 25, 25]));
     assert_eq!(f.extinct, 2);
     f.toggle(a.root);
     assert!(f.active.is_empty());
-    assert!(f.imported().id > c.id);
+    let new = f.imported();
+    assert!(new.id > c.id);
+    assert_eq!(f.active[&new.root].diet(), None);
 }
