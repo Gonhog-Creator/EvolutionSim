@@ -87,6 +87,7 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Found.** Relatives now resemble each other: 6 to 8 of 32 gene bytes differ, against 29 between strangers. [35% of first animals had young, against 29%](docs/origins.md#from-cells-to-animals).
 - **Missed.** I wanted three divisions before an animal and got 2.4. The number stays as it is.
 - **Notice when playing.** Animals arrive more slowly, 32 against 68 after five minutes.
+- **Speed.** The microbe step takes 17 µs a tick, against 13 with the old rule and 23 in the first version. It now adds up a colony only when its turn to become an animal comes. Four seas with this version, which draws other luck, gave 40% with young and 2.6 divisions.
 
 **27 December 2026, first light needs more than clear water (CELL-2).**
 

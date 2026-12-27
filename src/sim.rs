@@ -166,7 +166,6 @@ const PHOTOSYNTHESIS_RATE: f32 = 0.8;
 pub struct MicrobeLocal {
     nearby_buf: Vec<Entity>,
     biome_counts: HashMap<Biome, usize>,
-    rafts: HashMap<u64, (u32, f32)>,
 }
 
 /// Fractional microbes owed by the respawn rule in `microbe_system`. It decides
@@ -2101,7 +2100,6 @@ pub fn microbe_system(
     let MicrobeLocal {
         nearby_buf,
         biome_counts,
-        rafts,
     } = &mut *local;
     let respawn_accum = &mut env.respawn.0;
     let _start = std::time::Instant::now();
@@ -2139,18 +2137,7 @@ pub fn microbe_system(
     };
 
     let by_colony = env.living.as_ref().is_some_and(|l| l.colonies);
-    // Cells and energy of each colony. Neither changes in this system.
-    rafts.clear();
-    if by_colony {
-        for (.., energy, cell, _) in query.iter() {
-            if let Some(cell) = cell.filter(|c| c.colony != 0) {
-                let raft = rafts.entry(cell.colony).or_default();
-                *raft = (raft.0 + 1, raft.1 + energy.current);
-            }
-        }
-    }
-
-    for (entity, microbe_type, mut pos, mut vel, mut energy, cell, body) in query.iter_mut() {
+    for (entity, microbe_type, mut pos, mut vel, mut energy, cell, _) in query.iter_mut() {
         let living = cell.is_some();
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
         let tile_biome;
@@ -2257,29 +2244,18 @@ pub fn microbe_system(
         }
         // Where cells can stay together, an animal grows from a colony and
         // never from a lone cell, so its line has to live together first.
-        let raft = cell.and_then(|c| rafts.get(&c.colony));
-        let charge = match raft {
-            Some(raft) if raft.0 > 1 => raft.1,
-            _ if cell.is_some() && by_colony => 0.0,
-            _ => energy.current,
+        // Whether this colony holds enough is worked out below, for the few
+        // whose turn it is.
+        let ready = match cell.filter(|_| by_colony) {
+            Some(cell) => cell.colony != 0,
+            None => energy.current >= MICROBE_MAX_ENERGY * 0.5,
         };
         // If the world is nearly empty, microbes evolve much faster so life always bootstraps.
         let global_boost = if total_creatures < 10 { 5.0 } else { 1.0 };
-        let least = if by_colony && living {
-            f32::MIN_POSITIVE
-        } else {
-            MICROBE_MAX_ENERGY * 0.5
-        };
         if env.closed.is_none()
-            && charge >= least
+            && ready
             && biome_pop < EVOLUTION_POP_THRESHOLD
             && rng.0.random_range(0.0..1.0) < MICROBE_EVOLUTION_RATE * global_boost * dt
-            // A colony has to give what a mother of this kind gives her young.
-            && (raft.is_none()
-                || body.is_none_or(|b| {
-                    let kind = b.0.decode();
-                    charge >= (60.0 + 40.0 * kind.size) * kind.maternal_investment
-                }))
         {
             // Sample local food availability to guide the evolved diet.
             let mut nearby_creatures = 0u32;
@@ -2300,7 +2276,7 @@ pub fn microbe_system(
                 *microbe_type,
                 nearby_creatures,
                 nearby_plants,
-                charge,
+                energy.current,
             ));
         }
 
@@ -2405,7 +2381,8 @@ pub fn microbe_system(
     //   up to ~30% carnivore / ~40% omnivore when surrounded by many creatures.
     // Photosynthetic microbes bias toward plant-eating; nutrient microbes bias toward nutrient-eating.
     let mut admitted = 0;
-    for (microbe_entity, pos, microbe_type, nearby_creatures, nearby_plants, microbe_charge) in
+    let mut grown = Vec::new();
+    for (microbe_entity, pos, microbe_type, nearby_creatures, nearby_plants, mut microbe_charge) in
         evolve_positions
     {
         // Counts founders already placed this tick. The microbe survives, and
@@ -2430,9 +2407,28 @@ pub fn microbe_system(
                         cell.map_or(0, |c| c.colony),
                     )
                 });
-        // Another of its cells was first, in this very tick.
-        if by_colony && cell.is_some() && !rafts.contains_key(&colony) {
-            continue;
+        let whole = by_colony && cell.is_some();
+        if whole {
+            // Another of its cells may have been first, in this very tick.
+            if grown.contains(&colony) {
+                continue;
+            }
+            let mut members = 0;
+            microbe_charge = 0.0;
+            for (.., energy, cell, _) in query.iter() {
+                if cell.is_some_and(|c| c.colony == colony) {
+                    members += 1;
+                    microbe_charge += energy.current;
+                }
+            }
+            // It has to give what a mother of this kind gives her young.
+            let price = inherited.as_ref().map_or(0.0, |g| {
+                let kind = g.decode();
+                (60.0 + 40.0 * kind.size) * kind.maternal_investment
+            });
+            if members < 2 || microbe_charge < price {
+                continue;
+            }
         }
         #[cfg(test)]
         let inherited = inherited.filter(|_| !env.living.as_ref().is_some_and(|l| l.unrelated));
@@ -2500,10 +2496,11 @@ pub fn microbe_system(
         // ecological cost of emerging from the microbial loop; the rebalanced
         // grazing economy lets them feed their way to full funding.
         // Where cells form colonies, all of one becomes the animal.
-        if rafts.remove(&colony).is_none() {
+        if !whole {
             meter.change(Microbial, "founder", microbe_charge, 0.);
             commands.entity(microbe_entity).try_despawn();
         } else {
+            grown.push(colony);
             for (member, .., energy, cell, _) in query.iter() {
                 if cell.is_some_and(|c| c.colony == colony) {
                     meter.change(Microbial, "founder", energy.current, 0.);
