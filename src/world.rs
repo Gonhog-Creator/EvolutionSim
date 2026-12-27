@@ -134,7 +134,6 @@ pub(crate) const CONVECT_DAMPING: f32 = 0.5; // 1/s vertical velocity damping
 pub mod flags {
     pub const VENT: u16 = 1 << 0;
     pub const OBSTACLE: u16 = 1 << 1;
-    pub const SURFACE: u16 = 1 << 2;
     pub const PLANT_ZONE: u16 = 1 << 3;
     pub const STALACTITE_ZONE: u16 = 1 << 4;
     /// Biome-specific plant slot (filled in `mark_biome_plant_zones`).
@@ -826,17 +825,19 @@ impl WorldGrid {
                 let new_ch4 = (tm + dt * (D_CH4 * lap_m - adv_m)).clamp(0.0, 10.0);
                 new_temp = new_temp.clamp(-2.0, 80.0);
 
-                // Reaeration at surface tiles (O2 in, CO2 out)
+                // Water right under the air trades oxygen and carbon dioxide
+                // with it.
+                let surface =
+                    y > 0 && tiles[i].kind.is_water() && tiles[i - w].kind == TileKind::Air;
                 let sat = do_saturation(new_temp).max(0.001);
-                let reaeration = if tiles[i].terrain_flags & flags::SURFACE != 0 {
+                let reaeration = if surface {
                     GAS_TRANSFER_K * (sat - to)
                 } else {
                     0.0
                 };
                 let new_o2 = (new_o2 + dt * reaeration).clamp(0.0, sat * 1.2);
 
-                // CO2 outgassing at surface tiles
-                let co2_outgassing = if tiles[i].terrain_flags & flags::SURFACE != 0 {
+                let co2_outgassing = if surface {
                     GAS_TRANSFER_K * (tc - 0.4) // Equilibrium with atmosphere ~0.4 mg/L
                 } else {
                     0.0
@@ -1711,6 +1712,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn water_under_the_open_sky_breathes() {
+        let mut grid = crate::world_gen::generate_basin(42, 120, 120);
+        // Rock over the right half, and water that holds nothing.
+        for x in 60..120 {
+            grid.tile_mut(x, AIR_ROWS).kind = TileKind::Stone;
+        }
+        for (x, y) in (0..120).flat_map(|x| (AIR_ROWS..120).map(move |y| (x, y))) {
+            let tile = grid.tile_mut(x, y);
+            (tile.oxygen, tile.co2) = (0.0, 0.0);
+        }
+        (0..3600).for_each(|_| grid.physics_step(1.0 / 60.0));
+        let mut open = 0;
+        for x in 0..120 {
+            let tile = grid.tile(x, AIR_ROWS);
+            let sat = do_saturation(tile.temperature);
+            if x > 62 && grid.tile(x, AIR_ROWS + 1).kind.is_water() {
+                assert!(grid.tile(x, AIR_ROWS + 1).oxygen < 0.1);
+            } else if x < 58 && tile.kind.is_water() {
+                assert!(tile.oxygen > sat * 0.3 && tile.oxygen <= sat);
+                assert!(tile.co2 > 0.1 && tile.co2 <= 0.4);
+                open += 1;
+            }
+        }
+        assert!(open > 40, "{open}");
     }
 
     #[test]

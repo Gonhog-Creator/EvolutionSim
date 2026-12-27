@@ -1043,19 +1043,6 @@ fn place_biome_features(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) {
         }
     }
 
-    // ── Sunlit shallows: gentle solar heat (top 5 rows) ──
-    let surface_band = (h / 20).max(1);
-    for y in 0..surface_band {
-        for x in 0..w {
-            let t = grid.tile(x, y);
-            if t.biome == Biome::SunlitShallows && !t.kind.is_solid() && t.kind != TileKind::Air {
-                let tile = grid.tile_mut(x, y);
-                tile.heat_source = (tile.heat_source + 0.01).max(0.005);
-                tile.terrain_flags |= flags::SURFACE;
-            }
-        }
-    }
-
     // ── Slime biome: nutrient blooms (slime drips) ──
     for y in 0..h {
         for x in 0..w {

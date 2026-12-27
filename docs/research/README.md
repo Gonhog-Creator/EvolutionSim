@@ -13,6 +13,7 @@ Evidence behind the rules of EvolutionSim: what a source says, whether we read i
 | [Energetics](energetics.md) | What bodies, meals and corpses may hold, and what is still not physical |
 | [Our ocean beside the history of life](history-of-life.md) | What complex cells, many-celled bodies and the Cambrian needed, and what is failing here |
 | [Hunting by physics](hunting.md) | Mouths, bites, flesh and lunges, and what they did to the ocean |
+| [An ocean that makes its own oxygen](oxygen.md) | Why life on light came before oxygen, what our oceans could make, and how it could play |
 | [Body plans](body-plans.md) | Links, fins and limbs that evolve |
 | [Carcasses](carcasses.md) | How dead animals sink, rot and get eaten |
 | [Heat-driven currents](currents.md) | How vents move water, measured speeds and cost, and open questions |
