@@ -8,7 +8,8 @@
 |---|---|---|---|
 | Vent gas in the dark, no oxygen | Hydrogen sulfide | Less sulfide | 74 kJ/mol. A culture that lives on sulfide, iron sulfide and carbon dioxide gets [295 kJ for four sulfides](https://pmc.ncbi.nlm.nih.gov/articles/PMC6452648/). |
 | Vent gas with oxygen | Sulfide, oxygen | Sulfate | [829 kJ/mol](https://pmc.ncbi.nlm.nih.gov/articles/PMC4440400), 11 times more. A vent bacterium fixed 0.35 carbon and used 1.65 oxygen for each sulfide. |
-| Light with vent gas | Light, sulfide | Less sulfide | 1.8 times what the same light gives with water. A bacterium that can do both fixed [0.059 and 0.033 carbon for each photon](https://scilit.com/publications/dc8cd05346ee73b62c781d1d11a89ba7). |
+| Hydrogen, no oxygen | Hydrogen | Less hydrogen | 32.75 kJ/mol, a quarter of the 131 kJ in the same paper's step from hydrogen to methane. With oxygen 237 kJ/mol, a textbook value that I did not look up. |
+| Light with vent gas | Light, sulfide or hydrogen | Less sulfide | 1.8 times what the same light gives with water. A bacterium that can do both fixed [0.059 and 0.033 carbon for each photon](https://scilit.com/publications/dc8cd05346ee73b62c781d1d11a89ba7). |
 | Light with water | Light | Oxygen | As light in today's oceans. 0.08 mg/L of oxygen in a tile for each unit of energy, as for our plants. |
 
 - **Two new genes.** One builds the parts that live on gas and takes its share of the budget like the others. The other sets how much of the light machinery uses water instead of gas.
@@ -38,14 +39,40 @@ Means of six seeds each. Cells that have light genes keep them as a side income 
 
 **The likely reason is gas everywhere.** The closed box holds 1 to 5 mg/L at every depth. At 2.5 mg/L a part that lives on gas earns 0.18 a second. A light part earns 0.13 four meters down, averaged over a day, and 0.37 at the surface, but cells drift through all depths. Light should win where it is bright and gas is scarce, because it needs 64 times less gas for the same energy. A closed box has no such place. A real sea does.
 
-**Next:** hydrogen for cells, and the same question in a whole sea with vents that climb into the light. Raising the yield of light until it wins would prove nothing.
+Raising the yield of light until it wins would prove nothing. The next step was a whole sea.
 
 ```sh
 GAS_TOP=12 GAS_FLOW=7 GAS_ARM=mixed GAS_MINUTES=90 GAS_SEEDS=1,2,3,4,5,6 \
   cargo test --release --lib gas_trial -- --ignored --nocapture
 ```
 
-**Speed.** 500 cells take 38 to 61 µs a tick without the rule and 45 to 60 µs with it. Nothing changes where it is off.
+## In the first sea
+
+The whole volcano map, begun without oxygen, with hydrogen from its vents and nothing else to eat. No plants, animals or later arrivals. Seeds 1001 to 1008. The measure was fixed after a look at seeds 42 and 7: at least 5% of the cells live mainly on light after three hours. [Rows](../../experiments/microbes/first-sea.csv).
+
+**The dark start works.** All eight seas held 57 to 94 cells after three hours and some 55 generations, at today's vent strength plus hydrogen.
+
+**Light users did not evolve in any of the eight.** The largest share was 0%.
+
+**They can live there, though.** The same seeds, with random light genes in the first cells:
+
+| After 90 minutes, means of eight seas | No light genes at first | Random light genes at first |
+|---|---:|---:|
+| Budget for light | 0.01 | 0.18 |
+| Cells living mainly on light | 0% | 16% |
+
+The budget for light began at 0.18 in the second group, so it held. In four of its eight seas 12 to 43% of the cells still lived mainly on light. So light pays its way, and what is missing is the path from nothing. A first small light part earns next to nothing where the cells live, beside the vents, and there are only about 70 cells to try it.
+
+**The sea filled with gas.** Sunny tiles with under 0.1 mg/L of gas fell from about 2,100 to about 500 in three hours. The rest are probably in the sealed waters. A real sea loses sulfide to the air and to dissolved iron.
+
+**Next:** the same seeds with those two ways out. If light users still do not arise, look at how new abilities arise, for instance genes passed between cells, which is common in microbes, before touching any yield.
+
+```sh
+GAS_SEA=1 GAS_MINUTES=180 GAS_SEEDS=1001,1002,1003,1004,1005,1006,1007,1008 \
+  cargo test --release --lib gas_trial -- --ignored --nocapture
+```
+
+**Speed.** Before hydrogen, 500 cells take 38 to 61 µs a tick without the rule and 45 to 60 µs with it. Nothing changes where it is off.
 
 ## Limits
 
@@ -54,4 +81,4 @@ GAS_TOP=12 GAS_FLOW=7 GAS_ARM=mixed GAS_MINUTES=90 GAS_SEEDS=1,2,3,4,5,6 \
 - Water splitting is a slope here: a cell can be 10% good at it. In reality it needed two linked light reactions and a new enzyme, and may have been a rare accident.
 - Cells that swallow others do not use oxygen for it yet. Oxygen harms no one yet. Animals do not breathe by these rules.
 - Plants use less sulfide for each unit of energy than cells do, 0.03 against 0.0425 mg/L.
-- The affinity for sulfide is an assumption. The papers on photons and on hydrogen were read as search excerpts. The two papers on sulfide were read in part.
+- The affinity for sulfide and hydrogen is an assumption. The papers on photons and on hydrogen were read as search excerpts. The two papers on sulfide were read in part.
