@@ -50,6 +50,11 @@ const HOME: f32 = 20.0;
 const RISE: f32 = 0.52 / 8.617e-5;
 const FALL: f32 = 1.15 / 8.617e-5;
 
+/// Degrees below the preferred temperature at which a body stops working. Minnows
+/// used to days that reach 30 °C lose control at 14.8 °C, tuna larvae fail after
+/// fewer degrees. Other animals differ, so this is the generous end.
+const NUMB: f32 = 15.0;
+
 /// Resting upkeep in this water, over that of the reference animal at home.
 pub fn warmth(water: f32, liking: f32) -> f32 {
     SPECIES_Q10.powf((liking - HOME) * 0.1) * OWN_Q10.powf((water - liking) * 0.1)
@@ -58,7 +63,12 @@ pub fn warmth(water: f32, liking: f32) -> f32 {
 /// Share of their full strength that muscles and mouth have in this water.
 pub fn vigor(water: f32, liking: f32) -> f32 {
     let off = 1.0 / (liking + 273.15) - 1.0 / (water + 273.15);
-    (if off < 0.0 { RISE * off } else { -FALL * off }).exp()
+    if off >= 0.0 {
+        return (-FALL * off).exp();
+    }
+    // The last strength fades on the way to numbness. The shape is assumed.
+    let chill = ((liking - water) / NUMB).min(1.0);
+    (RISE * off).exp() * (1.0 - chill * chill)
 }
 
 /// Share of the last seconds' muscle power that this tick replaces.
@@ -353,7 +363,9 @@ mod tests {
         assert!((warmth(30.0, 30.0) - SPECIES_Q10).abs() < 1e-5);
         // Too cold is slow. Too warm is slower still.
         let (cold, warm) = (vigor(10.0, 20.0), vigor(30.0, 20.0));
-        assert!((0.4..0.6).contains(&cold), "{cold}");
+        assert!((0.2..0.35).contains(&cold), "{cold}");
+        assert_eq!((vigor(5.0, 20.0), vigor(0.0, 30.0)), (0.0, 0.0));
+        assert!(vigor(17.0, 20.0) > 0.7);
         assert!((0.15..0.3).contains(&warm), "{warm}");
     }
 }

@@ -5311,10 +5311,7 @@ pub(crate) mod tests {
         };
         for eaten in [&eaten as &dyn Fn(bool, f32) -> f32, &grazed] {
             let [cold, ideal, hot] = [-10.0, 0.0, 10.0].map(|off| eaten(true, off));
-            assert!(
-                hot < 0.6 * cold && cold < 0.7 * ideal,
-                "{hot} {cold} {ideal}"
-            );
+            assert!(hot < cold && cold < 0.7 * ideal, "{hot} {cold} {ideal}");
             assert_eq!(eaten(false, 10.0), eaten(false, 0.0));
         }
     }
