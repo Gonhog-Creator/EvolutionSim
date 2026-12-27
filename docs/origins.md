@@ -196,6 +196,17 @@ Eight chambers of an hour with mouths and colonies, seeds 501 to 508. `MICROBE_S
 - **Shape may matter too.** In one model, [limits on which cells can share](https://elifesciences.org/articles/54348) make it much easier for cells to specialize. Ours share with the whole colony. Both papers were read as search excerpts, not in full.
 - **Not a proof.** One chamber, with steady vents. A sea with drifting food could differ.
 
+**Again with cells of many sizes.** The same test, measures and bar, with `MICROBE_SIZES=1` and seeds 701 to 724, [rows](../experiments/microbes/jobs-sizes.csv). Still no gain.
+
+| Mean after 120 minutes | Jobs work | Control | Seeds up / down | p |
+|---|---:|---:|---:|---:|
+| **Use of two jobs** | 0.126 | 0.153 | 8 / 16 | 0.15 |
+| **Glue gene** | 0.355 | 0.339 | 15 / 9 | 0.31 |
+| Largest colony, cells | 5.6 | 6.4 | 5 / 15 | |
+
+- **The cap spoils this test.** Every chamber stood at 500 cells. One or two cells starved in two hours, and 8,900 died by accident. When a place falls free, a lot decides which of the many waiting cells divides. A cell that earns more then gains almost nothing, so no way of life that pays in food can be favored, jobs included.
+- **Before another try,** food must limit cells instead of the cap.
+
 ### From cells to animals
 
 **An animal inherits its genes from the cells it grows from.** Every heritable cell carries a full set of body genes that it never uses. They copy and mutate at each division, as rarely as the genes the cell does use. The animal takes them over whole, diet and number of body links included. Its family remembers which cell family it came from and after how many divisions.
