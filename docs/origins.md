@@ -174,8 +174,20 @@ Eight chambers of an hour with mouths and colonies, seeds 501 to 508. `MICROBE_S
 - **Large colonies are no longer safe, and there are more of them.** A lone cell is swallowed 6.5 times an hour, one in a colony of four or more 2.5 times. So each further cell now helps.
 - **Eating is what does it.** With mouths that never close the share is 2.5%, lower in all 8 chambers, [rows](../experiments/microbes/cell-sizes-toothless.csv). This control was added after the first result.
 - **Not shown: that glue is favored.** The glue gene is higher with mouths in only 5 of 8. Swallowed cells also free places under the cap, and the others divide 1.3 to 2 times as often, which builds colonies too.
-- **Artificial cap.** All chambers with many sizes stand at the limit of 500 cells and refuse divisions. Cells waiting to split stop at 60 energy, so the largest sizes are not free to appear.
-- **Most cells become tiny**, half of them below 9 energy, near the lower bound of the gene. In thin water small bodies win, as in the real open ocean.
+- **Artificial cap.** All these chambers stand at the limit of 500 cells and refuse divisions, so they were run again without that.
+
+**Again, with food as the limit.** With `sizes` the cap is now 1,500. Same seeds, so this is a check on the result above and not a new test. [Rows](../experiments/microbes/cell-sizes-free.csv).
+
+| | One range | Many sizes | Many sizes, no mouths | Many sizes ahead |
+|---|---:|---:|---:|---|
+| Cell time in colonies of four or more | 2.4% | 6.9% | 0.8% | 8 of 8 against both |
+| Largest tenth against the smallest, by energy | 1.8 to 3.7 times | 2.0 to 4.4 times | | 5 of 8, **no longer met** |
+| Cells at the end | 187 to 297 | 766 to 1,365 | 1,403 to 1,500 | |
+
+- **Colonies hold up.** Seed 501 is a near tie, the others are clear.
+- **The wide range of sizes does not.** Much of it was cells waiting at the old cap and swelling to 60 energy. Free to split, they do so early, and most become tiny.
+- **Food holds the hunted cells.** They never reached 1,500, and in two chambers a cap of 6,000 gave the same cells. Without mouths, 5 of 8 chambers do reach it, so there the cap still acts.
+- **Speed.** About 1,000 cells cost 0.44 ms a tick in the chamber, where 500 cost 0.28 ms.
 
 ### Cells with different jobs
 
@@ -205,7 +217,7 @@ Eight chambers of an hour with mouths and colonies, seeds 501 to 508. `MICROBE_S
 | Largest colony, cells | 5.6 | 6.4 | 5 / 15 | |
 
 - **The cap spoils this test.** Every chamber stood at 500 cells. One or two cells starved in two hours, and 8,900 died by accident. When a place falls free, a lot decides which of the many waiting cells divides. A cell that earns more then gains almost nothing, so no way of life that pays in food can be favored, jobs included.
-- **Before another try,** food must limit cells instead of the cap.
+- **Before another try,** food must limit cells instead of the cap. It now does, see above.
 
 ### From cells to animals
 

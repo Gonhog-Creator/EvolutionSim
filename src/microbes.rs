@@ -46,6 +46,9 @@ use std::collections::HashMap;
 
 /// Shared with the simple microbes: living cells stop dividing at this count.
 pub const CELL_CAP: usize = 500;
+/// The same with `sizes`. Small cells are many, and food holds hunted ones near
+/// 1,000 in a chamber, so this is a stop for the computer's sake.
+const SMALL_CELL_CAP: usize = 1500;
 /// Energy per second from one unit of light if the whole budget harvests it.
 const LIGHT_YIELD: f32 = 0.1;
 /// Share of a tile's nutrients an all-uptake cell takes per second.
@@ -169,7 +172,7 @@ pub struct LivingMicrobes {
     /// Ran out of energy, whether unfed or grazed.
     pub starved: u64,
     pub accidents: u64,
-    /// Divisions refused because `CELL_CAP` was reached.
+    /// Divisions refused because the cap on cells was reached.
     pub refused: u64,
     #[serde(default)]
     pub gases: Gases,
@@ -985,7 +988,8 @@ pub(crate) fn living_microbe_system(
     move_bodies(&mut cells, &mut bodies, &grid, Vec2::new(width, height), dt);
 
     // When few places are free, lots decide who divides, not entity order.
-    let room = CELL_CAP.saturating_sub(living);
+    let cap = if rule.sizes { SMALL_CELL_CAP } else { CELL_CAP };
+    let room = cap.saturating_sub(living);
     ready.sort_unstable();
     rule.refused += ready.len().saturating_sub(room) as u64;
     for &(rank, entity) in ready.iter().take(room) {

@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/cell-size` | CELL-4, cells of many sizes. TEMP-1 waits for the owner on `agent/cell-warmth`. Next: food, not the cap of 500, must limit cells | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/cell-size` | CELL-4, cells of many sizes. TEMP-1 waits for the owner on `agent/cell-warmth`. Next: jobs again, with food as the limit | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/spore-drift` | PLANT-2, spores that rest | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -85,10 +85,11 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 **27 December 2026, hunters of all sizes make larger colonies (CELL-4).**
 
 - **Built and off.** [Cells evolve over 400 times in volume](docs/origins.md#cells-of-many-sizes), and feeding, upkeep and speed follow from size.
-- **Result.** Colonies of four or more hold 8.1% of cell time, not 2.4%, in 8 of 8 chambers. Without eating it is 2.5%.
-- **Limits.** Every chamber stands at the cap of 500 cells. It is not shown that the gene for staying attached is favored.
+- **Result.** Colonies of four or more hold 6.9% of cell time, not 2.4%, in 8 of 8 chambers. Without eating it is 0.8%.
+- **Corrected.** The first runs stood at the cap of 500 cells and showed a wide range of sizes in 8 of 8. With room for 1,500, where food is the limit, it is 5 of 8, so that was mostly the cap. The colonies stayed.
+- **Limits.** It is not shown that the gene for staying attached is favored. About 1,000 cells cost 0.44 ms a tick, 500 cost 0.28.
 - **Jobs again.** [No gain with many sizes either](docs/origins.md#cells-with-different-jobs), 24 seeds. At the cap a lot decides who divides and almost nobody starves, so earning more is worth nothing.
-- **Next.** Make food limit the number of cells, not the cap. Until then no test at the cap says much about ways to earn.
+- **Next.** Jobs once more, now that food is the limit.
 - **One family holds most animals.** After 40 minutes the largest has 54% on average before the gas rule (GAS-1) and 70% after, seeds 1801 to 1808. Higher in 6 of 8, where 7 were asked for, so the rule is not shown to cause it.
 
 **27 December 2026, the camera stays on the map.** The owner could move and zoom far into the void. Now the part of the window that no panel covers shows only map, so a side panel never hides an edge. Zooming out stops when the map just fills the view. On a wide screen that is its full width and about three quarters of its height, because showing all of it would leave black strips at the sides. It only looks at the world and costs nothing measurable.
