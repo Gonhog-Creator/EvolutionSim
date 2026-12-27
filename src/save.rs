@@ -4230,6 +4230,7 @@ mod tests {
         rule.colonies = true;
         rule.engulfing = true;
         rule.chemistry = true;
+        rule.jobs = true;
         world.insert_resource(rule);
         world.insert_resource(crate::world::LightGrid::new(120, 120));
         world.init_resource::<Time>();

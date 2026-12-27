@@ -135,6 +135,24 @@ Cells in a colony may overlap, because only the distance to the mother is set at
 - **Few cells live by hunting.** About 1% put more into the mouth than into light or nutrients. Most eaters are omnivores.
 - **Whole oceans.** Six pairs of 20 minutes, seeds 801 to 806. Cells swallowed 139 to 241 others. Attachment did not rise, 38 attached cells against 49 in the median, which may be too short a time. All six had more animals, 125 against 82 in the median. Nobody predicted that, so it needs its own test.
 
+### Cells with different jobs
+
+**A rule that exists and stays off.** Each cell inherits a second way to split its budget, and a gene for how often an attached daughter uses it. A cell on its own always uses the first. Nothing rewards two kinds of cell. I hoped one cell would steer while the others feed, because attached swimmers that disagree cancel out.
+
+**It did not pay.** 24 new seeds, two hours each. In the control, jobs are inherited and given out, but every cell builds its first budget. The two measures in bold were fixed after two pilots and before these seeds ran, each tested at 0.025. `python experiments/microbes/selection.py TEST_BINARY OUTPUT.csv --colonies --engulf --jobs-rule --minutes 120 --seeds 401-424`, [rows](../experiments/microbes/jobs.csv).
+
+| Mean after 120 minutes | Start | Jobs work | Control | Seeds up / down | p |
+|---|---:|---:|---:|---:|---:|
+| **Use of two jobs:** chance of the second, times how much the two differ | 0.142 | 0.142 | 0.162 | 9 / 15 | 0.31 |
+| **Glue gene** | 0.498 | 0.284 | 0.361 | 7 / 17 | 0.06 |
+| Largest colony, cells | 2.0 | 3.0 | 3.3 | 6 / 10 | |
+| Swimming share, first job | 0.180 | 0.140 | 0.157 | 5 / 19 | |
+| Sensing share, first job | 0.181 | 0.052 | 0.049 | 10 / 14 | |
+
+- **Likely reasons, not tested.** Swimming and sensing lose ground in this chamber, so a cell that steers has nothing to sell. Colonies of two or three cells lose a third of their income or more when one stops feeding. And every part pays in proportion to its share, so a specialist earns no more for each share than a generalist.
+- **What real cells had.** Work was split where [one cell could not do both things at once](https://pubmed.ncbi.nlm.nih.gov/23746639/) or where groups were large. Our cells can do everything at once.
+- **Not a proof.** One chamber, with steady vents. A sea with drifting food could differ.
+
 ### From cells to animals
 
 **An animal inherits its genes from the cells it grows from.** Every heritable cell carries a full set of body genes that it never uses. They copy and mutate at each division, as rarely as the genes the cell does use. The animal takes them over whole, diet and number of body links included. Its family remembers which cell family it came from and after how many divisions.

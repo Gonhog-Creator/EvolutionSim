@@ -26,6 +26,13 @@ mouths are inherited and paid for but never close. Fixed after pilots on seeds
 1 and 2 and before seeds 301-324 were run for 120 minutes: two primary
 measures, the mean glue gene and the mean energy at which cells divide, each
 tested at 0.025.
+
+With --jobs-rule as well, attached cells may take a second job and the control is
+`idle`: jobs are inherited and given out, but every cell builds its first
+budget, so the second one only drifts. Fixed after pilots on seeds 1 and 2 and
+before the seeds from 401 were run: two primary measures, the mean glue gene
+and `use`, the chance of a second job times the share of the budget that the
+two jobs spend differently, each tested at 0.025.
 """
 import argparse
 import csv
@@ -37,16 +44,19 @@ from pathlib import Path
 from statistics import mean, median
 
 def run(job):
-    binary, arm, seed, minutes, colonies, engulf = job
+    binary, arm, seed, minutes, colonies, engulf, jobs = job
     env = dict(os.environ, MICROBE_SEEDS=str(seed), MICROBE_MINUTES=str(minutes),
                MICROBE_CONTROL=arm, MICROBE_ENGULF=str(int(engulf)),
-               MICROBE_COLONIES=str(int(colonies)))
+               MICROBE_COLONIES=str(int(colonies)), MICROBE_JOBS=str(int(jobs)))
     out = subprocess.run([binary, "microbe_trial", "--ignored", "--nocapture"], env=env,
                          capture_output=True, text=True, encoding="utf8")
     if out.returncode:
         raise RuntimeError(f"{arm} {seed}: {out.stdout[-500:]} {out.stderr[-500:]}")
     lines = [r.split(",")[1:] for r in out.stdout.splitlines() if r.startswith("microbe,")]
-    return [dict(zip(["arm"] + lines[0], [arm] + r)) for r in lines[1:]]
+    rows = [dict(zip(["arm"] + lines[0], [arm] + r)) for r in lines[1:]]
+    for r in rows:
+        r["use"] = f"{float(r['jobs']) * float(r['apart']):.4f}"
+    return rows
 
 
 def sign_test(values):
@@ -65,10 +75,13 @@ def main():
     parser.add_argument("--jobs", type=int, default=5)
     parser.add_argument("--colonies", action="store_true")
     parser.add_argument("--engulf", action="store_true")
+    parser.add_argument("--jobs-rule", action="store_true")
     args = parser.parse_args()
     control = "stick" if args.colonies else "scrambled"
     if args.engulf:
         control = "toothless"
+    if args.jobs_rule:
+        control = "idle"
     arms = ("inherit", control)
     keys = ["uptake", "light", "motor", "sense", "divide", "cells", "generation",
             "roots", "starved", "accidents", "divisions", "refused"]
@@ -76,10 +89,13 @@ def main():
         keys = ["stick", "attached", "mean_colony", "largest_colony"] + keys
     if args.engulf:
         keys = ["mouth", "eaters", "engulfed"] + keys
+    if args.jobs_rule:
+        keys = ["use", "jobs", "apart", "working"] + keys + [
+            f"second_{k}" for k in ("light", "uptake", "motor", "sense", "mouth")]
     first, last = map(int, args.seeds.split("-"))
     seeds = range(first, last + 1)
     binary = str(Path(args.binary).resolve())
-    jobs = [(binary, arm, seed, args.minutes, args.colonies, args.engulf) for seed in seeds for arm in arms]
+    jobs = [(binary, arm, seed, args.minutes, args.colonies, args.engulf, args.jobs_rule) for seed in seeds for arm in arms]
     with ThreadPoolExecutor(args.jobs) as pool:
         rows = [r for group in pool.map(run, jobs) for r in group]
     with open(args.output, "w", newline="") as f:

@@ -14,6 +14,9 @@
 //! cell takes in whatever it touches and can wrap itself around. See
 //! `docs/origins.md`.
 //!
+//! With `jobs` on, attached daughters may build themselves by a second budget,
+//! which is inherited beside the first. Nothing rewards two kinds of cell.
+//!
 //! With `chemistry` on, cells live on what the water really holds: vent gas,
 //! light with vent gas, or light with water, which makes oxygen. See
 //! `docs/research/vent-life.md`.
@@ -141,6 +144,10 @@ pub struct LivingMicrobes {
     /// uses this yet.
     #[serde(default)]
     pub chemistry: bool,
+    /// Cells of a colony may take on a second job. No ocean in the menu uses
+    /// this yet.
+    #[serde(default)]
+    pub jobs: bool,
     next_id: u64,
     seed: u64,
     pub arrivals: u64,
@@ -170,6 +177,10 @@ pub struct LivingMicrobes {
     #[cfg(test)]
     #[serde(skip)]
     pub(crate) unrelated: bool,
+    /// Control for jobs: cells are told their job and build the first anyway.
+    #[cfg(test)]
+    #[serde(skip)]
+    idle: bool,
     /// Control for chemistry: no cell ever learns to split water.
     #[cfg(test)]
     #[serde(skip)]
@@ -262,6 +273,14 @@ impl LivingMicrobes {
             build.stick = Luck::new(self.seed, cell.id, cell.generation, 5).next();
             return build;
         }
+        #[cfg(test)]
+        if self.idle {
+            return cell.genes.build();
+        }
+        // A cell on its own has to do everything, so it uses the first budget.
+        if cell.job && cell.colony != 0 {
+            return cell.genes.second().build();
+        }
         cell.genes.build()
     }
 
@@ -300,6 +319,13 @@ pub struct Genes {
     /// of vent gas. Always 0 without chemistry.
     #[serde(default)]
     pub split: u8,
+    /// The six parts of the budget, from light to vent, for the second job.
+    #[serde(default)]
+    pub second: [u8; 6],
+    /// Chance that an attached daughter takes the second job. Always 0
+    /// without jobs.
+    #[serde(default)]
+    pub jobs: u8,
 }
 
 /// What the genes build. The six shares and housekeeping add up to one.
@@ -320,15 +346,33 @@ pub struct Build {
 }
 
 impl Genes {
-    pub fn build(&self) -> Build {
-        let parts = [
+    fn parts(&self) -> [u8; 6] {
+        [
             self.light,
             self.uptake,
             self.motor,
             self.sense,
             self.mouth,
             self.vent,
-        ];
+        ]
+    }
+
+    /// The same cell at its second job.
+    fn second(&self) -> Self {
+        let [light, uptake, motor, sense, mouth, vent] = self.second;
+        Self {
+            light,
+            uptake,
+            motor,
+            sense,
+            mouth,
+            vent,
+            ..*self
+        }
+    }
+
+    pub fn build(&self) -> Build {
+        let parts = self.parts();
         let [light, uptake, motor, sense, mouth, vent] = parts.map(f32::from);
         let total = light + uptake + motor + sense + mouth + vent + HOUSEKEEPING;
         Build {
@@ -346,7 +390,7 @@ impl Genes {
 
     fn random(luck: &mut Luck, rule: &LivingMicrobes) -> Self {
         let mut byte = || (luck.next() * 256.0) as u8;
-        Self {
+        let first = Self {
             // The first cells lived in the dark. Using light comes later.
             light: if rule.chemistry { 0 } else { byte() },
             uptake: byte(),
@@ -357,6 +401,25 @@ impl Genes {
             mouth: if rule.engulfing { byte() } else { 0 },
             vent: if rule.chemistry { byte() } else { 0 },
             split: 0,
+            second: [0; 6],
+            jobs: 0,
+        };
+        if !rule.jobs {
+            return first;
+        }
+        // The second budget can only hold what the first one could.
+        let open = [
+            !rule.chemistry,
+            true,
+            true,
+            true,
+            rule.engulfing,
+            rule.chemistry,
+        ];
+        Self {
+            second: open.map(|open| if open { byte() } else { 0 }),
+            jobs: byte(),
+            ..first
         }
     }
 
@@ -383,6 +446,17 @@ impl Genes {
             },
             vent: if rule.chemistry { change(self.vent) } else { 0 },
             split: if rule.splits() { change(self.split) } else { 0 },
+            second: if rule.jobs {
+                let open = [true, true, true, true, rule.engulfing, rule.chemistry];
+                let mut parts = self.second;
+                for (part, _) in parts.iter_mut().zip(open).filter(|(_, open)| *open) {
+                    *part = change(*part);
+                }
+                parts
+            } else {
+                [0; 6]
+            },
+            jobs: if rule.jobs { change(self.jobs) } else { 0 },
         }
     }
 
@@ -457,6 +531,9 @@ pub struct Cell {
     /// Seconds until the last meal is digested.
     #[serde(default)]
     pub busy: f32,
+    /// Told to do the second job, which it does while it is attached.
+    #[serde(default)]
+    pub job: bool,
 }
 
 impl Cell {
@@ -609,6 +686,7 @@ pub(crate) fn attach_cells(
             heading: luck.next() * std::f32::consts::TAU,
             memory: 0.0,
             busy: 0.0,
+            job: false,
         };
         commands.entity(entity).insert(cell_bundle(
             cell,
@@ -863,6 +941,7 @@ pub(crate) fn living_microbe_system(
             heading: luck.next() * std::f32::consts::TAU,
             memory: 0.0,
             busy: 0.0,
+            job: false,
         };
         let Ok(mut body) = asleep.get_mut(entity) else {
             continue;
@@ -882,6 +961,7 @@ pub(crate) fn living_microbe_system(
                 cell.colony = rule.id();
             }
             daughter.colony = cell.colony;
+            daughter.job = rule.jobs && luck.next() * 255.0 < f32::from(cell.genes.jobs);
             let beside = pos.0 + Vec2::from_angle(luck.next() * std::f32::consts::TAU) * SPACING;
             let inside = beside.clamp(-half, half) == beside;
             if inside && !grid.is_blocked_at(beside, width, height) {
@@ -960,7 +1040,7 @@ pub(crate) fn engulf_system(
     hungry.extend((0..line.len()).filter(|&i| {
         cells
             .get(line[i].entity)
-            .is_ok_and(|(_, cell, ..)| cell.genes.mouth > 0 && cell.busy == 0.0)
+            .is_ok_and(|(_, cell, ..)| cell.busy == 0.0 && rule.expressed(cell).mouth > 0.0)
     }));
     // The biggest go first, and may take a smaller one that is hungry too.
     hungry.sort_unstable_by(|&a, &b| {
@@ -1054,6 +1134,8 @@ mod tests {
             sense,
             divide: 255,
             stick: 0,
+            second: [0; 6],
+            jobs: 0,
             mouth: 0,
             vent: 0,
             split: 0,
@@ -1107,6 +1189,7 @@ mod tests {
             heading: id as f32 * 2.4,
             memory: 0.0,
             busy: 0.0,
+            job: false,
         };
         app.world_mut()
             .spawn(cell_bundle(
@@ -1380,6 +1463,48 @@ mod tests {
         let pi = std::f32::consts::PI;
         assert!(run(&[0.0, pi, 0.0, pi]).length() < 1e-3);
         assert!((run(&[0.0]).x / speed - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_second_job_is_done_only_in_a_colony() {
+        let mut rule = LivingMicrobes::new(true);
+        (rule.colonies, rule.jobs) = (true, true);
+        let gene = Genes {
+            second: [0, 0, 192, 0, 0, 0],
+            ..genes(0, 192, 0, 0)
+        };
+        let mut app = chamber(20, 1);
+        let entity = put(&mut app, 1, Vec2::ZERO, 30.0, gene);
+        let mut cell = *app.world().get::<Cell>(entity).unwrap();
+        for (job, colony, motor) in [(false, 7, 0.0), (true, 0, 0.0), (true, 7, 0.75)] {
+            (cell.job, cell.colony) = (job, colony);
+            let build = rule.expressed(&cell);
+            assert_eq!((build.motor, build.uptake), (motor, 0.75 - motor));
+        }
+        // Without the rule no gene for it can appear.
+        rule.jobs = false;
+        let mut luck = Luck::new(1, 1, 1, 1);
+        let plain = gene.mutated(&mut luck, &rule);
+        assert_eq!((plain.second, plain.jobs), ([0; 6], 0));
+    }
+
+    #[test]
+    fn daughters_take_the_job_their_genes_give() {
+        for (chance, jobs) in [(0, 0), (255, 1)] {
+            let mut app = chamber(40, 4);
+            let mut rule = app.world_mut().resource_mut::<LivingMicrobes>();
+            (rule.colonies, rule.jobs) = (true, true);
+            let gene = Genes {
+                stick: 255,
+                jobs: chance,
+                ..genes(0, 255, 0, 0)
+            };
+            put(&mut app, 1, Vec2::ZERO, 59.0, gene);
+            app.update();
+            let all = cells(&mut app);
+            assert_eq!(all.len(), 2);
+            assert_eq!(all.iter().filter(|c| c.0.job).count(), jobs);
+        }
     }
 
     #[test]
@@ -2021,16 +2146,18 @@ mod tests {
     /// MICROBE_COLONIES=1 lets daughters stay attached. MICROBE_CONTROL=stick
     /// then scrambles attachment alone. MICROBE_ENGULF=1 lets cells take in
     /// others, and MICROBE_CONTROL=toothless keeps their mouths from closing.
+    /// MICROBE_JOBS=1 lets attached cells take a second job, and
+    /// MICROBE_CONTROL=idle has them build the first budget all the same.
     #[test]
     #[ignore = "longitudinal chamber, see docs/ecology.md"]
     fn microbe_trial() {
         let var = |name: &str, default: &str| std::env::var(name).unwrap_or(default.into());
         let minutes: usize = var("MICROBE_MINUTES", "30").parse().unwrap();
         let control = var("MICROBE_CONTROL", "inherit");
-        assert!(["inherit", "scrambled", "stick", "toothless"].contains(&control.as_str()));
+        assert!(["inherit", "scrambled", "stick", "toothless", "idle"].contains(&control.as_str()));
         let colonies = var("MICROBE_COLONIES", "0") == "1";
         println!(
-            "microbe,seed,minute,cells,roots,generation,light,uptake,motor,sense,divide,light_top,light_bottom,energy,starved,accidents,divisions,refused,stick,attached,mean_colony,largest_colony,mouth,engulfed,eaters"
+            "microbe,seed,minute,cells,roots,generation,light,uptake,motor,sense,divide,light_top,light_bottom,energy,starved,accidents,divisions,refused,stick,attached,mean_colony,largest_colony,mouth,engulfed,eaters,jobs,apart,second_light,second_uptake,second_motor,second_sense,second_mouth,working"
         );
         for seed in var("MICROBE_SEEDS", "1").split(',') {
             let seed: u64 = seed.parse().unwrap();
@@ -2042,6 +2169,8 @@ mod tests {
             rule.colonies = colonies;
             rule.toothless = control == "toothless";
             rule.engulfing = var("MICROBE_ENGULF", "0") == "1";
+            rule.jobs = var("MICROBE_JOBS", "0") == "1";
+            rule.idle = control == "idle";
             app.add_systems(
                 PreUpdate,
                 |mut light: ResMut<LightGrid>,
@@ -2117,6 +2246,15 @@ mod tests {
                     kept.iter().sum::<f32>() / kept.len() as f32
                 };
                 let gene = |f: fn(Build) -> f32| mean(&|c| f(c.0.genes.build()), &|_| true);
+                let second =
+                    |f: fn(Build) -> f32| mean(&|c| f(c.0.genes.second().build()), &|_| true);
+                // Share of the budget that the two jobs spend differently.
+                let apart = |c: &(Cell, Vec2, f32)| {
+                    let list = |b: Build| [b.light, b.uptake, b.motor, b.sense, b.mouth, b.vent];
+                    let (a, b) = (c.0.genes.build(), c.0.genes.second().build());
+                    let pairs = list(a).into_iter().zip(list(b));
+                    pairs.map(|(a, b)| (a - b).abs()).sum::<f32>() / 2.0
+                };
                 let balance = |c: &(Cell, Vec2, f32)| {
                     let b = c.0.genes.build();
                     b.light / (b.light + b.uptake).max(1e-6)
@@ -2132,7 +2270,7 @@ mod tests {
                 let attached: usize = sizes.values().sum();
                 let rule = app.world().resource::<LivingMicrobes>();
                 println!(
-                    "microbe,{seed},{minute},{},{},{:.1},{:.4},{:.4},{:.4},{:.4},{:.2},{:.3},{:.3},{:.2},{},{},{},{},{:.4},{:.4},{:.2},{},{:.4},{},{:.4}",
+                    "microbe,{seed},{minute},{},{},{:.1},{:.4},{:.4},{:.4},{:.4},{:.2},{:.3},{:.3},{:.2},{},{},{},{},{:.4},{:.4},{:.2},{},{:.4},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}",
                     all.len(),
                     roots.len(),
                     mean(&|c| c.0.generation as f32, &|_| true),
@@ -2157,6 +2295,17 @@ mod tests {
                     // More of the budget in the mouth than in either way to
                     // feed without prey.
                     gene(|b| f32::from(u8::from(b.mouth > b.light.max(b.uptake)))),
+                    mean(&|c| f32::from(c.0.genes.jobs) / 255.0, &|_| true),
+                    mean(&apart, &|_| true),
+                    second(|b| b.light),
+                    second(|b| b.uptake),
+                    second(|b| b.motor),
+                    second(|b| b.sense),
+                    second(|b| b.mouth),
+                    mean(
+                        &|c| f32::from(u8::from(c.0.job && c.0.colony != 0)),
+                        &|_| true
+                    ),
                 );
             }
         }

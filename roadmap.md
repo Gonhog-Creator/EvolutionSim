@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/limbs` | CELL-2 is built and off. Now ORIGIN-1. Next: cells of a colony that take on different jobs, speed of carcasses, forage and brains | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/limbs` | CELL-2 is built and off. ORIGIN-1 is done, CELL-3 found no gain. Next: a reason for cells to split work, speed of carcasses, forage and brains | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/passages` | MAP-2, walls that break. Next: what moves through them | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -52,6 +52,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-10 | Why does speed not pay? | Faster bodies travel no farther and eat no more. Find out what holds them back. |
 | LIFE-1 | [Our ocean beside the history of life](docs/research/history-of-life.md) | Done. Bodies can evolve, but hunting never pays, cells cannot become animals and clumping protects nobody. |
 | PRED-1 | [Hunting by physics](docs/research/hunting.md) | Done, in worlds with a real energy budget. Health is flesh, a mouth swallows what fits, and only the brain strikes. Hunters last in all 24 hour-long oceans. Prey did not get faster, 10 of 24, p 0.54. Open: only about 6% of deaths are kills. |
+| CELL-3 | [Cells with different jobs](docs/origins.md#cells-with-different-jobs) | Built and off. Two jobs did not pay in 24 seeds. Open: a real reason to split work, such as things one cell cannot do at the same time, and larger colonies. |
 | ORIGIN-1 | [Animals from their cells](docs/origins.md#from-cells-to-animals) | An animal grows from a whole colony and inherits the body genes its cells carried. 35% of them have young, against 29% before. Open: lines are only 2.4 divisions long, and cells do not divide their work. |
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
@@ -79,6 +80,13 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**27 December 2026, cells do not split their work yet (CELL-3).**
+
+- **Why.** Real bodies began with colonies whose cells took on different jobs, and an animal should one day be shaped by them.
+- **What changed.** Cells can inherit a second job for attached daughters. It is off, with no menu entry.
+- **Found.** [No sign that it helps](docs/origins.md#cells-with-different-jobs) in 24 seeds of two hours. Swimming and sensing pay too little there for a cell to live off steering for the others.
+- **No reward added.** Next, look for a real reason to split work before tuning anything.
 
 **27 December 2026, animals descend from their cells (ORIGIN-1).**
 
