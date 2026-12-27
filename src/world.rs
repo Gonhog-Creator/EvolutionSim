@@ -1409,7 +1409,10 @@ pub fn init_world(
                 crate::test_scenarios::generate_plant_diversity_grid()
             }
             TestScenarioMode::None => {
-                crate::world_gen::generate_basin(settings.simulation.seed, w, h)
+                settings
+                    .simulation
+                    .map
+                    .generate(settings.simulation.seed, w, h)
             }
         };
         commands.insert_resource(grid);

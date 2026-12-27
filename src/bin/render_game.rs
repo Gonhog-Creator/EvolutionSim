@@ -3,6 +3,7 @@
 //! Run with: `cargo run --release --bin render_game -- <seconds> <out.png>`
 //! PREVIEW_JOINTED, PREVIEW_ENERGY, PREVIEW_MICROBES and PREVIEW_COLONIES set to 1 turn on the experimental rules.
 //! PREVIEW_CURRENTS=1 adds heat-driven currents, and PREVIEW_CURRENTS=lines also draws them.
+//! PREVIEW_FIRST_SEA=1 begins in the open sea with a volcano instead of the chambers.
 //! PREVIEW_TIDE=1 adds a tide to those currents.
 //! PREVIEW_AT=x,y holds the camera on a tile at the scale in PREVIEW_ZOOM.
 //! PREVIEW_ZOOM=0.2 alone selects the most central animal and shows it at that camera scale.
@@ -25,6 +26,12 @@ fn main() {
         .unwrap_or_else(|| "test_output/game.png".to_string());
     let mut settings = config::Settings::default();
     settings.simulation.seed = 42;
+    if on("PREVIEW_FIRST_SEA") {
+        let sim = &mut settings.simulation;
+        sim.map = world_gen::Map::FirstSea(first_sea::Shape::Volcano);
+        sim.world_tiles_width = sim.map.width(sim.world_tiles_height);
+        sim.world_width = sim.world_tiles_width as f32 * 20.0;
+    }
     let hz = settings.simulation.target_ups;
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {

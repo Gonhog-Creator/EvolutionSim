@@ -57,13 +57,9 @@ A new kind of ocean, chosen in the menu. The present ocean stays the default.
 - **It always happens the same way.** If every seed turns within the same few minutes, it is a script in disguise. Measure how far turning times spread.
 - **The start is dull.** Before the turn the ocean holds cells only, so this rests on the microscope view and on vents worth looking at.
 
-## Open question: the map
+## The map
 
-A young ocean needs a way from the vents to the light. Three ways, for the owner to choose from:
-
-- **Its own map, recommended.** Vents on the floor of one connected sea, with a sunlit shelf beside them. Clearest to watch, and today's oceans stay as they are.
-- **Cracks in today's map.** Shafts join some vent caverns to the sea, like the skylights over the kelp. Less work, and it changes every ocean if used for all.
-- **The player opens the way.** Digging a passage becomes the first big act of the game. It can also leave an ocean stuck in the dark.
+The owner chose a map of its own, which is also the map for beginners. It is built, with vents from the dark up into sunlight in one connected sea: [a first sea, and waters to open](first-sea.md).
 
 ## The rules to build
 

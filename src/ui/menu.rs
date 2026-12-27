@@ -11,10 +11,11 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 
 use crate::config::Settings;
+use crate::first_sea::Shape;
 use crate::state::AppState;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
-use crate::world_gen::{SaveFileList, WorldGenState, format_datetime, random_seed};
+use crate::world_gen::{Map, SaveFileList, WorldGenState, format_datetime, random_seed};
 
 /// Decorative bathymetry. The home screen consumes no simulation randomness.
 fn paint_basin(ui: &egui::Ui) {
@@ -278,16 +279,42 @@ pub enum WorldSizePreset {
 }
 
 impl WorldSizePreset {
-    fn dims(self) -> (usize, usize) {
-        match self {
-            Self::Small => (80, 80),
-            Self::Medium => (120, 120),
-            Self::Large => (160, 160),
-        }
+    fn dims(self, map: Map) -> (usize, usize) {
+        let height = match self {
+            Self::Small => 80,
+            Self::Medium => 120,
+            Self::Large => 160,
+        };
+        (map.width(height), height)
     }
 }
 
+/// The places a new ocean can be, with what to expect there.
+const MAPS: [(Map, &str, &str); 4] = [
+    (
+        Map::Chambers,
+        "Chambers",
+        "Ten habitats, each in its own chamber of rock.",
+    ),
+    (
+        Map::FirstSea(Shape::Volcano),
+        "First sea: Volcano",
+        "One large open sea. Vents climb a volcano from the dark into sunlight. Other waters lie behind rock.",
+    ),
+    (
+        Map::FirstSea(Shape::Terraces),
+        "First sea: Terraces",
+        "One large open sea that steps down from a beach to a deep vent field.",
+    ),
+    (
+        Map::FirstSea(Shape::Chimneys),
+        "First sea: Chimneys",
+        "One large open sea with thin vent towers. The tallest reaches sunlight.",
+    ),
+];
+
 pub struct Survey {
+    map: Map,
     size: WorldSizePreset,
     jointed: bool,
     real_energy: bool,
@@ -298,6 +325,7 @@ pub struct Survey {
     engulfing: bool,
     layer: usize,
     preview: Option<(
+        Map,
         u64,
         usize,
         usize,
@@ -310,6 +338,7 @@ pub struct Survey {
 impl Default for Survey {
     fn default() -> Self {
         Self {
+            map: default(),
             size: default(),
             jointed: false,
             real_energy: false,
@@ -434,13 +463,19 @@ fn draw_survey(
                     );
                 }
                 ui.add_space(16.);
+                ui.strong("Map");
+                for (map, name, about) in MAPS {
+                    ui.selectable_value(&mut survey.map, map, name)
+                        .on_hover_text(about);
+                }
+                ui.add_space(16.);
                 ui.strong("Basin size");
                 for (size, name) in [
                     (WorldSizePreset::Small, "Cove"),
                     (WorldSizePreset::Medium, "Bay"),
                     (WorldSizePreset::Large, "Sea"),
                 ] {
-                    let (w, h) = size.dims();
+                    let (w, h) = size.dims(survey.map);
                     ui.selectable_value(
                         &mut survey.size,
                         size,
@@ -484,8 +519,9 @@ fn draw_survey(
                     && let Ok(seed) = seed
                 {
                     draft.seed = seed;
-                    let (w, h) = survey.size.dims();
+                    let (w, h) = survey.size.dims(survey.map);
                     let cfg = &mut settings.simulation;
+                    cfg.map = survey.map;
                     cfg.seed = seed;
                     cfg.world_tiles_width = w;
                     cfg.world_tiles_height = h;
@@ -518,26 +554,24 @@ fn draw_survey(
         let Ok(seed) = draft.seed_str.trim().parse::<u64>() else {
             return;
         };
-        let (w, h) = survey.size.dims();
+        let (w, h) = survey.size.dims(survey.map);
         if survey
             .preview
             .as_ref()
-            .is_none_or(|p| (p.0, p.1, p.2) != (seed, w, survey.layer))
+            .is_none_or(|p| (p.0, p.1, p.2, p.3) != (survey.map, seed, h, survey.layer))
         {
-            let grid = crate::world_gen::generate_basin(seed, w, h);
+            let grid = survey.map.generate(seed, w, h);
             let texture = survey_texture(ctx, &grid, survey.layer);
-            survey.preview = Some((seed, w, survey.layer, grid, texture));
+            survey.preview = Some((survey.map, seed, h, survey.layer, grid, texture));
         }
-        let (_, _, _, grid, texture) = survey.preview.as_ref().unwrap();
-        let side = ui
-            .available_width()
-            .min(ui.available_height() - 60.)
-            .max(32.);
+        let (_, _, _, _, grid, texture) = survey.preview.as_ref().unwrap();
+        let tile = (ui.available_width() / w as f32)
+            .min((ui.available_height() - 60.) / h as f32)
+            .max(0.2);
+        let size = egui::vec2(w as f32, h as f32) * tile;
         ui.vertical_centered(|ui| {
-            let response = ui.add(
-                egui::Image::new((texture.id(), egui::Vec2::splat(side)))
-                    .sense(egui::Sense::hover()),
-            );
+            let response =
+                ui.add(egui::Image::new((texture.id(), size)).sense(egui::Sense::hover()));
             ui.label(
                 [
                     "Terrain and biomes",
@@ -547,7 +581,7 @@ fn draw_survey(
                 ][survey.layer],
             );
             if let Some(p) = response.hover_pos() {
-                let uv = (p - response.rect.min) / side;
+                let uv = (p - response.rect.min) / size;
                 let x = ((uv.x * w as f32) as usize).min(w - 1);
                 let y = ((uv.y * h as f32) as usize).min(h - 1);
                 let t = grid.tile(x, y);
@@ -697,12 +731,16 @@ fn survey_draws_all_sizes_and_layers_without_committing_draft() {
     let mut next = NextState::default();
     let mut scenario = default();
     let mut survey = Survey::default();
-    for size in [
+    for (size, map) in [
         WorldSizePreset::Small,
         WorldSizePreset::Medium,
         WorldSizePreset::Large,
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|size| MAPS.map(|m| (size, m.0)))
+    {
         survey.size = size;
+        survey.map = map;
         for layer in 0..4 {
             survey.layer = layer;
             let input = egui::RawInput {
@@ -730,10 +768,11 @@ fn survey_draws_all_sizes_and_layers_without_committing_draft() {
             assert!(!output.shapes.is_empty());
             let preview = survey.preview.as_ref().unwrap();
             assert_eq!(
-                (preview.0, preview.1, preview.2),
-                (4242, size.dims().0, layer)
+                (preview.0, preview.1, preview.2, preview.3),
+                (map, 4242, size.dims(map).1, layer)
             );
-            assert_eq!(preview.4.size(), [size.dims().0, size.dims().1]);
+            let (w, h) = size.dims(map);
+            assert_eq!(preview.5.size(), [w, h]);
         }
     }
     assert_eq!(

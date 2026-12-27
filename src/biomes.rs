@@ -432,7 +432,7 @@ fn build_seeds(rng: &mut StdRng) -> Vec<BiomeSeed> {
 }
 
 /// Quick deterministic 2D hash → float in [0, 1).
-fn hash_noise(x: i32, y: i32, seed: u64) -> f32 {
+pub(crate) fn hash_noise(x: i32, y: i32, seed: u64) -> f32 {
     let mut h = (x as u64)
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)
         .wrapping_add((y as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9))
@@ -621,7 +621,7 @@ fn place_insulation_borders(grid: &mut WorldGrid, _rng: &mut StdRng) {
 }
 
 /// Apply biome ambient: fluid kind, temperature, oxygen baseline, CO2 baseline.
-fn apply_biome_ambient(grid: &mut WorldGrid) {
+pub(crate) fn apply_biome_ambient(grid: &mut WorldGrid) {
     let w = grid.width;
     let h = grid.height;
     let h_minus_one = (h.max(1) - 1) as f32;
@@ -920,7 +920,7 @@ fn place_oval_blobs(grid: &mut WorldGrid, rng: &mut StdRng) {
 const SEEP_SPACING: u32 = 6;
 
 /// Place biome-specific point features: magma pockets, vents, nutrient seeps.
-fn place_biome_features(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) {
+pub(crate) fn place_biome_features(grid: &mut WorldGrid, rng: &mut StdRng, seed: u64) {
     let w = grid.width;
     let h = grid.height;
 
@@ -1123,7 +1123,7 @@ fn open_kelp_forest(grid: &mut WorldGrid, seed: u64) {
 }
 
 /// Mark every fluid tile that touches a solid as eligible for a biome plant.
-fn mark_biome_plant_zones(grid: &mut WorldGrid) {
+pub(crate) fn mark_biome_plant_zones(grid: &mut WorldGrid) {
     let w = grid.width;
     let h = grid.height;
 

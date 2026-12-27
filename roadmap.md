@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/limbs` | CELL-1 is done. Next: ORIGIN-1, then cells for the oxygen ocean | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/young-ocean` | OXYGEN-1, an ocean that makes its own oxygen | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/first-sea` | MAP-1, a first sea, then OXYGEN-1 on it | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -56,7 +56,9 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
 | PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. Open: stalactites and glowferns die out, and kelp lives mostly on chemicals. |
-| OXYGEN-1 | [An ocean that makes its own oxygen](docs/research/oxygen.md) | Air, vent gases and iron are built and off. Open: the map, for the owner to choose. Cells and breathing follow from the food web agent. |
+| MAP-1 | [A first sea](docs/research/first-sea.md) | Built, in the New Ocean screen. Open: which of three shapes to keep, for the owner. |
+| MAP-2 | [Points that open new waters](docs/research/first-sea.md#opening-the-other-waters) | Proposal. Open: the owner decides on names, prices and what is hidden. Needs a record of cell families. |
+| OXYGEN-1 | [An ocean that makes its own oxygen](docs/research/oxygen.md) | Air, vent gases and iron are built and off. The owner chose a map of its own (MAP-1). Cells and breathing follow from the food web agent. |
 | PLANT-3 | Sunlight in the Kelp Forest | Done. Skylights in new oceans. Open: chemicals still feed plants far more than light does. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
 | LEDGER-2 | [Account for heritable microbes](docs/cycles.md#ledger-2--heritable-microbes-and-colonies) | Done. Nine reefs close on every tick. |
@@ -76,6 +78,15 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**27 December 2026, a first sea with a volcano (MAP-1).**
+
+- **Why.** The owner wants one large open sea to begin in, with new waters to open later. A young ocean needs vents and sunlight in the same water.
+- **What changed.** The New Ocean screen offers a map: the ten chambers as before, or a first sea as a volcano, terraces or chimneys. Seven other waters lie sealed in rock around it. Nothing opens them yet except the tile editor.
+- **Why a volcano.** In a flat world height has to tell the story, and one flank runs from vent gas in the dark to vent gas in sunlight. In eight seeds all 28 to 41 hot vents open into the sea, and 6 to 12 of them stand in bright light.
+- **Life.** After ten minutes seeds 42, 7 and 314 hold 411, 500 and 337 animals, against 96, 180 and 168 in the chambers. **500 is the population cap,** so seed 7 was limited by the game and not by food.
+- **Speed.** The map has a third more tiles and three times the open water. A tick took about 18% longer over the first four minutes, with six oceans running at once. The chambers cost what they did.
+- **Open.** The cap hides how many animals this sea can feed. No long run yet, and the menu has not been clicked by hand.
 
 **27 December 2026, the sea breathes, and a plan for an ocean that makes its own oxygen (OXYGEN-1).**
 

@@ -114,14 +114,19 @@ pub fn generated_ocean(seed: u64) -> App {
     let on = |name: &str| std::env::var(name).as_deref() == Ok("1");
     let mut settings = Settings::default();
     settings.simulation.seed = seed;
-    let sim = &settings.simulation;
+    let sim = &mut settings.simulation;
+    if on("FIRST_SEA") {
+        sim.map = crate::world_gen::Map::FirstSea(crate::first_sea::Shape::Volcano);
+        sim.world_tiles_width = sim.map.width(sim.world_tiles_height);
+        sim.world_width = sim.world_tiles_width as f32 * 20.0;
+    }
     let (w, h) = (sim.world_tiles_width, sim.world_tiles_height);
     let mut app = App::new();
     app.add_plugins((TimePlugin, SimulationPlugin, crate::plants::PlantsPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
         .insert_resource(Time::<Fixed>::from_hz(60.0))
         .insert_resource(State::new(AppState::InGame))
-        .insert_resource(crate::world_gen::generate_basin(seed, w, h))
+        .insert_resource(sim.map.generate(seed, w, h))
         .insert_resource(LightGrid::new(w, h))
         .insert_resource(SignalGrid::new(w, h))
         .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))

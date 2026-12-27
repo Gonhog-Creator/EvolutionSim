@@ -105,8 +105,49 @@ pub fn generate_basin(seed: u64, w: usize, h: usize) -> WorldGrid {
     let mut grid = WorldGrid::new(w, h);
     let mut rng = StdRng::seed_from_u64(seed ^ 0xB10E_5EED);
     generate_world_biomes(&mut grid, &mut rng, seed);
+    finish(grid, seed, false)
+}
+
+/// What kind of place a new ocean is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+pub enum Map {
+    /// Ten habitats in chambers of rock.
+    #[default]
+    Chambers,
+    /// One large open sea, with other waters behind rock.
+    FirstSea(crate::first_sea::Shape),
+}
+
+impl Map {
+    /// Tiles across for a map this many tiles high.
+    pub fn width(self, height: usize) -> usize {
+        match self {
+            Map::Chambers => height,
+            Map::FirstSea(_) => height * 4 / 3,
+        }
+    }
+
+    pub fn generate(self, seed: u64, w: usize, h: usize) -> WorldGrid {
+        match self {
+            Map::Chambers => generate_basin(seed, w, h),
+            Map::FirstSea(shape) => {
+                let mut grid = WorldGrid::new(w, h);
+                crate::first_sea::generate(&mut grid, shape, seed);
+                finish(grid, seed, true)
+            }
+        }
+    }
+}
+
+fn finish(mut grid: WorldGrid, seed: u64, open_sea: bool) -> WorldGrid {
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
     let mut border_rng = StdRng::seed_from_u64(seed ^ 0x5701_4E20);
     grid.generate_stone_border(&mut border_rng);
+    if open_sea {
+        // The border can cut slivers off a water at the edge.
+        crate::first_sea::fill_puddles(&mut grid);
+    }
     grid.detect_plant_zones();
     grid.detect_stalactite_zones();
     grid
