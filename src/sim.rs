@@ -801,6 +801,23 @@ pub struct FamilyAuditRecord {
     pub rejected_crowded: u64,
 }
 
+/// How fast a body works here, as a share of its speed in the water it is made
+/// for. Older worlds know no difference.
+fn pace(
+    budget: &Budget,
+    grid: &WorldGrid,
+    settings: &Settings,
+    pos: Vec2,
+    body: &crate::genome::Phenotype,
+) -> f32 {
+    if !budget.warmth() {
+        return 1.0;
+    }
+    let sim = &settings.simulation;
+    let (x, y) = grid.world_to_tile(pos, sim.world_width, sim.world_height);
+    crate::budget::vigor(grid.tile(x, y).temperature, body.thermal_pref)
+}
+
 pub fn forage_system(
     (mut meter, budget): (Meter, Budget),
     mut commands: Commands,
@@ -847,7 +864,6 @@ pub fn forage_system(
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
-    let warmth = budget.warmth();
     // A mouth can reach the limb of a carcass whose middle is farther away.
     let limbs = carcasses.iter().map(|(_, body)| body.span());
     let limbs = limbs.fold(0.0, f32::max);
@@ -882,14 +898,9 @@ pub fn forage_system(
         let critical_hunger = energy.current < energy.max * 0.1;
         let eat_effort = actions.eat.clamp(0.0, 1.0);
         let attempting = eat_effort >= 0.01;
-        // A mouth is as slow as the other muscles in water of a wrong warmth.
-        let eat_effort = if warmth {
-            let (x, y) = grid.world_to_tile(pos.0, world_width, world_height);
-            let water = grid.tile(x, y).temperature;
-            eat_effort * crate::budget::vigor(water, phenotype.0.thermal_pref)
-        } else {
-            eat_effort
-        };
+        // Mouth and gut are as slow as the muscles in water of a wrong warmth.
+        let vigor = pace(&budget, &grid, &settings, pos.0, &phenotype.0);
+        let eat_effort = eat_effort * vigor;
         let mut record = audit.as_mut().and_then(|a| a.families.get_mut(&line.root));
         if let Some(rec) = record.as_mut() {
             rec.observed_ticks += 1;
@@ -1179,8 +1190,8 @@ pub fn forage_system(
                         1.0
                     };
                     let [haste, kept] = budget.bite(efficiency, false);
-                    let consumed =
-                        (NUTRIENT_DRAIN * dt * phenotype.0.metabolism * haste).min(tile.nutrients);
+                    let sip = NUTRIENT_DRAIN * dt * phenotype.0.metabolism * haste * vigor;
+                    let consumed = sip.min(tile.nutrients);
                     let before = tile.nutrients;
                     tile.nutrients -= consumed;
                     meter.change(Nutrient, "forage", before, tile.nutrients);
@@ -1901,17 +1912,25 @@ pub fn reproduction_system(
 pub fn health_regen_system(
     (mut meter, budget): (Meter, Budget),
     time: Res<Time>,
+    (grid, settings): (Res<WorldGrid>, Res<Settings>),
     mut query: Query<
-        (&mut Health, &mut Energy, &CreaturePhenotype, &JuvenileState),
+        (
+            &mut Health,
+            &mut Energy,
+            &CreaturePhenotype,
+            &JuvenileState,
+            &Position,
+        ),
         With<Creature>,
     >,
 ) {
     let dt = time.delta_secs();
-    for (mut health, mut energy, phenotype, growth) in query.iter_mut() {
+    for (mut health, mut energy, phenotype, growth, pos) in query.iter_mut() {
         if health.current < health.max && budget.real() {
             let size = phenotype.0.size;
             let old = budget.body(size, growth, &health);
-            let speed = budget.growth(energy.current, energy.max);
+            let speed = budget.growth(energy.current, energy.max)
+                * pace(&budget, &grid, &settings, pos.0, &phenotype.0);
             let healed = phenotype.0.regeneration * dt * speed;
             health.current = (health.current + healed).min(health.max);
             let new = budget.body(size, growth, &health);
@@ -3055,17 +3074,25 @@ pub fn meat_decay_system(
 pub fn juvenile_growth_system(
     (mut meter, budget): (Meter, Budget),
     time: Res<Time>,
+    (grid, settings): (Res<WorldGrid>, Res<Settings>),
     mut query: Query<
-        (&mut JuvenileState, &CreaturePhenotype, &mut Energy, &Health),
+        (
+            &mut JuvenileState,
+            &CreaturePhenotype,
+            &mut Energy,
+            &Health,
+            &Position,
+        ),
         With<Creature>,
     >,
 ) {
     let dt = time.delta_secs();
-    for (mut juv, phenotype, mut energy, health) in query.iter_mut() {
+    for (mut juv, phenotype, mut energy, health, pos) in query.iter_mut() {
         if juv.elapsed < juv.period {
             let size = phenotype.0.size;
             let old = budget.body(size, &juv, health);
-            let speed = budget.growth(energy.current, energy.max);
+            let speed = budget.growth(energy.current, energy.max)
+                * pace(&budget, &grid, &settings, pos.0, &phenotype.0);
             juv.elapsed = (juv.elapsed + dt * speed).min(juv.period);
             if budget.real() {
                 let new = budget.body(size, &juv, health);
@@ -5270,12 +5297,26 @@ pub(crate) mod tests {
             step(&mut app, 20);
             30.0 - app.world().get::<Energy>(prey).unwrap().current
         };
-        let [cold, ideal, hot] = [-10.0, 0.0, 10.0].map(|off| eaten(true, off));
-        assert!(
-            hot < 0.6 * cold && cold < 0.7 * ideal,
-            "{hot} {cold} {ideal}"
-        );
-        assert_eq!(eaten(false, 10.0), eaten(false, 0.0));
+        // Food dissolved in the water, most of what animals live on.
+        let grazed = |real: bool, off: f32| {
+            let (mut app, eater) = forage_setup(false, 1.0, 20.0, FOOD_NUTRIENT, 5.0);
+            app.insert_resource(crate::budget::RealEnergy(real));
+            comfort(&mut app, eater);
+            let mut body = app.world_mut().get_mut::<CreaturePhenotype>(eater).unwrap();
+            body.0.thermal_pref -= off;
+            step(&mut app, 1);
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (x, y) = grid.world_to_tile(Vec2::ZERO, 2400.0, 2400.0);
+            5.0 - grid.tile_mut(x, y).nutrients
+        };
+        for eaten in [&eaten as &dyn Fn(bool, f32) -> f32, &grazed] {
+            let [cold, ideal, hot] = [-10.0, 0.0, 10.0].map(|off| eaten(true, off));
+            assert!(
+                hot < 0.6 * cold && cold < 0.7 * ideal,
+                "{hot} {cold} {ideal}"
+            );
+            assert_eq!(eaten(false, 10.0), eaten(false, 0.0));
+        }
     }
 
     /// A mouth at the tail of a long body eats the tail, and only the tail.

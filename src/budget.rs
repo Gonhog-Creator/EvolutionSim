@@ -194,6 +194,7 @@ mod tests {
         app.insert_resource(RealEnergy(real))
             .insert_resource(crate::world::WorldGrid::new(120, 120))
             .insert_resource(Time::<()>::default())
+            .init_resource::<crate::config::Settings>()
             .init_resource::<crate::state::SimStats>()
             .init_resource::<crate::state::SimLog>()
             .init_resource::<crate::analytics::AnalyticsData>()
@@ -211,6 +212,10 @@ mod tests {
             elapsed,
             period: 10.0,
         };
+        // Water that suits it, so that nothing slows growth.
+        let ideal = animal.phenotype.0.thermal_pref;
+        let mut grid = app.world_mut().resource_mut::<crate::world::WorldGrid>();
+        grid.tile_mut(60, 60).temperature = ideal;
         let id = app.world_mut().spawn(animal).id();
         (app, id)
     }
