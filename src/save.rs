@@ -4131,6 +4131,7 @@ mod tests {
         load_world(&mut world, mapped_fixture_data(0.0));
         let mut rule = LivingMicrobes::new(true);
         rule.colonies = true;
+        rule.engulfing = true;
         world.insert_resource(rule);
         world.insert_resource(crate::world::LightGrid::new(120, 120));
         world.init_resource::<Time>();
@@ -4144,9 +4145,16 @@ mod tests {
             world
                 .run_system_once(crate::microbes::living_microbe_system)
                 .unwrap();
+            world
+                .run_system_once(crate::microbes::engulf_system)
+                .unwrap();
         };
         for _ in 0..30 {
             step(&mut world);
+        }
+        // Every cell is in the middle of a meal.
+        for mut cell in world.query::<&mut Cell>().iter_mut(&mut world) {
+            cell.busy = 0.25;
         }
         let record = |world: &mut World| {
             let mut cells: Vec<_> = world

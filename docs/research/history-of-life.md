@@ -66,6 +66,8 @@ This may also be why [speed does not pay](body-plans.md#why-do-longer-bodies-win
 
 ## What to repair, in order
 
+**Update, 27 December.** PRED-1 is done: [hunting lasts, but does not shape the animals yet](hunting.md#what-it-did-to-the-ocean). MICROBE-3 was dropped, because the mouth of a 4 cm animal cannot tell a cell from a clump of cells. In the algae experiments the hunter was itself a cell, so CELL-1 took its place.
+
 Each step changes a law, never a result. Each gets a control and a measure fixed beforehand.
 
 1. **PRED-1, hunting by physics.** Health follows from the flesh a body has. A mouth swallows what fits and otherwise tears off flesh by its own size and muscle. A lunge is priced on the same clock as the body. Then ask whether hunters persist, and whether prey gain speed, size or eyes against a world without hunting.

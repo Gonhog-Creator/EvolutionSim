@@ -75,6 +75,7 @@ fn main() {
         .insert_resource({
             let mut r = microbes::LivingMicrobes::new(on("PREVIEW_MICROBES"));
             r.colonies = on("PREVIEW_COLONIES");
+            r.engulfing = on("PREVIEW_ENGULF");
             r
         })
         .add_systems(

@@ -418,6 +418,7 @@ impl Plugin for SimulationPlugin {
                         (
                             crate::microbes::attach_cells,
                             crate::microbes::living_microbe_system,
+                            crate::microbes::engulf_system,
                             microbe_system,
                         )
                             .chain(),

@@ -230,6 +230,21 @@ fn life_trial() {
         };
         println!("flow,{seed},{pool:?},{cause},{amount:.2},{share:.5}");
     }
+    // Attachment, division and mouth genes of the living cells.
+    let mut cells = world.try_query::<&crate::microbes::Cell>().unwrap();
+    let genes: Vec<_> = cells.iter(world).map(|c| (c.genes, c.colony)).collect();
+    let share = |f: &dyn Fn(crate::microbes::Genes) -> u8| {
+        genes.iter().map(|(g, _)| f32::from(f(*g))).sum::<f32>() / 255.0 / genes.len() as f32
+    };
+    println!(
+        "cells,{seed},{},{},{:.3},{:.3},{:.3},{}",
+        genes.len(),
+        world.resource::<crate::microbes::LivingMicrobes>().engulfed,
+        share(&|g| g.stick),
+        share(&|g| g.divide),
+        share(&|g| g.mouth),
+        genes.iter().filter(|(_, colony)| *colony != 0).count()
+    );
     let stats = world.resource::<crate::state::SimStats>();
     println!(
         "deaths,{seed},{},{},{}",

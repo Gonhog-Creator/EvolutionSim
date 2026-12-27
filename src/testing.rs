@@ -130,7 +130,12 @@ pub fn generated_ocean(seed: u64) -> App {
         .insert_resource(crate::currents::Currents::new(on("CURRENTS")).with_tide(on("TIDES")))
         .insert_resource(crate::jointed::JointedWorld(on("JOINTED")))
         .insert_resource(crate::budget::RealEnergy(on("ENERGY")))
-        .insert_resource(crate::microbes::LivingMicrobes::new(on("MICROBES")))
+        .insert_resource({
+            let mut living = crate::microbes::LivingMicrobes::new(on("MICROBES"));
+            living.colonies = on("COLONIES");
+            living.engulfing = on("ENGULF");
+            living
+        })
         .insert_resource(FoodTextures {
             plant: default(),
             meat: default(),

@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/limbs` | CELL-1, cells that eat cells | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/limbs` | CELL-1 is done. Next: ORIGIN-1, then cells for the oxygen ocean | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/sunlit-forest` | PLANT-3, sunlight in the Kelp Forest | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -52,7 +52,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-10 | Why does speed not pay? | Faster bodies travel no farther and eat no more. Find out what holds them back. |
 | LIFE-1 | [Our ocean beside the history of life](docs/research/history-of-life.md) | Done. Bodies can evolve, but hunting never pays, cells cannot become animals and clumping protects nobody. |
 | PRED-1 | [Hunting by physics](docs/research/hunting.md) | Done, in worlds with a real energy budget. Health is flesh, a mouth swallows what fits, and only the brain strikes. Hunters last in all 24 hour-long oceans. Prey did not get faster, 10 of 24, p 0.54. Open: only about 6% of deaths are kills. |
-| ORIGIN-1 | [Animals from their cells](docs/research/history-of-life.md#what-to-repair-in-order) | After MICROBE-3. Newcomers inherit what their cell or colony evolved. |
+| ORIGIN-1 | [Animals from their cells](docs/research/history-of-life.md#what-to-repair-in-order) | Next, needs a choice by the owner. Newcomers inherit what their cell or colony evolved. |
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
 | PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. Open: stalactites and glowferns die out, and kelp lives mostly on chemicals. |
@@ -62,7 +62,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | ENERGY-1 | [Real energy budget](docs/research/energetics.md) | Opt-in world rule. Bodies are paid for, corpses hold what they contain, meals never return more than was eaten, strikes and signals have measured or stated prices, and rock keeps out of the water's budget. The ledger closes on every tick of 18 half-hour oceans. Open: nutrient unit, spores, arrivals, upkeep of the young, starving animals burning their own body, then make it the default. |
 | MICROBE-1 | [Heritable microbes](docs/origins.md#heritable-microbes-in-the-main-ocean) | Opt-in world rule. Cells inherit a budget, pay for it and split their energy. Sixteen paired chambers show a response to selection, and 40-minute reefs still found animals. Open: play test. |
 | MICROBE-2 | [Colonies](docs/origins.md#colonies) | Second opt-in switch. Daughters can stay attached, share energy and move as one body. Selection reduced attachment in 15 of 16 seeds. |
-| MICROBE-3 | Grazers with small mouths | Limit what an animal can swallow by mouth and colony size, then repeat the colony trial with and without grazers. Later, found animals from a colony's inherited traits instead of a random genome. |
+| CELL-1 | [Cells that eat cells](docs/origins.md#cells-that-eat-cells) | Done, third opt-in switch. Replaces MICROBE-3, because an animal's mouth cannot tell a cell from a clump. Against predators cells stay together more, 19 of 24 seeds, p 0.007, and grow bigger, 21 of 24, p 0.0003. Open: partners that stay alive inside, and cells that live on vent gases. |
 | FLOW-1 | [Heat-driven currents](docs/research/currents.md) | Opt-in world rule. Vents drive circulation that carries heat, gases, nutrients and everything afloat. Eight paired ten-minute oceans show no effect on life beyond chance. Open: play test, longer trials with more seeds. |
 | FLOW-2 | [Tides](docs/research/currents.md#tides) | Opt-in, on top of FLOW-1. Seas open to the sky have a tide, sealed caverns do not, and plants lean with it. Spores travel further. No other effect on life beyond chance in ten minutes. Open: play test, longer trials. |
 | FLOW-3 | [Plants slow the water](docs/research/currents.md#plants-slow-the-water) | Done, where currents are on. Water among plants moves 2 to 5% slower, because plants are few. Matters more once PLANT-2 is solved. |
@@ -75,6 +75,14 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**27 December 2026, cells can eat cells, and then stay together (CELL-1).**
+
+- **Change of plan.** MICROBE-3 would have limited which clumps an animal can swallow. A 4 cm animal's mouth is far wider than any clump, so that would have been invented physics. In the algae experiments the hunter was a single cell.
+- **What changed.** A seventh gene builds a mouth. A cell takes in what it touches if the prey and everything attached to it is smaller than itself.
+- **Found.** The first pressure toward many-celled life in this game. Over 24 seeds of two hours, cells kept more of their glue and divided later than where mouths never close. Both measures were fixed beforehand.
+- **Limits.** Glue still fell from its random start, colonies stay at a few cells, and 20 minutes in whole oceans showed no more attachment.
+- **Speed.** With the switch on, a tick took 4% longer over six oceans, which also held more animals.
 
 **27 December 2026, animals can hunt (PRED-1).**
 

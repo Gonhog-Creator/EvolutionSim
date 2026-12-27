@@ -108,7 +108,32 @@ The primary difference has a sign-test p of 0.00003. The population settled belo
 
 The primary difference has a sign-test p of 0.0005. Attached cells compete for the same tile and pay for glue. Nothing in the chamber hunts single cells, so staying together bought too little. This matches the plan to let simple forms remain successful. A rate was changed once, after pilots: cells first let go so quickly that pairs broke up long before their next division.
 
-A fair next test is a grazer that can only swallow small prey. In the main ocean, animals still eat attached and single cells alike. Cells in a colony may overlap, because only the distance to the mother is set at birth.
+Cells in a colony may overlap, because only the distance to the mother is set at birth. In the main ocean, animals still eat attached and single cells alike. That is right for their size: the mouth of a 4 cm animal is far wider than any small colony. The hunter that matters here is another cell.
+
+### Cells that eat cells
+
+**"Microbes can eat each other" is a third switch.** It adds a seventh gene, a mouth, which takes its share of the budget like the other parts.
+
+- **What fits.** A cell takes in a neighbor it touches if the prey, with everything attached to it, holds less energy than the eater. Nothing says that colonies are safe. They are simply more to swallow.
+- **Reach** grows with the share of the budget that is mouth.
+- **What it gives.** The eater keeps 40%, a value [plankton models have used](https://typeset.io/pdf/gross-growth-efficiencies-of-protozoan-and-metazoan-1eyw0ks53k.pdf) for single-celled eaters. 9.4% feeds the water and the rest is respired. A meal of 25 energy occupies a cell that is one third mouth for about 40 seconds.
+- **Its own kind.** A cell spares any other whose genes differ by no more than one mutation. Without that it would eat its daughters.
+
+**With predators, cells stay together more and grow bigger.** 24 new seeds, two hours each. In the control, mouths are inherited and paid for but never close. The two measures in bold were fixed after two pilots and before these seeds ran, each tested at 0.025. `python experiments/microbes/selection.py TEST_BINARY OUTPUT.csv --colonies --engulf --minutes 120 --seeds 301-324`, [rows](../experiments/microbes/engulfing.csv).
+
+| Mean after 120 minutes | Start | Mouths work | Control | Seeds up / down | p |
+|---|---:|---:|---:|---:|---:|
+| **Glue gene** | 0.498 | 0.420 | 0.282 | 19 / 5 | 0.007 |
+| **Energy at division** | 34.9 | 34.7 | 24.8 | 21 / 3 | 0.0003 |
+| Share of cells attached | 0.217 | 0.337 | 0.138 | 22 / 2 | |
+| Largest colony, cells | 2.0 | 3.8 | 2.2 | 18 / 0 | |
+| Share of the budget in the mouth | 0.179 | 0.141 | 0.088 | 19 / 5 | |
+| Living cells | 154 | 254 | 317 | 3 / 20 | |
+
+- **It agrees with the lab.** Algae kept with a cell that swallows them [became multicellular](research/history-of-life.md#step-by-step), and only then.
+- **The glue gene still fell,** from 0.50 to 0.42. Predators make up for much of what attachment costs, not all of it. Colonies stay small.
+- **Few cells live by hunting.** About 1% put more into the mouth than into light or nutrients. Most eaters are omnivores.
+- **Whole oceans.** Six pairs of 20 minutes, seeds 801 to 806. Cells swallowed 139 to 241 others. Attachment did not rise, 38 attached cells against 49 in the median, which may be too short a time. All six had more animals, 125 against 82 in the median. Nobody predicted that, so it needs its own test.
 
 ## Acceptance experiments
 

@@ -295,6 +295,7 @@ pub struct Survey {
     tide: bool,
     microbes: bool,
     colonies: bool,
+    engulfing: bool,
     layer: usize,
     preview: Option<(
         u64,
@@ -316,6 +317,7 @@ impl Default for Survey {
             tide: true,
             microbes: false,
             colonies: false,
+            engulfing: false,
             layer: 0,
             preview: None,
         }
@@ -465,6 +467,11 @@ fn draw_survey(
                     egui::Checkbox::new(&mut survey.colonies, "Microbes can form colonies"),
                 )
                 .on_hover_text("An inherited trait makes daughter cells stay attached. Attached cells share energy and move together.");
+                ui.add_enabled(
+                    survey.microbes,
+                    egui::Checkbox::new(&mut survey.engulfing, "Microbes can eat each other"),
+                )
+                .on_hover_text("An inherited trait builds a mouth. A cell then takes in any other cell or colony it touches that is smaller than itself.");
                 ui.add_space(20.);
                 ui.label("Hover over the survey to inspect a tile. The world starts paused.");
                 ui.add_space(12.);
@@ -491,6 +498,7 @@ fn draw_survey(
                         .with_tide(survey.currents && survey.tide);
                     *living = crate::microbes::LivingMicrobes::new(survey.microbes);
                     living.colonies = survey.microbes && survey.colonies;
+                    living.engulfing = survey.microbes && survey.engulfing;
                     next.set(AppState::InGame);
                 }
                 if ui.button("Back to home").clicked() {

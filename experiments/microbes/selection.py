@@ -20,6 +20,12 @@ With --colonies, daughters may stay attached and the control is `stick`: only
 attachment is scrambled, and every other gene works as inherited. Fixed after
 pilots on seeds 1 and 2 and before seeds 201-216 were run: the primary measure
 is the mean glue gene at the last sample, with the same test.
+
+With --engulf as well, cells may take in others and the control is `toothless`:
+mouths are inherited and paid for but never close. Fixed after pilots on seeds
+1 and 2 and before seeds 301-324 were run for 120 minutes: two primary
+measures, the mean glue gene and the mean energy at which cells divide, each
+tested at 0.025.
 """
 import argparse
 import csv
@@ -31,9 +37,9 @@ from pathlib import Path
 from statistics import mean, median
 
 def run(job):
-    binary, arm, seed, minutes, colonies = job
+    binary, arm, seed, minutes, colonies, engulf = job
     env = dict(os.environ, MICROBE_SEEDS=str(seed), MICROBE_MINUTES=str(minutes),
-               MICROBE_CONTROL=arm,
+               MICROBE_CONTROL=arm, MICROBE_ENGULF=str(int(engulf)),
                MICROBE_COLONIES=str(int(colonies)))
     out = subprocess.run([binary, "microbe_trial", "--ignored", "--nocapture"], env=env,
                          capture_output=True, text=True, encoding="utf8")
@@ -58,17 +64,22 @@ def main():
     parser.add_argument("--seeds", default="101-116")
     parser.add_argument("--jobs", type=int, default=5)
     parser.add_argument("--colonies", action="store_true")
+    parser.add_argument("--engulf", action="store_true")
     args = parser.parse_args()
     control = "stick" if args.colonies else "scrambled"
+    if args.engulf:
+        control = "toothless"
     arms = ("inherit", control)
     keys = ["uptake", "light", "motor", "sense", "divide", "cells", "generation",
             "roots", "starved", "accidents", "divisions", "refused"]
     if args.colonies:
         keys = ["stick", "attached", "mean_colony", "largest_colony"] + keys
+    if args.engulf:
+        keys = ["mouth", "eaters", "engulfed"] + keys
     first, last = map(int, args.seeds.split("-"))
     seeds = range(first, last + 1)
     binary = str(Path(args.binary).resolve())
-    jobs = [(binary, arm, seed, args.minutes, args.colonies) for seed in seeds for arm in arms]
+    jobs = [(binary, arm, seed, args.minutes, args.colonies, args.engulf) for seed in seeds for arm in arms]
     with ThreadPoolExecutor(args.jobs) as pool:
         rows = [r for group in pool.map(run, jobs) for r in group]
     with open(args.output, "w", newline="") as f:

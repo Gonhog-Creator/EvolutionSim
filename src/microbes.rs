@@ -10,6 +10,10 @@
 //! cells share energy and move as one body whose push is the sum of theirs and
 //! whose drag grows with its radius. Any gain or loss follows from that.
 //!
+//! With `engulfing` on, a seventh gene builds a mouth out of membrane, and a
+//! cell takes in whatever it touches and can wrap itself around. See
+//! `docs/origins.md`.
+//!
 //! Random numbers come from the world seed, the cell's ID and its age, never
 //! from `SimRng`. A cell's luck is then independent of entity order, and a
 //! loaded ocean continues exactly.
@@ -67,6 +71,18 @@ const LET_GO: f32 = 0.005;
 const SHARE_RATE: f32 = 0.2;
 /// World units between a daughter and its mother.
 const SPACING: f32 = 3.0;
+/// Share of a swallowed cell that becomes the eater. Plankton models have used
+/// 40% for single-celled eaters. An assumption, inside their range.
+const KEPT: f32 = 0.4;
+/// Share that comes out undigested, as when animals eat flesh. Respiration
+/// takes what is left.
+const LEFTOVERS: f32 = 1.0 - crate::budget::FLESH_ABSORBED;
+/// Energy per second that an all-mouth cell digests. The richest vent water
+/// feeds an all-uptake cell about as fast.
+const DIGESTION: f32 = 2.0;
+/// Largest difference in genes at which a cell takes another for itself: one
+/// mutation. Without it a cell would eat its own daughters.
+const SELF: u32 = MUTATION_STEP as u32;
 pub const MAX_ENERGY: f32 = 60.0;
 
 /// World rule. Off by default, chosen when an ocean is created.
@@ -76,6 +92,12 @@ pub struct LivingMicrobes {
     /// Daughters may stay attached.
     #[serde(default)]
     pub colonies: bool,
+    /// Cells may take in other cells.
+    #[serde(default)]
+    pub engulfing: bool,
+    /// Cells taken in by others.
+    #[serde(default)]
+    pub engulfed: u64,
     next_id: u64,
     seed: u64,
     pub arrivals: u64,
@@ -95,6 +117,10 @@ pub struct LivingMicrobes {
     #[cfg(test)]
     #[serde(skip)]
     stick_scrambled: bool,
+    /// Control for engulfing: mouths are built and paid for but never close.
+    #[cfg(test)]
+    #[serde(skip)]
+    toothless: bool,
 }
 
 impl LivingMicrobes {
@@ -109,7 +135,7 @@ impl LivingMicrobes {
         #[cfg(test)]
         if self.scrambled {
             let mut luck = Luck::new(self.seed, cell.id, cell.generation, 4);
-            return Genes::random(&mut luck, self.colonies).build();
+            return Genes::random(&mut luck, self).build();
         }
         #[cfg(test)]
         if self.stick_scrambled {
@@ -126,7 +152,7 @@ impl LivingMicrobes {
     }
 }
 
-/// Four budget weights, a division size and glue.
+/// Four budget weights, a division size, glue and the weight of a mouth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Genes {
     pub light: u8,
@@ -137,9 +163,12 @@ pub struct Genes {
     /// Chance that daughters stay attached. Always 0 without colonies.
     #[serde(default)]
     pub stick: u8,
+    /// Weight of the mouth in the budget. Always 0 without engulfing.
+    #[serde(default)]
+    pub mouth: u8,
 }
 
-/// What the genes build. The four shares and housekeeping add up to one.
+/// What the genes build. The five shares and housekeeping add up to one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Build {
     pub light: f32,
@@ -150,13 +179,14 @@ pub struct Build {
     pub divide: f32,
     /// Chance of staying attached at a division.
     pub stick: f32,
+    pub mouth: f32,
 }
 
 impl Genes {
     pub fn build(&self) -> Build {
-        let [light, uptake, motor, sense] =
-            [self.light, self.uptake, self.motor, self.sense].map(f32::from);
-        let total = light + uptake + motor + sense + HOUSEKEEPING;
+        let [light, uptake, motor, sense, mouth] =
+            [self.light, self.uptake, self.motor, self.sense, self.mouth].map(f32::from);
+        let total = light + uptake + motor + sense + mouth + HOUSEKEEPING;
         Build {
             light: light / total,
             uptake: uptake / total,
@@ -164,10 +194,11 @@ impl Genes {
             sense: sense / total,
             divide: 20.0 + f32::from(self.divide) / 255.0 * 35.0,
             stick: f32::from(self.stick) / 255.0,
+            mouth: mouth / total,
         }
     }
 
-    fn random(luck: &mut Luck, colonies: bool) -> Self {
+    fn random(luck: &mut Luck, rule: &LivingMicrobes) -> Self {
         let mut byte = || (luck.next() * 256.0) as u8;
         Self {
             light: byte(),
@@ -175,11 +206,12 @@ impl Genes {
             motor: byte(),
             sense: byte(),
             divide: byte(),
-            stick: if colonies { byte() } else { 0 },
+            stick: if rule.colonies { byte() } else { 0 },
+            mouth: if rule.engulfing { byte() } else { 0 },
         }
     }
 
-    fn mutated(self, luck: &mut Luck, colonies: bool) -> Self {
+    fn mutated(self, luck: &mut Luck, rule: &LivingMicrobes) -> Self {
         let mut change = |gene: u8| {
             if luck.next() < MUTATION {
                 let delta = (luck.next() * 2.0 - 1.0) * MUTATION_STEP;
@@ -194,8 +226,25 @@ impl Genes {
             motor: change(self.motor),
             sense: change(self.sense),
             divide: change(self.divide),
-            stick: if colonies { change(self.stick) } else { 0 },
+            stick: if rule.colonies { change(self.stick) } else { 0 },
+            mouth: if rule.engulfing {
+                change(self.mouth)
+            } else {
+                0
+            },
         }
+    }
+
+    /// How different two cells look to each other.
+    fn distance(&self, other: &Self) -> u32 {
+        let list = |g: &Self| {
+            [
+                g.light, g.uptake, g.motor, g.sense, g.divide, g.stick, g.mouth,
+            ]
+            .map(u32::from)
+        };
+        let (own, other) = (list(self), list(other));
+        own.iter().zip(other).map(|(a, b)| a.abs_diff(b)).sum()
     }
 
     pub fn kind(&self) -> MicrobeType {
@@ -216,7 +265,10 @@ impl Genes {
             let base = orange + (leaf - orange) * green;
             base + (1.0 - base) * pale
         };
-        Color::srgb(mix(0.85, 0.2), mix(0.55, 0.8), mix(0.15, 0.2))
+        let [red, green, blue] = [mix(0.85, 0.2), mix(0.55, 0.8), mix(0.15, 0.2)];
+        // Eaters are rose.
+        let rose = |own: f32, rose: f32| own + (rose - own) * (b.mouth * 2.0).min(1.0);
+        Color::srgb(rose(red, 0.95), rose(green, 0.35), rose(blue, 0.55))
     }
 }
 
@@ -237,12 +289,15 @@ pub struct Cell {
     heading: f32,
     /// Running average of income per second.
     memory: f32,
+    /// Seconds until the last meal is digested.
+    #[serde(default)]
+    pub busy: f32,
 }
 
 impl Cell {
     /// A damaged record is dropped, and the microbe counts as a new arrival.
     pub(crate) fn from_save(cell: Option<Self>) -> Option<Self> {
-        cell.filter(|c| c.heading.is_finite() && c.memory.is_finite())
+        cell.filter(|c| c.heading.is_finite() && c.memory.is_finite() && c.busy.is_finite())
     }
 }
 
@@ -336,7 +391,7 @@ pub(crate) fn attach_cells(
         let id = rule.id();
         rule.arrivals += 1;
         let mut luck = Luck::new(rule.seed, id, 0, BIRTH);
-        let mut genes = Genes::random(&mut luck, rule.colonies);
+        let mut genes = Genes::random(&mut luck, &rule);
         if genes.kind() != *kind {
             std::mem::swap(&mut genes.light, &mut genes.uptake);
         }
@@ -350,6 +405,7 @@ pub(crate) fn attach_cells(
             age: 0,
             heading: luck.next() * std::f32::consts::TAU,
             memory: 0.0,
+            busy: 0.0,
         };
         commands.entity(entity).insert(cell_bundle(
             cell,
@@ -574,13 +630,14 @@ pub(crate) fn living_microbe_system(
             root: cell.root,
             generation: cell.generation + 1,
             colony: 0,
-            genes: cell.genes.mutated(&mut luck, rule.colonies),
+            genes: cell.genes.mutated(&mut luck, &rule),
             age: 0,
             heading: luck.next() * std::f32::consts::TAU,
             memory: 0.0,
+            busy: 0.0,
         };
         // Both halves are new cells. The one that keeps the ID also mutates.
-        cell.genes = cell.genes.mutated(&mut luck, rule.colonies);
+        cell.genes = cell.genes.mutated(&mut luck, &rule);
         cell.generation += 1;
         *kind = cell.genes.kind();
         sprite.color = cell.genes.color();
@@ -610,6 +667,139 @@ pub(crate) fn living_microbe_system(
     }
 }
 
+/// One cell as others meet it.
+#[derive(Clone, Copy)]
+pub(crate) struct Meeting {
+    x: f32,
+    id: u64,
+    entity: Entity,
+    pos: Vec2,
+    energy: f32,
+    colony: u64,
+    eaten: bool,
+}
+
+/// Cells take in what they touch. A cell wraps around prey no bigger than
+/// itself, so everything attached to the prey counts. Nothing here favors
+/// staying together: a pair is simply more to swallow.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn engulf_system(
+    mut meter: Meter,
+    mut commands: Commands,
+    time: Res<Time>,
+    settings: Res<Settings>,
+    rule: Option<ResMut<LivingMicrobes>>,
+    mut grid: ResMut<WorldGrid>,
+    mut cells: Query<(Entity, &mut Cell, &Position, &mut Energy)>,
+    mut line: Local<Vec<Meeting>>,
+    mut whole: Local<HashMap<u64, f32>>,
+    mut hungry: Local<Vec<usize>>,
+) {
+    let Some(mut rule) = rule.filter(|r| r.engulfing) else {
+        return;
+    };
+    let dt = time.delta_secs();
+    line.clear();
+    whole.clear();
+    for (entity, mut cell, pos, energy) in &mut cells {
+        if cell.busy > 0.0 {
+            cell.busy = (cell.busy - dt).max(0.0);
+        }
+        if cell.colony != 0 {
+            *whole.entry(cell.colony).or_default() += energy.current;
+        }
+        line.push(Meeting {
+            x: pos.0.x,
+            id: cell.id,
+            entity,
+            pos: pos.0,
+            energy: energy.current,
+            colony: cell.colony,
+            eaten: false,
+        });
+    }
+    // Sorted from left to right, so that a cell only looks at its neighbors.
+    line.sort_unstable_by(|a, b| a.x.total_cmp(&b.x).then(a.id.cmp(&b.id)));
+    hungry.clear();
+    hungry.extend((0..line.len()).filter(|&i| {
+        cells
+            .get(line[i].entity)
+            .is_ok_and(|(_, cell, ..)| cell.genes.mouth > 0 && cell.busy == 0.0)
+    }));
+    // The biggest go first, and may take a smaller one that is hungry too.
+    hungry.sort_unstable_by(|&a, &b| {
+        let (a, b) = (&line[a], &line[b]);
+        b.energy.total_cmp(&a.energy).then(a.id.cmp(&b.id))
+    });
+    for &i in hungry.iter() {
+        let eater = line[i];
+        if eater.eaten {
+            continue;
+        }
+        let Ok((_, cell, ..)) = cells.get(eater.entity) else {
+            continue;
+        };
+        let (genes, mouth) = (cell.genes, rule.expressed(cell).mouth);
+        #[cfg(test)]
+        if rule.toothless {
+            continue;
+        }
+        // The more of its skin is mouth, the more of a touch counts.
+        let reach = SPACING * mouth;
+        let size = |c: &Meeting| whole.get(&c.colony).copied().unwrap_or(c.energy);
+        let left = line[..i].iter().enumerate().rev();
+        let right = line.iter().enumerate().skip(i + 1);
+        let prey = left
+            .take_while(|(_, c)| eater.x - c.x <= reach)
+            .chain(right.take_while(|(_, c)| c.x - eater.x <= reach))
+            .filter(|(_, c)| {
+                !c.eaten
+                    && (c.colony == 0 || c.colony != eater.colony)
+                    && size(c) < eater.energy
+                    && c.pos.distance_squared(eater.pos) <= reach * reach
+                    && cells
+                        .get(c.entity)
+                        .is_ok_and(|(_, other, ..)| genes.distance(&other.genes) > SELF)
+            })
+            .min_by(|(_, a), (_, b)| {
+                let away = |c: &Meeting| c.pos.distance_squared(eater.pos);
+                away(a).total_cmp(&away(b)).then(a.id.cmp(&b.id))
+            })
+            .map(|(j, _)| j);
+        let Some(j) = prey else { continue };
+        let (colony, mut meal) = (line[j].colony, 0.0);
+        for k in 0..line.len() {
+            if k == j || (colony != 0 && line[k].colony == colony) {
+                if line[k].eaten {
+                    continue;
+                }
+                line[k].eaten = true;
+                meal += line[k].energy;
+                meter.change(Microbial, "engulfed", line[k].energy, 0.0);
+                commands.entity(line[k].entity).despawn();
+                rule.engulfed += 1;
+            }
+        }
+        let Ok((_, mut cell, pos, mut energy)) = cells.get_mut(eater.entity) else {
+            continue;
+        };
+        cell.busy = meal / (DIGESTION * mouth);
+        let (before, raw) = (energy.current, energy.current + meal * KEPT);
+        energy.current = raw.min(energy.max);
+        meter.credit(Microbial, "engulfing", before, raw, energy.current);
+        line[i].energy = energy.current;
+        let sim = &settings.simulation;
+        let (x, y) = grid.world_to_tile(pos.0, sim.world_width, sim.world_height);
+        let tile = grid.tile_mut(x, y);
+        if tile.kind.is_water() {
+            let before = tile.nutrients;
+            let raw = before + meal * LEFTOVERS / NUTRIENT_YIELD;
+            tile.nutrients = raw.min(1.0);
+            meter.credit(Nutrient, "microbial leftovers", before, raw, tile.nutrients);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -625,6 +815,7 @@ mod tests {
             sense,
             divide: 255,
             stick: 0,
+            mouth: 0,
         }
     }
 
@@ -655,7 +846,10 @@ mod tests {
             .add_systems(First, |mut time: ResMut<Time>| {
                 time.advance_by(std::time::Duration::from_secs_f32(DT))
             })
-            .add_systems(Update, (attach_cells, living_microbe_system).chain());
+            .add_systems(
+                Update,
+                (attach_cells, living_microbe_system, engulf_system).chain(),
+            );
         app
     }
 
@@ -671,6 +865,7 @@ mod tests {
             age: 0,
             heading: id as f32 * 2.4,
             memory: 0.0,
+            busy: 0.0,
         };
         app.world_mut()
             .spawn(cell_bundle(cell, pos, Vec2::ZERO, energy, default()))
@@ -942,6 +1137,58 @@ mod tests {
         }
     }
 
+    /// One eater, one prey of this energy that may be part of a pair, and
+    /// whether they carry almost the same genes.
+    fn meet(prey: f32, pair: bool, kin: bool, open: bool) -> (App, usize) {
+        let mut app = chamber(20, 6);
+        crate::ledger::audit_chamber(&mut app);
+        let mut rule = app.world_mut().resource_mut::<LivingMicrobes>();
+        rule.engulfing = true;
+        rule.toothless = !open;
+        let eater = Genes {
+            mouth: 255,
+            ..genes(0, 0, 0, 0)
+        };
+        put(&mut app, 1, Vec2::ZERO, 40.0, eater);
+        let other = Genes {
+            mouth: if kin { 240 } else { 0 },
+            ..eater
+        };
+        put(&mut app, 2, Vec2::X, prey, other);
+        if pair {
+            put(&mut app, 3, Vec2::X * 4.0, prey, other);
+            let world = app.world_mut();
+            for mut cell in world.query::<&mut Cell>().iter_mut(world) {
+                if cell.id > 1 {
+                    cell.colony = 77;
+                }
+            }
+        }
+        app.update();
+        app.world()
+            .resource::<crate::ledger::Ledger>()
+            .assert_balanced();
+        let left = cells(&mut app).len();
+        (app, left)
+    }
+
+    #[test]
+    fn a_cell_takes_in_what_it_can_wrap_around() {
+        let (mut app, left) = meet(25.0, false, false, true);
+        assert_eq!(left, 1);
+        let (cell, _, energy) = cells(&mut app)[0];
+        assert!((energy - 40.0 - 25.0 * KEPT).abs() < 0.01, "{energy}");
+        assert!(cell.busy > 10.0);
+        // A pair is too big a mouthful, and so is anything larger than itself.
+        assert_eq!(meet(25.0, true, false, true).1, 3);
+        assert_eq!(meet(45.0, false, false, true).1, 2);
+        // Two very small ones fit, and go down together.
+        assert_eq!(meet(12.0, true, false, true).1, 1);
+        // Its own kind is safe, and a control never closes its mouth.
+        assert_eq!(meet(25.0, false, true, true).1, 2);
+        assert_eq!(meet(25.0, false, false, false).1, 2);
+    }
+
     /// Mean horizontal position after a minute in light that grows to the right.
     fn climb(genes: Genes) -> f32 {
         let mut app = chamber(100, 3);
@@ -1028,17 +1275,18 @@ mod tests {
     ///
     /// MICROBE_SEEDS=1,2 MICROBE_MINUTES=60 MICROBE_CONTROL=inherit|scrambled
     /// MICROBE_COLONIES=1 lets daughters stay attached. MICROBE_CONTROL=stick
-    /// then scrambles attachment alone.
+    /// then scrambles attachment alone. MICROBE_ENGULF=1 lets cells take in
+    /// others, and MICROBE_CONTROL=toothless keeps their mouths from closing.
     #[test]
     #[ignore = "longitudinal chamber, see docs/ecology.md"]
     fn microbe_trial() {
         let var = |name: &str, default: &str| std::env::var(name).unwrap_or(default.into());
         let minutes: usize = var("MICROBE_MINUTES", "30").parse().unwrap();
         let control = var("MICROBE_CONTROL", "inherit");
-        assert!(["inherit", "scrambled", "stick"].contains(&control.as_str()));
+        assert!(["inherit", "scrambled", "stick", "toothless"].contains(&control.as_str()));
         let colonies = var("MICROBE_COLONIES", "0") == "1";
         println!(
-            "microbe,seed,minute,cells,roots,generation,light,uptake,motor,sense,divide,light_top,light_bottom,energy,starved,accidents,divisions,refused,stick,attached,mean_colony,largest_colony"
+            "microbe,seed,minute,cells,roots,generation,light,uptake,motor,sense,divide,light_top,light_bottom,energy,starved,accidents,divisions,refused,stick,attached,mean_colony,largest_colony,mouth,engulfed,eaters"
         );
         for seed in var("MICROBE_SEEDS", "1").split(',') {
             let seed: u64 = seed.parse().unwrap();
@@ -1048,6 +1296,8 @@ mod tests {
             rule.scrambled = control == "scrambled";
             rule.stick_scrambled = control == "stick";
             rule.colonies = colonies;
+            rule.toothless = control == "toothless";
+            rule.engulfing = var("MICROBE_ENGULF", "0") == "1";
             app.add_systems(
                 PreUpdate,
                 |mut light: ResMut<LightGrid>,
@@ -1138,7 +1388,7 @@ mod tests {
                 let attached: usize = sizes.values().sum();
                 let rule = app.world().resource::<LivingMicrobes>();
                 println!(
-                    "microbe,{seed},{minute},{},{},{:.1},{:.4},{:.4},{:.4},{:.4},{:.2},{:.3},{:.3},{:.2},{},{},{},{},{:.4},{:.4},{:.2},{}",
+                    "microbe,{seed},{minute},{},{},{:.1},{:.4},{:.4},{:.4},{:.4},{:.2},{:.3},{:.3},{:.2},{},{},{},{},{:.4},{:.4},{:.2},{},{:.4},{},{:.4}",
                     all.len(),
                     roots.len(),
                     mean(&|c| c.0.generation as f32, &|_| true),
@@ -1158,6 +1408,11 @@ mod tests {
                     attached as f32 / all.len() as f32,
                     all.len() as f32 / (sizes.len() + all.len() - attached) as f32,
                     sizes.values().max().unwrap_or(&1),
+                    gene(|b| b.mouth),
+                    rule.engulfed,
+                    // More of the budget in the mouth than in either way to
+                    // feed without prey.
+                    gene(|b| f32::from(u8::from(b.mouth > b.light.max(b.uptake)))),
                 );
             }
         }
