@@ -151,6 +151,32 @@ Eight chambers of an hour with predators, seeds 1 to 8. A look, with no bar set 
 - **Not shown:** that attached cells grow more slowly than their income says. They divide a third as often as single ones, but pairs are newborn and tend to part before they divide.
 - **What nature has and we do not.** Cells of very different sizes. Ours divide between 20 and 55 energy, less than a threefold range, so no hunter is ever big enough to make a colony of ten worth it.
 
+### Cells of many sizes
+
+An optional rule, `sizes`, off everywhere and in no menu. The gene for the size at which a cell splits then spans 5 to 2,000 energy, 400 times the volume, where it spanned 20 to 55. Size changes what a cell can do, with a cell of 30 energy as the unit:
+
+| | Grows with volume to the power | Basis |
+|---|---:|---|
+| Food and gas taken up | 1/3 | Diffusion to a ball arrives in proportion to its radius |
+| Light caught, price of glue | 2/3 | Outline and surface |
+| Upkeep, digestion, motor power | 0.77 | What plankton eat for their volume falls as volume to the −0.23 (Hansen et al. 1997, read as a search excerpt) |
+| Speed | 0.22 | That motor power against the drag on a small ball |
+
+Eight chambers of an hour with mouths and colonies, seeds 501 to 508. `MICROBE_SIZES=1` in `microbe_trial`, [rows](../experiments/microbes/cell-sizes.csv). Both expectations were written down after a pilot on seeds 1 and 2 and before these runs.
+
+| | One range | Many sizes | Expected | Met |
+|---|---:|---:|---|---|
+| Largest tenth of cells against the smallest, by energy | 1.8 to 3.7 times | 4.2 to 6.3 times | Wider in at least 6 of 8 | Yes, all 8 |
+| Share of cell time in colonies of four or more | 2.4% | 8.1% | More in at least 6 of 8 | Yes, all 8 |
+| Largest colony at the end | 2 to 5 cells | 3 to 11 cells | Not set | |
+| Colonies of four or more swallowed, per cell-hour | 0 | 2.5 | Not set | |
+
+- **Large colonies are no longer safe, and there are more of them.** A lone cell is swallowed 6.5 times an hour, one in a colony of four or more 2.5 times. So each further cell now helps.
+- **Eating is what does it.** With mouths that never close the share is 2.5%, lower in all 8 chambers, [rows](../experiments/microbes/cell-sizes-toothless.csv). This control was added after the first result.
+- **Not shown: that glue is favored.** The glue gene is higher with mouths in only 5 of 8. Swallowed cells also free places under the cap, and the others divide 1.3 to 2 times as often, which builds colonies too.
+- **Artificial cap.** All chambers with many sizes stand at the limit of 500 cells and refuse divisions. Cells waiting to split stop at 60 energy, so the largest sizes are not free to appear.
+- **Most cells become tiny**, half of them below 9 energy, near the lower bound of the gene. In thin water small bodies win, as in the real open ocean.
+
 ### Cells with different jobs
 
 **A rule that exists and stays off.** Each cell inherits a second way to split its budget, and a gene for how often an attached daughter uses it. A cell on its own always uses the first. Nothing rewards two kinds of cell. I hoped one cell would steer while the others feed, because attached swimmers that disagree cancel out.

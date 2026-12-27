@@ -96,6 +96,16 @@ const DIGESTION: f32 = 2.0;
 /// mutation. Without it a cell would eat its own daughters.
 const SELF: u32 = MUTATION_STEP as u32;
 pub const MAX_ENERGY: f32 = 60.0;
+/// Energy of a cell of the size that all numbers above are for, the middle of
+/// what cells held before size could evolve.
+const MIDDLE: f32 = 30.0;
+/// With `sizes`, the smallest energy at which a cell can split, and the largest
+/// over it. 400 times the volume is 7 times the width. Real cells differ more.
+const SMALLEST: f32 = 5.0;
+const SPAN: f32 = 400.0;
+/// How upkeep, digestion and motor power grow with volume. What plankton eat
+/// for their volume falls as volume to the -0.23 (Hansen et al. 1997).
+const POWER: f32 = 0.77;
 /// Oxygen in mg/L behind one unit of energy in a tile. Plants make as much.
 /// It stands for 0.0025 mmol of carbon, which the numbers below share.
 const OXYGEN: f32 = 0.08;
@@ -148,6 +158,10 @@ pub struct LivingMicrobes {
     /// this yet.
     #[serde(default)]
     pub jobs: bool,
+    /// Cells evolve over a wide range of sizes, and what they can do and must
+    /// pay changes with size. No ocean in the menu uses this yet.
+    #[serde(default)]
+    pub sizes: bool,
     next_id: u64,
     seed: u64,
     pub arrivals: u64,
@@ -604,6 +618,42 @@ const BIRTH: u64 = 2;
 const SPLIT: u64 = 3;
 const BODY: u64 = 6;
 
+/// What size does to a cell, each as a multiple of a cell of `MIDDLE` energy.
+/// Energy stands for volume.
+#[derive(Clone, Copy)]
+struct Bulk {
+    /// Radius. Food that diffuses to a ball arrives in proportion to it.
+    wide: f32,
+    /// Outline, which catches light and holds glue.
+    area: f32,
+    /// Upkeep, digestion and motor.
+    power: f32,
+    /// Speed at that motor power against the drag on a small ball, which is
+    /// radius times speed. Power is drag times speed.
+    speed: f32,
+}
+
+impl Bulk {
+    fn new(energy: f32, on: bool) -> Self {
+        if !on {
+            return Self {
+                wide: 1.0,
+                area: 1.0,
+                power: 1.0,
+                speed: 1.0,
+            };
+        }
+        let volume = (energy / MIDDLE).max(1e-3);
+        let (wide, power) = (volume.cbrt(), volume.powf(POWER));
+        Self {
+            wide,
+            area: wide * wide,
+            power,
+            speed: (power / wide).sqrt(),
+        }
+    }
+}
+
 /// Turns per second. Rising income postpones a turn and falling income
 /// hastens it. The cell knows its own income now and recently, and no place.
 fn tumble_rate(sense: f32, income: f32, memory: f32) -> f32 {
@@ -820,7 +870,12 @@ pub(crate) fn living_microbe_system(
     ready.clear();
     let mut living = 0;
     for (entity, mut cell, mut pos, mut vel, mut energy, _, _) in &mut cells {
-        let build = rule.expressed(&cell);
+        let mut build = rule.expressed(&cell);
+        let bulk = Bulk::new(energy.current, rule.sizes);
+        if rule.sizes {
+            build.divide = SMALLEST * SPAN.powf(f32::from(cell.genes.divide) / 255.0);
+            energy.max = MAX_ENERGY.max(build.divide * 1.1);
+        }
         let mut luck = Luck::new(rule.seed, cell.id, cell.age, STEP);
         cell.age += 1;
         let (tx, ty) = grid.world_to_tile(pos.0, width, height);
@@ -835,19 +890,21 @@ pub(crate) fn living_microbe_system(
         } else {
             1.0
         };
-        let taken = tile.nutrients * (build.uptake * UPTAKE * pace * dt).min(1.0);
+        let taken = tile.nutrients * (build.uptake * UPTAKE * pace * bulk.wide * dt).min(1.0);
         let before = tile.nutrients;
         tile.nutrients -= taken;
         meter.change(Nutrient, "microbial uptake", before, tile.nutrients);
-        let mut light_rate = build.light * bright * LIGHT_YIELD / sharing as f32;
+        let mut light_rate = build.light * bright * LIGHT_YIELD * bulk.area / sharing as f32;
         let mut gas_rate = 0.0;
         let uptake = taken * NUTRIENT_YIELD;
-        let glue = GLUE_COST * build.stick;
-        let motor = MOTOR_COST * build.motor;
+        let glue = GLUE_COST * build.stick * bulk.area;
+        let motor = MOTOR_COST * build.motor * bulk.power;
+        let upkeep = UPKEEP * bulk.power;
         if rule.chemistry {
+            build.vent *= bulk.wide;
             [light_rate, gas_rate] = rule.gases.feed(tile, &build, light_rate, dt);
             // What a cell spends it burns, as far as there is oxygen.
-            let burning = OXYGEN * (UPKEEP + motor + glue) * dt * share(tile.oxygen);
+            let burning = OXYGEN * (upkeep + motor + glue) * dt * share(tile.oxygen);
             rule.gases.breathe(tile, burning);
         }
         let income = light_rate + uptake / dt + gas_rate;
@@ -857,9 +914,9 @@ pub(crate) fn living_microbe_system(
             rule.by_size[2][k] += (income * 1e6) as u64;
             rule.by_size[4][k] += (start * 1e3) as u64;
         }
-        energy.current += (income - UPKEEP - motor - glue) * dt;
+        energy.current += (income - upkeep - motor - glue) * dt;
         let sources = [light_rate, uptake, gas_rate];
-        meter.cell_budget(start, dt, sources, [UPKEEP, motor, glue]);
+        meter.cell_budget(start, dt, sources, [upkeep, motor, glue]);
         // Every member closes the same share of its gap to the mean, so what
         // one gives the others receive.
         if let Some(body) = bodies.get(&cell.colony) {
@@ -897,8 +954,9 @@ pub(crate) fn living_microbe_system(
         }
         cell.memory += (income - cell.memory) * (dt / MEMORY).min(1.0);
 
-        let swim = Vec2::from_angle(cell.heading) * MOTOR_SPEED * build.motor;
-        let kick = Vec2::new(luck.next() - 0.5, luck.next() - 0.5) * 12f32.sqrt();
+        let swim = Vec2::from_angle(cell.heading) * MOTOR_SPEED * build.motor * bulk.speed;
+        let kick =
+            Vec2::new(luck.next() - 0.5, luck.next() - 0.5) * 12f32.sqrt() / bulk.wide.sqrt();
         let step = swim * dt + kick * DRIFT * dt.sqrt();
         // A body of cells moves after all of them have pushed.
         if let Some(body) = bodies.get_mut(&cell.colony) {
@@ -978,13 +1036,15 @@ pub(crate) fn living_microbe_system(
         sprite.color = cell.genes.color();
         sprite.image = image(*kind, &textures);
         let mut place = pos.0;
+        let apart = Bulk::new(energy.current, rule.sizes).wide;
         if rule.colonies && luck.next() < stick {
             if cell.colony == 0 {
                 cell.colony = rule.id();
             }
             daughter.colony = cell.colony;
             daughter.job = rule.jobs && luck.next() * 255.0 < f32::from(cell.genes.jobs);
-            let beside = pos.0 + Vec2::from_angle(luck.next() * std::f32::consts::TAU) * SPACING;
+            let beside =
+                pos.0 + Vec2::from_angle(luck.next() * std::f32::consts::TAU) * SPACING * apart;
             let inside = beside.clamp(-half, half) == beside;
             if inside && !grid.is_blocked_at(beside, width, height) {
                 place = beside;
@@ -1093,7 +1153,12 @@ pub(crate) fn engulf_system(
             continue;
         }
         // The more of its skin is mouth, the more of a touch counts.
-        let reach = SPACING * mouth;
+        // A small cell can only be touched from closer by.
+        let bulk = Bulk::new(eater.energy, rule.sizes);
+        let reach = SPACING * mouth * bulk.wide;
+        let sizes = rule.sizes;
+        let touch =
+            |c: &Meeting| SPACING * mouth * 0.5 * (bulk.wide + Bulk::new(c.energy, sizes).wide);
         let size = |c: &Meeting| whole.get(&c.colony).copied().unwrap_or(c.energy);
         let left = line[..i].iter().enumerate().rev();
         let right = line.iter().enumerate().skip(i + 1);
@@ -1104,7 +1169,7 @@ pub(crate) fn engulf_system(
                 !c.eaten
                     && (c.colony == 0 || c.colony != eater.colony)
                     && size(c) < eater.energy
-                    && c.pos.distance_squared(eater.pos) <= reach * reach
+                    && c.pos.distance_squared(eater.pos) <= touch(c).powi(2)
                     && cells
                         .get(c.entity)
                         .is_ok_and(|(_, other, ..)| genes.distance(&other.genes) > SELF)
@@ -1137,7 +1202,7 @@ pub(crate) fn engulf_system(
         let Ok((_, mut cell, pos, mut energy)) = cells.get_mut(eater.entity) else {
             continue;
         };
-        cell.busy = meal / (DIGESTION * mouth);
+        cell.busy = meal / (DIGESTION * mouth * bulk.power);
         if let Some(analytics) = &mut analytics {
             analytics.journal.cell_step(CellStep::Meal, cell.root);
         }
@@ -1296,6 +1361,38 @@ mod tests {
             let now = body.0.to_bytes();
             let same = now.iter().zip(&before).filter(|(a, b)| a == b).count();
             assert!(same > 100, "{same} of 128");
+        }
+    }
+
+    #[test]
+    fn size_changes_what_a_cell_can_do_and_must_pay() {
+        let [small, middle, large] = [0.125, 1.0, 8.0].map(|v| Bulk::new(v * MIDDLE, true));
+        assert_eq!([middle.wide, middle.power, middle.speed], [1.0; 3]);
+        // Eight times the volume is twice the width, and brings twice the food.
+        assert!((large.wide - 2.0).abs() < 1e-5 && (small.wide - 0.5).abs() < 1e-5);
+        // Upkeep grows by more than that, so large cells need richer water.
+        assert!(large.power > 4.5 && large.power < 5.5);
+        // Large cells are faster, but by fewer of their own lengths.
+        assert!(large.speed > 1.0 && large.speed < large.wide);
+        let plain = Bulk::new(8.0 * MIDDLE, false);
+        assert_eq!([plain.wide, plain.area, plain.power, plain.speed], [1.0; 4]);
+    }
+
+    #[test]
+    fn cells_split_at_the_size_their_genes_set() {
+        for (gene, energy, split) in [(0, 6.0, true), (255, 1000.0, false), (255, 2010.0, true)] {
+            let mut app = chamber(20, 1);
+            app.world_mut().resource_mut::<LivingMicrobes>().sizes = true;
+            let mut genes = genes(0, 0, 0, 0);
+            genes.divide = gene;
+            let cell = put(&mut app, 1, Vec2::ZERO, energy, genes);
+            app.world_mut().get_mut::<Energy>(cell).unwrap().max = 3000.0;
+            app.update();
+            assert_eq!(
+                cells(&mut app).len(),
+                1 + usize::from(split),
+                "{gene} {energy}"
+            );
         }
     }
 
@@ -2184,6 +2281,7 @@ mod tests {
     /// MICROBE_COLONIES=1 lets daughters stay attached. MICROBE_CONTROL=stick
     /// then scrambles attachment alone. MICROBE_ENGULF=1 lets cells take in
     /// others, and MICROBE_CONTROL=toothless keeps their mouths from closing.
+    /// MICROBE_SIZES=1 lets cells evolve over a wide range of sizes.
     /// MICROBE_JOBS=1 lets attached cells take a second job, and
     /// MICROBE_CONTROL=idle has them build the first budget all the same.
     #[test]
@@ -2209,6 +2307,7 @@ mod tests {
             rule.engulfing = var("MICROBE_ENGULF", "0") == "1";
             rule.jobs = var("MICROBE_JOBS", "0") == "1";
             rule.idle = control == "idle";
+            rule.sizes = var("MICROBE_SIZES", "0") == "1";
             app.add_systems(
                 PreUpdate,
                 |mut light: ResMut<LightGrid>,
@@ -2347,6 +2446,20 @@ mod tests {
                 );
                 let r = rule.by_size;
                 println!("size,{seed},{minute},{r:?}");
+                // Energy at which cells split: tenths of the living cells.
+                let mut splits: Vec<u8> = all.iter().map(|c| c.0.genes.divide).collect();
+                splits.sort_unstable();
+                let mut held: Vec<f32> = all.iter().map(|c| c.2).collect();
+                held.sort_unstable_by(f32::total_cmp);
+                let at = |share: f32| ((held.len() - 1) as f32 * share) as usize;
+                if !held.is_empty() {
+                    let shares = [0.0, 0.1, 0.5, 0.9, 1.0];
+                    println!(
+                        "spread,{seed},{minute},{:.1?},{:?}",
+                        shares.map(|p| held[at(p)]),
+                        shares.map(|p| splits[at(p)])
+                    );
+                }
             }
         }
     }
