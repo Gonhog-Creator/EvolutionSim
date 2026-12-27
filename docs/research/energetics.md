@@ -108,9 +108,9 @@ Six oceans of 12 minutes, seeds 1201 to 1206, with the old and the new rule. `AI
 Every animal inherits a temperature it prefers. Older worlds charge less upkeep the further the water is from it, too cold or too warm alike. In four oceans of 8 minutes (seeds 1201, 1203, 1204, 1205) animals spent 88% of their time more than 5 °C away and paid 39% of full upkeep on average. Nothing else charged for a wrong temperature.
 
 - **Upkeep** grows 2.4 times with 10 °C above the preferred temperature and falls as much below it, the median within fish species. A kind made for warm water pays 1.83 times more in its own water than one made for water 10 °C colder, the mean between species. The reference animal lives at 20 °C.
-- **Muscles and mouth** are strongest at the preferred temperature. In colder water they weaken along 0.52 eV, to 0.48 at 10 °C below, the slope of freely chosen speed. In warmer water along 1.15 eV, to 0.22 at 10 °C above, the mean of measured falls.
+- **Muscles and mouth** are strongest at the preferred temperature. In colder water they weaken along 0.52 eV, the slope of freely chosen speed, and stop [15 °C below](#numb-in-the-cold). In warmer water along 1.15 eV, to 0.22 at 10 °C above, the mean of measured falls.
 - **No limit is set** for deadly heat. In hot water upkeep outgrows what oxygen can carry, and the animal ferments its reserve away.
-- **Assumed.** A mouth and a muscle's pull slow like speed does. The rhythm of the stroke, growth and healing do not depend on temperature yet.
+- **Assumed.** Mouth, gut, growth, healing and a muscle's pull all slow like speed does. The rhythm of the stroke does not depend on temperature yet.
 
 Six oceans of 15 minutes, seeds 1301 to 1306. `TEMPER=old` in `life_trial`, [rows](../../experiments/breathing/temperature.csv). Both expectations were written down first.
 
@@ -172,7 +172,24 @@ Four oceans of 40 minutes, seeds 1601 to 1604, [rows](../../experiments/breathin
 | Largest family's share of the animals, new rule | 28, 33, 60, 28% | Not set | |
 
 - **Why it still pays.** Of the time that animals try to graze, the water is already empty 47 to 57%. A slow eater then gets nearly as much as a fast one, and low upkeep helps always. A body made for warm water lives thriftily in cold water.
-- **What is missing.** Real animals chilled far below their range stop moving and die. Nothing here does that.
+- **What was missing.** Real animals chilled far below their range stop moving and die.
+
+### Numb in the cold
+
+Strength now fades to nothing 15 °C below the preferred temperature. Minnows used to days that reach 30 °C lose control at 14.8 °C, and tuna larvae fail after fewer degrees, so this is the generous end. The curve on the way down is assumed. Nothing kills a numb animal except hunger.
+
+Four more oceans of 40 minutes, seeds 1701 to 1704, with the same two expectations, [rows](../../experiments/breathing/numb.csv). It was settled beforehand that this would be the last change to the rule.
+
+| | Result | Expected | Met |
+|---|---|---|---|
+| Animals from the fifth generation on live closer to their preference than the first two born | In 0 of 4 oceans, 3.0 to 4.6 °C against 3.0 to 4.5 | At least 3 | **No** |
+| Young of animals within 3 °C, against those 6 to 9 °C away | 0.87 against 0.83 | More | Yes, narrowly |
+| Animals at the end, old and new rule | 1,287 and 348 | Not set | |
+| Kelp | 96 and 68 | Not set | |
+
+- **What it does.** Animals keep near the water they are made for, on average 2.3 °C on the cold side. 29% of their time is more than 5 °C off. The drift toward warm bodies is gone. There is no sign of families moving closer with time, but they start close.
+- **What it costs.** A quarter of the animals of the old discount. Kelp loses rather than gains.
+- **Not from this rule:** one family holds about 80% of the animals in 3 of 4 oceans under either rule.
 
 ## Still not physical
 
@@ -197,6 +214,8 @@ Four oceans of 40 minutes, seeds 1601 to 1604, [rows](../../experiments/breathin
 - **Rogers et al. 2016.** Critical oxygen levels in fishes. *Conservation Physiology* 4, cow012. [PMC4849809](https://pmc.ncbi.nlm.nih.gov/articles/PMC4849809). Read: the mean of 5.15 ± 2.21 kPa over 151 species, and that uptake falls in proportion below it. Larger bodies and other animals differ widely.
 - **Clarke and Johnston 1999.** Scaling of metabolic rate with body mass and temperature in teleost fish. *Journal of Animal Ecology* 68, 893. [Abstract](https://nora.nerc.ac.uk/id/eprint/503085). Read: search excerpts. Q10 of 1.83 between 69 species over 0 to 30 °C, median 2.40 within species.
 - **Plankton at home.** A [review](https://pmc.ncbi.nlm.nih.gov/articles/PMC8571312) says that the thermal physiology of phytoplankton species broadly matches the mean temperature of their climate zone. Read: a search excerpt, which cites Thomas et al. 2012.
+- **Cold limits.** A cyprinid kept in cycling water lost control at 14.8 °C when used to the daily maximum of 30 °C, and at 12.4 °C when used to 20 °C. Bluefin tuna larvae have limits of 17.9 and 31.7 °C. Read: search excerpts only, from studies found with "critical thermal minimum".
+- **Digestion in the cold.** Stomach emptying changes 6.55 times with 10 °C in [pointhead flounder](https://www.maxapress.com/data/article/jai/preview/pdf/10.1155-2024-1803613.pdf) and 3.65 times in juvenile Pacific halibut. Read: search excerpts.
 - **Dell, Pawar and Savage 2011.** Systematic variation in the temperature dependence of physiological and ecological traits. *PNAS*. [PMC3127911](https://pmc.ncbi.nlm.nih.gov/articles/PMC3127911). Read: the results. Freely chosen speed rises along 0.52 ± 0.09 eV. Falls have a mean of 1.15 ± 0.39 eV and a median of 0.65 eV.
 - **Sperling et al. 2013.** Oxygen, ecology, and the Cambrian radiation of animals. *PNAS*. [PMC3746845](https://pmc.ncbi.nlm.nih.gov/articles/PMC3746845). Read: in part. Hunting worms are missing only below 0.34 mL/L. A comparison for later, not used to set a rule.
 - **Dynamic energy budgets.** [Ledder, a basic model](https://math.unl.edu/faculty/Ledder/DEB_LIB.pdf). Read: a search excerpt. Upkeep is paid first and growth gets the rest. A *Daphnia* experiment in the same search saw growth continue under starvation, so slowing rather than stopping growth is the cautious choice.
