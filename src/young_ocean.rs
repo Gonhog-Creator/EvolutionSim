@@ -21,6 +21,9 @@ const BURNT: f32 = 2.75;
 const IRON: f32 = 5.0;
 /// Speed of exchange between air and water, as in `world.rs`.
 const EXCHANGE: f32 = 0.01;
+/// Iron bound by each mg of hydrogen sulfide, one atom for each molecule. The two
+/// make a black mineral that sinks.
+const IRON_BOUND: f32 = 1.64;
 /// Hydrogen from each hot vent, in mg/L a second. Thirteen molecules for each of
 /// hydrogen sulfide, as at vents in iron-rich rock. Such rock was common early on.
 const HYDROGEN: f32 = 0.077;
@@ -47,6 +50,14 @@ pub struct Hydrogen {
     pub escaped: f64,
 }
 
+/// Hydrogen sulfide that left the water without oxygen, in mg/L times tiles.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Sulfide {
+    pub escaped: f64,
+    /// Bound to iron.
+    pub sunk: f64,
+}
+
 /// World rule. Absent in every ocean that has today's air.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct YoungOcean {
@@ -57,6 +68,7 @@ pub struct YoungOcean {
     iron: Vec<f32>,
     pub used: Used,
     pub hydrogen: Hydrogen,
+    pub sulfide: Sulfide,
     ticks: u32,
 }
 
@@ -81,6 +93,7 @@ impl YoungOcean {
             iron: vec![IRON; tiles.len()],
             used: Used::default(),
             hydrogen,
+            sulfide: Sulfide::default(),
             ticks: 0,
         }
     }
@@ -120,11 +133,21 @@ impl YoungOcean {
                 let gone = tile.h2 * (EXCHANGE * dt);
                 tile.h2 -= gone;
                 self.hydrogen.escaped += f64::from(gone);
+                let gone = tile.h2s * (EXCHANGE * dt);
+                tile.h2s -= gone;
+                self.sulfide.escaped += f64::from(gone);
             }
             let tile = &mut tiles[i];
             if tile.terrain_flags & (flags::VENT | flags::HOT_VENT) != 0 {
                 tile.h2 += HYDROGEN * dt;
                 self.hydrogen.came += f64::from(HYDROGEN * dt);
+            }
+            if tile.h2s > 0.0 && self.iron[i] > 0.0 {
+                let met = (REACTION * self.iron[i] * dt).min(1.0);
+                let sunk = (tile.h2s * met).min(self.iron[i] / IRON_BOUND);
+                tile.h2s -= sunk;
+                self.iron[i] = (self.iron[i] - sunk * IRON_BOUND).max(0.0);
+                self.sulfide.sunk += f64::from(sunk);
             }
             if tile.oxygen > 0.0 {
                 self.react(tile, i, dt);
@@ -198,7 +221,14 @@ mod tests {
         assert!(tiles.iter().all(|t| t.oxygen == 0.0));
         let young = grid.young.as_ref().unwrap();
         assert_eq!((young.air_share(), young.used), (0.0, Used::default()));
-        assert_eq!(young.iron_left(tiles), 1.0);
+        // Sulfide binds iron without any oxygen, and nothing else takes it.
+        let water = tiles.iter().filter(|t| t.kind.is_water()).count();
+        let gone = (1.0 - f64::from(young.iron_left(tiles))) * water as f64 * f64::from(IRON);
+        let bound = young.sulfide.sunk * f64::from(IRON_BOUND);
+        assert!(
+            bound > 0.0 && (gone / bound - 1.0).abs() < 0.02,
+            "{gone} {bound}"
+        );
     }
 
     #[test]
@@ -296,12 +326,14 @@ mod tests {
     #[ignore = "measurement"]
     fn vent_gas_report() {
         use crate::first_sea::Shape::Volcano;
-        for seed in [42, 7, 314] {
+        let number =
+            |name: &str, other: u64| std::env::var(name).map_or(other, |v| v.parse().unwrap());
+        for seed in [number("SEED", 42)] {
             let mut grid = crate::world_gen::Map::FirstSea(Volcano).generate(seed, 160, 120);
             grid.make_young();
             let mut flow = Currents::new(true).with_tide(true);
             let mut spent = 0.0;
-            for minute in 0..=10 {
+            for minute in 0..=number("MINUTES", 10) {
                 let (w, _, tiles) = grid.export_tiles();
                 let hot = |i: usize| tiles[i].terrain_flags & (flags::VENT | flags::HOT_VENT) != 0;
                 let vents = (0..tiles.len()).filter(|i| tiles[*i].kind.is_water() && hot(*i));
@@ -311,15 +343,20 @@ mod tests {
                     all.iter().map(|i| of(&tiles[*i])).sum::<f32>() / all.len() as f32
                 };
                 let bright: Vec<usize> = vents.iter().filter(lit).copied().collect();
+                let all = (0..tiles.len()).filter(|i| tiles[*i].kind.is_water());
+                let sunny: Vec<usize> = all.filter(|i| lit(&i)).collect();
+                let clear = sunny.iter().filter(|i| tiles[**i].h2s < 0.5).count();
+                let iron = grid.young.as_ref().unwrap().iron_left(tiles);
                 let rich = |least: f32| tiles.iter().filter(|t| t.h2s >= least).count();
                 println!(
-                    "gas,{seed},{minute},vent h2s {:.2} h2 {:.2},lit vent h2s {:.2} h2 {:.2},tiles h2s>2 {} >0.5 {},ms {spent:.3}",
+                    "gas,{seed},{minute},vent h2s {:.2} h2 {:.2},lit vent h2s {:.2} h2 {:.2},tiles h2s>2 {} >0.5 {},sunny {} clear {clear},iron {iron:.2},ms {spent:.3}",
                     mean(|t| t.h2s, &vents),
                     mean(|t| t.h2, &vents),
                     mean(|t| t.h2s, &bright),
                     mean(|t| t.h2, &bright),
                     rich(2.0),
                     rich(0.5),
+                    sunny.len(),
                 );
                 let start = std::time::Instant::now();
                 (0..3600).for_each(|_| grid.flowing_step(DT, &mut flow));
@@ -332,6 +369,8 @@ mod tests {
     fn a_reaction_stops_when_either_side_runs_out() {
         let mut tiles = vec![Tile::default_water(3.0); 2];
         let mut young = YoungOcean::begin(&mut tiles);
+        // Iron would take up sulfide too.
+        young.iron.fill(0.0);
         tiles[0].oxygen = 1.0;
         tiles[0].h2s = 10.0;
         tiles[1].oxygen = 9.0;

@@ -53,7 +53,7 @@ A new kind of ocean, chosen in the menu. The present ocean stays the default.
 
 ### What could go wrong
 
-- **Life on light may not evolve.** So far it has not. In closed chambers the food web agent saw cells live on vent gas for hours and about 100 generations, and none turned to light. Gas was plentiful at every depth there. The first sea also has sunlit water where gas is scarce, which is the next trial.
+- **Life on light may not evolve.** So far it has not. In eight seas of three hours on the volcano map, before sulfide had a way out, the food web agent saw 57 to 94 cells live on vent gas in all eight, and none turn to light. Cells given light genes at the start keep some of them. So light pays there, and what is missing is the path from nothing. The same agent then measured why: a cell that builds a little pigment builds less of what eats gas, and near the vents gas pays about 3.5 times as much. The first step would pay for 35 of 359 cells, those at the sunny edge of the gas. Clear water alone does not help, because the first kind of light use needs some gas.
 - **Nothing happens for hours.** Splitting water may never evolve in one evening. Then a rarer mutation or a larger population is an honest fix, and a guaranteed date is not.
 - **It always happens the same way.** If every seed turns within the same few minutes, it is a script in disguise. Measure how far turning times spread.
 - **The start is dull.** Before the turn the ocean holds cells only, so this rests on the microscope view and on vents worth looking at.
@@ -64,7 +64,7 @@ The owner chose a map of its own, which is also the map for beginners. It is bui
 
 ## The rules to build
 
-The first four rules are built in `src/young_ocean.rs`, off, with no way yet to turn them on in the game. Every bit of oxygen and hydrogen is accounted for. Iron does not drift with the water yet, and rust is counted but not shown.
+The first five rules are built in `src/young_ocean.rs`, off, with no way yet to turn them on in the game. Every bit of oxygen and hydrogen is accounted for. Iron does not drift with the water yet, and rust is counted but not shown.
 
 **Why hydrogen.** Trials by the food web agent in closed chambers found that vent sulfide alone keeps almost no cells alive without oxygen. With hydrogen the food at a vent is about seven times as much.
 
@@ -76,12 +76,22 @@ The first four rules are built in `src/young_ocean.rs`, off, with no way yet to 
 | 7 | 2.4 to 4.3 | 2.5 to 5.8 | 1.9 to 4.5 |
 | 314 | 2.3 to 4.1 | 2.5 to 5.2 | 1.9 to 4.0 |
 
-Cells need about 2 mg/L of sulfide to break even without hydrogen, so gas and light overlap from the first minute. Nothing uses the gas up yet, so it keeps rising.
+Cells need about 2 mg/L of sulfide to break even without hydrogen, so gas and light overlap from the first minute. Measured before sulfide had a way out. With it, sunlit vents hold 3.2 and 4.0 mg/L in seeds 42 and 7 after ten minutes.
+
+**Clear water in the light.** Life on light should win where gas is scarce but not absent, so the gas must not fill everything. Before sulfide had a way out, vents filled it. Sunlit tiles with less than 0.5 mg/L of sulfide after an hour without life, of about 3,100:
+
+| Seed | At the start | After an hour, no way out | After an hour, with it | Iron left |
+|---|---:|---:|---:|---:|
+| 42 | 3,052 | 1,160 | 2,391 | 72% |
+| 7 | 3,014 | 1,043 | 2,293 | 69% |
+
+Sulfide still spreads, only slower, and it uses iron that oxygen would otherwise have to use up.
 
 | Part | Rule | Who |
 |---|---|---|
 | Air | A finite store of oxygen shared by all open water. Today's oceans keep unlimited air. | Water and visuals |
 | Vent gases | Hydrogen sulfide and methane react with oxygen where they meet, about 1.9 and 4 mg of oxygen for each mg. | Water and visuals |
+| Sulfide | Escapes where the sea meets the air, and binds to dissolved iron, 1.64 mg of iron for each mg. Both happen without oxygen. | Water and visuals |
 | Hydrogen | Each hot vent gives 0.077 mg/L a second, 13 molecules for each of hydrogen sulfide, as at vents in iron-rich rock. It drifts, and escapes where the sea meets the air. | Water and visuals |
 | Iron | A finite store in the water that takes up oxygen and leaves rust on the floor. | Water and visuals |
 | Cells | Genes for living on vent gases, on light with hydrogen sulfide, and on light with water, which makes oxygen. | Evolution and food web |

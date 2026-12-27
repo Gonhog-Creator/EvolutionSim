@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/limbs` | CELL-1 is done. Next: ORIGIN-1, then cells for the oxygen ocean | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/all-on` | MAP-1, every rule on in new oceans. Next: vent sulfide needs a way out, then speed | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/all-on` | MAP-1, every rule on in new oceans. Done. Now `agent/sulfide-sink`, then speed | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -78,6 +78,14 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**27 December 2026, vent sulfide has a way out (OXYGEN-1).**
+
+- **Why.** In a young ocean nothing removed sulfide without oxygen, so it filled the sunlit water where life on light should have its chance.
+- **What changed.** Sulfide escapes at the surface and binds to dissolved iron, as in seas before oxygen. Every bit is accounted for. Only young oceans have this rule.
+- **Found.** After an hour without life, twice as much sunlit water is still clear: 2,391 tiles against 1,160 in seed 42, and 2,293 against 1,043 in seed 7.
+- **Not shown.** Whether life on light evolves with it. The food web agent repeats eight seas on it.
+- **Speed.** No measurable cost, 0.44 against 0.42 to 0.45 ms for a tick of young water.
 
 **27 December 2026, every finished rule is on (MAP-1).**
 
