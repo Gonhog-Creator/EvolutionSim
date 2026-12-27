@@ -150,7 +150,8 @@ Cells in a colony may overlap, because only the distance to the mother is set at
 | Sensing share, first job | 0.181 | 0.052 | 0.049 | 10 / 14 | |
 
 - **Likely reasons, not tested.** Swimming and sensing lose ground in this chamber, so a cell that steers has nothing to sell. Colonies of two or three cells lose a third of their income or more when one stops feeding. And every part pays in proportion to its share, so a specialist earns no more for each share than a generalist.
-- **What real cells had.** Work was split where [one cell could not do both things at once](https://pubmed.ncbi.nlm.nih.gov/23746639/) or where groups were large. Our cells can do everything at once.
+- **Real algae agree.** In the family of Volvox a cell cannot swim through its whole division, because the wall holds its flagella in place. That [hurts colonies of more than 32 cells](https://pmc.ncbi.nlm.nih.gov/articles/PMC1360517), and relatives with 4 to 64 cells have only one kind. Ours have two or three cells and can swim while they divide, so one kind is what to expect.
+- **Shape may matter too.** In one model, [limits on which cells can share](https://elifesciences.org/articles/54348) make it much easier for cells to specialize. Ours share with the whole colony. Both papers were read as search excerpts, not in full.
 - **Not a proof.** One chamber, with steady vents. A sea with drifting food could differ.
 
 ### From cells to animals
@@ -172,6 +173,7 @@ Four seas, seeds 1101 to 1104, 20 minutes, every rule on. The bars were set befo
 
 - **Inheriting alone made things worse.** The old rule picked a diet that suited the place. Inherited diets are blind, and animals that cannot take dissolved food mostly fail.
 - **Colonies helped, and the reason is open.** A colony gives more energy to start with, so its better record may be food and not descent.
+- **Compare totals, not single seeds.** In these runs two plants dying in one tick could be cleared in a random order, so a seed did not always repeat exactly. The fix came later.
 - **The line is still short.** Most cells that turned into animals under the old rule had never divided at all. Two divisions are a start and not a long history.
 - **The body genes are not tested in the cells.** They drift until an animal is born. What a colony does well does not yet shape the animal it becomes.
 - **The jump is still one step.** Real bodies came from colonies whose cells first took on different jobs. Ours do not divide their work.

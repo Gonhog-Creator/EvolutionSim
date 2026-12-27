@@ -86,7 +86,7 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Why.** Real bodies began with colonies whose cells took on different jobs, and an animal should one day be shaped by them.
 - **What changed.** Cells can inherit a second job for attached daughters. It is off, with no menu entry.
 - **Found.** [No sign that it helps](docs/origins.md#cells-with-different-jobs) in 24 seeds of two hours. Swimming and sensing pay too little there for a cell to live off steering for the others.
-- **No reward added.** Next, look for a real reason to split work before tuning anything.
+- **No reward added.** Real algae with 4 to 64 cells have only one kind as well, so size comes first. The next question is what keeps our colonies at two or three cells.
 
 **27 December 2026, animals descend from their cells (ORIGIN-1).**
 
