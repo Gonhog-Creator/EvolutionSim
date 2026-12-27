@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/breathing` | BREATH-1, oxygen limits animals. Next: temperature as a cost, then a wide range of cell sizes | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/old-gas` | GAS-1, a way out for vent gas in ordinary oceans | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/shade-plants` | PLANT-2, plants of the dark caves | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -56,7 +56,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | ORIGIN-1 | [Animals from their cells](docs/origins.md#from-cells-to-animals) | An animal grows from a whole colony and inherits the body genes its cells carried. 35% of them have young, against 29% before. Open: lines are only 2.4 divisions long, and cells do not divide their work. |
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
-| PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. Open: stalactites and glowferns die out, and kelp lives mostly on chemicals. |
+| PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. [Stalactites grow and breed](docs/plants.md#why-stalactites-died-out). Open: stalactites and glowferns are few and still die out by chance, since no spores arrive from outside. |
 | MAP-1 | [A first sea](docs/research/first-sea.md) | Built. The volcano with a kelp forest is the default map. |
 | MAP-2 | [Points that open new waters](docs/research/first-sea.md#opening-the-other-waters) | Built. Points from the journal break walls, shut waters are dark. Open: hand test, longer oceans with walls broken, and what the owner thinks of name and prices. |
 | GAS-1 | [Vent gas that breaks down](docs/research/first-sea.md#vent-gas-that-breaks-down) | Done. Sulfide and methane break down at the measured pace, so they stay near vents. Oxygen is not charged for it, since that emptied the sea. |
@@ -135,6 +135,21 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Not found.** Light users did not evolve, not even with vents in brighter water, which I had predicted. In a closed box gas is everywhere and pays better. The yield of light stays as it is, and the question moves to a whole sea.
 - **Journal.** It notes the first cell to divide on gas, on light and on water, the first to swallow another, and generation records of cell families.
 - **Speed.** At most 7 µs a tick for 500 cells, about the noise.
+
+**27 December 2026, plants of the dark caves (PLANT-2).**
+
+- **Problem.** Every stalactite died without young. All stood on the floor and grew down into it.
+- **Rules.** They grow away from their rock, and roots take gas from the ground around them. [Steps, numbers and sources](docs/plants.md#why-stalactites-died-out).
+- **Seen on the way.** Segments stopped by rock were drawn inside it. Fixed.
+- **Test changed.** The test for flicking stems counts each plant once at a time, since one bend moves all segments above it. Eight seeds had 27 such events before and 25 after.
+- **Cost.** Growing fruit takes 3 to 5 µs a tick more, of about 500 for the whole tick. Measured on a busy machine, scaled by the cost of swaying.
+- **Limit.** Stalactites live in five of six oceans after 20 minutes and in one after 40. No spores arrive from outside, so what dies out stays out.
+- **Seeds.** Oceans play out differently from before.
+- **Not tested by hand.** Checked in a picture and in tests.
+
+```sh
+SEED=42 MINUTES=20 cargo test --locked --release --lib life_table -- --ignored --nocapture
+```
 
 **27 December 2026, vent gas that breaks down (GAS-1).**
 

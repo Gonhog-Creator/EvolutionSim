@@ -86,6 +86,8 @@ Measure 50, 200 and 600 plants at several visible node counts. Include a dense g
 - **Energy comes from light or from chemicals.** Sulfide and methane feed plants beside vents and seeps, light feeds the rest. A plant with genes for both does each less well. Both kinds take the same nutrients and carbon dioxide from the water.
 - **Light.** Growth nears its limit at about an eighth of full noon light. Moonlight is below the least that a plant can use. [Giant kelp](https://doi.org/10.3389/fpls.2021.622150) saturates at about 200 to 300 of 2,000 µmol photons, which the numbers here follow.
 - **Chemicals.** How fast growth levels off with more sulfide or methane is an assumption. No measured uptake curve was found.
+- **Roots take the gas.** Sulfide and methane enter at the root, from the richest of its own tile and the eight around it, and feed every fruit. Light, nutrients and carbon dioxide are taken where the fruit hangs. Tubeworms at seeps live this way: sulfide is below 1 µmol/L around their gills and above 1.5 mmol/L at 10 to 25 cm in the ground, where their roots are ([Julian and others 1999](https://cob.silverchair.com/jeb/article/202/17/2245/8142/Roots-as-a-site-of-hydrogen-sulfide-uptake-in-the), [Freytag and others 2001](https://pmc.ncbi.nlm.nih.gov/articles/PMC60884), both from search extracts). How far a root reaches here is an assumption.
+- **Stalactites grow away from their rock.** They hang from a roof and stand up on a floor, like the chimney of a seep.
 - **Where plants begin.** A new ocean only places a plant where it can feed itself. Dark caverns without a vent or seep have none.
 - **Starving.** A plant that has nothing to live on dies after about a minute. The length of that reserve is an assumption.
 - **Spores are paid for in fruit.** A spore takes its energy from the fruit of its parent, at most a quarter of all it has. It drifts until it touches rock, and sprouts if the ground suits its species and no plant stands too close. What it has left becomes the first fruit. A spore that fails gives its nutrients back.
@@ -93,6 +95,30 @@ Measure 50, 200 and 600 plants at several visible node counts. Include a dense g
 - **Carbon.** Vents and seeps give off carbon dioxide, and dead plants return theirs. Without that, plants in closed caverns used it up within half an hour.
 - **The cap** of 600 plants stands, and the log says when it first turns a spore away.
 - **Older saves.** Plants did not die of age before version 11. Loading an older save gives each an age in the first half of its life. Those in the dark still starve.
+
+### Why stalactites died out
+
+A life table by kind of plant (`plants::tests::life_table`, first sea with every rule, seeds 42, 7, 314, 1001, 23 and 77) found three faults, one behind the other. The table shows stalactites after 20 minutes, 22 to 32 at the start.
+
+| Step | Young | Alive at the end |
+|---|---|---|
+| As it was: all stood on the floor and grew down into it, with one fruit each | 6 | 0 |
+| They grow away from their rock | 1 | 0 |
+| Gas enters at the root: the seep tile held 7 to 10 mg/L of methane, the water at the fruit 0.02 to 0.2 | 108 | 4 |
+| A root reaches the tiles around it, so a seep feeds more than one plant | 172 | 31 |
+
+With all three, stalactites live in five of the six oceans after 20 minutes and in one after 40, with 10 plants. Before, none lived in any after 20.
+
+| Alive in six oceans, final rules | Start | 20 minutes | 40 minutes |
+|---|---|---|---|
+| Kelp | 188 | 141 | 134 |
+| Glowfern | 65 | 43 | 36, in two oceans |
+| Tubeworm | 59 | 80 | 95, in five |
+| Stalactite | 32 | 31 | 10, in one |
+
+What is left is chance. A cave has a few seeps, a handful of plants, and nothing drifts in from outside, so a kind that is lost once stays lost. Most young starve because their spore settled where nothing feeds them.
+
+A segment that rock stopped was also still drawn, inside the rock. In four of eight oceans the test for stems in rock would have found it, but it looked at seed 42 alone.
 
 Not modelled: roots, stems and leaves cost no energy, and no dormant stages wait in the ground.
 
