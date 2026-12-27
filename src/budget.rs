@@ -27,6 +27,29 @@ pub const FLESH_ABSORBED: f32 = 0.906;
 /// Upkeep per second of an animal of size 1. Its real counterpart is a 0.50 g
 /// fish resting on 2.9e-4 W.
 const UPKEEP: f32 = 0.275;
+/// Most oxygen an animal can take up in saturated water, over what it needs at
+/// rest. Fish need 5.15 kPa on average to keep up a routine rate, a quarter of
+/// what saturated water holds, and take up less in proportion below that
+/// (Rogers et al. 2016).
+const REACH: f32 = 4.0;
+/// Fuel for the same power without oxygen: 2 ATP from a glucose, not about 30.
+const FERMENTED: f32 = 15.0;
+/// Seconds over which stores in blood and muscle even out the need for oxygen.
+/// An assumption, of the order of a sprint.
+const STORES: f32 = 10.0;
+
+/// Share of the last seconds' muscle power that this tick replaces.
+pub fn recent(old: f32, spent: f32, dt: f32) -> f32 {
+    old + (spent / dt - old) * (dt / STORES).min(1.0)
+}
+
+/// Extra fuel a second for power that oxygen cannot carry. `air` is oxygen as a
+/// share of saturation, `power` is upkeep and muscles together.
+pub fn fermenting(size: f32, air: f32, power: f32) -> f32 {
+    let carried = REACH * UPKEEP * size.powf(0.75) * air.clamp(0.0, 1.0);
+    (power - carried).max(0.0) * (FERMENTED - 1.0)
+}
+
 /// Share of upkeep that a full chemical signal costs. Copepod pheromones are
 /// modelled as a small fraction of metabolism (Bagoien & Kiorboe 2005). The
 /// value itself is an assumption.
@@ -223,5 +246,33 @@ mod tests {
                 assert!((haste * kept - efficiency * full).abs() < 1e-6);
             }
         }
+    }
+
+    #[test]
+    fn rest_needs_a_quarter_of_the_oxygen_and_effort_needs_more() {
+        assert_eq!(fermenting(1.0, 0.25, UPKEEP), 0.0);
+        assert!(fermenting(1.0, 0.2, UPKEEP) > 0.0);
+        // Swimming at the cost of rest doubles the need.
+        assert_eq!(fermenting(1.0, 0.5, 2.0 * UPKEEP), 0.0);
+        assert!(fermenting(1.0, 0.45, 2.0 * UPKEEP) > 0.0);
+        // Without any oxygen the same life takes fifteen times the food.
+        let whole = UPKEEP + fermenting(1.0, 0.0, UPKEEP);
+        assert!((whole / UPKEEP - FERMENTED).abs() < 1e-4);
+        // Large animals need more, and take up more, in proportion.
+        let large = UPKEEP * 2.0_f32.powf(0.75);
+        assert!(fermenting(2.0, 0.25, large) < 1e-6);
+    }
+
+    #[test]
+    fn a_short_sprint_is_evened_out() {
+        let (dt, mut mean) = (1.0 / 60.0, 0.0);
+        for _ in 0..60 {
+            mean = recent(mean, 2.0 * dt, dt);
+        }
+        assert!((0.15..0.25).contains(&mean), "{mean}");
+        for _ in 0..6000 {
+            mean = recent(mean, 2.0 * dt, dt);
+        }
+        assert!((mean - 2.0).abs() < 0.01, "{mean}");
     }
 }

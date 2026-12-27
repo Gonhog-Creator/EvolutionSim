@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/limbs` | CELL-2 is built and off. ORIGIN-1 is done, CELL-3 found no gain. Next: a reason for cells to split work, speed of carcasses, forage and brains | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/breathing` | BREATH-1, oxygen limits animals. Next: temperature as a cost, then a wide range of cell sizes | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/passages` | MAP-2, walls that break. Next: what moves through them | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -80,6 +80,14 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**27 December 2026, animals need oxygen (BREATH-1).**
+
+- **Found.** Airless water halved upkeep, so sealed caverns were a refuge.
+- **Changed.** Under real energy, [oxygen sets how much power an animal has](docs/research/energetics.md#breathing), and the rest is fermented at 15 times the food.
+- **Result.** Mild. Fermenting takes 3% of what animals spend, and they left poor water in only 3 of 6 oceans, where at least 5 were expected.
+- **Why, and next.** A wrong temperature is a discount as well. Animals pay 39% of full upkeep on average. Older worlds stay as they were.
+- **Speed.** No measurable change.
 
 **27 December 2026, why colonies stay small (CELL-4).**
 

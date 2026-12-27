@@ -1267,8 +1267,15 @@ pub fn forage_system(
     timings.record("forage", _start.elapsed());
 }
 
+/// Control for experiments: airless water halves upkeep, as in older worlds.
+#[cfg(test)]
+#[derive(Resource)]
+pub struct AirlessDiscount;
+
 pub fn metabolism_system(
     mut meter: Meter,
+    budget: Budget,
+    #[cfg(test)] discount: Option<Res<AirlessDiscount>>,
     time: Res<Time>,
     mut grid: ResMut<WorldGrid>,
     settings: Res<Settings>,
@@ -1280,6 +1287,7 @@ pub fn metabolism_system(
             &CreaturePhenotype,
             &CreatureBodyPlan,
             &CreatureBrain,
+            Option<&crate::jointed::JointedBody>,
         ),
         With<Creature>,
     >,
@@ -1287,11 +1295,14 @@ pub fn metabolism_system(
 ) {
     let _start = std::time::Instant::now();
     let dt = time.delta_secs();
+    let breathing = budget.real();
+    #[cfg(test)]
+    let breathing = breathing && discount.is_none();
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
     let max_depth = settings.simulation.world_tiles_height as f32 * 0.5;
 
-    for (pos, mut energy, mut age, phenotype, body_plan, brain) in query.iter_mut() {
+    for (pos, mut energy, mut age, phenotype, body_plan, brain, jointed) in query.iter_mut() {
         age.0 += dt;
 
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
@@ -1305,7 +1316,8 @@ pub fn metabolism_system(
         // O₂ stress multiplier
         let sat = do_saturation(tile.temperature).max(0.001);
         let o2_frac = (tile.oxygen / sat).clamp(0.0, 1.0);
-        let o2_mult = 0.5 + 0.5 * o2_frac;
+        // Older worlds charge less where oxygen is short.
+        let o2_mult = if breathing { 1.0 } else { 0.5 + 0.5 * o2_frac };
 
         // Pressure stress: creatures deeper than their tolerance pay extra metabolic cost.
         let depth_norm = (tile.depth / max_depth).clamp(0.0, 1.0);
@@ -1351,6 +1363,18 @@ pub fn metabolism_system(
         let before = energy.current;
         energy.current -= cost;
         meter.change(Animal, "metabolism", before, energy.current);
+
+        let mut cost = cost;
+        if breathing {
+            let power = cost / dt + jointed.map_or(0.0, |j| j.effort);
+            let extra = crate::budget::fermenting(phenotype.0.size, o2_frac, power) * dt;
+            if extra > 0.0 {
+                let before = energy.current;
+                energy.current -= extra;
+                meter.change(Animal, "fermenting", before, energy.current);
+                cost += extra;
+            }
+        }
 
         // Respiration: produce CO2 proportional to metabolic cost
         let co2_production = cost * 0.1; // 10% of metabolic cost becomes CO2
@@ -5547,6 +5571,34 @@ pub(crate) mod tests {
             "Energy should decrease over time due to metabolism, got {}",
             energy.current
         );
+    }
+
+    /// Under real energy, airless water is the dearest place to live.
+    #[test]
+    fn water_without_oxygen_costs_an_animal_more() {
+        let left = |real: bool, air: f32| {
+            let mut app = test_app();
+            app.insert_resource(crate::budget::RealEnergy(real));
+            let entity = spawn_creature(&mut app, Vec2::ZERO, 50.0);
+            let ideal = app
+                .world()
+                .get::<CreaturePhenotype>(entity)
+                .unwrap()
+                .0
+                .thermal_pref;
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (x, y) = grid.world_to_tile(Vec2::ZERO, 2400.0, 2400.0);
+            for (x, y) in (x - 2..=x + 2).flat_map(|x| (y - 2..=y + 2).map(move |y| (x, y))) {
+                let tile = grid.tile_mut(x, y);
+                (tile.temperature, tile.nutrients) = (ideal, 0.0);
+                tile.oxygen = air * do_saturation(ideal);
+            }
+            step(&mut app, 10);
+            app.world().get::<Energy>(entity).unwrap().current
+        };
+        assert!(left(false, 0.0) > left(false, 1.0));
+        assert!(left(true, 0.0) < left(true, 1.0));
+        assert_eq!(left(true, 0.8), left(true, 1.0));
     }
 
     #[test]

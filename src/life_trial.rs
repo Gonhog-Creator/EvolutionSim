@@ -54,6 +54,13 @@ fn life_trial() {
             .resource_mut::<crate::microbes::LivingMicrobes>()
             .unrelated = true;
     }
+    // AIR=old halves upkeep in airless water, as before.
+    if std::env::var("AIR").as_deref() == Ok("old") {
+        app.insert_resource(crate::sim::AirlessDiscount);
+    }
+    // Animal seconds by quarter of saturation, and by region.
+    let mut breaths = [0u64; 4];
+    let mut regions = BTreeMap::<String, (u64, f64, [f64; 5])>::new();
     if std::env::var("PEACE").as_deref() == Ok("1") {
         crate::hunting::tests::keep_the_peace(&mut app);
     }
@@ -115,7 +122,24 @@ fn life_trial() {
                 life.samples += 1;
                 let grid = world.resource::<WorldGrid>();
                 let (x, y) = grid.world_to_tile(pos.0, w, h);
-                life.nutrients += f64::from(grid.tile(x, y).nutrients);
+                let tile = grid.tile(x, y);
+                life.nutrients += f64::from(tile.nutrients);
+                let air = tile.oxygen / crate::world::do_saturation(tile.temperature).max(0.001);
+                breaths[((air * 4.0) as usize).min(3)] += 1;
+                let region = regions.entry(format!("{:?}", tile.biome)).or_default();
+                let off = tile.temperature - body.0.thermal_pref;
+                let heat = (-off * off / 128.0).exp();
+                region.0 += 1;
+                region.1 += f64::from(air);
+                for (sum, v) in region.2.iter_mut().zip([
+                    heat,
+                    off,
+                    if off > 5.0 { 1.0 } else { 0.0 },
+                    if off < -5.0 { 1.0 } else { 0.0 },
+                    body.0.size,
+                ]) {
+                    *sum += f64::from(v);
+                }
             }
             for mother in parents {
                 if let Some(life) = lives.get_mut(&mother) {
@@ -271,6 +295,15 @@ fn life_trial() {
     }
     let seconds: f64 = lives.iter().map(|(_, l)| f64::from(l.samples) / 60.0).sum();
     println!("seconds,{seed},{seconds:.1}");
+    println!("air,{seed},{:?}", breaths.map(|n| n / 60));
+    for (name, (n, air, heat)) in &regions {
+        println!("region,{seed},{name},{},{:.3}", n / 60, air / *n as f64);
+        println!(
+            "heat,{seed},{name},{},{:.3?}",
+            n / 60,
+            heat.map(|v| v / *n as f64)
+        );
+    }
     let world = app.world();
     for ((pool, cause), amount) in &world.resource::<Ledger>().totals {
         let share = if *pool == Pool::Animal {

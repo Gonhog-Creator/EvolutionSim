@@ -4004,6 +4004,7 @@ mod tests {
         body.body.now.omega[..5].copy_from_slice(&[0.1, -1.0 / 3.0, 7e-9, 2.0, 0.3]);
         body.body.now.speed[0] = -0.7 / 3.0;
         body.body.work = 12.5;
+        body.effort = 0.7 / 3.0;
         let animal = CreatureBundle::new(
             Vec2::ZERO,
             genome,

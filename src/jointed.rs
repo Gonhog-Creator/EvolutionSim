@@ -131,6 +131,8 @@ pub struct JointedBody {
     water: Water,
     /// Energy per unit of work for this body size.
     price: f64,
+    /// Muscle power of the last seconds, which the breath has to carry.
+    pub effort: f32,
 }
 
 /// Saved state. The skeleton is decoded again from the genome.
@@ -149,6 +151,9 @@ pub struct Pose {
     /// How fast they turn.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     swing: Vec<(f64, f64)>,
+    /// Muscle power of the last seconds.
+    #[serde(default)]
+    effort: f32,
 }
 
 /// Read a list of numbers. Saves from when every body had three links hold a
@@ -205,6 +210,7 @@ impl JointedBody {
             gait,
             firm,
             phase: 0.0,
+            effort: 0.0,
             unit: width * LINK * shrink as f32,
         }
     }
@@ -250,6 +256,7 @@ impl JointedBody {
             work: self.body.work,
             limbs: pairs(&now.limbs),
             swing: pairs(&now.swing),
+            effort: self.effort,
         }
     }
 
@@ -267,7 +274,8 @@ impl JointedBody {
                     .chain(&pose.swing)
                     .flat_map(|(l, r)| [l, r]),
             )
-            .all(|v| v.is_finite());
+            .all(|v| v.is_finite())
+            && pose.effort.is_finite();
         let mut jointed = Self::new(genome, 0.0);
         let count = jointed.body.count();
         let fits = [pose.angles.len(), pose.omega.len()] == [count; 2]
@@ -279,6 +287,7 @@ impl JointedBody {
         jointed.body.now.angles[..count].copy_from_slice(&pose.angles);
         jointed.body.now.omega[..count].copy_from_slice(&pose.omega);
         jointed.body.now.speed = pose.velocity;
+        jointed.effort = pose.effort;
         let now = &mut jointed.body.now;
         for (own, saved) in [(&mut now.limbs, &pose.limbs), (&mut now.swing, &pose.swing)] {
             for (pair, &(l, r)) in own.iter_mut().zip(saved) {
@@ -536,6 +545,7 @@ pub(crate) fn swim_system(
                 |p| grid.is_blocked_at(p, w, h),
             );
             energy.current -= cost as f32;
+            jointed.effort = crate::budget::recent(jointed.effort, cost as f32, dt);
             pos.0 = pos.0.clamp(Vec2::new(-w, -h) * 0.5, Vec2::new(w, h) * 0.5);
             vel.0 = jointed.velocity();
         });

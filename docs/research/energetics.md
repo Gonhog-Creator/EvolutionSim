@@ -16,6 +16,7 @@ Written 25 December 2026. It sets the optional [real energy budget](../../src/bu
 | Specialist diet | Keeps up to 140% of a bite | Eats up to 40% faster, keeps at most 100% | Conservation |
 | Eating meat or microbes | 100% kept, and microbes counted three times | 90.6% kept, and the microbe loses three times as much | Lang et al. 2017 |
 | Growth when hungry | Fixed speed, to the point of starving | Slows as the reserve empties | Dynamic energy budget theory |
+| Air short of oxygen | Upkeep falls, to half in airless water | Power that oxygen cannot carry costs 15 times the food | [Breathing](#breathing) |
 | Signalling | 0.5 on every tick, about 30 per second | 1% of upkeep at full strength | Bagøien and Kiørboe 2005 for "small". The 1% is an assumption |
 | Striking | 8, or 5 on every tick when the brain drives it | Five millionths of the body, one strike per attack time | [Hunting by physics](hunting.md) |
 | Water beside rock | Rock absorbs nutrients and gases | Nothing crosses | Conservation |
@@ -79,7 +80,35 @@ Animals could not sense microbes, and a mouth took over a minute to empty one. T
 - **Oceans differ enormously.** With all rules, single oceans held from 8 to 197 animals. Some still nearly die out.
 - **Not measured here:** what share of carcass energy still rots, and whether steering now evolves.
 
+## Breathing
+
+Older worlds called it oxygen stress, and yet halved upkeep in airless water. Sealed caverns were the cheapest place to live.
+
+- **What oxygen can carry.** Four times the resting need of the 0.50 g reference fish in saturated water, and less in proportion to the oxygen. So rest is safe down to a quarter of saturation. Fish keep a routine rate down to 5.15 ± 2.21 kPa on average, and saturated water holds about 21.
+- **What it cannot carry** is fermented. A glucose then yields 2 ATP, not about 30, so the same power takes 15 times the food.
+- **Muscles** count with their mean over the last 10 seconds, which stands for oxygen stored in blood and muscle. The 10 seconds are an assumption.
+- **Left out.** Lactate that is burnt later, oxygen used up by the animals themselves, and the gill gene, which nothing reads yet.
+
+Six oceans of 12 minutes, seeds 1201 to 1206, with the old and the new rule. `AIR=old` in `life_trial`, [rows](../../experiments/breathing/oceans.csv). Both expectations were written down first.
+
+| | Old | New | Expected | Met |
+|---|---:|---:|---|---|
+| Animal time in water above half saturation, s | 256,927 | 231,391 | Within 25% | Yes, 10% less |
+| Share of time spent below half saturation | 30% | 23% | Lower in at least 5 of 6 oceans | **No, in 3 of 6** |
+
+- Single oceans vary far more than this. In seed 1205 the well-aired time halved. Two runs of 12 minutes also differ by chance once anything in them differs.
+- All the low-oxygen time is in the slime cavern, at 30% of saturation. Animals still live there. Fermenting took 3% of what all animals spent on living and swimming.
+- **Why so mild:** upkeep there is already far below that of a well-placed animal, see the next section.
+- Hunted food was 2.1% against 2.7% of the diet, killed animals 173 against 348. Two oceans make up most of that, so it shows nothing yet about hunters and oxygen.
+- The step took no measurable time.
+
+### The wrong temperature is a discount too
+
+Upkeep falls with the distance between the water and the temperature an animal prefers, by the same curve whether the water is too warm or too cold. In four oceans of 8 minutes (seeds 1201, 1203, 1204, 1205) animals spent 88% of their time more than 5 °C from their preference and paid 39% of full upkeep on average. The open ocean charged 19%. Nothing else was found that charges for a wrong temperature, so genes for the right one are not worth having. This is next.
+
 ## Still not physical
+
+- **Temperature.** Being out of place is cheap, see above.
 
 - **Upkeep of the young.** A newborn pays an adult's upkeep.
 
@@ -98,4 +127,6 @@ Animals could not sense microbes, and a mouth took over a minute to empty one. T
 - **Ecological efficiency.** [Wikipedia](https://en.wikipedia.org/wiki/Ecological_efficiency). About 10% passes between feeding levels, with a wide range. Not used to set a rule. A check for later.
 - **Harper and Blake 1991.** Energetics of piscivorous predator–prey interactions. [UBC library](https://open.library.ubc.ca/collections/831/items/1.0100459). Read: the abstract only. Pike fast starts cost 26.5 J/kg for escapes and 18.6 J/kg for lunges.
 - **Bagøien and Kiørboe 2005.** Blind dating: mate finding in planktonic copepods I. *Marine Ecology Progress Series* 300. [PDF](https://imr.brage.unit.no/imr-xmlui/bitstream/handle/11250/108713/Blind%20dating%E2%80%94mate%20finding%20in%20planktonic%20copepods.%20I.%20Tracking%20the%20pheromone%20trail%20of%20Centropages%20typicus.pdf?sequence=1). Read: the abstract as quoted by a search. The download failed. Pheromone costs "only a small fraction of the females' ingestion and metabolic rate".
+- **Rogers et al. 2016.** Critical oxygen levels in fishes. *Conservation Physiology* 4, cow012. [PMC4849809](https://pmc.ncbi.nlm.nih.gov/articles/PMC4849809). Read: the mean of 5.15 ± 2.21 kPa over 151 species, and that uptake falls in proportion below it. Larger bodies and other animals differ widely.
+- **Sperling et al. 2013.** Oxygen, ecology, and the Cambrian radiation of animals. *PNAS*. [PMC3746845](https://pmc.ncbi.nlm.nih.gov/articles/PMC3746845). Read: in part. Hunting worms are missing only below 0.34 mL/L. A comparison for later, not used to set a rule.
 - **Dynamic energy budgets.** [Ledder, a basic model](https://math.unl.edu/faculty/Ledder/DEB_LIB.pdf). Read: a search excerpt. Upkeep is paid first and growth gets the rest. A *Daphnia* experiment in the same search saw growth continue under starvation, so slowing rather than stopping growth is the cautious choice.
