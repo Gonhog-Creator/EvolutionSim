@@ -140,6 +140,22 @@ Six oceans of 15 minutes, seeds 1401 to 1406. `CELLS=old` in `life_trial` keeps 
 - **Not shown:** that families adapt within an ocean. Sorting of arriving cells explains this result alone.
 - The whole tick took 863 against 903 µs, with more animals and fewer cells.
 
+### Forty minutes
+
+Four oceans, seeds 1501 to 1504, with `AIR`, `TEMPER` and `CELLS` all old or all new. A look, with no bar set beforehand. [Counts](../../experiments/breathing/long.csv), [families](../../experiments/breathing/long-families.csv).
+
+| At 40 minutes, all four | Old rules | New rules |
+|---|---:|---:|
+| Animals | 1,406 | 462 |
+| Living families of 3 or more generations | 28 | 11 |
+| Oceans where one family holds over 90% of the animals | 0 | 3 |
+| Kelp | 91 | 95 |
+| Tubeworms | 109 | 141 |
+
+- **A few families win.** Life goes on for 15 to 30 generations, but with little variety. Kelp gains nothing from fewer grazers.
+- **No adaptation within families.** Animals live 5.4 °C from their preference in the second generation and 8.0 °C from the fifth on.
+- **So this stays off the main game** until it is clear why.
+
 ## Still not physical
 
 

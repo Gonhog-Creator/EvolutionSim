@@ -89,7 +89,7 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Result.** Animals born in the ocean live 11.5 °C from their preference, not 16.2. Closer in 5 of 6 oceans, as expected. A third as many animals live.
 - **Cells too.** Founders arrived with random preferences, because cells did not feel temperature. [Now they do](docs/research/energetics.md#cells-feel-it-too), and founders are 5.8 °C from theirs, not 11.7. Animals rose from 362 to 469 in all, but in only 4 of 6 oceans, where 5 were expected.
 - **Speed.** No measurable cost.
-- **Open.** Oceans hold fewer animals than under the old discount. No food was added to hide that.
+- **Open.** [After 40 minutes](docs/research/energetics.md#forty-minutes) oceans hold a third of the animals, and one family takes nearly all in 3 of 4. No food was added to hide that. TEMP-1 should not land before the cause is known.
 
 **27 December 2026, hunters of all sizes make larger colonies (CELL-4).**
 
