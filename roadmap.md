@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/limbs` | CELL-1 is done. Next: ORIGIN-1, then cells for the oxygen ocean | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/limbs` | CELL-2 is built and off. Next: hydrogen for cells and light users in the first sea. ORIGIN-1 waits for the owner | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/mature-speed` | PERF-3, speed of a grown ocean | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -65,7 +65,8 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | ENERGY-1 | [Real energy budget](docs/research/energetics.md) | Opt-in world rule. Bodies are paid for, corpses hold what they contain, meals never return more than was eaten, strikes and signals have measured or stated prices, and rock keeps out of the water's budget. The ledger closes on every tick of 18 half-hour oceans. Open: nutrient unit, spores, arrivals, upkeep of the young, starving animals burning their own body, then make it the default. |
 | MICROBE-1 | [Heritable microbes](docs/origins.md#heritable-microbes-in-the-main-ocean) | Opt-in world rule. Cells inherit a budget, pay for it and split their energy. Sixteen paired chambers show a response to selection, and 40-minute reefs still found animals. Open: play test. |
 | MICROBE-2 | [Colonies](docs/origins.md#colonies) | Second opt-in switch. Daughters can stay attached, share energy and move as one body. Selection reduced attachment in 15 of 16 seeds. |
-| CELL-1 | [Cells that eat cells](docs/origins.md#cells-that-eat-cells) | Done, third opt-in switch. Replaces MICROBE-3, because an animal's mouth cannot tell a cell from a clump. Against predators cells stay together more, 19 of 24 seeds, p 0.007, and grow bigger, 21 of 24, p 0.0003. Open: partners that stay alive inside, and cells that live on vent gases. |
+| CELL-1 | [Cells that eat cells](docs/origins.md#cells-that-eat-cells) | Done, third opt-in switch. Replaces MICROBE-3, because an animal's mouth cannot tell a cell from a clump. Against predators cells stay together more, 19 of 24 seeds, p 0.007, and grow bigger, 21 of 24, p 0.0003. Open: partners that stay alive inside. |
+| CELL-2 | [Life on vent gas](docs/research/vent-life.md) | Built, off, not in the menu. Vent gas alone keeps cells alive for five hours if vents give seven times today's food. Using light did not evolve in a closed box. Open: hydrogen, the same test in a whole sea, food from flesh for each family. |
 | FLOW-1 | [Heat-driven currents](docs/research/currents.md) | Opt-in world rule. Vents drive circulation that carries heat, gases, nutrients and everything afloat. Eight paired ten-minute oceans show no effect on life beyond chance. Open: play test, longer trials with more seeds. |
 | FLOW-2 | [Tides](docs/research/currents.md#tides) | Opt-in, on top of FLOW-1. Seas open to the sky have a tide, sealed caverns do not, and plants lean with it. Spores travel further. No other effect on life beyond chance in ten minutes. Open: play test, longer trials. |
 | FLOW-3 | [Plants slow the water](docs/research/currents.md#plants-slow-the-water) | Done, where currents are on. Water among plants moves 2 to 5% slower, because plants are few. Matters more once PLANT-2 is solved. |
@@ -78,6 +79,14 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**27 December 2026, cells that live on vent gas (CELL-2).**
+
+- **What changed.** Cells can live on hydrogen sulfide, on light with sulfide, or on light with water, which makes oxygen. The first cells use no light. Yields come from published measurements.
+- **Found.** Today's vents feed about 11 cells without oxygen, so a dark start dies out. Real early vents gave mostly hydrogen, worth about seven times as much. With that much food, six of six chambers lived for five hours.
+- **Not found.** Light users did not evolve, not even with vents in brighter water, which I had predicted. In a closed box gas is everywhere and pays better. The yield of light stays as it is, and the question moves to a whole sea.
+- **Journal.** It notes the first cell to divide on gas, on light and on water, the first to swallow another, and generation records of cell families.
+- **Speed.** At most 7 µs a tick for 500 cells, about the noise.
 
 **27 December 2026, cheaper water and light (PERF-3).**
 

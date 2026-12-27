@@ -15,6 +15,7 @@ Evidence behind the rules of EvolutionSim: what a source says, whether we read i
 | [Hunting by physics](hunting.md) | Mouths, bites, flesh and lunges, and what they did to the ocean |
 | [An ocean that makes its own oxygen](oxygen.md) | Why life on light came before oxygen, what our oceans could make, and how it could play |
 | [A first sea, and waters to open](first-sea.md) | A map with vents that climb into the light, and how points could open new areas |
+| [Life on vent gas](vent-life.md) | What cells earn from gas and light, and why light users did not evolve in a closed box |
 | [Body plans](body-plans.md) | Links, fins and limbs that evolve |
 | [Carcasses](carcasses.md) | How dead animals sink, rot and get eaten |
 | [Heat-driven currents](currents.md) | How vents move water, measured speeds and cost, and open questions |

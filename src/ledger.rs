@@ -122,24 +122,25 @@ impl Meter<'_> {
         &mut self,
         start: f32,
         dt: f32,
-        light_rate: f32,
-        uptake: f32,
+        [light_rate, uptake, gas_rate]: [f32; 3],
         costs: [f32; 3],
     ) {
         let Some(l) = &mut self.0 else { return };
         let [upkeep, motor, glue] = costs;
-        let income = light_rate + uptake / dt;
+        let income = light_rate + uptake / dt + gas_rate;
         let delta = (income - upkeep - motor - glue) * dt;
         let seconds = f64::from(dt);
         let light = f64::from(light_rate) * seconds;
         let food = f64::from(uptake);
+        let gas = f64::from(gas_rate) * seconds;
         let [base, swim, stick] = costs.map(|cost| f64::from(cost) * seconds);
         l.post(Microbial, "photosynthesis", light);
         l.post(Microbial, "uptake", food);
+        l.post(Microbial, "chemosynthesis", gas);
         l.post(Microbial, "upkeep", -base);
         l.post(Microbial, "motor", -swim);
         l.post(Microbial, "glue", -stick);
-        let exact = light + food - base - swim - stick;
+        let exact = light + food + gas - base - swim - stick;
         l.post(Microbial, "rate rounding", f64::from(delta) - exact);
         self.rounding(Microbial, start, delta);
     }

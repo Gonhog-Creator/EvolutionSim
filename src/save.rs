@@ -4185,6 +4185,7 @@ mod tests {
         let mut rule = LivingMicrobes::new(true);
         rule.colonies = true;
         rule.engulfing = true;
+        rule.chemistry = true;
         world.insert_resource(rule);
         world.insert_resource(crate::world::LightGrid::new(120, 120));
         world.init_resource::<Time>();
@@ -4257,7 +4258,7 @@ mod tests {
             old.replace_range(start..end, "");
         }
         let start = old.find(",living_microbes:(").unwrap();
-        let end = start + old[start..].find(')').unwrap() + 1;
+        let end = start + old[start..].find("))").unwrap() + 2;
         old.replace_range(start..end, "");
         let old: SaveData = ron::from_str(&old).unwrap();
         assert!(!old.living_microbes.enabled);

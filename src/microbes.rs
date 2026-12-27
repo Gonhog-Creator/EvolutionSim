@@ -14,19 +14,25 @@
 //! cell takes in whatever it touches and can wrap itself around. See
 //! `docs/origins.md`.
 //!
+//! With `chemistry` on, cells live on what the water really holds: vent gas,
+//! light with vent gas, or light with water, which makes oxygen. See
+//! `docs/research/vent-life.md`.
+//!
 //! Random numbers come from the world seed, the cell's ID and its age, never
 //! from `SimRng`. A cell's luck is then independent of entity order, and a
 //! loaded ocean continues exactly.
 use crate::{
+    analytics::AnalyticsData,
     components::*,
     config::Settings,
+    journal::CellStep,
     ledger::{
         Meter,
         Pool::{Microbial, Nutrient},
     },
     sim::pulse_rank,
     state::SimStats,
-    world::{LightGrid, WorldGrid},
+    world::{LightGrid, Tile, WorldGrid},
 };
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -84,6 +90,29 @@ const DIGESTION: f32 = 2.0;
 /// mutation. Without it a cell would eat its own daughters.
 const SELF: u32 = MUTATION_STEP as u32;
 pub const MAX_ENERGY: f32 = 60.0;
+/// Oxygen in mg/L behind one unit of energy in a tile. Plants make as much.
+/// It stands for 0.0025 mmol of carbon, which the numbers below share.
+const OXYGEN: f32 = 0.08;
+/// Hydrogen sulfide for one unit of energy when oxygen burns it. Measured in
+/// a vent bacterium: 0.35 carbon fixed for each sulfide.
+const BURNT_SULFIDE: f32 = 0.243;
+/// Oxygen used by each mg of that sulfide, 1.65 molecules for each one.
+const BURNING: f32 = 1.55;
+/// Sulfide for one unit of energy without oxygen. Turning it into pyrite and
+/// methane frees 74 kJ/mol instead of 829.
+const BARE_SULFIDE: f32 = BURNT_SULFIDE * 829.0 / 74.0;
+/// Sulfide for one unit of energy caught from light, half a molecule a carbon.
+const LIT_SULFIDE: f32 = 0.0425;
+/// Energy from light with sulfide, against light with water. A bacterium that
+/// can do both fixed 0.059 and 0.033 carbon for each photon.
+const EASY_LIGHT: f32 = 1.8;
+/// Share of the pace at which a cell breaks down food without oxygen: about 2
+/// of 30 ATP.
+const FERMENTING: f32 = 1.0 / 15.0;
+/// Oxygen and sulfide in mg/L at which a cell gets half of what it could use.
+/// Cells start breathing at about 1% of today's oxygen. The value for sulfide
+/// is an assumption.
+const HALF: f32 = 0.1;
 
 /// World rule. Off by default, chosen when an ocean is created.
 #[derive(Resource, Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -98,6 +127,10 @@ pub struct LivingMicrobes {
     /// Cells taken in by others.
     #[serde(default)]
     pub engulfed: u64,
+    /// Cells live on the gases and light that are there. No ocean in the menu
+    /// uses this yet.
+    #[serde(default)]
+    pub chemistry: bool,
     next_id: u64,
     seed: u64,
     pub arrivals: u64,
@@ -107,6 +140,8 @@ pub struct LivingMicrobes {
     pub accidents: u64,
     /// Divisions refused because `CELL_CAP` was reached.
     pub refused: u64,
+    #[serde(default)]
+    pub gases: Gases,
     /// Experimental control: cells run on the genes of an unrelated random
     /// cell, while their own genes still mutate and pass on.
     #[cfg(test)]
@@ -121,6 +156,56 @@ pub struct LivingMicrobes {
     #[cfg(test)]
     #[serde(skip)]
     toothless: bool,
+    /// Control for chemistry: no cell ever learns to split water.
+    #[cfg(test)]
+    #[serde(skip)]
+    unsplit: bool,
+}
+
+/// What cells did to the water, in mg/L times tiles.
+#[derive(Default, Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Gases {
+    pub oxygen_made: f64,
+    pub oxygen_used: f64,
+    pub sulfide_used: f64,
+}
+
+impl Gases {
+    /// Feed one cell for `dt` seconds. `light` is what its light machinery
+    /// would earn from water. Returns energy per second from light and gas.
+    fn feed(&mut self, tile: &mut Tile, build: &Build, light: f32, dt: f32) -> [f32; 2] {
+        let before = tile.h2s;
+        // Light that takes its electrons from sulfide, while there is some.
+        let wish = light * EASY_LIGHT * (1.0 - build.split) * dt * share(tile.h2s);
+        let easy = wish.min(tile.h2s / LIT_SULFIDE);
+        tile.h2s = (tile.h2s - easy * LIT_SULFIDE).max(0.0);
+        // Gas alone. It enters a cell the way dissolved food does.
+        let gas = tile.h2s * (build.vent * UPTAKE * dt).min(1.0);
+        tile.h2s -= gas;
+        self.sulfide_used += f64::from(before - tile.h2s);
+        let burnt = (gas * share(tile.oxygen)).min(tile.oxygen / BURNING);
+        self.breathe(tile, burnt * BURNING);
+        let dark = burnt / BURNT_SULFIDE + (gas - burnt) / BARE_SULFIDE;
+        // Light that splits water leaves oxygen behind.
+        let split = light * build.split * dt;
+        let before = tile.oxygen;
+        tile.oxygen += split * OXYGEN;
+        self.oxygen_made += f64::from(tile.oxygen - before);
+        [(easy + split) / dt, dark / dt]
+    }
+
+    /// Take up to this much oxygen out of a tile.
+    fn breathe(&mut self, tile: &mut Tile, amount: f32) {
+        let before = tile.oxygen;
+        tile.oxygen = (before - amount).max(0.0);
+        self.oxygen_used += f64::from(before - tile.oxygen);
+    }
+}
+
+/// How well a cell can use something this dilute.
+fn share(amount: f32) -> f32 {
+    let amount = amount.max(0.0);
+    amount / (amount + HALF)
 }
 
 impl LivingMicrobes {
@@ -146,13 +231,21 @@ impl LivingMicrobes {
         cell.genes.build()
     }
 
+    fn splits(&self) -> bool {
+        #[cfg(test)]
+        if self.unsplit {
+            return false;
+        }
+        self.chemistry
+    }
+
     fn id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
     }
 }
 
-/// Four budget weights, a division size, glue and the weight of a mouth.
+/// Weights of the parts of a cell, and what it does with them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Genes {
     pub light: u8,
@@ -166,9 +259,16 @@ pub struct Genes {
     /// Weight of the mouth in the budget. Always 0 without engulfing.
     #[serde(default)]
     pub mouth: u8,
+    /// Weight of the parts that live on vent gas. Always 0 without chemistry.
+    #[serde(default)]
+    pub vent: u8,
+    /// How much of the light machinery takes its electrons from water instead
+    /// of vent gas. Always 0 without chemistry.
+    #[serde(default)]
+    pub split: u8,
 }
 
-/// What the genes build. The five shares and housekeeping add up to one.
+/// What the genes build. The six shares and housekeeping add up to one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Build {
     pub light: f32,
@@ -180,13 +280,23 @@ pub struct Build {
     /// Chance of staying attached at a division.
     pub stick: f32,
     pub mouth: f32,
+    pub vent: f32,
+    /// Share of the light machinery that splits water.
+    pub split: f32,
 }
 
 impl Genes {
     pub fn build(&self) -> Build {
-        let [light, uptake, motor, sense, mouth] =
-            [self.light, self.uptake, self.motor, self.sense, self.mouth].map(f32::from);
-        let total = light + uptake + motor + sense + mouth + HOUSEKEEPING;
+        let parts = [
+            self.light,
+            self.uptake,
+            self.motor,
+            self.sense,
+            self.mouth,
+            self.vent,
+        ];
+        let [light, uptake, motor, sense, mouth, vent] = parts.map(f32::from);
+        let total = light + uptake + motor + sense + mouth + vent + HOUSEKEEPING;
         Build {
             light: light / total,
             uptake: uptake / total,
@@ -195,19 +305,24 @@ impl Genes {
             divide: 20.0 + f32::from(self.divide) / 255.0 * 35.0,
             stick: f32::from(self.stick) / 255.0,
             mouth: mouth / total,
+            vent: vent / total,
+            split: f32::from(self.split) / 255.0,
         }
     }
 
     fn random(luck: &mut Luck, rule: &LivingMicrobes) -> Self {
         let mut byte = || (luck.next() * 256.0) as u8;
         Self {
-            light: byte(),
+            // The first cells lived in the dark. Using light comes later.
+            light: if rule.chemistry { 0 } else { byte() },
             uptake: byte(),
             motor: byte(),
             sense: byte(),
             divide: byte(),
             stick: if rule.colonies { byte() } else { 0 },
             mouth: if rule.engulfing { byte() } else { 0 },
+            vent: if rule.chemistry { byte() } else { 0 },
+            split: 0,
         }
     }
 
@@ -232,6 +347,8 @@ impl Genes {
             } else {
                 0
             },
+            vent: if rule.chemistry { change(self.vent) } else { 0 },
+            split: if rule.splits() { change(self.split) } else { 0 },
         }
     }
 
@@ -239,7 +356,7 @@ impl Genes {
     fn distance(&self, other: &Self) -> u32 {
         let list = |g: &Self| {
             [
-                g.light, g.uptake, g.motor, g.sense, g.divide, g.stick, g.mouth,
+                g.light, g.uptake, g.motor, g.sense, g.divide, g.stick, g.mouth, g.vent, g.split,
             ]
             .map(u32::from)
         };
@@ -247,8 +364,22 @@ impl Genes {
         own.iter().zip(other).map(|(a, b)| a.abs_diff(b)).sum()
     }
 
+    /// The way of life that feeds most of this cell, where chemistry decides.
+    fn step(&self) -> Option<CellStep> {
+        if self.light > self.uptake.max(self.vent) {
+            let water = self.split > 127;
+            Some(if water {
+                CellStep::Water
+            } else {
+                CellStep::Light
+            })
+        } else {
+            (self.vent > self.uptake).then_some(CellStep::Gas)
+        }
+    }
+
     pub fn kind(&self) -> MicrobeType {
-        if self.light >= self.uptake {
+        if self.light >= self.uptake.max(self.vent) {
             MicrobeType::Photosynthetic
         } else {
             MicrobeType::Nutrient
@@ -257,7 +388,7 @@ impl Genes {
 
     fn color(&self) -> Color {
         let b = self.build();
-        let feeding = (b.light + b.uptake).max(1e-3);
+        let feeding = (b.light + b.uptake + b.vent).max(1e-3);
         let green = b.light / feeding;
         // Motile cells are paler.
         let pale = b.motor * 0.6;
@@ -392,7 +523,7 @@ pub(crate) fn attach_cells(
         rule.arrivals += 1;
         let mut luck = Luck::new(rule.seed, id, 0, BIRTH);
         let mut genes = Genes::random(&mut luck, &rule);
-        if genes.kind() != *kind {
+        if !rule.chemistry && genes.kind() != *kind {
             std::mem::swap(&mut genes.light, &mut genes.uptake);
         }
         let cell = Cell {
@@ -494,6 +625,7 @@ pub(crate) fn living_microbe_system(
     textures: Res<CreatureTextures>,
     mut grid: ResMut<WorldGrid>,
     mut stats: ResMut<SimStats>,
+    mut analytics: Option<ResMut<AnalyticsData>>,
     mut cells: Query<CellParts>,
     mut crowd: Local<HashMap<(usize, usize), u32>>,
     mut ready: Local<Vec<(u64, Entity)>>,
@@ -533,17 +665,30 @@ pub(crate) fn living_microbe_system(
         // Neighbors in a tile split its light. Nutrients run out by themselves.
         let bright: f32 = light.light(tx, ty).spectrum.bands.iter().sum();
         let tile = grid.tile_mut(tx, ty);
-        let taken = tile.nutrients * (build.uptake * UPTAKE * dt).min(1.0);
+        let pace = if rule.chemistry {
+            FERMENTING + (1.0 - FERMENTING) * share(tile.oxygen)
+        } else {
+            1.0
+        };
+        let taken = tile.nutrients * (build.uptake * UPTAKE * pace * dt).min(1.0);
         let before = tile.nutrients;
         tile.nutrients -= taken;
         meter.change(Nutrient, "microbial uptake", before, tile.nutrients);
-        let light_rate = build.light * bright * LIGHT_YIELD / sharing as f32;
+        let mut light_rate = build.light * bright * LIGHT_YIELD / sharing as f32;
+        let mut gas_rate = 0.0;
         let uptake = taken * NUTRIENT_YIELD;
-        let income = light_rate + uptake / dt;
         let glue = GLUE_COST * build.stick;
         let motor = MOTOR_COST * build.motor;
+        if rule.chemistry {
+            [light_rate, gas_rate] = rule.gases.feed(tile, &build, light_rate, dt);
+            // What a cell spends it burns, as far as there is oxygen.
+            let burning = OXYGEN * (UPKEEP + motor + glue) * dt * share(tile.oxygen);
+            rule.gases.breathe(tile, burning);
+        }
+        let income = light_rate + uptake / dt + gas_rate;
         energy.current += (income - UPKEEP - motor - glue) * dt;
-        meter.cell_budget(start, dt, light_rate, uptake, [UPKEEP, motor, glue]);
+        let sources = [light_rate, uptake, gas_rate];
+        meter.cell_budget(start, dt, sources, [UPKEEP, motor, glue]);
         // Every member closes the same share of its gap to the mean, so what
         // one gives the others receive.
         if let Some(body) = bodies.get(&cell.colony) {
@@ -624,6 +769,13 @@ pub(crate) fn living_microbe_system(
         energy.current /= 2.0;
         meter.change(Microbial, "division parent", before, energy.current);
         let stick = rule.expressed(&cell).stick;
+        if let Some(analytics) = &mut analytics {
+            let journal = &mut analytics.journal;
+            if let Some(step) = cell.genes.step().filter(|_| rule.chemistry) {
+                journal.cell_step(step, cell.root);
+            }
+            journal.cell_born(cell.generation + 1, cell.root);
+        }
         let mut daughter = Cell {
             id: rule.id(),
             parent: cell.id,
@@ -690,6 +842,7 @@ pub(crate) fn engulf_system(
     settings: Res<Settings>,
     rule: Option<ResMut<LivingMicrobes>>,
     mut grid: ResMut<WorldGrid>,
+    mut analytics: Option<ResMut<AnalyticsData>>,
     mut cells: Query<(Entity, &mut Cell, &Position, &mut Energy)>,
     mut line: Local<Vec<Meeting>>,
     mut whole: Local<HashMap<u64, f32>>,
@@ -784,6 +937,9 @@ pub(crate) fn engulf_system(
             continue;
         };
         cell.busy = meal / (DIGESTION * mouth);
+        if let Some(analytics) = &mut analytics {
+            analytics.journal.cell_step(CellStep::Meal, cell.root);
+        }
         let (before, raw) = (energy.current, energy.current + meal * KEPT);
         energy.current = raw.min(energy.max);
         meter.credit(Microbial, "engulfing", before, raw, energy.current);
@@ -816,6 +972,8 @@ mod tests {
             divide: 255,
             stick: 0,
             mouth: 0,
+            vent: 0,
+            split: 0,
         }
     }
 
@@ -1187,6 +1345,274 @@ mod tests {
         // Its own kind is safe, and a control never closes its mouth.
         assert_eq!(meet(25.0, false, true, true).1, 2);
         assert_eq!(meet(25.0, false, false, false).1, 2);
+    }
+
+    fn each_water(grid: &mut WorldGrid, mut change: impl FnMut(&mut Tile)) {
+        for i in 0..grid.width * grid.height {
+            let tile = grid.tile_mut(i % grid.width, i / grid.width);
+            if tile.kind.is_water() {
+                change(tile);
+            }
+        }
+    }
+
+    /// Energy from one tile over a second, and the tile afterwards.
+    fn fed(build: Genes, light: f32, h2s: f32, oxygen: f32) -> ([f32; 2], Tile, Gases) {
+        let mut tile = Tile::default_water(1.0);
+        (tile.h2s, tile.oxygen) = (h2s, oxygen);
+        let mut gases = Gases::default();
+        let made = gases.feed(&mut tile, &build.build(), light, 1.0);
+        (made, tile, gases)
+    }
+
+    #[test]
+    fn vent_gas_feeds_eleven_times_more_with_oxygen() {
+        let eater = Genes {
+            vent: 255,
+            ..genes(0, 0, 0, 0)
+        };
+        let (bare, dark, _) = fed(eater, 0.0, 5.0, 0.0);
+        // Plenty of oxygen, so that nearly all of the gas burns.
+        let (burnt, air, gases) = fed(eater, 0.0, 5.0, 1000.0);
+        assert_eq!((bare[0], dark.h2s), (0.0, air.h2s));
+        assert!((burnt[1] / bare[1] - 829.0 / 74.0).abs() < 0.01);
+        let per_gas = (1000.0 - air.oxygen) / (5.0 - air.h2s);
+        assert!((per_gas - BURNING).abs() < 0.01, "{per_gas}");
+        assert!((gases.oxygen_used - f64::from(1000.0 - air.oxygen)).abs() < 1e-6);
+        // Never more than there is, and nothing from clean water.
+        let (_, spent, _) = fed(eater, 0.0, 5.0, 0.01);
+        assert!(spent.oxygen >= 0.0 && spent.h2s > 0.0);
+        assert_eq!(fed(eater, 1.0, 0.0, 5.0).0, [0.0; 2]);
+    }
+
+    #[test]
+    fn light_needs_gas_or_the_gene_that_splits_water() {
+        let old = genes(255, 0, 0, 0);
+        let new = Genes { split: 255, ..old };
+        assert_eq!(fed(old, 1.0, 0.0, 0.0).0, [0.0; 2]);
+        let (made, tile, gases) = fed(new, 1.0, 0.0, 0.0);
+        assert_eq!(made, [1.0, 0.0]);
+        assert!((tile.oxygen - OXYGEN).abs() < 1e-6);
+        assert!((gases.oxygen_made - f64::from(OXYGEN)).abs() < 1e-6);
+        // With plenty of gas the old way earns more and makes no oxygen.
+        let (made, tile, _) = fed(old, 1.0, 100.0, 0.0);
+        assert!((made[0] - EASY_LIGHT).abs() < 0.01 && tile.oxygen == 0.0);
+        // It cannot use gas that is not there.
+        let (made, tile, _) = fed(old, 1.0, 0.01, 0.0);
+        assert!(made[0] <= 0.01 / LIT_SULFIDE && tile.h2s >= 0.0);
+    }
+
+    #[test]
+    fn the_first_cells_use_no_light_and_the_books_balance() {
+        let mut app = chamber(20, 4);
+        crate::ledger::audit_chamber(&mut app);
+        let mut rule = app.world_mut().resource_mut::<LivingMicrobes>();
+        rule.chemistry = true;
+        for level in &mut app.world_mut().resource_mut::<LightGrid>().levels {
+            level.spectrum.bands.fill(1.0);
+        }
+        let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+        each_water(&mut grid, |tile| (tile.h2s, tile.oxygen) = (3.0, 0.5));
+        for kind in [MicrobeType::Nutrient, MicrobeType::Photosynthetic] {
+            let energy = Energy {
+                current: 30.0,
+                max: MAX_ENERGY,
+            };
+            let place = (Position(Vec2::ZERO), Velocity(Vec2::ZERO));
+            app.world_mut().spawn((Microbe, kind, place, energy));
+        }
+        app.update();
+        let first: Vec<_> = cells(&mut app).iter().map(|c| c.0.genes).collect();
+        assert!(first.iter().all(|g| g.light == 0 && g.split == 0));
+        assert!(first.iter().any(|g| g.vent > 0));
+        let ways = [(9, 0, 0), (0, 9, 0), (0, 9, 200)].map(|(vent, light, split)| {
+            let cell = Genes {
+                vent,
+                split,
+                ..genes(light, 0, 0, 0)
+            };
+            cell.step()
+        });
+        let steps = [CellStep::Gas, CellStep::Light, CellStep::Water];
+        assert_eq!(ways, steps.map(Some));
+        let lit = Genes {
+            split: 128,
+            vent: 60,
+            ..genes(200, 60, 0, 0)
+        };
+        put(&mut app, 9, Vec2::ZERO, 30.0, lit);
+        let sum = |app: &App| {
+            let (_, _, tiles) = app.world().resource::<WorldGrid>().export_tiles();
+            let of = |f: fn(&Tile) -> f32| tiles.iter().map(|t| f64::from(f(t))).sum::<f64>();
+            (of(|t| t.oxygen), of(|t| t.h2s))
+        };
+        let before = sum(&app);
+        app.world_mut().resource_mut::<LivingMicrobes>().gases = Gases::default();
+        for _ in 0..300 {
+            app.update();
+            let l = app.world().resource::<crate::ledger::Ledger>();
+            l.assert_balanced();
+        }
+        let after = sum(&app);
+        let gases = app.world().resource::<LivingMicrobes>().gases;
+        assert!(gases.oxygen_made > 0.0 && gases.sulfide_used > 0.0);
+        let net = gases.oxygen_made - gases.oxygen_used;
+        assert!((after.0 - before.0 - net).abs() < 1e-3);
+        assert!((before.1 - after.1 - gases.sulfide_used).abs() < 1e-3);
+    }
+
+    /// A sea without oxygen that slopes from a sunlit vent field down to a
+    /// deep one. Heat moves the water. Closed after the first 120 cells.
+    ///
+    /// GAS_SEEDS=1,2 GAS_MINUTES=60 GAS_VENTS=20 is the width of each field.
+    /// GAS_START=5 is the sulfide in the first water, in mg/L.
+    /// GAS_FLOW=1 multiplies what the vents give.
+    /// GAS_TOP=18 is the row of the shallowest vent. Water begins at row 10.
+    /// GAS_ARM=all|mixed|unsplit|dark|sealed: nothing withheld, first cells
+    /// with random light genes, no cell can learn to split water, no light, or
+    /// no gas.
+    #[test]
+    #[ignore = "longitudinal chamber, see docs/research/vent-life.md"]
+    fn gas_trial() {
+        let var = |name: &str, default: &str| std::env::var(name).unwrap_or(default.into());
+        let minutes: usize = var("GAS_MINUTES", "30").parse().unwrap();
+        let vents: usize = var("GAS_VENTS", "20").parse().unwrap();
+        let top: usize = var("GAS_TOP", "18").parse().unwrap();
+        // Gas from each vent, as a multiple of what `world.rs` gives.
+        let flow: f32 = var("GAS_FLOW", "1").parse().unwrap();
+        // The vents ran long before the first cell.
+        let old: f32 = var("GAS_START", "5").parse().unwrap();
+        let arm = var("GAS_ARM", "all");
+        assert!(["all", "mixed", "unsplit", "dark", "sealed"].contains(&arm.as_str()));
+        println!(
+            "gas,arm,seed,minute,cells,roots,generation,light,vent,split,light_users,splitters,deep,oxygen,sulfide,made,used,taken,starved,accidents,refused"
+        );
+        for seed in var("GAS_SEEDS", "1").split(',') {
+            let seed: u64 = seed.parse().unwrap();
+            let side = 60;
+            let mut app = chamber(side, seed);
+            let mut rule = app.world_mut().resource_mut::<LivingMicrobes>();
+            rule.chemistry = true;
+            rule.unsplit = arm == "unsplit";
+            let floor = |x: usize| top + x * (56 - top) / 59;
+            let mut fields = Vec::new();
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            for x in 0..side {
+                for y in 0..side {
+                    let tile = grid.tile_mut(x, y);
+                    tile.nutrients = 0.0;
+                    tile.nutrient_regen = 0.0;
+                    tile.oxygen = 0.0;
+                    if tile.kind.is_water() && arm != "sealed" {
+                        tile.h2s = old;
+                    }
+                    if y > floor(x) {
+                        tile.kind = crate::world::TileKind::Stone;
+                    }
+                }
+                if (2..2 + vents).contains(&x) || (58 - vents..58).contains(&x) {
+                    let tile = grid.tile_mut(x, floor(x));
+                    tile.heat_source = 0.05;
+                    if arm != "sealed" {
+                        tile.terrain_flags |= flags::VENT;
+                    }
+                    fields.push((x, floor(x)));
+                }
+            }
+            let dark = arm == "dark";
+            app.insert_resource(crate::currents::Currents::new(true));
+            app.add_systems(
+                PreUpdate,
+                move |mut light: ResMut<LightGrid>,
+                      mut grid: ResMut<WorldGrid>,
+                      mut current: ResMut<crate::currents::Currents>,
+                      mut tick: Local<u32>| {
+                    if !dark && tick.is_multiple_of(30) {
+                        crate::world::march_light(&mut light, &grid, *tick as f32 * DT);
+                    }
+                    *tick += 1;
+                    grid.flowing_step(DT, &mut current);
+                    each_water(&mut grid, |tile| {
+                        if tile.terrain_flags & flags::VENT != 0 {
+                            tile.h2s = (tile.h2s + 0.1 * (flow - 1.0) * DT).min(10.0);
+                        }
+                    });
+                    // Oxygen and sulfide react where they meet, 1.88 to 1.
+                    each_water(&mut grid, |tile| {
+                        let met = 0.01 * tile.oxygen * tile.h2s * DT;
+                        let met = met.min(tile.oxygen / 1.88).min(tile.h2s);
+                        tile.oxygen = (tile.oxygen - met * 1.88).max(0.0);
+                        tile.h2s -= met;
+                    });
+                },
+            );
+            for i in 0..120u64 {
+                let mut luck = Luck::new(seed, i, 0, 99);
+                let (x, y) = fields[(luck.next() * fields.len() as f32) as usize];
+                let up = (luck.next() * 3.0).floor();
+                let at = Vec2::new(x as f32 - 29.5, 29.5 - y as f32 + up) * 20.0;
+                app.world_mut().spawn((
+                    Microbe,
+                    MicrobeType::Nutrient,
+                    Position(at),
+                    Velocity(Vec2::ZERO),
+                    Energy {
+                        current: 30.0,
+                        max: MAX_ENERGY,
+                    },
+                ));
+            }
+            app.update();
+            if arm == "mixed" {
+                let world = app.world_mut();
+                for mut cell in world.query::<&mut Cell>().iter_mut(world) {
+                    let mut luck = Luck::new(seed, cell.id, 0, 98);
+                    cell.genes.light = (luck.next() * 256.0) as u8;
+                }
+            }
+            for minute in 0..=minutes {
+                if minute > 0 {
+                    (0..3600).for_each(|_| app.update());
+                }
+                if minute % 10 != 0 && minute != minutes {
+                    continue;
+                }
+                let all = cells(&mut app);
+                let mean = |f: &dyn Fn(&(Cell, Vec2, f32)) -> f32| {
+                    all.iter().map(f).sum::<f32>() / all.len().max(1) as f32
+                };
+                let is = |yes: bool| f32::from(u8::from(yes));
+                let mut roots: Vec<_> = all.iter().map(|c| c.0.root).collect();
+                roots.sort_unstable();
+                roots.dedup();
+                let (_, _, tiles) = app.world().resource::<WorldGrid>().export_tiles();
+                let water: Vec<_> = tiles.iter().filter(|t| t.kind.is_water()).collect();
+                let held = |f: fn(&Tile) -> f32| {
+                    water.iter().map(|t| f(t)).sum::<f32>() / water.len() as f32
+                };
+                let rule = app.world().resource::<LivingMicrobes>();
+                println!(
+                    "gas,{arm},{seed},{minute},{},{},{:.1},{:.4},{:.4},{:.4},{:.3},{:.3},{:.3},{:.4},{:.4},{:.1},{:.1},{:.1},{},{},{}",
+                    all.len(),
+                    roots.len(),
+                    mean(&|c| c.0.generation as f32),
+                    mean(&|c| c.0.genes.build().light),
+                    mean(&|c| c.0.genes.build().vent),
+                    mean(&|c| c.0.genes.build().split),
+                    mean(&|c| is(c.0.genes.light > c.0.genes.vent)),
+                    mean(&|c| is(c.0.genes.light > c.0.genes.vent && c.0.genes.split > 127)),
+                    mean(&|c| is(c.1.x > 0.0)),
+                    held(|t| t.oxygen),
+                    held(|t| t.h2s),
+                    rule.gases.oxygen_made,
+                    rule.gases.oxygen_used,
+                    rule.gases.sulfide_used,
+                    rule.starved,
+                    rule.accidents,
+                    rule.refused,
+                );
+            }
+        }
     }
 
     /// Mean horizontal position after a minute in light that grows to the right.

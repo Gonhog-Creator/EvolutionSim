@@ -58,9 +58,25 @@ pub struct Journal {
     generation_record: u32,
     empty_since: Option<f32>,
     population_record: usize,
+    cell_steps: Vec<CellStep>,
+    cell_generation: u32,
     // Stamped at the end of the same fixed step, after stats advances.
     #[serde(skip)]
-    pending: Vec<(String, u64, bool)>,
+    pending: Vec<(String, Option<u64>, bool)>,
+}
+
+/// Ways of life that a cell has proved by dividing, and a first meal.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum CellStep {
+    Gas,
+    Light,
+    Water,
+    Meal,
+}
+
+/// Generations worth an entry.
+fn round_number(generation: u32) -> bool {
+    generation.is_power_of_two() || matches!(generation, 10 | 25 | 50 | 100 | 250 | 500 | 1000)
 }
 
 impl Snapshot {
@@ -107,7 +123,7 @@ impl Journal {
             *seen = true;
             self.pending.push((
                 format!("First recorded {source} founder in {}.", biome.name()),
-                line.root,
+                Some(line.root),
                 true,
             ));
         }
@@ -120,7 +136,7 @@ impl Journal {
             self.born_in.push(biome);
             self.pending.push((
                 format!("First recorded offspring in {}.", biome.name()),
-                line.root,
+                Some(line.root),
                 true,
             ));
         }
@@ -135,19 +151,46 @@ impl Journal {
                     biome.name(),
                     from.name()
                 ),
-                line.root,
+                Some(line.root),
                 true,
             ));
         }
         let g = line.generation;
         if g > self.generation_record {
             self.generation_record = g;
-            if g.is_power_of_two() || matches!(g, 10 | 25 | 50 | 100 | 250 | 500 | 1000) {
+            if round_number(g) {
                 self.pending.push((
                     format!("First recorded family to reach generation {g}."),
-                    line.root,
+                    Some(line.root),
                     true,
                 ));
+            }
+        }
+    }
+    /// A cell did something for the first time in this ocean. Cell families
+    /// have their own numbers, so the entry names one and links to none.
+    pub(crate) fn cell_step(&mut self, step: CellStep, family: u64) {
+        if self.cell_steps.contains(&step) {
+            return;
+        }
+        self.cell_steps.push(step);
+        let what = match step {
+            CellStep::Gas => "First cell to divide on vent gas",
+            CellStep::Light => "First cell to divide on light, still tied to vent gas",
+            CellStep::Water => "First cell to divide on light and water. It makes oxygen",
+            CellStep::Meal => "First cell to swallow another",
+        };
+        self.pending
+            .push((format!("{what}. Cell family #{family}."), None, true));
+    }
+    pub(crate) fn cell_born(&mut self, generation: u32, family: u64) {
+        if generation > self.cell_generation {
+            self.cell_generation = generation;
+            if round_number(generation) {
+                let text = format!(
+                    "First cell family to reach generation {generation}. Cell family #{family}."
+                );
+                self.pending.push((text, None, true));
             }
         }
     }
@@ -176,7 +219,7 @@ impl Journal {
         };
         if !self.pending.is_empty() {
             for (text, id, first) in std::mem::take(&mut self.pending) {
-                self.entry(t, text, Some(id), first);
+                self.entry(t, text, id, first);
             }
         }
         if self.latest.is_none() {
@@ -310,6 +353,24 @@ mod tests {
         assert_eq!(start.surviving_families(&f), (0, 0));
         assert_eq!(j.latest.unwrap().living_families, 2);
         assert_eq!((j.low, j.high), (2, 2));
+    }
+    #[test]
+    fn a_cell_step_is_recorded_once_and_survives_a_save() {
+        let (stats, families) = (SimStats::default(), Families::default());
+        let mut j = Journal::default();
+        for _ in 0..2 {
+            j.cell_step(CellStep::Gas, 7);
+            j.cell_step(CellStep::Water, 9);
+            for generation in 1..=3 {
+                j.cell_born(generation, 7);
+            }
+            j.observe(&stats, &families, 0);
+            j = ron::from_str(&ron::to_string(&j).unwrap()).unwrap();
+        }
+        // Two steps, and generations 1 and 2 but not 3.
+        assert_eq!(j.firsts.len(), 4);
+        assert!(j.firsts.iter().all(|e| e.root.is_none()));
+        assert!(j.firsts[1].text.contains("makes oxygen. Cell family #9."));
     }
     #[test]
     fn firsts_survive_rollover_without_duplicate_records() {
