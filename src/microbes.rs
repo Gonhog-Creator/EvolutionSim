@@ -1540,6 +1540,7 @@ mod tests {
         let old: f32 = var("GAS_START", "5").parse().unwrap();
         let arm = var("GAS_ARM", "all");
         assert!(["all", "mixed", "unsplit", "dark", "sealed"].contains(&arm.as_str()));
+        println!("step,seed,cells,pays,light_per_share,income,mean_gain,tenth,ninetieth");
         println!(
             "gas,arm,seed,minute,cells,roots,generation,light,vent,split,light_users,splitters,deep,oxygen,sulfide,made,used,taken,starved,accidents,refused,hydrogen,eaten,sunny,poor,up"
         );
@@ -1713,7 +1714,63 @@ mod tests {
                     }),
                 );
             }
+            if var("GAS_STEP", "0") == "1" {
+                first_step(&mut app, seed);
+            }
         }
+    }
+
+    /// What a first bit of light machinery is worth to each cell, over a day.
+    ///
+    /// A new part takes its share from all the others, so it pays only where
+    /// light earns more for each share than the whole body earns now.
+    fn first_step(app: &mut App, seed: u64) {
+        let mut sums: HashMap<u64, [f32; 4]> = HashMap::new();
+        for _ in 0..crate::world::DAY_LENGTH as usize {
+            (0..60).for_each(|_| app.update());
+            let all = cells(app);
+            let (grid, light) = (
+                app.world().resource::<WorldGrid>(),
+                app.world().resource::<LightGrid>(),
+            );
+            let (w, h) = (grid.width as f32 * 20.0, grid.height as f32 * 20.0);
+            for (cell, pos, _) in all {
+                let (x, y) = grid.world_to_tile(pos, w, h);
+                let bright: f32 = light.light(x, y).spectrum.bands.iter().sum();
+                let mut tile = grid.tile(x, y).clone();
+                let build = cell.genes.build();
+                let whole = Build {
+                    light: 1.0,
+                    split: 0.0,
+                    vent: 0.0,
+                    ..build
+                };
+                let mut gases = Gases::default();
+                let rate = bright * LIGHT_YIELD;
+                let lit = gases.feed(&mut tile.clone(), &whole, rate, DT)[0];
+                let now = gases.feed(&mut tile, &build, build.light * rate, DT);
+                let sum = sums.entry(cell.id).or_default();
+                let new = [1.0, lit, now[0] + now[1], MOTOR_COST * build.motor];
+                sum.iter_mut().zip(new).for_each(|(s, n)| *s += n);
+            }
+        }
+        // Cells that were there for the whole day. A step of 12, the mean of
+        // one mutation upward, out of a whole budget.
+        let whole: Vec<_> = sums.values().filter(|s| s[0] >= 119.0).collect();
+        let gain = |s: &&[f32; 4]| (s[1] - s[2] + s[3]) / s[0] * 12.0 / 400.0;
+        let mut gains: Vec<f32> = whole.iter().map(gain).collect();
+        gains.sort_by(f32::total_cmp);
+        let mean = |k: usize| whole.iter().map(|s| s[k] / s[0]).sum::<f32>() / whole.len() as f32;
+        println!(
+            "step,{seed},{},{},{:.4},{:.4},{:.5},{:.5},{:.5}",
+            gains.len(),
+            gains.iter().filter(|g| **g > 0.0).count(),
+            mean(1),
+            mean(2),
+            gains.iter().sum::<f32>() / gains.len() as f32,
+            gains[gains.len() / 10],
+            gains[gains.len() * 9 / 10],
+        );
     }
 
     /// Mean horizontal position after a minute in light that grows to the right.

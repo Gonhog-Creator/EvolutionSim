@@ -63,6 +63,17 @@ The whole volcano map, begun without oxygen, with hydrogen from its vents and no
 
 The budget for light began at 0.18 in the second group, so it held. In four of its eight seas 12 to 43% of the cells still lived mainly on light. So light pays its way, and what is missing is the path from nothing. A first small light part earns next to nothing where the cells live, beside the vents, and there are only about 70 cells to try it.
 
+**The first step is a loss where the cells live.** A new part takes its share from all the others. It pays only if light earns more for each share than the whole body earns now. Measured in the same eight seas after 40 minutes, over one full day, for the 359 cells that lived through it (`GAS_STEP=1`):
+
+| Energy a second | |
+|---|---:|
+| Light, for a whole budget spent on it | 0.035 |
+| What the body earns now | 0.126 |
+| Change from a first mutation of average size | -0.002 |
+| Cells for which that mutation would pay | 35 of 359 |
+
+So the starting value is not too small. Its sign is wrong for nine cells in ten, because most live in the dark. Water without any gas does not help either, since this light needs gas. By the rules it pays best at the sunny edge of the gas: with 0.1 mg/L of each, a whole budget of light would earn about 1.1 at noon and 0.27 over a day at the surface.
+
 **The sea filled with gas.** Sunny tiles with under 0.1 mg/L of gas fell from about 2,100 to about 500 in three hours. The rest are probably in the sealed waters. A real sea loses sulfide to the air and to dissolved iron.
 
 **Next:** the same seeds with those two ways out. If light users still do not arise, look at how new abilities arise, for instance genes passed between cells, which is common in microbes, before touching any yield.
