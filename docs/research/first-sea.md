@@ -1,6 +1,6 @@
 # A first sea, and waters to open
 
-**MAP-1, map built and the default. MAP-2, points and passages, is a proposal.** The owner's idea: begin in one large open sea, and unlock new areas with points gathered over time. A young ocean needs such a map too, because [vents and sunlight never meet](oxygen.md#what-our-oceans-do-today) on the others.
+**MAP-1, map built and the default. MAP-2, points are counted and shown, passages are a proposal.** The owner's idea: begin in one large open sea, and unlock new areas with points gathered over time. A young ocean needs such a map too, because [vents and sunlight never meet](oxygen.md#what-our-oceans-do-today) on the others.
 
 ## The map
 
@@ -50,6 +50,26 @@ Counting everything rewards the wrong thing. Births and mutations are cheapest i
 
 The journal already saves firsts and generation records, and families keep their depth and living members. Cells keep no family table yet, and a young ocean begins with cells only, so that comes first.
 
+### What an ocean earns today
+
+`src/discoveries.rs` counts, the journal shows it, and nothing can be bought.
+
+| Points | For |
+|---|---|
+| 1 | Young born in a habitat for the first time |
+| 2 | A family from elsewhere has young in a habitat, first time |
+| 3 | A cell swallows another |
+| 10, 20, 40 | Cells divide on vent gas, on light with gas, on light and water. Only a young ocean can |
+| 5, 10, 20, ... | A family with ten living members is 8, 16, 32, ... generations deep |
+| 25 | Such a family, eight deep or more, got a quarter of its food by hunting |
+| 1 a day | The first lasting family (ten alive, eight deep). The second adds 1/2, the third 1/3 |
+
+The first try paid 5 for every habitat and 10 for the swallowed cell. In four oceans, seeds 42, 7, 314 and 1001, that gave 50 to 65 points in five minutes and 109 to 125 in forty: about half of it for single births, partly in sealed waters. With the values above the same seeds have 5 to 9 points after one minute, 14 to 18 after five and 15 to 24 after ten or twelve. Applied to the lists of the 40-minute runs they give 62 to 66, almost half of it steady income from lasting families. By then every ocean had a family 16 deep and none 32, three to five lasted, and the best hunters got 1 to 12% of their food alive.
+
+- **Four oceans, and before animals grew from colonies (ORIGIN-1).** That change delays the first animals, so measure again before setting prices.
+- **Sealed waters still pay their first birth.** Once passages exist, they should pay only when open.
+- **Pace after forty minutes** is about 1.8 to 2.3 points a day (two minutes), plus a doubling now and then.
+
 ### What to be careful about
 
 - **An empty start.** The first sea has to be a good game before anything opens. It should take a first point within minutes.
@@ -68,5 +88,5 @@ The journal already saves firsts and generation records, and families keep their
 
 1. The map (done), then a young ocean on it, once cells can live on vent gas.
 2. A record of cell families, by the food web agent.
-3. Points shown in the journal, earned but not yet spendable, to see how fast they come over many seeds.
+3. Points shown in the journal, earned but not yet spendable (done). Measure them over many seeds once animals grow from colonies.
 4. Passages and prices, set from those measurements.

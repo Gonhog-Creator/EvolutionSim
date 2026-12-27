@@ -114,7 +114,9 @@ pub fn layout_shell_system(
             }
             ui.separator();
             icons::show(ui, Icon::Fish, palette.accent);
-            ui.strong(format!("{} creatures", stats.population))
+            // `population` counts microbes too.
+            let animals = stats.herbivores + stats.omnivores + stats.carnivores;
+            ui.strong(format!("{animals} creatures"))
                 .on_hover_text(format!(
                     "{} herbivores · {} omnivores · {} carnivores",
                     stats.herbivores, stats.omnivores, stats.carnivores

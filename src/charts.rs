@@ -567,6 +567,54 @@ fn journal_entry(
     ui.separator();
 }
 
+fn draw_discoveries(
+    ui: &mut egui::Ui,
+    found: &crate::discoveries::Discoveries,
+    journal: &crate::journal::Journal,
+    families: &crate::lineage::Families,
+) {
+    let colors = crate::ui::theme::ThemeColors::load();
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(
+            colors.accent,
+            egui::RichText::new(found.points(journal).to_string()).size(22.0),
+        );
+        ui.strong("discovery points");
+    })
+    .response
+    .on_hover_text("Earned by what evolution leads to. Births, mutations and waiting pay nothing by themselves. There is nothing to spend them on yet.");
+    let lasting = crate::discoveries::lasting_families(families);
+    ui.label(match lasting {
+        0 => "No lasting family yet".to_string(),
+        n => format!(
+            "{n} lasting famil{}   ·   {:.1} points a day",
+            if n == 1 { "y" } else { "ies" },
+            crate::discoveries::income(n)
+        ),
+    })
+    .on_hover_text("Ten living members and eight generations. Each further family adds less than the one before.");
+    let goals = found.goals(journal);
+    let line = |ui: &mut egui::Ui, goal: &crate::discoveries::Goal| {
+        ui.horizontal_wrapped(|ui| {
+            ui.monospace(format!("{:>3}", goal.points));
+            if goal.done {
+                ui.label(&goal.text);
+            } else {
+                ui.weak(&goal.text);
+            }
+        });
+    };
+    ui.add_space(4.0);
+    ui.weak("Still to discover");
+    goals.iter().filter(|g| !g.done).for_each(|g| line(ui, g));
+    let done = goals.iter().filter(|g| g.done).count();
+    egui::CollapsingHeader::new(format!("Discovered · {done}"))
+        .id_salt("ocean_discoveries")
+        .show(ui, |ui| {
+            goals.iter().filter(|g| g.done).for_each(|g| line(ui, g));
+        });
+}
+
 fn draw_journal(ui: &mut egui::Ui, analytics: &mut AnalyticsData) {
     let colors = crate::ui::theme::ThemeColors::load();
     let journal = &mut analytics.journal;
@@ -598,6 +646,8 @@ fn draw_journal(ui: &mut egui::Ui, analytics: &mut AnalyticsData) {
     egui::ScrollArea::vertical()
         .id_salt("ocean_journal")
         .show(ui, |ui| {
+            draw_discoveries(ui, &analytics.discoveries, journal, families);
+            ui.separator();
             if let Some(start) = journal.bookmark {
                 ui.colored_label(
                     colors.accent,
@@ -608,7 +658,7 @@ fn draw_journal(ui: &mut egui::Ui, analytics: &mut AnalyticsData) {
                     ),
                 );
                 ui.strong(format!(
-                    "{} → {} creatures",
+                    "{} then, {} creatures now",
                     start.population, now.population
                 ));
                 ui.label(format!("Low {}   ·   High {}", journal.low, journal.high));
@@ -623,7 +673,7 @@ fn draw_journal(ui: &mut egui::Ui, analytics: &mut AnalyticsData) {
                 if let Some((id, initial)) = start.pin {
                     let alive = families.active.get(&id).map_or(0, |f| f.living);
                     ui.label(format!(
-                        "Family #{id} at bookmark   ·   {initial} → {alive} alive"
+                        "Family #{id} at bookmark   ·   {initial} then, {alive} alive now"
                     ));
                 }
                 let photo = now.photo.saturating_sub(start.photo);
@@ -644,7 +694,7 @@ fn draw_journal(ui: &mut egui::Ui, analytics: &mut AnalyticsData) {
                     now.extinct.saturating_sub(start.extinct)
                 ));
                 ui.label(format!(
-                    "Generation record   {} → {}",
+                    "Generation record   {} then, {} now",
                     start.deepest, now.deepest
                 ));
                 if crashes > 0 || recoveries > 0 {

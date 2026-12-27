@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/limbs` | CELL-2 is built and off. Now ORIGIN-1. Next: cells of a colony that take on different jobs, speed of carcasses, forage and brains | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/pressure-speed` | PERF-3, the pressure solve. Next MAP-2, points shown in the journal | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/discoveries` | PERF-3, the pressure solve, and MAP-2, points shown in the journal. Next passages between waters | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -57,7 +57,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
 | PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. Open: stalactites and glowferns die out, and kelp lives mostly on chemicals. |
 | MAP-1 | [A first sea](docs/research/first-sea.md) | Built. The volcano with a kelp forest is the default map. |
-| MAP-2 | [Points that open new waters](docs/research/first-sea.md#opening-the-other-waters) | Proposal. Open: the owner decides on names, prices and what is hidden. Needs a record of cell families. |
+| MAP-2 | [Points that open new waters](docs/research/first-sea.md#opening-the-other-waters) | Points are earned and shown in the journal, with nothing to buy. Open: measure again after ORIGIN-1, then passages. The owner decides on names, prices and what is hidden. |
 | OXYGEN-1 | [An ocean that makes its own oxygen](docs/research/oxygen.md) | Air, vent gases, hydrogen and iron are built and off. The owner chose a map of its own (MAP-1). Cells and breathing follow from the food web agent. |
 | PLANT-3 | Sunlight in the Kelp Forest | Done. Skylights in new oceans. Open: chemicals still feed plants far more than light does. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
@@ -113,6 +113,19 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Not found.** Light users did not evolve, not even with vents in brighter water, which I had predicted. In a closed box gas is everywhere and pays better. The yield of light stays as it is, and the question moves to a whole sea.
 - **Journal.** It notes the first cell to divide on gas, on light and on water, the first to swallow another, and generation records of cell families.
 - **Speed.** At most 7 µs a tick for 500 cells, about the noise.
+
+**27 December 2026, discovery points in the journal (MAP-2).**
+
+- **Shown.** Points, the steady income of families that last, what is still to discover and what was found. Nothing can be bought yet.
+- **Why these.** [Births, mutations, arrivals and waiting pay nothing by themselves](docs/research/first-sea.md#what-an-ocean-earns-today). The first values paid half of everything for single lucky births, so those are small change now.
+- **Pace.** Seeds 42, 7, 314 and 1001: 14 to 18 points after five minutes, measured, and 62 to 66 after forty, worked out from runs with the first values.
+- **Cost.** One look at the families per simulated second. It reads the ocean and changes nothing. Saved with the rest of the records.
+- **Fixed on the way.** The top bar counted microbes as creatures. Three lines of the journal showed an empty box in place of an arrow.
+- **Not tested by hand.** The panel was checked in a picture only.
+
+```sh
+PREVIEW_PANEL=journal PREVIEW_FIRST_SEA=1 cargo run --locked --release --bin render_game -- 20 journal.png
+```
 
 **27 December 2026, a pressure solve that stops in time (PERF-3).**
 

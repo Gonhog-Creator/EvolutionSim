@@ -1,0 +1,229 @@
+//! What an ocean has achieved, and the points it earned for it.
+//!
+//! Points reward what evolution led to. Births, mutations, arrivals and waiting
+//! pay nothing by themselves, because a swarm of short lives makes the most of
+//! them. Nothing here changes the ocean: it reads the journal and the families.
+use crate::{
+    biomes::Biome,
+    journal::{CellStep, Journal},
+    lineage::{Families, Family},
+    world::DAY_LENGTH,
+};
+use serde::{Deserialize, Serialize};
+
+/// Living members that make a family more than a run of luck.
+const MANY: u64 = 10;
+/// Generations of the first reward. Each later one takes twice as many.
+const DEEP: u32 = 8;
+/// Share of its food that a family of hunters tears from living animals.
+const HUNTED: f64 = 0.25;
+
+#[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Discoveries {
+    /// Points from families that last, paid a little at a time.
+    pub steady: f64,
+    /// How often the deepest thriving family has doubled `DEEP`, counting from 1.
+    depth: u32,
+    hunters: bool,
+    checked: f32,
+}
+
+/// One thing an ocean can achieve.
+pub struct Goal {
+    pub text: String,
+    pub points: u32,
+    pub done: bool,
+}
+
+/// Whether a family is large and old enough to count.
+fn lasting(family: &Family) -> bool {
+    family.living >= MANY && family.depth >= DEEP
+}
+
+/// Points a day for this many lasting families. The second adds half as much as
+/// the first and the third a third.
+pub fn income(families: usize) -> f64 {
+    (1..=families).map(|n| 1.0 / n as f64).sum()
+}
+
+pub fn lasting_families(families: &Families) -> usize {
+    families.active.values().filter(|f| lasting(f)).count()
+}
+
+impl Discoveries {
+    /// Look once per simulated second.
+    pub(crate) fn observe(&mut self, seconds: f32, families: &Families) {
+        let passed = seconds - self.checked;
+        if passed < 1.0 {
+            return;
+        }
+        self.checked = seconds;
+        let mut count = 0;
+        for family in families.active.values().filter(|f| lasting(f)) {
+            count += 1;
+            self.depth = self.depth.max((family.depth / DEEP).ilog2() + 1);
+            self.hunters |= family.hunted() >= HUNTED;
+        }
+        self.steady += income(count) * f64::from(passed / DAY_LENGTH);
+    }
+
+    /// Everything reached so far, and what could come next.
+    pub fn goals(&self, journal: &Journal) -> Vec<Goal> {
+        let mut goals = Vec::new();
+        let mut goal = |text: String, points, done| goals.push(Goal { text, points, done });
+        let (born, settled, steps) = journal.reached();
+        for (step, text, points) in [
+            (CellStep::Meal, "A cell swallowed another", 3),
+            (CellStep::Gas, "Cells live on vent gas", 10),
+            (CellStep::Light, "Cells live on light and vent gas", 20),
+            (CellStep::Water, "Cells make oxygen", 40),
+        ] {
+            let done = steps.contains(&step);
+            // The other three need a young ocean, which nobody can start yet.
+            if done || step == CellStep::Meal {
+                goal(text.into(), points, done);
+            }
+        }
+        let places = |list: &[Biome], done: &str, next: &str| {
+            let mut out: Vec<_> = list
+                .iter()
+                .map(|b| (format!("{done} the {}", b.name()), true))
+                .collect();
+            if list.len() < Biome::ALL.len() {
+                out.push((next.into(), false));
+            }
+            out
+        };
+        for (text, done) in places(born, "Young born in", "Young born in a new habitat") {
+            // One birth is luck, often by a newcomer, so it pays little.
+            goal(text, 1, done);
+        }
+        for (text, done) in places(
+            settled,
+            "A family from elsewhere settled in",
+            "A family settles in a habitat new to it",
+        ) {
+            goal(text, 2, done);
+        }
+        for level in 1..=self.depth + 1 {
+            goal(
+                format!(
+                    "A family of {MANY} or more, {} generations deep",
+                    DEEP << (level - 1)
+                ),
+                5 << (level - 1),
+                level <= self.depth,
+            );
+        }
+        goal(
+            "A lasting family takes a quarter of its food by hunting".into(),
+            25,
+            self.hunters,
+        );
+        goals
+    }
+
+    /// All points earned so far.
+    pub fn points(&self, journal: &Journal) -> u64 {
+        let once: u32 = self
+            .goals(journal)
+            .iter()
+            .filter(|g| g.done)
+            .map(|g| g.points)
+            .sum();
+        u64::from(once) + self.steady as u64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::MicrobeType;
+
+    /// A family of this many living members and generations.
+    fn family(all: &mut Families, living: u64, depth: u32) -> u64 {
+        let root = all
+            .founder(MicrobeType::Nutrient, Biome::OpenOcean, 0.0)
+            .root;
+        let f = all.active.get_mut(&root).unwrap();
+        (f.living, f.depth) = (living, depth);
+        root
+    }
+
+    /// When an ocean earns what. SEED, MINUTES and the rules of `generated_ocean`.
+    #[test]
+    #[ignore = "measurement"]
+    fn points_report() {
+        let number =
+            |name: &str, other: u64| std::env::var(name).map_or(other, |v| v.parse().unwrap());
+        let seed = number("SEED", 42);
+        let mut app = crate::testing::generated_ocean(seed);
+        let mut known = 0;
+        for minute in 1..=number("MINUTES", 20) {
+            (0..3600).for_each(|_| app.update());
+            let a = app.world().resource::<crate::analytics::AnalyticsData>();
+            let done: Vec<_> = a.discoveries.goals(&a.journal);
+            let done: Vec<_> = done.iter().filter(|g| g.done).map(|g| &g.text).collect();
+            if done.len() > known || minute % 5 == 0 {
+                println!(
+                    "points,{seed},{minute},{},steady {:.1},lasting {},goals {}",
+                    a.discoveries.points(&a.journal),
+                    a.discoveries.steady,
+                    lasting_families(&a.families),
+                    done.len()
+                );
+            }
+            known = done.len();
+            if minute == number("MINUTES", 20) {
+                println!("found,{seed},{done:?}");
+                let hunted = a.families.active.values().filter(|f| lasting(f));
+                let hunted = hunted.map(|f| f.hunted()).fold(0.0, f64::max);
+                println!("hunted,{seed},{hunted:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn swarms_and_waiting_earn_nothing() {
+        let (mut d, mut all) = (Discoveries::default(), Families::default());
+        for _ in 0..50 {
+            family(&mut all, 400, DEEP - 1);
+            family(&mut all, MANY - 1, 40);
+        }
+        for second in 0..10_000 {
+            d.observe(second as f32, &all);
+        }
+        assert_eq!(d.points(&Journal::default()), 0);
+    }
+
+    #[test]
+    fn deep_families_pay_once_and_then_steadily() {
+        let (mut d, mut all) = (Discoveries::default(), Families::default());
+        let root = family(&mut all, MANY, 17);
+        d.observe(1.0, &all);
+        // Eight and sixteen generations.
+        assert_eq!(d.points(&Journal::default()), 5 + 10);
+        d = ron::from_str(&ron::to_string(&d).unwrap()).unwrap();
+        for tick in 60..=60 * 121 {
+            d.observe(tick as f32 / 60.0, &all);
+        }
+        assert!((d.steady - 1.0).abs() < 0.02, "{}", d.steady);
+        // A hunt pays for a lasting family only, and what was earned stays.
+        all.meal(root, 10.0, 0.0, 3.0);
+        d.observe(200.0, &all);
+        let before = d.points(&Journal::default());
+        assert_eq!(before, 5 + 10 + 25 + 1);
+        all.active.clear();
+        d.observe(900.0, &all);
+        assert_eq!(d.points(&Journal::default()), before);
+    }
+
+    #[test]
+    fn another_family_adds_less_than_the_one_before() {
+        assert_eq!(income(0), 0.0);
+        for n in 1..20 {
+            assert!(income(n + 1) - income(n) < income(n) - income(n - 1));
+        }
+    }
+}

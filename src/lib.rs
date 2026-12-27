@@ -14,6 +14,7 @@ pub mod creature_inspect;
 #[cfg(test)]
 mod crowd_trial;
 pub mod currents;
+pub mod discoveries;
 pub mod first_sea;
 pub mod genome;
 pub mod hunting;

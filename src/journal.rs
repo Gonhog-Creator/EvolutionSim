@@ -92,6 +92,11 @@ impl Snapshot {
 }
 
 impl Journal {
+    /// Habitats with a birth, habitats settled by a family from elsewhere, and
+    /// ways of life that cells found.
+    pub(crate) fn reached(&self) -> (&[Biome], &[Biome], &[CellStep]) {
+        (&self.born_in, &self.crossed, &self.cell_steps)
+    }
     pub fn mark(&mut self) {
         if let Some(now) = self.latest {
             self.bookmark = Some(now);
@@ -302,6 +307,7 @@ pub(crate) fn record_tick(
     let a = &mut *analytics;
     a.journal
         .observe(&stats, &a.families, creatures.iter().len());
+    a.discoveries.observe(stats.elapsed, &a.families);
 }
 
 #[cfg(test)]

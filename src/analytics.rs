@@ -508,6 +508,7 @@ impl GenealogyTree {
 #[serde(default)]
 pub struct AnalyticsData {
     pub journal: crate::journal::Journal,
+    pub discoveries: crate::discoveries::Discoveries,
     pub families: crate::lineage::Families,
     pub population: TimeSeries,
     pub births: TimeSeries,

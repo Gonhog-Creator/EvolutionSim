@@ -9,7 +9,7 @@
 //! PREVIEW_ZOOM=0.2 alone selects the most central animal and shows it at that camera scale.
 //! PREVIEW_CARCASS=0.5 follows the dead body with nearest that share of its flesh left.
 //! PREVIEW_CROWD=500 keeps that many animals alive and prints frame times without vsync.
-//! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers the right panel.
+//! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers or journal the right panel.
 //! PREVIEW_SPEED=1 sets the simulation speed, 10 by default.
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
@@ -240,9 +240,14 @@ fn run(
 ) {
     let panel = std::env::var("PREVIEW_PANEL").unwrap_or_default();
     menu.0 = panel == "pause";
-    if panel == "layers" {
+    let tab = match panel.as_str() {
+        "layers" => Some(ui::layout::RightTab::Layers),
+        "journal" => Some(ui::layout::RightTab::Journal),
+        _ => None,
+    };
+    if let Some(tab) = tab {
         layout.right_panel_open = true;
-        layout.right_tab = ui::layout::RightTab::Layers;
+        layout.right_tab = tab;
     }
     welcome.show_onboarding = false;
     paused.0 = false;
