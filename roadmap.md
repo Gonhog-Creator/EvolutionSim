@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/breathing` | BREATH-1, oxygen limits animals. Next: temperature as a cost, then a wide range of cell sizes | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/camera`, `agent/bare-ocean` | The camera stays on the map. ORIGIN-3, oceans that start without plants. `agent/cell-size` and `agent/cell-warmth` wait for the owner | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/spore-drift` | PLANT-2, spores that rest | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -81,6 +81,8 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**27 December 2026, the camera stays on the map.** The owner could move and zoom far into the void. Now the part of the window that no panel covers shows only map, so a side panel never hides an edge. Zooming out stops when the map just fills the view. On a wide screen that is its full width and about three quarters of its height, because showing all of it would leave black strips at the sides. It only looks at the world and costs nothing measurable.
 
 **27 December 2026, animals need oxygen (BREATH-1).**
 

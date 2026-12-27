@@ -3,7 +3,7 @@ use crate::state::DisableCameraDrag;
 use crate::ui::hotkeys::world_input_enabled;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
-use bevy_egui::EguiContexts;
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 
 const PAN_SPEED: f32 = 500.0; // world units per second at scale 1.0
 const MAX_SCALE: f32 = 4.0;
@@ -25,21 +25,39 @@ pub struct CameraDragState {
     pub dragging: bool,
 }
 
+/// Part of the window that no panel covers, from 0 to 1 across and down.
+#[derive(Resource, Clone, Copy, PartialEq, Debug)]
+struct ClearView(Rect);
+
+impl Default for ClearView {
+    fn default() -> Self {
+        Self(Rect::new(0.0, 0.0, 1.0, 1.0))
+    }
+}
+
 pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CameraDragState>()
+            .init_resource::<ClearView>()
             .add_systems(Startup, spawn_camera)
+            .add_systems(
+                EguiPrimaryContextPass,
+                measure_clear_view
+                    .after(crate::ui::onboarding::onboarding_system)
+                    .run_if(in_state(crate::state::AppState::InGame)),
+            )
+            // Last, so that following an animal cannot leave the map either.
+            .add_systems(
+                PostUpdate,
+                keep_camera_on_map.before(bevy::transform::TransformSystems::Propagate),
+            )
             .add_systems(
                 Update,
                 (
                     (pan_camera, zoom_camera, drag_camera).run_if(world_input_enabled),
                     cancel_drag.run_if(not(world_input_enabled)),
-                    clamp_camera_position
-                        .after(pan_camera)
-                        .after(zoom_camera)
-                        .after(drag_camera),
                 ),
             );
     }
@@ -188,51 +206,86 @@ fn zoom_translation_shift(
     offset * (old_scale - new_scale)
 }
 
-fn clamp_camera_translation(
-    translation: Vec2,
-    world_size: Vec2,
-    viewport_size: Vec2,
-    scale: f32,
-) -> Vec2 {
-    let limit = world_size * 0.5 + viewport_size * scale * 0.5;
-    translation.clamp(-limit, limit)
+/// Read what the panels left free, once they are all drawn.
+fn measure_clear_view(mut egui_ctx: EguiContexts, mut clear: ResMut<ClearView>) {
+    let Ok(ctx) = egui_ctx.ctx_mut() else {
+        return;
+    };
+    let (all, free) = (ctx.content_rect(), ctx.available_rect());
+    if !(all.width() > 0.0 && all.height() > 0.0 && free.width() > 0.0 && free.height() > 0.0) {
+        return;
+    }
+    let part = |x: f32, y: f32| {
+        Vec2::new(
+            (x - all.min.x) / all.width(),
+            (y - all.min.y) / all.height(),
+        )
+        .clamp(Vec2::ZERO, Vec2::ONE)
+    };
+    let now = ClearView(Rect {
+        min: part(free.min.x, free.min.y),
+        max: part(free.max.x, free.max.y),
+    });
+    clear.set_if_neq(now);
 }
 
-fn clamp_camera_position(
+/// The scale at which the map just fills the view. Further out, void would show.
+fn widest_scale(world: Vec2, window: Vec2, clear: Rect) -> f32 {
+    let room = (window * clear.size()).max(Vec2::ONE);
+    (world / room).min_element().clamp(MIN_SCALE, MAX_SCALE)
+}
+
+/// Move the camera so that the clear part of the window shows only map. Where the
+/// map is smaller than that, it goes in the middle.
+fn on_map(at: Vec2, world: Vec2, window: Vec2, clear: Rect, scale: f32) -> Vec2 {
+    let view = window * scale;
+    // Edges of the clear part, seen from the camera. The screen counts down and
+    // the world counts up.
+    let near = Vec2::new(clear.min.x - 0.5, 0.5 - clear.max.y) * view;
+    let far = Vec2::new(clear.max.x - 0.5, 0.5 - clear.min.y) * view;
+    let (low, high) = (-world * 0.5 - near, world * 0.5 - far);
+    let middle = (low + high) * 0.5;
+    at.clamp(low.min(middle), high.max(middle))
+}
+
+fn keep_camera_on_map(
     settings: Res<Settings>,
+    clear: Res<ClearView>,
     windows: Query<&Window>,
-    mut query: Query<(&mut Transform, &Projection), With<Camera2d>>,
+    mut query: Query<(&mut Transform, &mut Projection), With<Camera2d>>,
 ) {
     let Ok(window) = windows.single() else {
         return;
     };
-    let viewport_size = Vec2::new(window.width(), window.height());
-    let world_size = Vec2::new(
-        settings.simulation.world_width,
-        settings.simulation.world_height,
-    );
-    for (mut transform, projection) in query.iter_mut() {
-        let Projection::Orthographic(ortho) = projection else {
+    let window = Vec2::new(window.width(), window.height());
+    let sim = &settings.simulation;
+    let world = Vec2::new(sim.world_width, sim.world_height);
+    for (mut transform, mut projection) in query.iter_mut() {
+        let Projection::Orthographic(ortho) = &*projection else {
             continue;
         };
-        let clamped = clamp_camera_translation(
-            transform.translation.truncate(),
-            world_size,
-            viewport_size,
-            ortho.scale,
-        );
-        transform.translation.x = clamped.x;
-        transform.translation.y = clamped.y;
+        let scale = ortho.scale.min(widest_scale(world, window, clear.0));
+        if scale < ortho.scale
+            && let Projection::Orthographic(ortho) = &mut *projection
+        {
+            ortho.scale = scale;
+        }
+        let at = transform.translation.truncate();
+        let to = on_map(at, world, window, clear.0, scale);
+        if to != at {
+            transform.translation = to.extend(transform.translation.z);
+        }
     }
 }
 
-fn wheel_scale(scale: f32, lines: f32) -> f32 {
-    (scale * 1.24_f32.powf(-lines)).clamp(MIN_SCALE, MAX_SCALE)
+fn wheel_scale(scale: f32, lines: f32, widest: f32) -> f32 {
+    (scale * 1.24_f32.powf(-lines)).clamp(MIN_SCALE, widest)
 }
 
 fn zoom_camera(
     scroll: Res<AccumulatedMouseScroll>,
     keys: Res<ButtonInput<KeyCode>>,
+    (settings, clear): (Res<Settings>, Res<ClearView>),
     windows: Query<&Window>,
     mut egui_ctx: EguiContexts,
     mut query: Query<(&mut Transform, &mut Projection), With<Camera2d>>,
@@ -263,6 +316,12 @@ fn zoom_camera(
     let viewport_w = window.width();
     let viewport_h = window.height();
     let cursor_pos = window.cursor_position();
+    let sim = &settings.simulation;
+    let widest = widest_scale(
+        Vec2::new(sim.world_width, sim.world_height),
+        Vec2::new(viewport_w, viewport_h),
+        clear.0,
+    );
 
     for (mut transform, mut projection) in query.iter_mut() {
         if let Projection::Orthographic(ortho) = &mut *projection {
@@ -271,7 +330,7 @@ fn zoom_camera(
                 bevy::input::mouse::MouseScrollUnit::Line => scroll_delta,
                 bevy::input::mouse::MouseScrollUnit::Pixel => scroll_delta / 48.,
             };
-            let new_scale = wheel_scale(old_scale, lines + key_zoom);
+            let new_scale = wheel_scale(old_scale, lines + key_zoom, widest);
             // Shift the camera so the world point under the cursor stays fixed
             // as the scale changes, instead of zooming into the screen center.
             // world_x = camera_center + screen_offset * scale, so the shift to
@@ -298,8 +357,8 @@ mod tests {
 
     #[test]
     fn reciprocal_zoom() {
-        assert!((wheel_scale(wheel_scale(1., 4.), -4.) - 1.).abs() < 0.00001);
-        assert_eq!(wheel_scale(MAX_SCALE, 16.), MIN_SCALE);
+        assert!((wheel_scale(wheel_scale(1., 4., 4.), -4., 4.) - 1.).abs() < 0.00001);
+        assert_eq!(wheel_scale(MAX_SCALE, 16., 4.), MIN_SCALE);
     }
     #[test]
     fn zoom_shift_preserves_world_point_under_cursor() {
@@ -316,14 +375,62 @@ mod tests {
         assert!(world_before.abs_diff_eq(world_after, 1e-5));
     }
 
+    const WORLD: Vec2 = Vec2::new(3200.0, 2400.0);
+    const WINDOW: Vec2 = Vec2::new(1280.0, 720.0);
+
+    /// World rectangle in the clear part of the window.
+    fn seen(at: Vec2, clear: Rect, scale: f32) -> Rect {
+        let point = |p: Vec2| at + Vec2::new(p.x - 0.5, 0.5 - p.y) * WINDOW * scale;
+        Rect::from_corners(point(clear.min), point(clear.max))
+    }
+
     #[test]
-    fn camera_translation_is_limited_to_world_plus_half_viewport() {
-        let clamped = clamp_camera_translation(
-            Vec2::new(10_000.0, -10_000.0),
-            Vec2::new(2400.0, 2400.0),
-            Vec2::new(1280.0, 720.0),
-            1.0,
+    fn the_clear_view_never_leaves_the_map_and_reaches_every_edge() {
+        // Nothing open, and a side panel with bars above and below.
+        for clear in [
+            Rect::new(0.0, 0.0, 1.0, 1.0),
+            Rect::new(0.25, 0.06, 1.0, 0.94),
+        ] {
+            for scale in [MIN_SCALE, 1.0, 2.0] {
+                for corner in [Vec2::ONE, -Vec2::ONE, Vec2::new(1.0, -1.0)] {
+                    let at = on_map(corner * 1e5, WORLD, WINDOW, clear, scale);
+                    let view = seen(at, clear, scale);
+                    assert!(view.min.x >= -1600.01 && view.max.x <= 1600.01, "{view:?}");
+                    assert!(view.min.y >= -1200.01 && view.max.y <= 1200.01, "{view:?}");
+                    let edge = if corner.x > 0.0 {
+                        view.max.x
+                    } else {
+                        view.min.x
+                    };
+                    assert!((edge - corner.x * 1600.0).abs() < 0.01, "{view:?}");
+                    let edge = if corner.y > 0.0 {
+                        view.max.y
+                    } else {
+                        view.min.y
+                    };
+                    assert!((edge - corner.y * 1200.0).abs() < 0.01, "{view:?}");
+                }
+                let inside = Vec2::new(10.0, -20.0);
+                assert_eq!(on_map(inside, WORLD, WINDOW, clear, scale), inside);
+            }
+        }
+    }
+
+    #[test]
+    fn zooming_out_stops_when_the_map_just_fills_the_view() {
+        let clear = Rect::new(0.25, 0.0, 1.0, 1.0);
+        let widest = widest_scale(WORLD, WINDOW, clear);
+        assert_eq!(wheel_scale(1.0, -50.0, widest), widest);
+        let view = seen(
+            on_map(Vec2::splat(9e4), WORLD, WINDOW, clear, widest),
+            clear,
+            widest,
         );
-        assert_eq!(clamped, Vec2::new(1840.0, -1560.0));
+        assert!(
+            view.width() < 3200.01 && view.height() < 2400.01,
+            "{view:?}"
+        );
+        assert!(view.width() > 3199.9 || view.height() > 2399.9, "{view:?}");
+        assert!((view.max - WORLD * 0.5).length() < 0.01, "{view:?}");
     }
 }
