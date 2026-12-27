@@ -197,6 +197,11 @@ impl Journal {
         self.pending
             .push((format!("{what}. Cell family #{family}."), None, true));
     }
+    /// A wall broke and joined this water to the sea.
+    pub(crate) fn wall_broke(&mut self, behind: Biome) {
+        let text = format!("A wall broke. The {} is open to the sea.", behind.name());
+        self.pending.push((text, None, true));
+    }
     pub(crate) fn cell_born(&mut self, generation: u32, family: u64) {
         if generation > self.cell_generation {
             self.cell_generation = generation;

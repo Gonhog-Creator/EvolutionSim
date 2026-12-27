@@ -27,6 +27,9 @@ pub struct Discoveries {
     depth: u32,
     hunters: bool,
     checked: f32,
+    /// Points paid for broken walls, and how many there were.
+    spent: u64,
+    opened: u32,
 }
 
 /// One thing an ocean can achieve.
@@ -124,6 +127,27 @@ impl Discoveries {
         goals
     }
 
+    /// Points for the next wall of this many tiles. Every wall makes the next one
+    /// half as dear again as the first, because each new water brings new firsts.
+    pub fn price(&self, thickness: u32) -> u64 {
+        u64::from((8 + 2 * thickness) * (2 + self.opened) / 2)
+    }
+
+    /// Points that can be spent.
+    pub fn left(&self, journal: &Journal) -> u64 {
+        self.points(journal).saturating_sub(self.spent)
+    }
+
+    /// Pay for a wall. False, and nothing paid, if the points do not reach.
+    pub(crate) fn pay(&mut self, journal: &Journal, price: u64) -> bool {
+        let enough = self.left(journal) >= price;
+        if enough {
+            self.spent += price;
+            self.opened += 1;
+        }
+        enough
+    }
+
     /// All points earned so far.
     pub fn points(&self, journal: &Journal) -> u64 {
         let once: u32 = self
@@ -217,6 +241,23 @@ mod tests {
         all.active.clear();
         d.observe(900.0, &all);
         assert_eq!(d.points(&Journal::default()), before);
+    }
+
+    #[test]
+    fn a_wall_is_paid_once_and_only_with_points() {
+        let journal = Journal::default();
+        let mut d = Discoveries {
+            steady: 40.0,
+            ..Default::default()
+        };
+        let price = d.price(4);
+        assert_eq!(price, 16);
+        assert!(d.pay(&journal, price));
+        assert_eq!((d.points(&journal), d.left(&journal)), (40, 24));
+        assert_eq!(d.price(4), 24);
+        d = ron::from_str(&ron::to_string(&d).unwrap()).unwrap();
+        assert!(!d.pay(&journal, 25));
+        assert_eq!((d.left(&journal), d.price(4)), (24, 24));
     }
 
     #[test]

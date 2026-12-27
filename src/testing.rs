@@ -197,3 +197,66 @@ pub fn generated_ocean(seed: u64) -> App {
     app.insert_resource(TimeUpdateStrategy::ManualDuration(tick));
     app
 }
+
+/// One line for every tick, to find where two runs of one seed part. With AT set,
+/// every entity of that tick as well. SEED, TICKS and the rules of `generated_ocean`.
+#[test]
+#[ignore = "diagnosis"]
+fn replay_trace() {
+    use crate::components::{Creature, Energy, FoodBud, Microbe, Plant, Position, Spore, Velocity};
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let number = |name: &str, other: u64| std::env::var(name).map_or(other, |v| v.parse().unwrap());
+    let mut app = generated_ocean(number("SEED", 42));
+    let at = number("AT", u64::MAX);
+    for tick in 1..=number("TICKS", 18_000) {
+        app.update();
+        let world = app.world_mut();
+        let mut kinds = [(); 5].map(|()| (0_u32, DefaultHasher::new()));
+        let mut all = world.query::<(
+            Entity,
+            &Position,
+            Option<&Velocity>,
+            Option<&Energy>,
+            Option<&FoodBud>,
+            (Has<Creature>, Has<Microbe>, Has<Plant>, Has<Spore>),
+        )>();
+        let mut rows: Vec<_> = all.iter(world).collect();
+        rows.sort_by_key(|r| r.0);
+        for (id, position, velocity, energy, bud, (animal, microbe, plant, spore)) in rows {
+            let kind = match () {
+                () if animal => 0,
+                () if microbe => 1,
+                () if plant => 2,
+                () if spore => 3,
+                () => 4,
+            };
+            let v = velocity.map_or(Vec2::ZERO, |v| v.0);
+            let row = [
+                position.0.x,
+                position.0.y,
+                v.x,
+                v.y,
+                energy.map_or(0.0, |e| e.current),
+                bud.map_or(0.0, |b| b.remaining),
+            ];
+            let kind = &mut kinds[kind];
+            kind.0 += 1;
+            (id.to_bits(), row.map(f32::to_bits)).hash(&mut kind.1);
+            if tick == at {
+                println!("row,{id:?},{animal},{microbe},{plant},{spore},{row:?}");
+            }
+        }
+        let mut water = DefaultHasher::new();
+        for t in world.resource::<crate::world::WorldGrid>().export_tiles().2 {
+            [t.temperature, t.oxygen, t.nutrients, t.h2s, t.co2]
+                .map(f32::to_bits)
+                .hash(&mut water);
+        }
+        let kinds = kinds.map(|(n, hash)| format!("{n}:{:08x}", hash.finish() as u32));
+        println!(
+            "tick,{tick},{},water {:08x}",
+            kinds.join(","),
+            water.finish() as u32
+        );
+    }
+}

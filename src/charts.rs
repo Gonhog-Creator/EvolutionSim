@@ -45,6 +45,7 @@ pub struct ChartsPanelParams<'w> {
     pub light_band: ResMut<'w, crate::world::SelectedLightBand>,
     pub tile_creator: ResMut<'w, crate::ui::legacy::DebugTileCreator>,
     pub sim_log: Res<'w, crate::state::SimLog>,
+    pub walls: Option<ResMut<'w, crate::ui::walls::WallTool>>,
 }
 
 /// Currently selected chart tab.
@@ -572,17 +573,28 @@ fn draw_discoveries(
     found: &crate::discoveries::Discoveries,
     journal: &crate::journal::Journal,
     families: &crate::lineage::Families,
+    tool: Option<&mut crate::ui::walls::WallTool>,
 ) {
     let colors = crate::ui::theme::ThemeColors::load();
     ui.horizontal_wrapped(|ui| {
         ui.colored_label(
             colors.accent,
-            egui::RichText::new(found.points(journal).to_string()).size(22.0),
+            egui::RichText::new(found.left(journal).to_string()).size(22.0),
         );
         ui.strong("discovery points");
+        if let Some(tool) = tool {
+            let label = if tool.on { "Stop" } else { "Break a wall" };
+            if ui
+                .button(label)
+                .on_hover_text("Open a dark water to the sea. You choose the spot. Thick rock costs more, and so does every further wall.")
+                .clicked()
+            {
+                tool.on = !tool.on;
+            }
+        }
     })
     .response
-    .on_hover_text("Earned by what evolution leads to. Births, mutations and waiting pay nothing by themselves. There is nothing to spend them on yet.");
+    .on_hover_text("Earned by what evolution leads to. Births, mutations and waiting pay nothing by themselves. They open waters that rock keeps shut.");
     let lasting = crate::discoveries::lasting_families(families);
     ui.label(match lasting {
         0 => "No lasting family yet".to_string(),
@@ -615,7 +627,11 @@ fn draw_discoveries(
         });
 }
 
-fn draw_journal(ui: &mut egui::Ui, analytics: &mut AnalyticsData) {
+fn draw_journal(
+    ui: &mut egui::Ui,
+    analytics: &mut AnalyticsData,
+    tool: Option<&mut crate::ui::walls::WallTool>,
+) {
     let colors = crate::ui::theme::ThemeColors::load();
     let journal = &mut analytics.journal;
     let families = &mut analytics.families;
@@ -646,7 +662,7 @@ fn draw_journal(ui: &mut egui::Ui, analytics: &mut AnalyticsData) {
     egui::ScrollArea::vertical()
         .id_salt("ocean_journal")
         .show(ui, |ui| {
-            draw_discoveries(ui, &analytics.discoveries, journal, families);
+            draw_discoveries(ui, &analytics.discoveries, journal, families, tool);
             ui.separator();
             if let Some(start) = journal.bookmark {
                 ui.colored_label(
@@ -871,7 +887,7 @@ fn charts_window_system(
 
             use crate::ui::layout::RightTab;
             match p.layout.right_tab {
-                RightTab::Journal => draw_journal(ui, &mut analytics),
+                RightTab::Journal => draw_journal(ui, &mut analytics, p.walls.as_deref_mut()),
                 RightTab::Families => {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         draw_families(
@@ -950,6 +966,7 @@ fn charts_window_system(
                         &mut p.light_band,
                         &mut p.tile_creator,
                         &spectral_config,
+                        p.walls.as_deref_mut(),
                     );
                 }
                 RightTab::Tools => {
@@ -967,6 +984,7 @@ fn render_layers_tab(
     light_band: &mut crate::world::SelectedLightBand,
     tile_creator: &mut crate::ui::legacy::DebugTileCreator,
     spectral_config: &crate::world::SpectralConfig,
+    walls: Option<&mut crate::ui::walls::WallTool>,
 ) {
     use crate::world::{N_SPECTRAL_BANDS, TileKind};
 
@@ -979,6 +997,10 @@ fn render_layers_tab(
             "Paths of moving water. Empty unless this ocean was created with heat-driven currents.",
         );
     ui.checkbox(&mut debug_zones.show_light, "Show Light");
+    if let Some(walls) = walls {
+        ui.checkbox(&mut walls.reveal, "Show Shut Waters")
+            .on_hover_text("Look into waters that no wall has opened yet.");
+    }
     ui.add_space(8.0);
 
     crate::ui::theme::section_header(ui, "Spectral Band");
@@ -3570,7 +3592,7 @@ fn journal_draws_without_mutating_history() {
         }
         let before = ron::to_string(&data.journal).unwrap();
         let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| draw_journal(ui, &mut data));
+            egui::CentralPanel::default().show(ctx, |ui| draw_journal(ui, &mut data, None));
         });
         assert!(!output.shapes.is_empty());
         assert_eq!(before, ron::to_string(&data.journal).unwrap());

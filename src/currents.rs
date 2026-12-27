@@ -50,8 +50,13 @@ const TIDE_PERIOD: f32 = DAY_LENGTH / 2.0;
 const PLANT_DRAG: f32 = 1.0;
 /// Most passes spent finding the tide's path, once per change of rock.
 const TIDE_SWEEPS: usize = 2000;
-/// Stricter than for the flow, because every later tide repeats what is left over.
-const TIDE_TOLERANCE: f32 = 2e-5;
+/// The path of the tide is worked out from nothing, which takes a stronger push
+/// than following a flow that hardly changes. At 1.85 the volcano sea was still
+/// 6 to 8% off after 2000 rounds.
+const TIDE_RELAX: f32 = 1.98;
+/// The tide is worked out in tiles of open surface, so about a hundred times the
+/// size of the flow. This leaves 0.02% of error.
+const TIDE_TOLERANCE: f32 = 1e-2;
 
 /// The flow of the current world. Saved, and off in older saves.
 #[derive(Resource, Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -286,7 +291,7 @@ impl Plan {
             right,
             up,
             &mut pressure,
-            (TIDE_SWEEPS, TIDE_TOLERANCE),
+            (TIDE_SWEEPS, TIDE_TOLERANCE, TIDE_RELAX),
         );
         let moving = self.tide_right.iter().chain(&self.tide_up);
         let mut speeds: Vec<f32> = moving.map(|v| v.abs()).filter(|v| *v > 0.0).collect();
@@ -310,7 +315,7 @@ fn balance(
     right: &mut [f32],
     up: &mut [f32],
     pressure: &mut [f32],
-    (sweeps, tolerance): (usize, f32),
+    (sweeps, tolerance, relax): (usize, f32, f32),
 ) {
     for _ in 0..sweeps {
         let mut worst = 0.0_f32;
@@ -318,7 +323,7 @@ fn balance(
             let (i, face) = (site.tile as usize, site.face as usize);
             let excess = right[face] - right[face + 1] + up[i + w] - up[i];
             worst = worst.max(excess.abs());
-            let push = excess * site.share * RELAX;
+            let push = excess * site.share * relax;
             pressure[i] += push;
             // Push water out through every open side.
             right[face] -= push * site.sides[0];
@@ -542,7 +547,7 @@ impl Currents {
             right,
             up,
             &mut self.pressure,
-            (SWEEPS, TOLERANCE),
+            (SWEEPS, TOLERANCE, RELAX),
         );
         for v in self.right.iter_mut().chain(&mut self.up) {
             *v = v.clamp(-LIMIT, LIMIT);
@@ -1375,6 +1380,28 @@ mod tests {
             time("water, flowing", 400, &mut || {
                 grid.flowing_step(DT, &mut flow)
             });
+        }
+    }
+
+    /// Breaking a wall works this out in the middle of play.
+    #[test]
+    fn the_path_of_the_tide_settles_in_time() {
+        use crate::{first_sea::Shape, world_gen::Map};
+        for seed in [42, 7] {
+            for map in [Map::Chambers, Map::FirstSea(Shape::Volcano)] {
+                let grid = map.generate(seed, map.width(120), 120);
+                let mut plan = Plan::default();
+                plan.fit(&grid);
+                plan.chart_tide(&grid);
+                let (w, mut worst) = (grid.width, 0.0_f32);
+                for i in (0..w * grid.height).filter(|i| plan.open[*i]) {
+                    let face = i / w * (w + 1) + i % w;
+                    let sideways = plan.tide_right[face] - plan.tide_right[face + 1];
+                    let excess = sideways + plan.tide_up[i + w] - plan.tide_up[i];
+                    worst = worst.max(excess.abs());
+                }
+                assert!(worst < 5e-4, "{map:?} seed {seed}: {worst}");
+            }
         }
     }
 

@@ -10,6 +10,7 @@
 //! PREVIEW_CARCASS=0.5 follows the dead body with nearest that share of its flesh left.
 //! PREVIEW_CROWD=500 keeps that many animals alive and prints frame times without vsync.
 //! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers or journal the right panel.
+//! PREVIEW_WALL=edge outlines the thinnest wall of a shut water, and PREVIEW_WALL=open breaks it.
 //! PREVIEW_SPEED=1 sets the simulation speed, 10 by default.
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
@@ -90,8 +91,43 @@ fn main() {
             close_up.before(bevy::transform::TransformSystems::Propagate),
         )
         .add_systems(Update, (run, preview::capture_preview.run_if(ready)))
+        .add_systems(
+            Update,
+            wall.run_if(
+                in_state(AppState::InGame).and(|| std::env::var_os("PREVIEW_WALL").is_some()),
+            ),
+        )
         .add_systems(Update, (keep_crowd, time_frames).run_if(|| crowd() > 0))
         .run();
+}
+
+/// Outline or break the thinnest wall there is at the start.
+fn wall(
+    grid: Res<world::WorldGrid>,
+    settings: Res<config::Settings>,
+    mut breaking: ResMut<passages::Breaking>,
+    mut gizmos: Gizmos,
+    mut way: Local<Option<passages::Passage>>,
+) {
+    let first = way.is_none();
+    let way = way.get_or_insert_with(|| {
+        let walls = passages::Walls::survey(&grid);
+        (0..grid.width * grid.height)
+            .filter_map(|i| walls.passage(&grid, i))
+            .min_by_key(|p| p.thickness)
+            .expect("no wall to break")
+    });
+    let sim = &settings.simulation;
+    if std::env::var("PREVIEW_WALL").as_deref() == Ok("edge") {
+        let size = (sim.world_width, sim.world_height);
+        ui::walls::outline(&mut gizmos, &grid, size, way, true);
+    } else if first {
+        breaking.0.push((way.clone(), 0));
+    }
+    if first {
+        let i = way.tiles[way.tiles.len() / 2];
+        println!("wall at {},{}", i % grid.width, i / grid.width);
+    }
 }
 
 /// Whether the frame times have been printed.

@@ -3217,7 +3217,13 @@ fn environmental_filtering_system(
     mut grid: ResMut<WorldGrid>,
     mut commands: Commands,
     mut timings: ResMut<SystemTimings>,
-    mut plant_query: Query<(Entity, &Position, &PlantPhenotype, &mut PlantGrowth)>,
+    mut plant_query: Query<(
+        Entity,
+        &Position,
+        &PlantPhenotype,
+        &mut PlantGrowth,
+        Has<crate::passages::Uprooted>,
+    )>,
     base_query: Query<(Entity, &PlantBase)>,
     stem_query: Query<(Entity, &StemSegment)>,
     bud_query: Query<(Entity, &FoodBud, &Position, Has<Inedible>)>,
@@ -3227,8 +3233,10 @@ fn environmental_filtering_system(
     let world_width = settings.simulation.world_width;
     let world_height = settings.simulation.world_height;
 
-    let mut to_kill: HashSet<Entity> = HashSet::new();
-    for (entity, pos, phenotype, mut growth) in plant_query.iter_mut() {
+    // A `HashSet` would despawn in random order. Freed ids are given out again, so
+    // two runs of one seed would part when two plants die in one tick.
+    let mut to_kill = bevy::ecs::entity::EntityHashSet::default();
+    for (entity, pos, phenotype, mut growth, uprooted) in plant_query.iter_mut() {
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
         let tile = grid.tile(tx, ty);
 
@@ -3267,7 +3275,7 @@ fn environmental_filtering_system(
         let look = age % HUNGER_CHECK < time.delta_secs();
         let starved =
             look && age >= RESERVE && livelihood(&phenotype.0, &grid, tx, ty) < LEAST_LIVELIHOOD;
-        if total_stress > 0.9 || starved || age >= phenotype.0.max_age {
+        if uprooted || total_stress > 0.9 || starved || age >= phenotype.0.max_age {
             to_kill.insert(entity);
         }
     }

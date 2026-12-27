@@ -259,6 +259,7 @@ impl CarcassRecord {
 mod tests {
     use super::*;
     use crate::ledger::{Ledger, audit_chamber};
+    use crate::world::TileKind;
     use rand::SeedableRng;
     use rand::rngs::StdRng;
 
@@ -340,6 +341,30 @@ mod tests {
             app.update();
         }
         assert!(app.world().get_entity(id).is_err(), "nothing may be left");
+        app.world().resource::<Ledger>().assert_balanced();
+    }
+
+    #[test]
+    fn a_body_falls_on_when_the_floor_breaks() {
+        let (mut app, id) = chamber(20.0);
+        let height = |app: &App| app.world().get::<Position>(id).unwrap().0.y;
+        let set = |app: &mut App, kind| {
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (w, y) = (grid.width, grid.height / 2);
+            for x in 0..w {
+                crate::ui::legacy::paint_tile(&mut grid, x, y, kind);
+            }
+        };
+        set(&mut app, TileKind::Stone);
+        app.world_mut().get_mut::<Position>(id).unwrap().0.y = 60.0;
+        (0..900).for_each(|_| app.update());
+        let resting = height(&app);
+        (0..60).for_each(|_| app.update());
+        assert!((height(&app) - resting).abs() < 1.0, "not at rest yet");
+        assert!(resting > 0.0, "fell through the floor: {resting}");
+        set(&mut app, TileKind::Water);
+        (0..300).for_each(|_| app.update());
+        assert!(resting - height(&app) > 30.0, "hangs in the water");
         app.world().resource::<Ledger>().assert_balanced();
     }
 

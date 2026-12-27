@@ -343,6 +343,7 @@ impl Plugin for SimulationPlugin {
     fn build(&self, app: &mut App) {
         install_speed_clock(app);
         crate::ledger::install(app);
+        crate::passages::install(app);
         // The systems of a step run one after another anyway. Passing each to
         // another thread cost more than most of them take. Parallel loops
         // inside a system still use every thread.

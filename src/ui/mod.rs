@@ -15,5 +15,6 @@ pub mod onboarding;
 pub mod pause_menu;
 pub mod settings;
 pub mod theme;
+pub mod walls;
 
 pub use legacy::{AppStartTime, UiPlugin};

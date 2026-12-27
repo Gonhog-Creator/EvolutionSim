@@ -1,6 +1,6 @@
 # A first sea, and waters to open
 
-**MAP-1, map built and the default. MAP-2, points are counted and shown, passages are a proposal.** The owner's idea: begin in one large open sea, and unlock new areas with points gathered over time. A young ocean needs such a map too, because [vents and sunlight never meet](oxygen.md#what-our-oceans-do-today) on the others.
+**MAP-1, map built and the default. MAP-2, points open the other waters.** The owner's idea: begin in one large open sea, and unlock new areas with points gathered over time. A young ocean needs such a map too, because [vents and sunlight never meet](oxygen.md#what-our-oceans-do-today) on the others.
 
 ## The map
 
@@ -36,7 +36,34 @@ None comes near the cap of 500 animals. With the older microbes on an earlier ma
 
 **Points buy places, never genes, oxygen or animals.** What lives and what it becomes stays with the ecosystem. A new place is a new pressure, and the player decides when it arrives.
 
-Opening a water breaks a passage through its wall, and from then on nature decides. Water, heat and chemicals flow both ways. The slime cavern brings food and foul water, the frozen one cools the sea around its mouth. So each opening is a choice with a price beyond the points, and a mistake is possible.
+### How a wall breaks
+
+**Break a wall** in the journal turns the pointer into a pick. It outlines the hole through the rock under it, with its price, and a click breaks it. `src/passages.rs` finds the shortest way to the open sea and to the nearest shut water, and clears five tiles across.
+
+- **No list of what is locked.** A water is shut while rock parts it from the largest water. So nothing extra has to be saved, and a hole made in any other way counts too.
+- **Shut waters are dark.** Their rock lining shows, so there is something to wonder about. Layers has a switch to look inside. The chambers have no single sea and stay as they were.
+- **Magma holds.** A way that would meet it, or a third water, is refused.
+- **Two rings.** From the open sea of the volcano four waters are within reach (24 tiles). The salt flats and the abyss lie behind others. A test opens all six in turn on twelve maps, three shapes and four seeds.
+- **What stood there falls.** Plants without rock beside their foot die in the usual way, bodies sink on, and the ledger closes on every tick.
+
+| Thinnest wall, seeds 42, 7, 314, 1001 | Tiles |
+|---|---|
+| Coral lagoon | 3 to 5 |
+| Slime cavern | 4 to 5 |
+| Fossil cave | 5 to 11 |
+| Frozen sea | 18 to 22 from the sea, 13 to 15 once others are open |
+| Abyss, once others are open | 4 to 18 |
+| Salt flats, once others are open | 8 to 13 |
+
+### What a wall costs
+
+8 points and 2 for every tile of rock, and half of that again for each wall broken before. A wall of 4 tiles costs 16 as the first, 24 as the second and 32 as the third. Paid when the wall breaks, and only if the points reach.
+
+With animals growing from colonies, seeds 42, 7, 314 and 1001 have 16 points after 8 to 14 minutes and the 40 for two such walls after 25 to 30. After forty minutes they earned 47 to 62, with three or four lasting families, and nothing was opened in these runs. The best hunters got 0 to 23% of their food alive. The prices are a first guess from four oceans.
+
+**What flows through.** Seed 42, five minutes after the slime cavern was opened: its water cooled from 21.0 to 19.8 °C and its oxygen rose from 2.7 to 4.2 mg/L. The same ocean left alone stayed at 21.0 and 2.7. The frozen sea behind its long tunnel changed by 0.2 °C. One seed and five minutes, so nothing yet about life.
+
+From then on nature decides. Water, heat and chemicals flow both ways. The slime cavern brings food and foul water, the frozen one cools the sea around its mouth. So each opening is a choice with a price beyond the points, and a mistake is possible.
 
 ### What earns points
 
@@ -52,7 +79,7 @@ The journal already saves firsts and generation records, and families keep their
 
 ### What an ocean earns today
 
-`src/discoveries.rs` counts, the journal shows it, and nothing can be bought.
+`src/discoveries.rs` counts and the journal shows it.
 
 | Points | For |
 |---|---|
@@ -66,8 +93,8 @@ The journal already saves firsts and generation records, and families keep their
 
 The first try paid 5 for every habitat and 10 for the swallowed cell. In four oceans, seeds 42, 7, 314 and 1001, that gave 50 to 65 points in five minutes and 109 to 125 in forty: about half of it for single births, partly in sealed waters. With the values above the same seeds have 5 to 9 points after one minute, 14 to 18 after five and 15 to 24 after ten or twelve. Applied to the lists of the 40-minute runs they give 62 to 66, almost half of it steady income from lasting families. By then every ocean had a family 16 deep and none 32, three to five lasted, and the best hunters got 1 to 12% of their food alive.
 
-- **Four oceans, and before animals grew from colonies (ORIGIN-1).** That change delays the first animals, so measure again before setting prices.
-- **Sealed waters still pay their first birth.** Once passages exist, they should pay only when open.
+- **Those runs were made before animals grew from colonies (ORIGIN-1).** [Prices](#what-a-wall-costs) follow from newer ones.
+- **Sealed waters still pay their first birth**, one point each. It hints that something lives in the dark.
 - **Pace after forty minutes** is about 1.8 to 2.3 points a day (two minutes), plus a doubling now and then.
 
 ### What to be careful about
@@ -75,18 +102,18 @@ The first try paid 5 for every habitat and 10 for the swallowed cell. In four oc
 - **An empty start.** The first sea has to be a good game before anything opens. It should take a first point within minutes.
 - **Paying for luck.** A first kill happens in every trial ocean. A family several generations deep that gets a quarter of its food by hunting would be a real first: the food web agent saw 17% at most in five oceans. The quarter is a suggestion.
 - **Rich get richer.** Each opened water brings new firsts. Prices have to rise faster than they do.
-- **Free digging.** The tile editor can already paint any rock away. With points it belongs to a sandbox mode, and an ocean says which of the two it is.
+- **Free digging.** The tile editor could paint any rock away, but it only works in developer sessions.
 
 ### What the owner decides
 
 1. Whether the terraces and chimneys stay as extras. The volcano is the first map.
 2. The name: genetic points, discovery points, or another.
-3. Whether the locked waters are visible from the start or hidden until opened. Proposed: a dark outline, so there is something to wonder about.
-4. Whether the player picks the wall to break or only the water to open. Proposed: the wall, because where it opens changes what flows in.
+3. Whether the locked waters are visible from the start or hidden until opened. Built as proposed: dark, with their rock lining in view.
+4. Whether the player picks the wall to break or only the water to open. Built as proposed: the wall, because where it opens changes what flows in.
 
 ## Order of work
 
 1. The map (done), then a young ocean on it, once cells can live on vent gas.
 2. A record of cell families, by the food web agent.
-3. Points shown in the journal, earned but not yet spendable (done). Measure them over many seeds once animals grow from colonies.
-4. Passages and prices, set from those measurements.
+3. Points shown in the journal (done).
+4. Passages and prices (done, first values). Next: longer oceans in which walls are broken, to see what moves in.

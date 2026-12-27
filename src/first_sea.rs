@@ -229,7 +229,7 @@ pub(crate) fn generate(grid: &mut WorldGrid, shape: Shape, seed: u64) {
 }
 
 /// Number every tile by the water it belongs to, and count the tiles of each.
-fn waters(grid: &WorldGrid) -> (Vec<Option<usize>>, Vec<usize>) {
+pub(crate) fn waters(grid: &WorldGrid) -> (Vec<Option<usize>>, Vec<usize>) {
     let (w, h, tiles) = grid.export_tiles();
     let (mut of, mut sizes) = (vec![None; w * h], Vec::new());
     for start in 0..w * h {
