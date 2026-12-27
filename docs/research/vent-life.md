@@ -103,6 +103,7 @@ Sulfide now escapes to the air and binds to iron. Same map without oxygen, close
 
 ## Limits
 
+- Every first sea on this page is the map from before the kelp shelf joined it (commit 4a2ff78). The same seeds give another sea today.
 - Oxygen has built up only where every first cell was made for light and water. It has never followed from evolution.
 
 - Water splitting is a slope here: a cell can be 10% good at it. In reality it needed two linked light reactions and a new enzyme, and may have been a rare accident.
