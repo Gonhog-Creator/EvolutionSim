@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/limbs` | CELL-2 is built and off. Now ORIGIN-1. Next: cells of a colony that take on different jobs, speed of carcasses, forage and brains | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/mature-speed` | PERF-3, speed of a grown ocean | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/pressure-speed` | PERF-3, the pressure solve. Next MAP-2, points shown in the journal | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -113,6 +113,15 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Not found.** Light users did not evolve, not even with vents in brighter water, which I had predicted. In a closed box gas is everywhere and pays better. The yield of light stays as it is, and the question moves to a whole sea.
 - **Journal.** It notes the first cell to divide on gas, on light and on water, the first to swallow another, and generation records of cell families.
 - **Speed.** At most 7 µs a tick for 500 cells, about the noise.
+
+**27 December 2026, a pressure solve that stops in time (PERF-3).**
+
+- **Why.** The solve was the largest part of the water that was left. It ran about 36 rounds each time to reach a precision that nothing can notice.
+- **Change.** The largest net flow left in a tile may now be 1e-4 of its volume a second instead of 2e-5. That takes 9 to 11 rounds. The tide's path keeps the strict limit, because it is worked out once and every later tide repeats its error.
+- **Error.** Against a limit of 2e-6, after 200 seconds in seeds 42 and 7: speeds are off by 0.1% and at most 0.0012 tiles a second, temperature by at most 0.01 °C, and vent gas not at all in five digits. A dye that starts even stays even within 0.12%, against 0.03% before.
+- **Speed.** Water costs 135 against 215 µs a tick with 250 animals in the first sea, seeds 42, 7 and 314. A whole tick takes 5 to 8% less, about 1.2 against 1.3 ms. One of six new runs was slow, 1.5 ms with water at 200, and I have not explained it.
+- **Unchanged.** Oceans without currents never call it.
+- **Rejected.** Pushing harder in each round (over-relaxation 1.88 to 1.94) saves nothing at the old limit and costs rounds at the new one.
 
 **27 December 2026, cheaper water and light (PERF-3).**
 

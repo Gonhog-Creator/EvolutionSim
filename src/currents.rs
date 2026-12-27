@@ -22,7 +22,7 @@ use crate::world::{ALPHA_THERMAL, CONVECT_DAMPING, DAY_LENGTH, G, TileKind, Worl
 /// Real size of a tile. A size 1 animal is 14.4 of a tile's 20 world units long
 /// and stands for 4 cm, so currents and swimmers share one scale.
 const TILE_METRES: f32 = 0.04 * 20.0 / 14.4;
-/// Ticks between solves. Transport and drift use the latest flow every tick.
+/// Ticks between solves. Whatever drifts uses the latest flow every tick.
 const EVERY: u32 = 6;
 /// Ticks between two rounds of carrying heat and gases along. At the highest speed
 /// water crosses a fifth of a tile meanwhile.
@@ -36,7 +36,7 @@ const TREND: f32 = 0.5;
 /// Fewest rows worth handing to another thread.
 const ROWS: usize = 15;
 /// Largest net flow left in a tile, in tile volumes per second.
-const TOLERANCE: f32 = 2e-5;
+const TOLERANCE: f32 = 1e-4;
 /// Tiles per second. Keeps transport stable, far above speeds seen in play.
 const LIMIT: f32 = 4.0;
 /// Speed of the fastest hundredth of the tide at its peak, in tiles per second.
@@ -50,6 +50,8 @@ const TIDE_PERIOD: f32 = DAY_LENGTH / 2.0;
 const PLANT_DRAG: f32 = 1.0;
 /// Most passes spent finding the tide's path, once per change of rock.
 const TIDE_SWEEPS: usize = 2000;
+/// Stricter than for the flow, because every later tide repeats what is left over.
+const TIDE_TOLERANCE: f32 = 2e-5;
 
 /// The flow of the current world. Saved, and off in older saves.
 #[derive(Resource, Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -278,7 +280,14 @@ impl Plan {
         // Always from rest, so a loaded ocean finds exactly the same flow.
         let mut pressure = vec![0.0; w * h];
         let (right, up) = (&mut self.tide_right, &mut self.tide_up);
-        balance(&self.colours, w, right, up, &mut pressure, TIDE_SWEEPS);
+        balance(
+            &self.colours,
+            w,
+            right,
+            up,
+            &mut pressure,
+            (TIDE_SWEEPS, TIDE_TOLERANCE),
+        );
         let moving = self.tide_right.iter().chain(&self.tide_up);
         let mut speeds: Vec<f32> = moving.map(|v| v.abs()).filter(|v| *v > 0.0).collect();
         speeds.sort_by(f32::total_cmp);
@@ -301,7 +310,7 @@ fn balance(
     right: &mut [f32],
     up: &mut [f32],
     pressure: &mut [f32],
-    sweeps: usize,
+    (sweeps, tolerance): (usize, f32),
 ) {
     for _ in 0..sweeps {
         let mut worst = 0.0_f32;
@@ -317,7 +326,7 @@ fn balance(
             up[i] += push * site.sides[2];
             up[i + w] -= push * site.sides[3];
         }
-        if worst < TOLERANCE {
+        if worst < tolerance {
             break;
         }
     }
@@ -527,7 +536,14 @@ impl Currents {
             .for_each(climb);
 
         let (right, up) = (&mut self.right, &mut self.up);
-        balance(&plan.colours, w, right, up, &mut self.pressure, SWEEPS);
+        balance(
+            &plan.colours,
+            w,
+            right,
+            up,
+            &mut self.pressure,
+            (SWEEPS, TOLERANCE),
+        );
         for v in self.right.iter_mut().chain(&mut self.up) {
             *v = v.clamp(-LIMIT, LIMIT);
         }
