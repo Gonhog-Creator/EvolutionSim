@@ -278,6 +278,8 @@ pub(crate) struct WorldRecord {
     width: usize,
     height: usize,
     tiles: Vec<Tile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    young: Option<crate::young_ocean::YoungOcean>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -366,6 +368,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
             width: w,
             height: h,
             tiles: tiles.to_vec(),
+            young: grid.young.clone(),
         }
     };
 
@@ -720,11 +723,10 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
                 cfg.world_height = height;
             }
         }
-        world.insert_resource(WorldGrid::from_tiles(
-            world_rec.width,
-            world_rec.height,
-            world_rec.tiles.clone(),
-        ));
+        let mut grid =
+            WorldGrid::from_tiles(world_rec.width, world_rec.height, world_rec.tiles.clone());
+        grid.young = world_rec.young.clone();
+        world.insert_resource(grid);
     }
 
     // Restore stats, analytics, performance metrics, the simulation RNG, and brain-level unlocks.
@@ -1491,6 +1493,7 @@ fn build_save_data(
         width: w,
         height: h,
         tiles: tiles_slice.to_vec(),
+        young: grid.young.clone(),
     };
 
     SaveData {
@@ -1978,8 +1981,9 @@ fn load_system(
 
     // ── Restore world grid ──
     if let Some(world_rec) = &data.world {
-        let grid =
+        let mut grid =
             WorldGrid::from_tiles(world_rec.width, world_rec.height, world_rec.tiles.clone());
+        grid.young = world_rec.young.clone();
         commands.insert_resource(grid);
     }
 
@@ -3227,6 +3231,7 @@ mod tests {
             height: 13,
             layout: Some((4242, 240., 260.)),
             tiles: grid.export_tiles().2.to_vec(),
+            young: None,
         });
         let mut pending = PendingLoad::default();
         let write = |data: &SaveData| {
@@ -3652,6 +3657,7 @@ mod tests {
             height: grid.height,
             layout: Some((cfg.seed, cfg.world_width, cfg.world_height)),
             tiles: grid.export_tiles().2.to_vec(),
+            young: None,
         });
         let source = |x, energy, microbe_type| MicrobeRecord {
             x,
@@ -3745,6 +3751,7 @@ mod tests {
             height: grid.height,
             layout: Some((cfg.seed, cfg.world_width, cfg.world_height)),
             tiles: grid.export_tiles().2.to_vec(),
+            young: None,
         });
         data.microbe_respawn_timer = timer;
         data
@@ -4120,6 +4127,52 @@ mod tests {
                     tiles.flowing_step(1.0 / 60.0, &mut loaded);
                 }
                 assert_eq!((&loaded, bits(&tiles)), (&flow, bits(&grid)), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_young_ocean_survives_both_captures_and_every_restore() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = bare_world();
+        load_world(&mut world, mapped_fixture_data(0.0));
+        let step = |grid: &mut WorldGrid| {
+            for x in 20..80 {
+                grid.tile_mut(x, 20).oxygen += 0.1;
+            }
+            grid.physics_step(1.0 / 60.0);
+        };
+        let state = |grid: &WorldGrid| {
+            let tiles = grid.export_tiles().2.iter();
+            let tiles: Vec<_> = tiles
+                .map(|t| (t.oxygen.to_bits(), t.h2s.to_bits()))
+                .collect();
+            (grid.young.clone().unwrap(), tiles)
+        };
+        let mut grid = world.resource_mut::<WorldGrid>();
+        grid.make_young();
+        (0..100).for_each(|_| step(&mut grid));
+        assert!(grid.young.as_ref().unwrap().used.iron > 0.0);
+        let now = state(&grid);
+        let disk = world.run_system_once(capture_for_disk).unwrap();
+        let memory = save_world(&mut world);
+        let mut grid = world.resource_mut::<WorldGrid>();
+        (0..100).for_each(|_| step(&mut grid));
+        let later = state(&grid);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("young.ron");
+        for data in [&disk, &memory] {
+            fs::write(&path, ron::to_string(data).unwrap()).unwrap();
+            // The unused system path does not restore the terrain.
+            for (name, restore) in RESTORE_PATHS.into_iter().filter(|p| p.0 != "system") {
+                let mut world = bare_world();
+                world.init_resource::<MicrobeRespawnTimer>();
+                world.resource_mut::<PendingLoad>().path = Some(path.to_str().unwrap().into());
+                restore(&mut world);
+                let mut grid = world.resource_mut::<WorldGrid>();
+                assert!(state(&grid) == now, "{name}");
+                (0..100).for_each(|_| step(&mut grid));
+                assert!(state(&grid) == later, "{name}");
             }
         }
     }

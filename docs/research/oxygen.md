@@ -26,10 +26,12 @@ The order the owner proposed holds, with one step turned around. **Life on light
 | | 42 | 7 | 314 |
 |---|---:|---:|---:|
 | Oxygen if plants and light microbes made 0.08 per unit of energy they keep | 480 | 500 | 650 |
-| Oxygen that vent sulfide and seep methane could use up, at full emission | 14,400 | 28,000 | 27,000 |
+| Oxygen that vent sulfide and seep methane could use up, at full emission in water | 6,800 | 8,400 | 10,500 |
 | Oxygen now held by the water | 45,600 | 49,700 | 52,200 |
 
-Vents could use 30 to 56 times what life could make. The need is an upper bound, because a vent tile that is full emits nothing. Without any vents, filling the water would take about a day of play. So the pace is ours to choose, and choosing it is a balance decision, not a fact about Earth.
+Vents could use 14 to 17 times what life could make. The need is an upper bound, because a vent tile that is full emits nothing. Without any vents, filling the water would take about a day of play. So the pace is ours to choose, and choosing it is a balance decision, not a fact about Earth.
+
+**Vents and sunlight never meet.** In seeds 42, 7, 314, 5, 99, 777, 1001 and 2026 the open sea reaches 25 to 49% of the water, and not one of 182 hot vents or 93 seeps (`young_ocean::tests::reach_report`). Rock seals them off. So oxygen made in the light cannot meet vent gas, and cells cannot spread from a vent to the light. Steps 2 and 4 below cannot happen on today's maps.
 
 ## How it plays
 
@@ -55,7 +57,17 @@ A new kind of ocean, chosen in the menu. The present ocean stays the default.
 - **It always happens the same way.** If every seed turns within the same few minutes, it is a script in disguise. Measure how far turning times spread.
 - **The start is dull.** Before the turn the ocean holds cells only, so this rests on the microscope view and on vents worth looking at.
 
+## Open question: the map
+
+A young ocean needs a way from the vents to the light. Three ways, for the owner to choose from:
+
+- **Its own map, recommended.** Vents on the floor of one connected sea, with a sunlit shelf beside them. Clearest to watch, and today's oceans stay as they are.
+- **Cracks in today's map.** Shafts join some vent caverns to the sea, like the skylights over the kelp. Less work, and it changes every ocean if used for all.
+- **The player opens the way.** Digging a passage becomes the first big act of the game. It can also leave an ocean stuck in the dark.
+
 ## The rules to build
+
+The first three rules are built in `src/young_ocean.rs`, off, with no way yet to turn them on in the game. Every bit of oxygen is accounted for. Iron does not drift with the water yet, and rust is counted but not shown.
 
 | Part | Rule | Who |
 |---|---|---|

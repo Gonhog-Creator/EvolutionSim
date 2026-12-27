@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/limbs` | CELL-1 is done. Next: ORIGIN-1, then cells for the oxygen ocean | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/open-surface` | OXYGEN-1, an ocean that makes its own oxygen | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/young-ocean` | OXYGEN-1, an ocean that makes its own oxygen | `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -56,7 +56,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
 | PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. Open: stalactites and glowferns die out, and kelp lives mostly on chemicals. |
-| OXYGEN-1 | [An ocean that makes its own oxygen](docs/research/oxygen.md) | Designed. The water side comes next, off by default. Cells and breathing follow from the food web agent. |
+| OXYGEN-1 | [An ocean that makes its own oxygen](docs/research/oxygen.md) | Air, vent gases and iron are built and off. Open: the map, for the owner to choose. Cells and breathing follow from the food web agent. |
 | PLANT-3 | Sunlight in the Kelp Forest | Done. Skylights in new oceans. Open: chemicals still feed plants far more than light does. |
 | LEDGER-1 | [Energy and nutrient audit](docs/cycles.md#ledger-1--desktop-energy-and-nutrients) | Seven pools balance on every tick of six reefs. Over 90% of nutrient inflow is lost to full water in the test reef, but not in generated oceans. Open: owner decisions listed there. |
 | LEDGER-2 | [Account for heritable microbes](docs/cycles.md#ledger-2--heritable-microbes-and-colonies) | Done. Nine reefs close on every tick. |
@@ -83,6 +83,8 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Fixed.** Water right under air now trades oxygen and carbon dioxide with it. The same dead block was meant to warm the shallows, which never happened either. It is removed, and sunlight still warms nothing.
 - **Effect.** After 50 minutes seeds 42, 7, 314, 5, 99 and 777 hold 36 to 89 plants and 158 to 286 animals, against 43 to 96 and 214 to 276. In eight paired oceans of ten minutes, animals and plants stay within the noise. Deaths rose from 173 to 186, in all eight. Why is not known.
 - **Plan.** [An ocean that makes its own oxygen](docs/research/oxygen.md): the owner's idea, checked against the history of Earth. Life on light made the oxygen, and hunters waited for it.
+- **First part built, off.** A finite store of oxygen in the air, and vent gases and iron that use oxygen up. Saves keep it on every path that restores terrain. An ocean without makers of oxygen never gains any.
+- **Vents and sunlight never meet.** In eight seeds the open sea reaches none of 182 hot vents and 93 seeps. Life could not spread from vents to light on today's maps, so a young ocean needs its own map or a passage.
 
 **26 December 2026, the tide costs less (PERF-2).**
 

@@ -333,6 +333,8 @@ pub struct WorldGrid {
     next: Vec<Tile>,
     /// Steps from each tile to the nearest rock, for `terrain::Rock`.
     pub(crate) rock_rings: std::sync::OnceLock<Vec<u8>>,
+    /// Chemistry of an ocean that began without oxygen. Absent in all others.
+    pub young: Option<crate::young_ocean::YoungOcean>,
 }
 
 impl WorldGrid {
@@ -358,7 +360,13 @@ impl WorldGrid {
             tiles,
             next,
             rock_rings: default(),
+            young: None,
         }
+    }
+
+    /// Take the oxygen out of a new ocean. Only life can bring it back.
+    pub fn make_young(&mut self) {
+        self.young = Some(crate::young_ocean::YoungOcean::begin(&mut self.tiles));
     }
 
     /// Export tiles for serialization.
@@ -375,6 +383,7 @@ impl WorldGrid {
             tiles,
             next,
             rock_rings: default(),
+            young: None,
         }
     }
 
@@ -705,6 +714,9 @@ impl WorldGrid {
 
         let w = self.width;
         let h = self.height;
+        // A young ocean keeps its own account of oxygen, so none may seep away.
+        let young = self.young.is_some();
+        let sealed = sealed || young;
         let dx2 = DX * DX;
         let inv_dx = 1.0 / DX;
         // The boosted heat diffusion stands in for missing currents. Where water
@@ -830,7 +842,7 @@ impl WorldGrid {
                 let surface =
                     y > 0 && tiles[i].kind.is_water() && tiles[i - w].kind == TileKind::Air;
                 let sat = do_saturation(new_temp).max(0.001);
-                let reaeration = if surface {
+                let reaeration = if surface && !young {
                     GAS_TRANSFER_K * (sat - to)
                 } else {
                     0.0
@@ -913,6 +925,9 @@ impl WorldGrid {
         }
 
         std::mem::swap(&mut self.tiles, &mut self.next);
+        if let Some(young) = &mut self.young {
+            young.step(&mut self.tiles, w, dt);
+        }
     }
 }
 

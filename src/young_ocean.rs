@@ -1,0 +1,247 @@
+//! The chemistry of an ocean that starts without oxygen.
+//!
+//! Oxygen comes only from what lives in the water. The air is a finite store that
+//! the sea fills, and vent gases and dissolved iron use oxygen up. Nothing here
+//! makes oxygen or waits for a date. See `docs/research/oxygen.md`.
+
+use crate::world::{Tile, TileKind, do_saturation};
+use serde::{Deserialize, Serialize};
+
+/// Ticks between two rounds of chemistry.
+const EVERY: u32 = 6;
+/// Share of a gas that one mg/L of oxygen uses up each second. An assumption. It
+/// makes the two disappear within a minute of meeting, half a day here.
+const REACTION: f32 = 0.01;
+/// Oxygen used up by each mg of hydrogen sulfide, methane and dissolved iron.
+/// Two molecules of oxygen for each of the gases, one for four atoms of iron.
+const NEED: [f32; 3] = [1.88, 4.0, 0.143];
+/// Carbon dioxide from each mg of methane.
+const BURNT: f32 = 2.75;
+/// Iron in the first water, in mg/L. An assumption.
+const IRON: f32 = 5.0;
+/// Speed of exchange between air and water, as in `world.rs`.
+const EXCHANGE: f32 = 0.01;
+/// Oxygen the air holds at today's level, in mg/L for each tile of water. The
+/// sea of today holds about as much. Real air holds far more, which would take
+/// years of play to fill.
+const AIR: f64 = 10.0;
+
+/// Where oxygen went since the ocean began, in mg/L times tiles.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Used {
+    pub sulfide: f64,
+    pub methane: f64,
+    pub iron: f64,
+}
+
+/// World rule. Absent in every ocean that has today's air.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct YoungOcean {
+    /// Oxygen in the air, and what it would hold at today's level.
+    air: f64,
+    full: f64,
+    /// Iron dissolved in each tile. It does not drift with the water.
+    iron: Vec<f32>,
+    pub used: Used,
+    ticks: u32,
+}
+
+impl YoungOcean {
+    /// Take all oxygen out of an ocean and fill it with iron.
+    pub(crate) fn begin(tiles: &mut [Tile]) -> Self {
+        let mut water = 0;
+        for tile in tiles.iter_mut() {
+            tile.oxygen = 0.0;
+            water += usize::from(tile.kind.is_water());
+        }
+        Self {
+            air: 0.0,
+            full: water as f64 * AIR,
+            iron: vec![IRON; tiles.len()],
+            used: Used::default(),
+            ticks: 0,
+        }
+    }
+
+    /// Oxygen in the air as a share of today's.
+    pub fn air_share(&self) -> f32 {
+        (self.air / self.full.max(1.0)) as f32
+    }
+
+    /// Share of the first iron that is still dissolved.
+    pub fn iron_left(&self, tiles: &[Tile]) -> f32 {
+        let water = tiles.iter().zip(&self.iron);
+        let water = water.filter(|(tile, _)| tile.kind.is_water());
+        let (count, sum) = water.fold((0, 0.0), |(n, sum), (_, iron)| (n + 1, sum + iron));
+        sum / (count.max(1) as f32 * IRON)
+    }
+
+    /// Advance one simulation tick.
+    pub(crate) fn step(&mut self, tiles: &mut [Tile], width: usize, dt: f32) {
+        self.ticks = (self.ticks + 1) % EVERY;
+        if self.ticks != 0 || self.iron.len() != tiles.len() {
+            return;
+        }
+        let dt = dt * EVERY as f32;
+        for i in 0..tiles.len() {
+            if !tiles[i].kind.is_water() {
+                continue;
+            }
+            if i >= width && tiles[i - width].kind == TileKind::Air {
+                let tile = &mut tiles[i];
+                let even = do_saturation(tile.temperature).max(0.0) * self.air_share();
+                let taken = (EXCHANGE * dt * (even - tile.oxygen)).min(self.air as f32);
+                let before = tile.oxygen;
+                tile.oxygen = (before + taken).max(0.0);
+                self.air -= f64::from(tile.oxygen - before);
+            }
+            let tile = &mut tiles[i];
+            if tile.oxygen > 0.0 {
+                self.react(tile, i, dt);
+            }
+        }
+    }
+
+    /// Let oxygen use up what it meets in one tile, until one of them runs out.
+    fn react(&mut self, tile: &mut Tile, i: usize, dt: f32) {
+        let met = (REACTION * tile.oxygen * dt).min(1.0);
+        let [sulfide, methane, iron] = [tile.h2s, tile.ch4, self.iron[i]].map(|v| v.max(0.0) * met);
+        let need = [sulfide * NEED[0], methane * NEED[1], iron * NEED[2]];
+        let total: f32 = need.iter().sum();
+        if total <= 0.0 {
+            return;
+        }
+        let part = (tile.oxygen / total).min(1.0);
+        tile.oxygen = (tile.oxygen - total * part).max(0.0);
+        tile.h2s -= sulfide * part;
+        tile.ch4 -= methane * part;
+        tile.co2 = (tile.co2 + methane * part * BURNT).min(5.0);
+        self.iron[i] -= iron * part;
+        self.used.sulfide += f64::from(need[0] * part);
+        self.used.methane += f64::from(need[1] * part);
+        self.used.iron += f64::from(need[2] * part);
+    }
+
+    #[cfg(test)]
+    fn oxygen(&self, tiles: &[Tile]) -> f64 {
+        let water: f64 = tiles.iter().map(|t| f64::from(t.oxygen)).sum();
+        water + self.air + self.used.sulfide + self.used.methane + self.used.iron
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::currents::Currents;
+    use crate::world::WorldGrid;
+
+    const DT: f32 = 1.0 / 60.0;
+
+    /// Run a young ocean in which sunlit water gains oxygen, `made` mg/L a second.
+    fn run(grid: &mut WorldGrid, flow: &mut Currents, made: f32, seconds: usize) -> f64 {
+        let lit: Vec<_> = (0..grid.width)
+            .flat_map(|x| (0..grid.height).map(move |y| (x, y)))
+            .filter(|(x, y)| grid.tile(*x, *y).kind.is_water())
+            .filter(|(x, y)| crate::world::noon_light(grid, *x, *y) > 2.0)
+            .collect();
+        assert!(lit.len() > 100);
+        for _ in 0..seconds * 60 {
+            for (x, y) in &lit {
+                grid.tile_mut(*x, *y).oxygen += made * DT;
+            }
+            grid.flowing_step(DT, flow);
+        }
+        lit.len() as f64 * f64::from(made) * seconds as f64
+    }
+
+    fn ocean(seed: u64) -> (WorldGrid, Currents) {
+        let mut grid = crate::world_gen::generate_basin(seed, 120, 120);
+        grid.make_young();
+        (grid, Currents::new(true).with_tide(true))
+    }
+
+    #[test]
+    fn an_ocean_without_makers_of_oxygen_never_gains_any() {
+        let (mut grid, mut flow) = ocean(7);
+        run(&mut grid, &mut flow, 0.0, 60);
+        let (_, _, tiles) = grid.export_tiles();
+        assert!(tiles.iter().all(|t| t.oxygen == 0.0));
+        let young = grid.young.as_ref().unwrap();
+        assert_eq!((young.air_share(), young.used), (0.0, Used::default()));
+        assert_eq!(young.iron_left(tiles), 1.0);
+    }
+
+    #[test]
+    fn oxygen_is_used_up_first_and_every_bit_is_accounted_for() {
+        let (mut grid, mut flow) = ocean(7);
+        let (mut made, mut iron) = (0.0, 1.0);
+        for _ in 0..4 {
+            made += run(&mut grid, &mut flow, 0.02, 60);
+            let tiles = grid.export_tiles().2;
+            let young = grid.young.as_ref().unwrap();
+            let gap = young.oxygen(tiles) / made - 1.0;
+            assert!(gap.abs() < 0.02, "{gap}");
+            let left = young.iron_left(tiles);
+            assert!(left < iron);
+            iron = left;
+        }
+        let young = grid.young.as_ref().unwrap();
+        assert!(young.used.iron > 0.0 && young.air_share() > 0.0);
+    }
+
+    /// How much of the water, the vents and the seeps the open sea reaches.
+    #[test]
+    #[ignore = "measurement"]
+    fn reach_report() {
+        use crate::world::flags::{COLD_VENT, HOT_VENT, VENT};
+        for seed in [42, 7, 314, 5, 99, 777, 1001, 2026] {
+            let grid = crate::world_gen::generate_basin(seed, 120, 120);
+            let (w, h, tiles) = grid.export_tiles();
+            let wet = |i: usize| tiles[i].kind.is_water();
+            let mut seen = vec![false; w * h];
+            let mut queue: Vec<usize> = (w..w * h)
+                .filter(|i| wet(*i) && tiles[i - w].kind == TileKind::Air)
+                .collect();
+            while let Some(i) = queue.pop() {
+                if std::mem::replace(&mut seen[i], true) {
+                    continue;
+                }
+                let (x, y) = (i % w, i / w);
+                let near = [
+                    (x > 0).then(|| i - 1),
+                    (x + 1 < w).then(|| i + 1),
+                    (y > 0).then(|| i - w),
+                    (y + 1 < h).then(|| i + w),
+                ];
+                queue.extend(near.into_iter().flatten().filter(|j| wet(*j) && !seen[*j]));
+            }
+            let share = |of: &dyn Fn(usize) -> bool| {
+                let all = (0..w * h).filter(|i| wet(*i) && of(*i)).count();
+                let open = (0..w * h).filter(|i| seen[*i] && of(*i)).count();
+                format!("{open} of {all}")
+            };
+            let has = |flag: u16| move |i: usize| tiles[i].terrain_flags & flag != 0;
+            println!(
+                "reach,{seed},water {},hot vents {},cold {}",
+                share(&|_| true),
+                share(&has(VENT | HOT_VENT)),
+                share(&has(COLD_VENT))
+            );
+        }
+    }
+
+    #[test]
+    fn a_reaction_stops_when_either_side_runs_out() {
+        let mut tiles = vec![Tile::default_water(3.0); 2];
+        let mut young = YoungOcean::begin(&mut tiles);
+        tiles[0].oxygen = 1.0;
+        tiles[0].h2s = 10.0;
+        tiles[1].oxygen = 9.0;
+        tiles[1].h2s = 1.0;
+        let before = young.oxygen(&tiles);
+        (0..60 * 600).for_each(|_| young.step(&mut tiles, 2, DT));
+        assert!(tiles[0].oxygen < 0.02 && tiles[0].h2s > 9.0);
+        assert!(tiles[1].h2s < 1e-4 && tiles[1].oxygen > 6.0);
+        assert!((young.oxygen(&tiles) - before).abs() < 1e-3);
+    }
+}
