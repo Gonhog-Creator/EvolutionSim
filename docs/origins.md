@@ -135,6 +135,22 @@ Cells in a colony may overlap, because only the distance to the mother is set at
 - **Few cells live by hunting.** About 1% put more into the mouth than into light or nutrients. Most eaters are omnivores.
 - **Whole oceans.** Six pairs of 20 minutes, seeds 801 to 806. Cells swallowed 139 to 241 others. Attachment did not rise, 38 attached cells against 49 in the median, which may be too short a time. All six had more animals, 125 against 82 in the median. Nobody predicted that, so it needs its own test.
 
+### Why colonies stay small
+
+Eight chambers of an hour with predators, seeds 1 to 8. A look, with no bar set beforehand. `MICROBE_COLONIES=1 MICROBE_ENGULF=1 MICROBE_MINUTES=60` in `microbe_trial`, [rows](../experiments/microbes/colony-size.csv).
+
+| Cells in the colony | Time lived, cell-hours | Swallowed, per cell-hour | Income a second |
+|---|---:|---:|---:|
+| 1 | 1,248 | 8.7 | 0.175 |
+| 2 | 484 | 2.6 | 0.161 |
+| 3 | 118 | 0.13 | 0.154 |
+| 4 or more | 65 | 0 | 0.141 |
+
+- **Three cells are already safe.** No eater holds more than 60 energy, and prey counts with all that is attached to it. A fourth cell only costs income, because neighbors share the same water.
+- **The gain and the cost are close.** Being swallowed 6 to 9 times less often is worth about as much as what a lower income costs in growth, by a rough estimate.
+- **Not shown:** that attached cells grow more slowly than their income says. They divide a third as often as single ones, but pairs are newborn and tend to part before they divide.
+- **What nature has and we do not.** Cells of very different sizes. Ours divide between 20 and 55 energy, less than a threefold range, so no hunter is ever big enough to make a colony of ten worth it.
+
 ### Cells with different jobs
 
 **A rule that exists and stays off.** Each cell inherits a second way to split its budget, and a gene for how often an attached daughter uses it. A cell on its own always uses the first. Nothing rewards two kinds of cell. I hoped one cell would steer while the others feed, because attached swimmers that disagree cancel out.

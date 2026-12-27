@@ -181,6 +181,12 @@ pub struct LivingMicrobes {
     #[cfg(test)]
     #[serde(skip)]
     idle: bool,
+    /// Per colony size 1, 2, 3, 4 and more: ticks that cells lived, cells
+    /// swallowed, millionths of income a second, divisions, and thousandths of
+    /// energy held.
+    #[cfg(test)]
+    #[serde(skip)]
+    by_size: [[u64; 4]; 5],
     /// Control for chemistry: no cell ever learns to split water.
     #[cfg(test)]
     #[serde(skip)]
@@ -806,6 +812,11 @@ pub(crate) fn living_microbe_system(
             .entry(grid.world_to_tile(pos.0, width, height))
             .or_default() += 1;
     }
+    #[cfg(test)]
+    for (_, cell, ..) in &cells {
+        let count = bodies.get(&cell.colony).map_or(1, |b| b.count);
+        rule.by_size[0][count.clamp(1, 4) as usize - 1] += 1;
+    }
     ready.clear();
     let mut living = 0;
     for (entity, mut cell, mut pos, mut vel, mut energy, _, _) in &mut cells {
@@ -840,6 +851,12 @@ pub(crate) fn living_microbe_system(
             rule.gases.breathe(tile, burning);
         }
         let income = light_rate + uptake / dt + gas_rate;
+        #[cfg(test)]
+        {
+            let k = bodies.get(&cell.colony).map_or(1, |b| b.count).clamp(1, 4) as usize - 1;
+            rule.by_size[2][k] += (income * 1e6) as u64;
+            rule.by_size[4][k] += (start * 1e3) as u64;
+        }
         energy.current += (income - UPKEEP - motor - glue) * dt;
         let sources = [light_rate, uptake, gas_rate];
         meter.cell_budget(start, dt, sources, [UPKEEP, motor, glue]);
@@ -923,6 +940,11 @@ pub(crate) fn living_microbe_system(
         energy.current /= 2.0;
         meter.change(Microbial, "division parent", before, energy.current);
         let stick = rule.expressed(&cell).stick;
+        #[cfg(test)]
+        {
+            let count = bodies.get(&cell.colony).map_or(1, |b| b.count);
+            rule.by_size[3][count.clamp(1, 4) as usize - 1] += 1;
+        }
         if let Some(analytics) = &mut analytics {
             let journal = &mut analytics.journal;
             if let Some(step) = cell.genes.step().filter(|_| rule.chemistry) {
@@ -992,6 +1014,16 @@ pub(crate) struct Meeting {
     energy: f32,
     colony: u64,
     eaten: bool,
+}
+
+/// 0 for a cell on its own, up to 3 for a colony of four or more.
+#[cfg(test)]
+fn class(line: &[Meeting], colony: u64) -> usize {
+    if colony == 0 {
+        return 0;
+    }
+    let count = line.iter().filter(|c| c.colony == colony).count();
+    count.clamp(1, 4) - 1
 }
 
 /// Cells take in what they touch. A cell wraps around prey no bigger than
@@ -1084,6 +1116,12 @@ pub(crate) fn engulf_system(
             .map(|(j, _)| j);
         let Some(j) = prey else { continue };
         let (colony, mut meal) = (line[j].colony, 0.0);
+        #[cfg(test)]
+        {
+            let k = class(&line, colony);
+            let lost = line.iter().filter(|c| c.colony == colony).count() as u64;
+            rule.by_size[1][k] += if colony == 0 { 1 } else { lost };
+        }
         for k in 0..line.len() {
             if k == j || (colony != 0 && line[k].colony == colony) {
                 if line[k].eaten {
@@ -2307,6 +2345,8 @@ mod tests {
                         &|_| true
                     ),
                 );
+                let r = rule.by_size;
+                println!("size,{seed},{minute},{r:?}");
             }
         }
     }

@@ -81,6 +81,11 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**27 December 2026, why colonies stay small (CELL-4).**
+
+- **Found.** [Three attached cells are already safe](docs/origins.md#why-colonies-stay-small) from every eater, and each further cell lowers income. So two or three is the best size in our water.
+- **Next.** Let cells evolve over a wide range of sizes, with uptake and speed that change with size as measured in real ones. Then big hunters may appear, and with them a reason for big colonies. Nothing promises that they will.
+
 **27 December 2026, cells do not split their work yet (CELL-3).**
 
 - **Why.** Real bodies began with colonies whose cells took on different jobs, and an animal should one day be shaped by them.
