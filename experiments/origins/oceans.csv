@@ -1,0 +1,13 @@
+arm,seed,kin_distance,kin_pairs,stranger_distance,stranger_pairs,animals,families,births,deaths,killed
+"lone cell, random genes",1101,28.00,3,28.51,4947,221,13,1166,1045,587
+"lone cell, random genes",1102,28.33,3,28.50,7378,210,20,669,581,118
+"lone cell, random genes",1103,28.41,17,28.52,6769,172,12,1004,949,503
+"lone cell, random genes",1104,28.32,19,28.43,10134,163,20,472,452,125
+"lone cell, inherited genes",1101,5.94,17,28.76,8239,393,18,839,575,72
+"lone cell, inherited genes",1102,9.42,112,28.75,11063,148,20,329,331,8
+"lone cell, inherited genes",1103,4.00,17,28.73,11158,499,33,825,476,41
+"lone cell, inherited genes",1104,3.30,10,28.74,8901,208,15,668,594,65
+"colony, inherited genes",1101,8.32,37,28.88,2664,191,10,558,441,72
+"colony, inherited genes",1102,5.68,22,28.74,3218,306,8,731,506,10
+"colony, inherited genes",1103,6.33,9,28.92,2476,215,13,511,367,8
+"colony, inherited genes",1104,5.89,19,28.83,3636,199,16,664,551,99

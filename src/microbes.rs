@@ -25,6 +25,7 @@ use crate::{
     analytics::AnalyticsData,
     components::*,
     config::Settings,
+    genome::{Genome, MutationParams},
     journal::CellStep,
     ledger::{
         Meter,
@@ -35,6 +36,8 @@ use crate::{
     world::{LightGrid, Tile, WorldGrid},
 };
 use bevy::prelude::*;
+use rand::{RngExt, SeedableRng};
+use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -163,6 +166,10 @@ pub struct LivingMicrobes {
     #[cfg(test)]
     #[serde(skip)]
     toothless: bool,
+    /// Control for ancestry: an animal gets random genes, not its cell's.
+    #[cfg(test)]
+    #[serde(skip)]
+    pub(crate) unrelated: bool,
     /// Control for chemistry: no cell ever learns to split water.
     #[cfg(test)]
     #[serde(skip)]
@@ -459,6 +466,41 @@ impl Cell {
     }
 }
 
+/// Genes for the body of an animal, carried by a cell that never uses them.
+/// They copy and mutate at each division like the cell's own. An animal that
+/// grows from the cell inherits them, so animals descend from their cells.
+#[derive(Component, Debug, Clone)]
+pub struct BodyGenes(pub Genome);
+
+impl BodyGenes {
+    /// The first of its family.
+    pub(crate) fn first(luck: u64) -> Self {
+        Self(Genome::from_rng(&mut ChaCha8Rng::seed_from_u64(luck)))
+    }
+
+    fn mutated(&self, rng: &mut ChaCha8Rng, jointed: bool) -> Self {
+        // As rare as a change in the genes that a cell does use.
+        let params = MutationParams {
+            bit_flips: u32::from(rng.random::<f32>() < MUTATION),
+            field_gauss_prob: MUTATION,
+            diet_mutation_prob: MUTATION,
+            ..default()
+        };
+        let mut genome = self.0.mutate(rng, params.clone());
+        if jointed {
+            genome.mutate_links(rng, params);
+        }
+        Self(genome)
+    }
+
+    /// A cell whose body genes were damaged gets those of a new family.
+    pub(crate) fn from_save(bytes: Option<&[u8]>, cell: &Cell) -> Self {
+        bytes
+            .and_then(Genome::from_bytes)
+            .map_or_else(|| Self::first(pulse_rank(cell.id)), Self)
+    }
+}
+
 /// Numbers in [0, 1) fixed by a seed, a cell and a moment.
 struct Luck(u64);
 
@@ -477,6 +519,7 @@ impl Luck {
 const STEP: u64 = 1;
 const BIRTH: u64 = 2;
 const SPLIT: u64 = 3;
+const BODY: u64 = 6;
 
 /// Turns per second. Rising income postpones a turn and falling income
 /// hastens it. The cell knows its own income now and recently, and no place.
@@ -495,6 +538,7 @@ fn image(kind: MicrobeType, textures: &CreatureTextures) -> Handle<Image> {
 /// The bundle every living cell is spawned or restored with.
 pub(crate) fn cell_bundle(
     cell: Cell,
+    body: BodyGenes,
     pos: Vec2,
     velocity: Vec2,
     energy: f32,
@@ -505,6 +549,7 @@ pub(crate) fn cell_bundle(
         Microbe,
         kind,
         cell,
+        body,
         Position(pos),
         Velocity(velocity),
         Energy {
@@ -567,6 +612,7 @@ pub(crate) fn attach_cells(
         };
         commands.entity(entity).insert(cell_bundle(
             cell,
+            BodyGenes::first(Luck::new(rule.seed, id, 0, BODY).0),
             pos.0,
             vel.0,
             energy.current,
@@ -657,7 +703,10 @@ pub(crate) fn living_microbe_system(
     mut crowd: Local<HashMap<(usize, usize), u32>>,
     mut ready: Local<Vec<(u64, Entity)>>,
     mut bodies: Local<HashMap<u64, Body>>,
+    mut asleep: Query<&mut BodyGenes>,
+    jointed: Option<Res<crate::jointed::JointedWorld>>,
 ) {
+    let jointed = jointed.is_some_and(|j| j.0);
     let Some(mut rule) = rule.filter(|r| r.enabled) else {
         return;
     };
@@ -815,7 +864,13 @@ pub(crate) fn living_microbe_system(
             memory: 0.0,
             busy: 0.0,
         };
+        let Ok(mut body) = asleep.get_mut(entity) else {
+            continue;
+        };
         // Both halves are new cells. The one that keeps the ID also mutates.
+        let mut rng = ChaCha8Rng::seed_from_u64(pulse_rank(rank ^ BODY));
+        let daughter_body = body.mutated(&mut rng, jointed);
+        *body = body.mutated(&mut rng, jointed);
         cell.genes = cell.genes.mutated(&mut luck, &rule);
         cell.generation += 1;
         *kind = cell.genes.kind();
@@ -835,6 +890,7 @@ pub(crate) fn living_microbe_system(
         }
         commands.spawn(cell_bundle(
             daughter,
+            daughter_body,
             place,
             vel.0,
             energy.current,
@@ -1053,7 +1109,14 @@ mod tests {
             busy: 0.0,
         };
         app.world_mut()
-            .spawn(cell_bundle(cell, pos, Vec2::ZERO, energy, default()))
+            .spawn(cell_bundle(
+                cell,
+                BodyGenes::first(id),
+                pos,
+                Vec2::ZERO,
+                energy,
+                default(),
+            ))
             .id()
     }
 
@@ -1066,6 +1129,53 @@ mod tests {
             .collect();
         all.sort_by_key(|(cell, ..)| cell.id);
         all
+    }
+
+    #[test]
+    fn body_genes_drift_slowly_and_keep_relatives_alike() {
+        let mut rng = ChaCha8Rng::seed_from_u64(1);
+        let changed = |a: &BodyGenes, b: &BodyGenes| {
+            let (a, b) = (a.0.to_bytes(), b.0.to_bytes());
+            a.iter().zip(&b).filter(|(x, y)| x != y).count()
+        };
+        let (first, stranger) = (BodyGenes::first(1), BodyGenes::first(2));
+        assert_eq!(changed(&first, &BodyGenes::first(1)), 0);
+        let mut line = first.clone();
+        let mut steps = 0;
+        for _ in 0..20 {
+            let next = line.mutated(&mut rng, false);
+            steps += changed(&line, &next);
+            line = next;
+        }
+        // About two of 128 genes change at a division.
+        assert!((10..100).contains(&steps), "{steps}");
+        assert!(2 * changed(&first, &line) < changed(&first, &stranger));
+        // Without joints there is no list of links to grow.
+        assert!(line.0.links.is_empty());
+        // With them, the number of links drifts as well.
+        let counts: std::collections::BTreeSet<_> = (0..200)
+            .map(|_| {
+                line = line.mutated(&mut rng, true);
+                line.0.links.len()
+            })
+            .collect();
+        assert!(counts.len() > 2, "{counts:?}");
+    }
+
+    #[test]
+    fn division_hands_body_genes_to_both_halves() {
+        let mut app = chamber(20, 1);
+        let mother = put(&mut app, 1, Vec2::ZERO, 59.0, genes(0, 255, 0, 0));
+        let before = app.world().get::<BodyGenes>(mother).unwrap().0.to_bytes();
+        app.update();
+        let world = app.world_mut();
+        let all: Vec<_> = world.query::<&BodyGenes>().iter(world).collect();
+        assert_eq!(all.len(), 2);
+        for body in all {
+            let now = body.0.to_bytes();
+            let same = now.iter().zip(&before).filter(|(a, b)| a == b).count();
+            assert!(same > 100, "{same} of 128");
+        }
     }
 
     #[test]

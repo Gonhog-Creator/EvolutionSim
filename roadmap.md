@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/limbs` | CELL-2 is built and off. Next: a path from life on gas to life on light and water. Now ORIGIN-1, bodies inherited through cells | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/limbs` | CELL-2 is built and off. Now ORIGIN-1. Next: cells of a colony that take on different jobs, speed of carcasses, forage and brains | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/mature-speed` | PERF-3, speed of a grown ocean | `first_sea.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -52,7 +52,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-10 | Why does speed not pay? | Faster bodies travel no farther and eat no more. Find out what holds them back. |
 | LIFE-1 | [Our ocean beside the history of life](docs/research/history-of-life.md) | Done. Bodies can evolve, but hunting never pays, cells cannot become animals and clumping protects nobody. |
 | PRED-1 | [Hunting by physics](docs/research/hunting.md) | Done, in worlds with a real energy budget. Health is flesh, a mouth swallows what fits, and only the brain strikes. Hunters last in all 24 hour-long oceans. Prey did not get faster, 10 of 24, p 0.54. Open: only about 6% of deaths are kills. |
-| ORIGIN-1 | [Animals from their cells](docs/research/history-of-life.md#what-to-repair-in-order) | Next, needs a choice by the owner. Newcomers inherit what their cell or colony evolved. |
+| ORIGIN-1 | [Animals from their cells](docs/origins.md#from-cells-to-animals) | An animal grows from a whole colony and inherits the body genes its cells carried. 35% of them have young, against 29% before. Open: lines are only 2.4 divisions long, and cells do not divide their work. |
 | ECO-15 | [Dead animals keep their bodies](docs/research/carcasses.md) | Jointed animals sink, rot and are eaten limb by limb. Over 40% of the flesh lies in sight of an animal that can eat it, and about 1% at its mouth, so what is missing is behavior. Open: a smell of flesh, a seabed that stores nutrients, then JOINT-6 again. |
 | PLANT-1 | [Plants that grow in order and stay out of rock](docs/plants.md#growth-and-contact-december-2026) | Done. Plants lean with currents and tides since FLOW-2. Open: growth should cost the plant energy. |
 | PLANT-2 | [Plants that reproduce](docs/plants.md#how-plants-live-breed-and-die-december-2026) | Done. Plants last and spread where water moves, and fade in still water. Open: stalactites and glowferns die out, and kelp lives mostly on chemicals. |
@@ -79,6 +79,14 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**27 December 2026, animals descend from their cells (ORIGIN-1).**
+
+- **Why.** An animal used to grow from a cell and get random genes, so every family began with a break. The owner wants real ancestry.
+- **What changed.** Cells carry body genes that mutate as they divide. Where colonies are allowed, a whole colony becomes the animal, once it holds what a mother would give.
+- **Found.** Relatives now resemble each other: 6 to 8 of 32 gene bytes differ, against 29 between strangers. [35% of first animals had young, against 29%](docs/origins.md#from-cells-to-animals).
+- **Missed.** I wanted three divisions before an animal and got 2.4. The number stays as it is.
+- **Notice when playing.** Animals arrive more slowly, 32 against 68 after five minutes.
 
 **27 December 2026, first light needs more than clear water (CELL-2).**
 

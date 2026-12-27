@@ -166,6 +166,7 @@ const PHOTOSYNTHESIS_RATE: f32 = 0.8;
 pub struct MicrobeLocal {
     nearby_buf: Vec<Entity>,
     biome_counts: HashMap<Biome, usize>,
+    rafts: HashMap<u64, (u32, f32)>,
 }
 
 /// Fractional microbes owed by the respawn rule in `microbe_system`. It decides
@@ -288,6 +289,7 @@ pub struct MicrobeEnv<'w> {
     respawn: ResMut<'w, MicrobeRespawnTimer>,
     closed: Option<Res<'w, ClosedFounders>>,
     trial: Option<ResMut<'w, SupplementalFounding>>,
+    living: Option<Res<'w, crate::microbes::LivingMicrobes>>,
     light_grid: Res<'w, LightGrid>,
     spatial: Res<'w, SpatialHash>,
 }
@@ -2089,7 +2091,8 @@ pub fn microbe_system(
             &mut Position,
             &mut Velocity,
             &mut Energy,
-            Has<crate::microbes::Cell>,
+            Option<&crate::microbes::Cell>,
+            Option<&crate::microbes::BodyGenes>,
         ),
         (With<Microbe>, Without<Creature>, Without<FoodBud>),
     >,
@@ -2098,6 +2101,7 @@ pub fn microbe_system(
     let MicrobeLocal {
         nearby_buf,
         biome_counts,
+        rafts,
     } = &mut *local;
     let respawn_accum = &mut env.respawn.0;
     let _start = std::time::Instant::now();
@@ -2134,7 +2138,20 @@ pub fn microbe_system(
         false
     };
 
-    for (entity, microbe_type, mut pos, mut vel, mut energy, living) in query.iter_mut() {
+    let by_colony = env.living.as_ref().is_some_and(|l| l.colonies);
+    // Cells and energy of each colony. Neither changes in this system.
+    rafts.clear();
+    if by_colony {
+        for (.., energy, cell, _) in query.iter() {
+            if let Some(cell) = cell.filter(|c| c.colony != 0) {
+                let raft = rafts.entry(cell.colony).or_default();
+                *raft = (raft.0 + 1, raft.1 + energy.current);
+            }
+        }
+    }
+
+    for (entity, microbe_type, mut pos, mut vel, mut energy, cell, body) in query.iter_mut() {
+        let living = cell.is_some();
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
         let tile_biome;
         {
@@ -2238,12 +2255,31 @@ pub fn microbe_system(
                 pulse_candidates.push((entity, pos.0, *microbe_type, energy.current));
             }
         }
+        // Where cells can stay together, an animal grows from a colony and
+        // never from a lone cell, so its line has to live together first.
+        let raft = cell.and_then(|c| rafts.get(&c.colony));
+        let charge = match raft {
+            Some(raft) if raft.0 > 1 => raft.1,
+            _ if cell.is_some() && by_colony => 0.0,
+            _ => energy.current,
+        };
         // If the world is nearly empty, microbes evolve much faster so life always bootstraps.
         let global_boost = if total_creatures < 10 { 5.0 } else { 1.0 };
+        let least = if by_colony && living {
+            f32::MIN_POSITIVE
+        } else {
+            MICROBE_MAX_ENERGY * 0.5
+        };
         if env.closed.is_none()
-            && energy.current >= MICROBE_MAX_ENERGY * 0.5
+            && charge >= least
             && biome_pop < EVOLUTION_POP_THRESHOLD
             && rng.0.random_range(0.0..1.0) < MICROBE_EVOLUTION_RATE * global_boost * dt
+            // A colony has to give what a mother of this kind gives her young.
+            && (raft.is_none()
+                || body.is_none_or(|b| {
+                    let kind = b.0.decode();
+                    charge >= (60.0 + 40.0 * kind.size) * kind.maternal_investment
+                }))
         {
             // Sample local food availability to guide the evolved diet.
             let mut nearby_creatures = 0u32;
@@ -2264,7 +2300,7 @@ pub fn microbe_system(
                 *microbe_type,
                 nearby_creatures,
                 nearby_plants,
-                energy.current,
+                charge,
             ));
         }
 
@@ -2382,20 +2418,41 @@ pub fn microbe_system(
         }
         let total = (nearby_creatures + nearby_plants).max(1);
         let meat_pressure = nearby_creatures as f32 / total as f32;
-        let mut genome = Genome::from_rng(&mut rng.0);
-        let roll = rng.0.random_range(0.0..1.0);
-        // (herbivore_threshold, omnivore_threshold)
-        let (t_herb, t_omni) = diet_thresholds(meat_pressure);
-        let food_mask = if roll < t_herb {
-            crate::genome::FOOD_PLANT | crate::genome::FOOD_NUTRIENT
-        } else if roll < t_omni {
-            // Omnivore: eats everything.
-            crate::genome::FOOD_PLANT | crate::genome::FOOD_MEAT | crate::genome::FOOD_NUTRIENT
-        } else {
-            // Carnivore: meat only.
-            crate::genome::FOOD_MEAT
-        };
-        genome.bytes[crate::genome::OFF_FOOD_MASK] = food_mask;
+        // A living cell hands on the body genes of its line, diet included.
+        // Other microbes have no genes, so theirs are drawn here.
+        let (cell, inherited, colony) =
+            query
+                .get(microbe_entity)
+                .map_or((None, None, 0), |(.., cell, body)| {
+                    (
+                        cell.map(|c| (c.root, c.generation)),
+                        body.map(|b| b.0.clone()),
+                        cell.map_or(0, |c| c.colony),
+                    )
+                });
+        // Another of its cells was first, in this very tick.
+        if by_colony && cell.is_some() && !rafts.contains_key(&colony) {
+            continue;
+        }
+        #[cfg(test)]
+        let inherited = inherited.filter(|_| !env.living.as_ref().is_some_and(|l| l.unrelated));
+        let genome = inherited.unwrap_or_else(|| {
+            let mut genome = Genome::from_rng(&mut rng.0);
+            let roll = rng.0.random_range(0.0..1.0);
+            // (herbivore_threshold, omnivore_threshold)
+            let (t_herb, t_omni) = diet_thresholds(meat_pressure);
+            let food_mask = if roll < t_herb {
+                crate::genome::FOOD_PLANT | crate::genome::FOOD_NUTRIENT
+            } else if roll < t_omni {
+                // Omnivore: eats everything.
+                crate::genome::FOOD_PLANT | crate::genome::FOOD_MEAT | crate::genome::FOOD_NUTRIENT
+            } else {
+                // Carnivore: meat only.
+                crate::genome::FOOD_MEAT
+            };
+            genome.bytes[crate::genome::OFF_FOOD_MASK] = food_mask;
+            genome
+        });
         let phenotype = genome.decode();
         // A microbe can occupy a crevice too narrow for its adult collider.
         let half = (4. * phenotype.size).clamp(2., 12.);
@@ -2442,8 +2499,18 @@ pub fn microbe_system(
         // holds at most 60 of the 72+ a creature needs), which is the real
         // ecological cost of emerging from the microbial loop; the rebalanced
         // grazing economy lets them feed their way to full funding.
-        meter.change(Microbial, "founder", microbe_charge, 0.);
-        commands.entity(microbe_entity).try_despawn();
+        // Where cells form colonies, all of one becomes the animal.
+        if rafts.remove(&colony).is_none() {
+            meter.change(Microbial, "founder", microbe_charge, 0.);
+            commands.entity(microbe_entity).try_despawn();
+        } else {
+            for (member, .., energy, cell, _) in query.iter() {
+                if cell.is_some_and(|c| c.colony == colony) {
+                    meter.change(Microbial, "founder", energy.current, 0.);
+                    commands.entity(member).try_despawn();
+                }
+            }
+        }
         let species = analytics.register_birth(stats.elapsed, &genome, &phenotype, None);
         commands.spawn((
             {
@@ -2452,7 +2519,12 @@ pub fn microbe_system(
                 let lineage = analytics
                     .families
                     .founder(microbe_type, biome, stats.elapsed);
-                analytics.journal.founder(lineage, microbe_type, biome);
+                if let Some(family) = analytics.families.active.get_mut(&lineage.root) {
+                    family.cell = cell;
+                }
+                analytics
+                    .journal
+                    .founder(lineage, microbe_type, biome, cell);
                 if !local_addition && let Some(supp) = env.trial.as_deref_mut() {
                     supp.last_regular = Some(supp.tick);
                 }
@@ -6745,6 +6817,76 @@ pub(crate) mod tests {
         let pos = center + Vec2::new(9.9, 0.0);
         assert!(!grid.is_blocked_at(pos, w, h));
         assert_eq!(founder_fallback_position(&grid, pos, 8.0, w, h), None);
+    }
+
+    #[test]
+    fn an_animal_inherits_the_body_genes_of_its_cell() {
+        use crate::microbes::{BodyGenes, Cell, LivingMicrobes, attach_cells};
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = test_app();
+        app.insert_resource(LivingMicrobes::new(true));
+        let deep = tile_center(app.world().resource::<WorldGrid>(), 60, 100, 2400., 2400.);
+        spawn_microbe(&mut app, deep, MicrobeType::Photosynthetic, 55.0);
+        let world = app.world_mut();
+        world.run_system_once(attach_cells).unwrap();
+        world.flush();
+        let (cell, genes) = world.query::<(&Cell, &BodyGenes)>().single(world).unwrap();
+        let (from, genes) = ((cell.root, cell.generation), genes.0.to_bytes());
+        for _ in 0..6000 {
+            step(&mut app, 1);
+            let world = app.world_mut();
+            if let Ok((genome, line)) = world
+                .query::<(&CreatureGenome, &crate::lineage::Lineage)>()
+                .single(world)
+            {
+                // Every gene, diet included, and the family it came from.
+                assert_eq!(genome.0.to_bytes(), genes);
+                let families = &world.resource::<AnalyticsData>().families;
+                assert_eq!(families.active[&line.root].cell, Some(from));
+                assert_eq!(world.query::<&Cell>().iter(world).count(), 0);
+                return;
+            }
+        }
+        panic!("the cell never became an animal");
+    }
+
+    #[test]
+    fn where_cells_form_colonies_only_a_colony_becomes_an_animal() {
+        use crate::ledger::Ledger;
+        use crate::microbes::{Cell, LivingMicrobes, attach_cells};
+        use bevy::ecs::system::RunSystemOnce;
+        for colony in [0, 7] {
+            let mut app = test_app();
+            let mut rule = LivingMicrobes::new(true);
+            rule.colonies = true;
+            app.insert_resource(rule);
+            crate::ledger::audit_chamber(&mut app);
+            let deep = tile_center(app.world().resource::<WorldGrid>(), 60, 100, 2400., 2400.);
+            for _ in 0..2 {
+                spawn_microbe(&mut app, deep, MicrobeType::Photosynthetic, 50.0);
+            }
+            let world = app.world_mut();
+            world.run_system_once(attach_cells).unwrap();
+            world.flush();
+            for mut cell in world.query::<&mut Cell>().iter_mut(world) {
+                cell.colony = colony;
+            }
+            let mut found = 0;
+            for _ in 0..6000 {
+                step(&mut app, 1);
+                app.world().resource::<Ledger>().assert_balanced();
+                let world = app.world_mut();
+                found = world.query::<&Creature>().iter(world).count();
+                if found > 0 {
+                    break;
+                }
+            }
+            // Both cells went into one animal, or neither did.
+            let world = app.world_mut();
+            let cells = world.query::<&Cell>().iter(world).count();
+            let expected = if colony == 0 { (0, 2) } else { (1, 0) };
+            assert_eq!((found, cells), expected);
+        }
     }
 
     #[test]

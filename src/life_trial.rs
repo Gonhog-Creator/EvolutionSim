@@ -29,6 +29,8 @@ struct Life {
     children: u32,
     alive: bool,
     genome: Option<crate::genome::Genome>,
+    /// Cell family of an animal that grew from a cell.
+    cell: Option<(u64, u32)>,
     brain: Option<CreatureBrain>,
     eyes: usize,
 }
@@ -46,6 +48,12 @@ fn life_trial() {
     let gait = std::env::var("GAIT").ok();
     let swim = gait.is_some();
     crate::sim::tests::control_gaits(&mut app, gait.as_deref().unwrap_or(""));
+    // ORPHANS=1 cuts the line from cell to animal: random genes, as before.
+    if std::env::var("ORPHANS").as_deref() == Ok("1") {
+        app.world_mut()
+            .resource_mut::<crate::microbes::LivingMicrobes>()
+            .unrelated = true;
+    }
     if std::env::var("PEACE").as_deref() == Ok("1") {
         crate::hunting::tests::keep_the_peace(&mut app);
     }
@@ -80,6 +88,8 @@ fn life_trial() {
             }
             let mut parents = Vec::new();
             let mut roots = Vec::new();
+            let families = &world.resource::<AnalyticsData>().families.active;
+            let origin = |root| families.get(&root).and_then(|f| f.cell);
             for (line, pos, energy, age, body, genome, brain) in query.iter(world) {
                 let life = lives.entry(line.id).or_insert_with(|| {
                     parents.push(line.parent);
@@ -92,7 +102,8 @@ fn life_trial() {
                         max: energy.max,
                         birth_cost: energy.max * body.0.maternal_investment * 1.25,
                         start: energy.current,
-                        genome: swim.then(|| genome.0.clone()),
+                        genome: (swim || line.parent == 0).then(|| genome.0.clone()),
+                        cell: (line.parent == 0).then(|| origin(line.root)).flatten(),
                         brain: swim.then(|| brain.clone()),
                         eyes: body.0.eye_count.min(2),
                         ..default()
@@ -119,6 +130,28 @@ fn life_trial() {
         let world = app.world_mut();
         let mut query = world.query_filtered::<&Lineage, With<Creature>>();
         let roots: Vec<u64> = query.iter(world).map(|l| l.root).collect();
+        // Colonies: how many, their largest, and the energy they hold.
+        let mut held = BTreeMap::<u64, (u32, f32, u32)>::new();
+        let mut cells = world.query::<(&crate::microbes::Cell, &Energy)>();
+        let (mut count, mut deep) = (0, 0);
+        for (cell, energy) in cells.iter(world) {
+            count += 1;
+            deep = deep.max(cell.generation);
+            if cell.colony != 0 {
+                let c = held.entry(cell.colony).or_default();
+                *c = (c.0 + 1, c.1 + energy.current, c.2.max(cell.generation));
+            }
+        }
+        held.retain(|_, c| c.0 > 1);
+        let most = held.values().map(|c| c.0).max().unwrap_or(0);
+        let rich = |least: f32| held.values().filter(|c| c.1 >= least).count();
+        println!(
+            "colony,{seed},{minute},{count},{deep},{},{most},{},{},{}",
+            held.len(),
+            rich(60.0),
+            rich(100.0),
+            rich(150.0)
+        );
         println!(
             "minute,{seed},{minute},{},{},{},{},{}",
             roots.len(),
@@ -148,6 +181,23 @@ fn life_trial() {
             u8::from(l.alive)
         );
     }
+    // Animals that grew from cells: their fate, and how alike relatives are.
+    let first: Vec<_> = lives.values().filter(|l| l.cell.is_some()).collect();
+    for l in &first {
+        let (cell, generation) = l.cell.unwrap();
+        let (age, children, alive) = (l.age, l.children, u8::from(l.alive));
+        println!("origin,{seed},{cell},{generation},{age:.1},{children},{alive}");
+    }
+    let mut apart = [(0usize, 0usize); 2];
+    for (i, a) in first.iter().enumerate() {
+        for b in &first[..i] {
+            let (own, other) = (a.genome.as_ref().unwrap(), b.genome.as_ref().unwrap());
+            let sum = &mut apart[usize::from(a.cell.unwrap().0 != b.cell.unwrap().0)];
+            sum.0 += crate::genome::SpeciesId::genome_distance(own, other);
+            sum.1 += 1;
+        }
+    }
+    println!("apart,{seed},{apart:?}");
     // Meaningful only when nothing else is running.
     let mut spent: Vec<_> = app
         .world_mut()
@@ -175,7 +225,7 @@ fn life_trial() {
     let swims: Vec<_> = lives
         .par_iter()
         .filter_map(|(id, l)| {
-            let genome = l.genome.as_ref()?;
+            let genome = l.genome.as_ref().filter(|_| swim)?;
             let t = crate::jointed::SwimTrial::run(genome);
             let links = genome.body_links();
             let plan = genome.build_body_plan();

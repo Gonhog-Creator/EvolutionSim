@@ -72,7 +72,7 @@ Each step changes a law, never a result. Each gets a control and a measure fixed
 
 1. **PRED-1, hunting by physics.** Health follows from the flesh a body has. A mouth swallows what fits and otherwise tears off flesh by its own size and muscle. A lunge is priced on the same clock as the body. Then ask whether hunters persist, and whether prey gain speed, size or eyes against a world without hunting.
 2. **MICROBE-3, mouths and colonies.** The same gape decides which cells can be eaten. Repeat the colony trial with and without grazers, as the algae experiment did.
-3. **ORIGIN-1, animals from their cells.** A newcomer inherits what its cell or colony evolved, so there is a real line from cell to body. Also stops random newcomers from diluting what evolved.
+3. **ORIGIN-1, animals from their cells.** A newcomer inherits what its cell or colony evolved, so there is a real line from cell to body. Also stops random newcomers from diluting what evolved. Done on 27 December: [from cells to animals](../origins.md#from-cells-to-animals).
 4. **CELL-1, cells that take in cells.** Predators, and partners that stay, among the microbes.
 5. **Time.** Only then long runs. Selection cannot see an advantage much smaller than [one in the number of breeding animals](https://cellularevolution.asu.edu/wp-content/uploads/sites/15/2021/11/PopulationGenetics.pdf), so with about 50 animals anything below 1 or 2% is luck.
 

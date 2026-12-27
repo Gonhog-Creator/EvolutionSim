@@ -114,15 +114,24 @@ impl Journal {
         }
         self.events.push_back(item);
     }
-    pub(crate) fn founder(&mut self, line: Lineage, kind: MicrobeType, biome: Biome) {
+    pub(crate) fn founder(
+        &mut self,
+        line: Lineage,
+        kind: MicrobeType,
+        biome: Biome,
+        cell: Option<(u64, u32)>,
+    ) {
         let (seen, source) = match kind {
             MicrobeType::Photosynthetic => (&mut self.found_light, "photosynthetic"),
             MicrobeType::Nutrient => (&mut self.found_chemical, "nutrient-fed"),
         };
         if !*seen {
             *seen = true;
+            let from = cell.map_or(String::new(), |(family, generation)| {
+                format!(" It grew from generation {generation} of cell family #{family}.")
+            });
             self.pending.push((
-                format!("First recorded {source} founder in {}.", biome.name()),
+                format!("First recorded {source} founder in {}.{from}", biome.name()),
                 Some(line.root),
                 true,
             ));
@@ -306,7 +315,7 @@ mod tests {
         j.observe(&s, &f, 0);
         let l = f.founder(MicrobeType::Photosynthetic, Biome::OpenOcean, 1.);
         f.toggle(l.id);
-        j.founder(l, MicrobeType::Photosynthetic, Biome::OpenOcean);
+        j.founder(l, MicrobeType::Photosynthetic, Biome::OpenOcean, None);
         s.elapsed = 1.;
         j.observe(&s, &f, 1);
         assert_eq!(j.latest.unwrap().recoveries, 0);

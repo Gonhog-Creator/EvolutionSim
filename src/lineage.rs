@@ -32,6 +32,10 @@ pub struct Family {
     pub carrion: f64,
     #[serde(default)]
     pub prey: f64,
+    /// The cell family that the first member grew from, and how many times
+    /// that cell's line had divided.
+    #[serde(default)]
+    pub cell: Option<(u64, u32)>,
 }
 impl Family {
     /// Share of all food that this family tore from living animals.
@@ -69,6 +73,7 @@ impl Families {
                 food: 0.0,
                 carrion: 0.0,
                 prey: 0.0,
+                cell: None,
             },
         );
         Lineage {

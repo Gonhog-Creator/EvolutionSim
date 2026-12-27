@@ -18,7 +18,7 @@ use crate::currents::Currents;
 use crate::genome::{Genome, PlantGenome, PlantSpeciesId};
 use crate::jointed::{JointedBody, JointedWorld, Pose};
 use crate::lineage::Lineage;
-use crate::microbes::{Cell, LivingMicrobes, cell_bundle};
+use crate::microbes::{BodyGenes, Cell, LivingMicrobes, cell_bundle};
 use crate::neat::{BrainLevelUnlock, InnovationTracker, NeatSpeciation};
 use crate::plants::{self, BudTimer};
 use crate::sim::{MicrobeRespawnTimer, SupplementalFounding};
@@ -241,6 +241,9 @@ pub(crate) struct MicrobeRecord {
     /// Genes and memory of a living cell.
     #[serde(default)]
     cell: Option<Cell>,
+    /// Genes that an animal grown from this cell would have.
+    #[serde(default)]
+    body: Option<Vec<u8>>,
 }
 
 fn default_microbe_type() -> MicrobeType {
@@ -544,8 +547,13 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
         .collect();
     drop(buds_query);
 
-    let mut microbes_query =
-        world.query_filtered::<(&Position, &Velocity, &Energy, &MicrobeType, Option<&Cell>), With<Microbe>>();
+    let mut microbes_query = world.query_filtered::<(
+        &Position,
+        &Velocity,
+        &Energy,
+        &MicrobeType,
+        Option<(&Cell, &BodyGenes)>,
+    ), With<Microbe>>();
     let microbes: Vec<MicrobeRecord> = microbes_query
         .iter(world)
         .map(|(pos, vel, energy, microbe_type, cell)| MicrobeRecord {
@@ -555,7 +563,8 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
             vy: vel.0.y,
             energy: energy.current,
             microbe_type: *microbe_type,
-            cell: cell.copied(),
+            cell: cell.map(|c| *c.0),
+            body: cell.map(|c| c.1.0.to_bytes()),
         })
         .collect();
 
@@ -1086,7 +1095,8 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
                 MicrobeType::Photosynthetic => microbe_phototroph.clone(),
             };
             let vel = Vec2::new(rec.vx, rec.vy);
-            entity.insert(cell_bundle(cell, pos, vel, rec.energy, image));
+            let body = BodyGenes::from_save(rec.body.as_deref(), &cell);
+            entity.insert(cell_bundle(cell, body, pos, vel, rec.energy, image));
         }
     }
 
@@ -1314,7 +1324,13 @@ fn build_save_data(
         Option<&Inedible>,
     )>,
     microbe_query: &Query<
-        (&Position, &Velocity, &Energy, &MicrobeType, Option<&Cell>),
+        (
+            &Position,
+            &Velocity,
+            &Energy,
+            &MicrobeType,
+            Option<(&Cell, &BodyGenes)>,
+        ),
         With<Microbe>,
     >,
     spore_query: &Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
@@ -1463,7 +1479,8 @@ fn build_save_data(
             vy: vel.0.y,
             energy: energy.current,
             microbe_type: *microbe_type,
-            cell: cell.copied(),
+            cell: cell.map(|c| *c.0),
+            body: cell.map(|c| c.1.0.to_bytes()),
         })
         .collect();
 
@@ -1614,7 +1631,16 @@ fn autosave_system(
             Option<&FoodCluster>,
             Option<&Inedible>,
         )>,
-        Query<(&Position, &Velocity, &Energy, &MicrobeType, Option<&Cell>), With<Microbe>>,
+        Query<
+            (
+                &Position,
+                &Velocity,
+                &Energy,
+                &MicrobeType,
+                Option<(&Cell, &BodyGenes)>,
+            ),
+            With<Microbe>,
+        >,
         Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
         Query<Remains>,
     ),
@@ -1746,7 +1772,16 @@ fn handle_save_request(
             Option<&FoodCluster>,
             Option<&Inedible>,
         )>,
-        Query<(&Position, &Velocity, &Energy, &MicrobeType, Option<&Cell>), With<Microbe>>,
+        Query<
+            (
+                &Position,
+                &Velocity,
+                &Energy,
+                &MicrobeType,
+                Option<(&Cell, &BodyGenes)>,
+            ),
+            With<Microbe>,
+        >,
         Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
         Query<Remains>,
     ),
@@ -2249,7 +2284,8 @@ fn load_system(
                 MicrobeType::Photosynthetic => creature_textures.microbe_phototroph.clone(),
             };
             let vel = Vec2::new(rec.vx, rec.vy);
-            entity.insert(cell_bundle(cell, pos, vel, rec.energy, image));
+            let body = BodyGenes::from_save(rec.body.as_deref(), &cell);
+            entity.insert(cell_bundle(cell, body, pos, vel, rec.energy, image));
         }
     }
 
@@ -3413,6 +3449,7 @@ mod tests {
             energy: 30.0,
             microbe_type: MicrobeType::Nutrient,
             cell: None,
+            body: None,
         };
 
         let spore = SporeRecord {
@@ -3580,7 +3617,13 @@ mod tests {
             Option<&Inedible>,
         )>,
         microbes: Query<
-            (&Position, &Velocity, &Energy, &MicrobeType, Option<&Cell>),
+            (
+                &Position,
+                &Velocity,
+                &Energy,
+                &MicrobeType,
+                Option<(&Cell, &BodyGenes)>,
+            ),
             With<Microbe>,
         >,
         spores: Query<(&Spore, &SporeDispersal, &PlantSpecies, &Position, &Velocity)>,
@@ -3667,6 +3710,7 @@ mod tests {
             energy,
             microbe_type,
             cell: None,
+            body: None,
         };
         data.microbes = vec![
             source(-300.25, 35.5, MicrobeType::Nutrient),
@@ -4212,9 +4256,19 @@ mod tests {
         }
         let record = |world: &mut World| {
             let mut cells: Vec<_> = world
-                .query::<(&Cell, &Position, &Velocity, &Energy, &MicrobeType)>()
+                .query::<(
+                    &Cell,
+                    &Position,
+                    &Velocity,
+                    &Energy,
+                    &MicrobeType,
+                    &BodyGenes,
+                )>()
                 .iter(world)
-                .map(|(c, p, v, e, kind)| (*c, p.0.to_array(), v.0.to_array(), e.current, *kind))
+                .map(|(c, p, v, e, kind, body)| {
+                    let at = (p.0.to_array(), v.0.to_array());
+                    (*c, at, e.current, *kind, body.0.to_bytes())
+                })
                 .collect();
             cells.sort_by_key(|c| c.0.id);
             assert!(!cells.is_empty());

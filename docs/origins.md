@@ -92,7 +92,7 @@ The primary difference has a sign-test p of 0.00003. The population settled belo
 
 **In a full reef.** Three ten-minute seeds stayed populated with either kind of microbe, and new animals were still founded. Three seeds are too few to compare the two. Four more seeds of each kind ran for 40 minutes, and all eight stayed populated. Lineages that divide early did not stop animals from being founded: arrivals ended at 29, 0, 7 and 1, against 23, 10, 21 and 53 with simple microbes.
 
-**Limits.** An animal founded by a microbe still gets a random genome, so evolved microbes do not yet become evolved animals. Founding needs 30 energy, and lineages that divide early rarely hold that much. New random cells keep arriving in the game, with 30 energy each from outside the model. Light growth needs no nutrients. Dead cells leave nothing behind.
+**Limits.** In these runs an animal founded by a microbe still got random genes. [That has changed](#from-cells-to-animals). New random cells keep arriving in the game, with 30 energy each from outside the model. Light growth needs no nutrients. Dead cells leave nothing behind.
 
 ### Colonies
 
@@ -134,6 +134,29 @@ Cells in a colony may overlap, because only the distance to the mother is set at
 - **The glue gene still fell,** from 0.50 to 0.42. Predators make up for much of what attachment costs, not all of it. Colonies stay small.
 - **Few cells live by hunting.** About 1% put more into the mouth than into light or nutrients. Most eaters are omnivores.
 - **Whole oceans.** Six pairs of 20 minutes, seeds 801 to 806. Cells swallowed 139 to 241 others. Attachment did not rise, 38 attached cells against 49 in the median, which may be too short a time. All six had more animals, 125 against 82 in the median. Nobody predicted that, so it needs its own test.
+
+### From cells to animals
+
+**An animal inherits its genes from the cells it grows from.** Every heritable cell carries a full set of body genes that it never uses. They copy and mutate at each division, as rarely as the genes the cell does use. The animal takes them over whole, diet and number of body links included. Its family remembers which cell family it came from and after how many divisions.
+
+**Where cells can form colonies, only a colony becomes an animal.** All of its cells go into it. Together they must hold what a mother of that kind would give one of her young. Without colonies a single cell with 30 energy still can.
+
+Four seas, seeds 1101 to 1104, 20 minutes, every rule on. The bars were set before each arm ran. [Animals](../experiments/origins/founders.csv), [seas](../experiments/origins/oceans.csv).
+
+| | Lone cell, random genes | Lone cell, inherited | **Colony, inherited** | Bar |
+|---|---:|---:|---:|---:|
+| First animals that had young | 138 of 482, 28.6% | 117 of 563, 20.8% | **110 of 312, 35.3%** | 28.6%, met |
+| Divisions before the animal | 0.3 | 0.5 | **2.4** | 3, missed |
+| Gene bytes that differ, same cell family, of 32 | 28 | 3 to 9 | **6 to 8** | below strangers, met |
+| Gene bytes that differ, strangers | 28 to 29 | 29 | 29 | |
+| Animals after 5 minutes, mean | 68 | 56 | 32 | |
+| Animals after 20 minutes, mean | 191 | 312 | 228 | alive in 4 of 4, met |
+
+- **Inheriting alone made things worse.** The old rule picked a diet that suited the place. Inherited diets are blind, and animals that cannot take dissolved food mostly fail.
+- **Colonies helped, and the reason is open.** A colony gives more energy to start with, so its better record may be food and not descent.
+- **The line is still short.** Most cells that turned into animals under the old rule had never divided at all. Two divisions are a start and not a long history.
+- **The body genes are not tested in the cells.** They drift until an animal is born. What a colony does well does not yet shape the animal it becomes.
+- **The jump is still one step.** Real bodies came from colonies whose cells first took on different jobs. Ours do not divide their work.
 
 ## Acceptance experiments
 
