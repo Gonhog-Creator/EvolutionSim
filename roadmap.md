@@ -181,7 +181,7 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Rule.** `Plankton` in `plankton.rs` holds two amounts per tile, in units of nutrients: one lives on light, one on vent gas. They spread like nutrients, follow the currents and stay out of rock and air. Kept apart from `Tile`, which is copied whole for each step, so oceans without plankton pay nothing.
 - **Checked.** The total stays the same within a ten-thousandth over a minute, with and without currents. The water is the same to the bit with and without plankton. Both captures and the restores that bring back terrain keep it.
 - **Cost.** 55 to 68 µs a pass over the first sea, one pass in six ticks, so about 10 µs a tick (`drift_cost`).
-- **Looks.** Light life turns water green and gas life milky, renewed twice a second and never by the frame. Colours were judged on made-up amounts.
+- **Looks.** Light life turns water green and gas life milky, renewed twice a second and never by the frame. A tile is coloured halfway at 0.08 of the light kind and 0.25 of the gas kind, after amounts measured in real oceans.
 - **Not tested by hand.** Checked in pictures and tests.
 
 ```sh
