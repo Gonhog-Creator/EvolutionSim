@@ -185,6 +185,22 @@ fn life_trial() {
             }
         }
         held.retain(|_, c| c.0 > 1);
+        // What the water holds, and what has fed animals so far.
+        let (mut wet, mut food, mut air) = (0u32, 0.0, 0.0);
+        let grid = world.resource::<WorldGrid>();
+        for i in 0..grid.width * grid.height {
+            let tile = grid.tile(i % grid.width, i / grid.width);
+            if tile.kind.is_water() {
+                wet += 1;
+                food += f64::from(tile.nutrients);
+                air += f64::from(tile.oxygen);
+            }
+        }
+        println!(
+            "water,{seed},{minute},{:.4},{:.3}",
+            food / f64::from(wet),
+            air / f64::from(wet)
+        );
         let most = held.values().map(|c| c.0).max().unwrap_or(0);
         let rich = |least: f32| held.values().filter(|c| c.1 >= least).count();
         println!(

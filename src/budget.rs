@@ -22,6 +22,9 @@ pub struct RealEnergy {
     /// Water of the wrong temperature slows bodies and changes their upkeep.
     /// A rule of its own, because it leaves far fewer animals.
     pub warmth: bool,
+    /// Share of the food dissolved in water that animals can no longer take up.
+    /// Zero in older worlds, where they live on it like plants do.
+    pub barred: f32,
 }
 
 impl RealEnergy {
@@ -151,6 +154,14 @@ impl Budget<'_> {
     /// Whether the wrong warmth costs an animal.
     pub fn warmth(&self) -> bool {
         self.0.as_ref().is_some_and(|r| r.on && r.warmth)
+    }
+
+    /// Share of its old speed at which an animal takes up dissolved food. What
+    /// it leaves stays in the water for plants and cells.
+    pub fn dissolved(&self) -> f32 {
+        self.0.as_ref().map_or(1.0, |r| {
+            1.0 - if r.on { r.barred.clamp(0.0, 1.0) } else { 0.0 }
+        })
     }
 
     /// How fast an animal bites and how much of the bite it keeps, from its

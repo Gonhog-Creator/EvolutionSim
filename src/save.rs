@@ -4001,6 +4001,7 @@ mod tests {
         let energy = RealEnergy {
             on: true,
             warmth: true,
+            barred: 0.75,
         };
         world.insert_resource(energy);
         let mut body = JointedBody::new(&genome, 1.25);
@@ -4025,7 +4026,7 @@ mod tests {
         for (data, old) in [(&disk, false), (&memory, false), (&memory, true)] {
             let mut text = ron::to_string(data).unwrap();
             if old {
-                let rules = ",jointed:true,real_energy:(on:true,warmth:true)";
+                let rules = ",jointed:true,real_energy:(on:true,warmth:true,barred:0.75)";
                 assert!(text.contains(rules));
                 text = text.replace(rules, "");
                 let start = text.find(",pose:Some(").unwrap();

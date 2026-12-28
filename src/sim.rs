@@ -873,6 +873,7 @@ pub fn forage_system(
     all_creatures.clear();
     already_eating.clear();
 
+    let dissolved = budget.dissolved();
     'forager: for (
         creature_entity,
         pos,
@@ -1161,7 +1162,7 @@ pub fn forage_system(
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
         let tile = grid.tile_mut(tx, ty);
 
-        if tile.nutrients > 0.01 {
+        if tile.nutrients > 0.01 && dissolved > 0.0 {
             let nutrient_type = FoodType::Nutrient;
 
             let nutrient_outside_mask = phenotype.0.food_mask & nutrient_type.mask() == 0;
@@ -1190,7 +1191,8 @@ pub fn forage_system(
                         1.0
                     };
                     let [haste, kept] = budget.bite(efficiency, false);
-                    let sip = NUTRIENT_DRAIN * dt * phenotype.0.metabolism * haste * vigor;
+                    let sip =
+                        NUTRIENT_DRAIN * dt * phenotype.0.metabolism * haste * vigor * dissolved;
                     let consumed = sip.min(tile.nutrients);
                     let before = tile.nutrients;
                     tile.nutrients -= consumed;
@@ -5292,6 +5294,7 @@ pub(crate) mod tests {
             app.insert_resource(crate::budget::RealEnergy {
                 on: real,
                 warmth: true,
+                ..default()
             });
             comfort(&mut app, eater);
             let mut body = app.world_mut().get_mut::<CreaturePhenotype>(eater).unwrap();
@@ -5306,6 +5309,7 @@ pub(crate) mod tests {
             app.insert_resource(crate::budget::RealEnergy {
                 on: real,
                 warmth: true,
+                ..default()
             });
             comfort(&mut app, eater);
             let mut body = app.world_mut().get_mut::<CreaturePhenotype>(eater).unwrap();
@@ -5320,6 +5324,33 @@ pub(crate) mod tests {
             assert!(hot < cold && cold < 0.7 * ideal, "{hot} {cold} {ideal}");
             assert_eq!(eaten(false, 10.0), eaten(false, 0.0));
         }
+    }
+
+    /// What animals may not take up stays in the water, down to nothing eaten.
+    #[test]
+    fn barred_food_stays_in_the_water() {
+        let taken = |barred: f32| {
+            let (mut app, eater) = forage_setup(false, 1.0, 20.0, FOOD_NUTRIENT, 5.0);
+            app.insert_resource(crate::budget::RealEnergy {
+                on: true,
+                barred,
+                ..default()
+            });
+            step(&mut app, 1);
+            let gained = app.world().get::<Energy>(eater).unwrap().current - 20.0;
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (x, y) = grid.world_to_tile(Vec2::ZERO, 2400.0, 2400.0);
+            [5.0 - grid.tile_mut(x, y).nutrients, gained]
+        };
+        let [all, half, none] = [0.0, 0.5, 1.0].map(taken);
+        for (all, half) in all.into_iter().zip(half) {
+            assert!(all > 0.0 && (half / all - 0.5).abs() < 0.01, "{half} {all}");
+        }
+        // It still pays for living, a little.
+        assert!(
+            none[0] == 0.0 && (-0.001..=0.0).contains(&none[1]),
+            "{none:?}"
+        );
     }
 
     /// A mouth at the tail of a long body eats the tail, and only the tail.

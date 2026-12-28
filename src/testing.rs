@@ -142,6 +142,8 @@ pub fn generated_ocean(seed: u64) -> App {
         .insert_resource(crate::budget::RealEnergy {
             on: on("ENERGY"),
             warmth: on("WARMTH"),
+            // DISSOLVED=0.25 leaves animals a quarter of the dissolved food.
+            barred: std::env::var("DISSOLVED").map_or(0.0, |v| 1.0 - v.parse::<f32>().unwrap()),
         })
         .insert_resource({
             let mut living = crate::microbes::LivingMicrobes::new(on("MICROBES"));
@@ -193,9 +195,12 @@ pub fn generated_ocean(seed: u64) -> App {
     app.world_mut()
         .run_system_once(crate::sim::spawn_initial_microbes)
         .unwrap();
-    app.world_mut()
-        .run_system_once(crate::plants::spawn_plants)
-        .unwrap();
+    // BARE=1 starts without plants, as a sea did before there were any.
+    if !on("BARE") {
+        app.world_mut()
+            .run_system_once(crate::plants::spawn_plants)
+            .unwrap();
+    }
     app.update();
     let tick = app.world().resource::<Time<Fixed>>().timestep();
     app.insert_resource(TimeUpdateStrategy::ManualDuration(tick));

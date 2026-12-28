@@ -10,6 +10,7 @@ Evidence behind the rules of EvolutionSim: what a source says, whether we read i
 | [Ecology and evolution notes](ecology-and-evolution.md) | Foraging, reserves, offspring size, competition and digital evolution |
 | [Stroke limits](stroke-limits.md) | How far one stroke moves the jointed swimmer, compared with a worm and with fish |
 | [Locomotion](locomotion.md) | Swimming from single cells to fish, and the numbers behind the jointed stroke and its price |
+| [Who feeds the ocean](food-chain.md) | What animals really live on, and oceans with less dissolved food or no plants |
 | [Energetics](energetics.md) | What bodies, meals and corpses may hold, and what is still not physical |
 | [Our ocean beside the history of life](history-of-life.md) | What complex cells, many-celled bodies and the Cambrian needed, and what is failing here |
 | [Hunting by physics](hunting.md) | Mouths, bites, flesh and lunges, and what they did to the ocean |

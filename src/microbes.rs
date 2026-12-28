@@ -1390,6 +1390,7 @@ mod tests {
             app.insert_resource(crate::budget::RealEnergy {
                 on: real,
                 warmth: true,
+                ..default()
             });
             let cell = put(&mut app, 1, Vec2::ZERO, 30.0, genes(0, 255, 0, 0));
             let world = app.world_mut();

@@ -548,6 +548,7 @@ fn draw_survey(
                     *energy = crate::budget::RealEnergy {
                         on: survey.real_energy,
                         warmth: survey.real_energy && survey.warmth,
+                        ..default()
                     };
                     *currents = crate::currents::Currents::new(survey.currents)
                         .with_tide(survey.currents && survey.tide);

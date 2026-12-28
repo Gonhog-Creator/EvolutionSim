@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/cell-warmth` | BREATH-1 and TEMP-1, animals and cells pay for bad water. Next: a wide range of cell sizes | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/food-chain` | FOOD-1, animals live on living food. Then oceans that start with cells only | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/fern-glow` | LOOK, plants that hold on to rock and light their caves | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -81,6 +81,13 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**28 December 2026, oceans with less dissolved food (FOOD-1).**
+
+- **Asked.** Should an ocean be full of plants before life begins? No, but [plants feed almost nobody](docs/research/food-chain.md#an-ocean-without-plants). Animals drink three quarters of their food straight from the water, which only sponges do in nature.
+- **Changed.** A rule sets how much dissolved food animals may take up. Off by default, no menu entry yet, no cost in speed.
+- **Result.** [With none left](docs/research/food-chain.md#less-dissolved-food) a third of the animals remain, and only because cells keep growing into new ones. Living food is spread too thin, and more cells do not mend it.
+- **Next.** Living food dense enough to live on, then oceans that start with cells only.
 
 **27 December 2026, the wrong temperature costs an animal (TEMP-1).**
 
