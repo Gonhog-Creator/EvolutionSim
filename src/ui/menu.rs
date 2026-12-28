@@ -326,6 +326,7 @@ pub struct Survey {
     colonies: bool,
     engulfing: bool,
     sizes: bool,
+    rooting: bool,
     layer: usize,
     preview: Option<(
         Map,
@@ -353,6 +354,7 @@ impl Default for Survey {
             colonies: true,
             engulfing: true,
             sizes: false,
+            rooting: false,
             layer: 0,
             preview: None,
         }
@@ -529,6 +531,11 @@ fn draw_survey(
                     egui::Checkbox::new(&mut survey.sizes, "Cells of many sizes (trial)"),
                 )
                 .on_hover_text("Cells can evolve from tiny to large. Small ones feed better for their size, and large ones swim faster. Up to three times as many cells, so it runs slower.");
+                ui.add_enabled(
+                    survey.microbes && survey.colonies,
+                    egui::Checkbox::new(&mut survey.rooting, "Life starts with cells (trial)"),
+                )
+                .on_hover_text("The ocean begins without plants. Colonies that live on light can hold on to rock and grow into them. Colonies that eat become animals.");
                 });
                 ui.add_space(20.);
                 ui.label("Hover over the survey to inspect a tile. The world starts paused.");
@@ -564,6 +571,7 @@ fn draw_survey(
                     living.colonies = survey.microbes && survey.colonies;
                     living.engulfing = survey.microbes && survey.engulfing;
                     living.sizes = survey.microbes && survey.sizes;
+                    living.rooting = living.colonies && survey.rooting;
                     next.set(AppState::InGame);
                 }
                 if ui.button("Back to home").clicked() {

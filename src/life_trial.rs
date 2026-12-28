@@ -182,6 +182,9 @@ fn life_trial() {
         {
             *plants.entry(format!("{species:?}")).or_default() += 1;
         }
+        let rooted = world.resource::<crate::microbes::LivingMicrobes>().rooted;
+        let standing: u32 = plants.values().sum();
+        println!("rooted,{seed},{minute},{rooted},{standing}");
         for (species, n) in &plants {
             println!("plants,{seed},{minute},{species},{n}");
         }

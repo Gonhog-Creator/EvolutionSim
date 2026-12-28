@@ -24,6 +24,7 @@
 //! Random numbers come from the world seed, the cell's ID and its age, never
 //! from `SimRng`. A cell's luck is then independent of entity order, and a
 //! loaded ocean continues exactly.
+use crate::genome::{PG_CHEMO_EFFICIENCY, PG_PHOTO_EFFICIENCY, PlantGenome};
 use crate::{
     analytics::AnalyticsData,
     components::*,
@@ -165,6 +166,12 @@ pub struct LivingMicrobes {
     /// pay changes with size. No ocean in the menu uses this yet.
     #[serde(default)]
     pub sizes: bool,
+    /// The ocean starts without plants, and colonies can grow into them.
+    #[serde(default)]
+    pub rooting: bool,
+    /// Colonies that took root.
+    #[serde(default)]
+    pub rooted: u64,
     next_id: u64,
     seed: u64,
     pub arrivals: u64,
@@ -282,6 +289,10 @@ impl LivingMicrobes {
             enabled,
             ..default()
         }
+    }
+
+    pub(crate) fn seed(&self) -> u64 {
+        self.seed
     }
 
     fn expressed(&self, cell: &Cell) -> Build {
@@ -509,6 +520,13 @@ impl Genes {
         }
     }
 
+    /// Whether light and vent gas feed most of this cell, not matter that
+    /// others made.
+    pub fn makes_food(&self) -> bool {
+        let made = u32::from(self.light) + u32::from(self.vent);
+        made > u32::from(self.uptake) + u32::from(self.mouth)
+    }
+
     pub fn kind(&self) -> MicrobeType {
         if self.light >= self.uptake.max(self.vent) {
             MicrobeType::Photosynthetic
@@ -566,17 +584,19 @@ impl Cell {
     }
 }
 
-/// Genes for the body of an animal, carried by a cell. It uses only one of
-/// them itself: the temperature it is made for.
+/// Genes for the body of an animal and for that of a plant, carried by a cell.
+/// It uses only one of them itself: the temperature it is made for.
 /// They copy and mutate at each division like the cell's own. An animal that
-/// grows from the cell inherits them, so animals descend from their cells.
+/// grows from the cell inherits them, so animals descend from their cells, and
+/// plants do as well under `LivingMicrobes::rooting`.
 #[derive(Component, Debug, Clone)]
-pub struct BodyGenes(pub Genome);
+pub struct BodyGenes(pub Genome, pub PlantGenome);
 
 impl BodyGenes {
     /// The first of its family.
     pub(crate) fn first(luck: u64) -> Self {
-        Self(Genome::from_rng(&mut ChaCha8Rng::seed_from_u64(luck)))
+        let mut rng = ChaCha8Rng::seed_from_u64(luck);
+        Self(Genome::from_rng(&mut rng), PlantGenome::from_rng(&mut rng))
     }
 
     fn mutated(&self, rng: &mut ChaCha8Rng, jointed: bool) -> Self {
@@ -591,27 +611,50 @@ impl BodyGenes {
         if jointed {
             genome.mutate_links(rng, params);
         }
-        Self(genome)
+        Self(genome, self.1.clone())
+    }
+
+    /// The plant genes have dice of their own, so they change nothing else.
+    fn with_plant_changed(mut self, luck: u64) -> Self {
+        let mut rng = ChaCha8Rng::seed_from_u64(luck);
+        self.1 = self.1.mutate(&mut rng, 8.0, MUTATION);
+        self
+    }
+
+    /// The plant that a colony with these cells grows into. It keeps their
+    /// machinery for light, and for vent gas where cells have any.
+    pub(crate) fn plant(&self, cell: &Genes, chemistry: bool) -> PlantGenome {
+        let mut plant = self.1.clone();
+        plant.bytes[PG_PHOTO_EFFICIENCY] = cell.light;
+        if chemistry {
+            plant.bytes[PG_CHEMO_EFFICIENCY] = cell.vent;
+        }
+        plant
     }
 
     /// A cell whose body genes were damaged gets those of a new family.
-    pub(crate) fn from_save(bytes: Option<&[u8]>, cell: &Cell) -> Self {
-        bytes
-            .and_then(Genome::from_bytes)
-            .map_or_else(|| Self::first(pulse_rank(cell.id)), Self)
+    pub(crate) fn from_save(body: Option<&[u8]>, plant: Option<Vec<u8>>, cell: &Cell) -> Self {
+        let mut genes = Self::first(pulse_rank(cell.id));
+        if let Some(body) = body.and_then(Genome::from_bytes) {
+            genes.0 = body;
+        }
+        if let Some(bytes) = plant.filter(|p| p.len() == genes.1.bytes.len()) {
+            genes.1 = PlantGenome { bytes };
+        }
+        genes
     }
 }
 
 /// Numbers in [0, 1) fixed by a seed, a cell and a moment.
-struct Luck(u64);
+pub(crate) struct Luck(u64);
 
 impl Luck {
-    fn new(seed: u64, id: u64, age: u32, salt: u64) -> Self {
+    pub(crate) fn new(seed: u64, id: u64, age: u32, salt: u64) -> Self {
         let place = pulse_rank(seed ^ pulse_rank(id.wrapping_mul(0x9e37_79b9_7f4a_7c15)));
         Self(pulse_rank(place ^ (u64::from(age) << 8) ^ salt))
     }
 
-    fn next(&mut self) -> f32 {
+    pub(crate) fn next(&mut self) -> f32 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         (pulse_rank(self.0) >> 40) as f32 / (1u64 << 24) as f32
     }
@@ -621,6 +664,8 @@ const STEP: u64 = 1;
 const BIRTH: u64 = 2;
 const SPLIT: u64 = 3;
 const BODY: u64 = 6;
+const PLANT: u64 = 7;
+pub(crate) const ROOT: u64 = 8;
 
 /// What size does to a cell, each as a multiple of a cell of `MIDDLE` energy.
 /// Energy stands for volume.
@@ -1045,8 +1090,12 @@ pub(crate) fn living_microbe_system(
         };
         // Both halves are new cells. The one that keeps the ID also mutates.
         let mut rng = ChaCha8Rng::seed_from_u64(pulse_rank(rank ^ BODY));
-        let daughter_body = body.mutated(&mut rng, jointed);
-        *body = body.mutated(&mut rng, jointed);
+        let daughter_body = body
+            .mutated(&mut rng, jointed)
+            .with_plant_changed(pulse_rank(rank ^ PLANT));
+        *body = body
+            .mutated(&mut rng, jointed)
+            .with_plant_changed(pulse_rank(!rank ^ PLANT));
         cell.genes = cell.genes.mutated(&mut luck, &rule);
         cell.generation += 1;
         *kind = cell.genes.kind();
@@ -1240,13 +1289,13 @@ pub(crate) fn engulf_system(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::world::flags;
 
     const DT: f32 = 1.0 / 60.0;
 
-    fn genes(light: u8, uptake: u8, motor: u8, sense: u8) -> Genes {
+    pub(crate) fn genes(light: u8, uptake: u8, motor: u8, sense: u8) -> Genes {
         Genes {
             light,
             uptake,
@@ -1263,7 +1312,7 @@ mod tests {
     }
 
     /// A square of open, dark, empty water with rows of air above it.
-    fn chamber(side: usize, seed: u64) -> App {
+    pub(crate) fn chamber(side: usize, seed: u64) -> App {
         let mut settings = Settings::default();
         settings.simulation.seed = seed;
         settings.simulation.world_tiles_width = side;
@@ -1296,7 +1345,7 @@ mod tests {
         app
     }
 
-    fn put(app: &mut App, id: u64, pos: Vec2, energy: f32, genes: Genes) -> Entity {
+    pub(crate) fn put(app: &mut App, id: u64, pos: Vec2, energy: f32, genes: Genes) -> Entity {
         app.world_mut().resource_mut::<LivingMicrobes>().next_id = 1_000_000;
         let cell = Cell {
             id,

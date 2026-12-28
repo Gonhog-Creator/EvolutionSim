@@ -183,12 +183,17 @@ pub(crate) fn means(
 }
 
 /// The best a plant can do in a tile.
-fn livelihood(p: &crate::genome::PlantPhenotype, grid: &WorldGrid, x: usize, y: usize) -> f32 {
+pub(crate) fn livelihood(
+    p: &crate::genome::PlantPhenotype,
+    grid: &WorldGrid,
+    x: usize,
+    y: usize,
+) -> f32 {
     means(p, grid, x, y).iter().sum()
 }
 
 /// Least livelihood that keeps a plant alive.
-const LEAST_LIVELIHOOD: f32 = 0.03;
+pub(crate) const LEAST_LIVELIHOOD: f32 = 0.03;
 /// How long a sprout lives on its reserve, in seconds.
 const RESERVE: f32 = 60.;
 /// Seconds between looks at whether a plant starves.
@@ -518,11 +523,13 @@ pub(crate) fn spawn_plants(
     food_textures: Res<FoodTextures>,
     loaded: Res<crate::save::LoadedFromSave>,
     test_mode: Res<TestScenarioMode>,
+    cells: Option<Res<crate::microbes::LivingMicrobes>>,
     rng: Option<ResMut<crate::sim::SimRng>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
 ) {
-    if loaded.0 {
+    // Where colonies can take root, plants have to come from them.
+    if loaded.0 || cells.is_some_and(|c| c.enabled && c.rooting) {
         return;
     }
     // Use SimRng if available, otherwise use fallback StdRng seeded from simulation seed

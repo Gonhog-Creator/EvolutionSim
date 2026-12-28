@@ -244,6 +244,9 @@ pub(crate) struct MicrobeRecord {
     /// Genes that an animal grown from this cell would have.
     #[serde(default)]
     body: Option<Vec<u8>>,
+    /// Genes that a plant grown from this cell would have.
+    #[serde(default)]
+    plant: Option<Vec<u8>>,
 }
 
 fn default_microbe_type() -> MicrobeType {
@@ -568,6 +571,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
             microbe_type: *microbe_type,
             cell: cell.map(|c| *c.0),
             body: cell.map(|c| c.1.0.to_bytes()),
+            plant: cell.map(|c| c.1.1.bytes.clone()),
         })
         .collect();
 
@@ -1099,7 +1103,7 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
                 MicrobeType::Photosynthetic => microbe_phototroph.clone(),
             };
             let vel = Vec2::new(rec.vx, rec.vy);
-            let body = BodyGenes::from_save(rec.body.as_deref(), &cell);
+            let body = BodyGenes::from_save(rec.body.as_deref(), rec.plant.clone(), &cell);
             entity.insert(cell_bundle(cell, body, pos, vel, rec.energy, image));
         }
     }
@@ -1485,6 +1489,7 @@ fn build_save_data(
             microbe_type: *microbe_type,
             cell: cell.map(|c| *c.0),
             body: cell.map(|c| c.1.0.to_bytes()),
+            plant: cell.map(|c| c.1.1.bytes.clone()),
         })
         .collect();
 
@@ -2290,7 +2295,7 @@ fn load_system(
                 MicrobeType::Photosynthetic => creature_textures.microbe_phototroph.clone(),
             };
             let vel = Vec2::new(rec.vx, rec.vy);
-            let body = BodyGenes::from_save(rec.body.as_deref(), &cell);
+            let body = BodyGenes::from_save(rec.body.as_deref(), rec.plant.clone(), &cell);
             entity.insert(cell_bundle(cell, body, pos, vel, rec.energy, image));
         }
     }
@@ -3457,6 +3462,7 @@ mod tests {
             microbe_type: MicrobeType::Nutrient,
             cell: None,
             body: None,
+            plant: None,
         };
 
         let spore = SporeRecord {
@@ -3719,6 +3725,7 @@ mod tests {
             microbe_type,
             cell: None,
             body: None,
+            plant: None,
         };
         data.microbes = vec![
             source(-300.25, 35.5, MicrobeType::Nutrient),
@@ -4294,7 +4301,8 @@ mod tests {
                 .iter(world)
                 .map(|(c, p, v, e, kind, body)| {
                     let at = (p.0.to_array(), v.0.to_array());
-                    (*c, at, e.current, *kind, body.0.to_bytes())
+                    let genes = (body.0.to_bytes(), body.1.bytes.clone());
+                    (*c, at, e.current, *kind, genes)
                 })
                 .collect();
             cells.sort_by_key(|c| c.0.id);

@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/plankton` | FOOD-2, plankton as food, also in `plankton.rs`. Then oceans that start with cells only | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/first-plants` | FOOD-3, oceans that start with cells only, also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/plankton-looks` | FOOD-1, plankton that drifts and colours the water. Growth and grazing are the other agent's | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -82,13 +82,21 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**28 December 2026, oceans that start with cells (FOOD-3).**
+
+- **Why.** The owner asked whether a sea should be full of plants before life begins. It should not.
+- **Changed.** As a rule of its own, no plant is placed, and [a colony that makes its food beside rock can become one](docs/research/food-chain.md#oceans-that-start-with-cells). Cells carry plant genes unused, as they do animal genes. Colonies that eat become animals.
+- **Result.** Colonies took root in 8 of 8 new oceans. Once newcomers were stopped, plants grew in number in only 3, where 6 were expected, and died out in 3.
+- **Speed.** Only cells of colonies are looked at, and rock and room only for the few whose turn it is.
+- **Next.** Plants that hold on: spores mostly land beside their parent or on no rock at all. Then whether speed evolves now that it brings food.
+
 **28 December 2026, plankton too small to draw (FOOD-2).**
 
 - **Why.** 500 cells are too few to stand for the small life of a sea, and drawing more is out of reach. So [an amount per tile](docs/research/food-chain.md#plankton) grows from light or vent gas and nutrients, drifts, and is strained by mouths. The water and visuals agent wrote the drift, the saving and the colours.
 - **Result.** Eight new oceans without dissolved food. Plankton is a third of what animals eat, but [they are not proven to do better by it](docs/research/food-chain.md#do-animals-gain-by-it): more animals in 3 of 8, where 7 were expected. They lasted 20 minutes without newcomers in all oceans, with and without plankton.
 - **Fault found.** Animals smelled dissolved food that they could not take up. Now they do not.
 - **Speed.** 43 µs a tick with it, nothing without.
-- **Next.** Oceans that start with cells and plankton only. Then whether speed evolves now that it brings food.
+- **Next.** Oceans that start with cells and plankton only, see FOOD-3.
 
 **28 December 2026, oceans with less dissolved food (FOOD-1).**
 

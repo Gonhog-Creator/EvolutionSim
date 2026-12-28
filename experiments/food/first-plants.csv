@@ -1,0 +1,193 @@
+arm,seed,minute,animals,colonies_rooted,plants
+plankton closed at 20,2301,5,14,1,1
+plankton closed at 20,2301,10,26,2,1
+plankton closed at 20,2301,15,51,2,0
+plankton closed at 20,2301,20,78,2,0
+plankton closed at 20,2301,25,77,2,0
+plankton closed at 20,2301,30,53,2,0
+plankton closed at 20,2301,35,52,2,0
+plankton closed at 20,2301,40,64,2,0
+plankton closed at 20,2302,5,15,0,0
+plankton closed at 20,2302,10,40,1,1
+plankton closed at 20,2302,15,45,1,1
+plankton closed at 20,2302,20,46,1,1
+plankton closed at 20,2302,25,33,1,0
+plankton closed at 20,2302,30,57,1,0
+plankton closed at 20,2302,35,98,1,0
+plankton closed at 20,2302,40,111,1,0
+plankton closed at 20,2303,5,17,0,0
+plankton closed at 20,2303,10,32,1,2
+plankton closed at 20,2303,15,41,2,1
+plankton closed at 20,2303,20,49,3,6
+plankton closed at 20,2303,25,62,3,5
+plankton closed at 20,2303,30,91,3,6
+plankton closed at 20,2303,35,100,3,6
+plankton closed at 20,2303,40,118,3,2
+plankton closed at 20,2304,5,23,1,1
+plankton closed at 20,2304,10,39,1,4
+plankton closed at 20,2304,15,46,1,5
+plankton closed at 20,2304,20,44,1,2
+plankton closed at 20,2304,25,55,1,5
+plankton closed at 20,2304,30,70,1,9
+plankton closed at 20,2304,35,85,1,8
+plankton closed at 20,2304,40,80,1,11
+plankton closed at 20,2305,5,12,1,2
+plankton closed at 20,2305,10,21,1,2
+plankton closed at 20,2305,15,36,5,7
+plankton closed at 20,2305,20,45,14,21
+plankton closed at 20,2305,25,57,14,20
+plankton closed at 20,2305,30,97,14,11
+plankton closed at 20,2305,35,154,14,8
+plankton closed at 20,2305,40,159,14,8
+plankton closed at 20,2306,5,19,0,0
+plankton closed at 20,2306,10,27,0,0
+plankton closed at 20,2306,15,52,2,3
+plankton closed at 20,2306,20,63,4,7
+plankton closed at 20,2306,25,37,4,10
+plankton closed at 20,2306,30,23,4,10
+plankton closed at 20,2306,35,25,4,17
+plankton closed at 20,2306,40,17,4,21
+plankton closed at 20,2307,5,18,1,2
+plankton closed at 20,2307,10,34,3,4
+plankton closed at 20,2307,15,38,3,4
+plankton closed at 20,2307,20,41,3,4
+plankton closed at 20,2307,25,54,3,5
+plankton closed at 20,2307,30,33,3,6
+plankton closed at 20,2307,35,27,3,7
+plankton closed at 20,2307,40,37,3,5
+plankton closed at 20,2308,5,18,0,0
+plankton closed at 20,2308,10,35,0,0
+plankton closed at 20,2308,15,44,1,1
+plankton closed at 20,2308,20,32,1,2
+plankton closed at 20,2308,25,35,1,0
+plankton closed at 20,2308,30,49,1,0
+plankton closed at 20,2308,35,46,1,0
+plankton closed at 20,2308,40,50,1,0
+plankton open,2301,5,14,1,1
+plankton open,2301,10,26,2,1
+plankton open,2301,15,51,2,0
+plankton open,2301,20,78,2,0
+plankton open,2301,25,82,2,0
+plankton open,2301,30,59,2,0
+plankton open,2301,35,68,2,0
+plankton open,2301,40,86,2,0
+plankton open,2302,5,15,0,0
+plankton open,2302,10,40,1,1
+plankton open,2302,15,45,1,1
+plankton open,2302,20,46,1,1
+plankton open,2302,25,54,1,3
+plankton open,2302,30,69,2,4
+plankton open,2302,35,55,2,2
+plankton open,2302,40,60,3,2
+plankton open,2303,5,17,0,0
+plankton open,2303,10,32,1,2
+plankton open,2303,15,41,2,1
+plankton open,2303,20,49,3,6
+plankton open,2303,25,85,4,5
+plankton open,2303,30,138,4,3
+plankton open,2303,35,124,4,3
+plankton open,2303,40,104,4,3
+plankton open,2304,5,23,1,1
+plankton open,2304,10,39,1,4
+plankton open,2304,15,46,1,5
+plankton open,2304,20,44,1,2
+plankton open,2304,25,85,1,5
+plankton open,2304,30,98,1,6
+plankton open,2304,35,94,1,10
+plankton open,2304,40,125,1,9
+plankton open,2305,5,12,1,2
+plankton open,2305,10,21,1,2
+plankton open,2305,15,36,5,7
+plankton open,2305,20,45,14,21
+plankton open,2305,25,74,14,19
+plankton open,2305,30,80,19,18
+plankton open,2305,35,80,24,19
+plankton open,2305,40,89,30,21
+plankton open,2306,5,19,0,0
+plankton open,2306,10,27,0,0
+plankton open,2306,15,52,2,3
+plankton open,2306,20,63,4,7
+plankton open,2306,25,48,4,8
+plankton open,2306,30,53,4,12
+plankton open,2306,35,59,5,20
+plankton open,2306,40,64,5,26
+plankton open,2307,5,18,1,2
+plankton open,2307,10,34,3,4
+plankton open,2307,15,38,3,4
+plankton open,2307,20,41,3,4
+plankton open,2307,25,32,4,4
+plankton open,2307,30,19,4,4
+plankton open,2307,35,17,4,6
+plankton open,2307,40,15,4,6
+plankton open,2308,5,18,0,0
+plankton open,2308,10,35,0,0
+plankton open,2308,15,44,1,1
+plankton open,2308,20,32,1,2
+plankton open,2308,25,46,1,0
+plankton open,2308,30,51,1,0
+plankton open,2308,35,56,1,0
+plankton open,2308,40,63,1,0
+dissolved food closed at 20,2301,5,88,0,0
+dissolved food closed at 20,2301,10,333,1,1
+dissolved food closed at 20,2301,15,300,1,2
+dissolved food closed at 20,2301,20,277,1,2
+dissolved food closed at 20,2301,25,317,1,0
+dissolved food closed at 20,2301,30,319,1,0
+dissolved food closed at 20,2301,35,345,1,0
+dissolved food closed at 20,2301,40,346,1,0
+dissolved food closed at 20,2302,5,20,1,5
+dissolved food closed at 20,2302,10,64,2,12
+dissolved food closed at 20,2302,15,83,3,16
+dissolved food closed at 20,2302,20,78,3,15
+dissolved food closed at 20,2302,25,113,3,18
+dissolved food closed at 20,2302,30,169,3,19
+dissolved food closed at 20,2302,35,187,3,26
+dissolved food closed at 20,2302,40,219,3,25
+dissolved food closed at 20,2303,5,37,0,0
+dissolved food closed at 20,2303,10,102,1,3
+dissolved food closed at 20,2303,15,107,1,3
+dissolved food closed at 20,2303,20,108,2,1
+dissolved food closed at 20,2303,25,110,2,0
+dissolved food closed at 20,2303,30,139,2,0
+dissolved food closed at 20,2303,35,138,2,0
+dissolved food closed at 20,2303,40,144,2,0
+dissolved food closed at 20,2304,5,42,1,5
+dissolved food closed at 20,2304,10,135,1,5
+dissolved food closed at 20,2304,15,237,1,3
+dissolved food closed at 20,2304,20,187,1,4
+dissolved food closed at 20,2304,25,141,1,4
+dissolved food closed at 20,2304,30,137,1,7
+dissolved food closed at 20,2304,35,166,1,7
+dissolved food closed at 20,2304,40,171,1,6
+dissolved food closed at 20,2305,5,31,1,5
+dissolved food closed at 20,2305,10,87,1,6
+dissolved food closed at 20,2305,15,154,3,13
+dissolved food closed at 20,2305,20,162,4,11
+dissolved food closed at 20,2305,25,147,4,9
+dissolved food closed at 20,2305,30,200,4,13
+dissolved food closed at 20,2305,35,338,4,12
+dissolved food closed at 20,2305,40,347,4,8
+dissolved food closed at 20,2306,5,43,0,0
+dissolved food closed at 20,2306,10,267,0,0
+dissolved food closed at 20,2306,15,365,1,1
+dissolved food closed at 20,2306,20,469,1,1
+dissolved food closed at 20,2306,25,500,1,1
+dissolved food closed at 20,2306,30,499,1,0
+dissolved food closed at 20,2306,35,500,1,0
+dissolved food closed at 20,2306,40,500,1,0
+dissolved food closed at 20,2307,5,38,2,4
+dissolved food closed at 20,2307,10,118,3,4
+dissolved food closed at 20,2307,15,229,3,3
+dissolved food closed at 20,2307,20,264,3,0
+dissolved food closed at 20,2307,25,217,3,0
+dissolved food closed at 20,2307,30,248,3,0
+dissolved food closed at 20,2307,35,262,3,0
+dissolved food closed at 20,2307,40,276,3,0
+dissolved food closed at 20,2308,5,33,0,0
+dissolved food closed at 20,2308,10,125,0,0
+dissolved food closed at 20,2308,15,160,0,0
+dissolved food closed at 20,2308,20,137,0,0
+dissolved food closed at 20,2308,25,166,0,0
+dissolved food closed at 20,2308,30,159,0,0
+dissolved food closed at 20,2308,35,176,0,0
+dissolved food closed at 20,2308,40,240,0,0

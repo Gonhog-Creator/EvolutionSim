@@ -153,6 +153,7 @@ pub fn generated_ocean(seed: u64) -> App {
             living.colonies = on("COLONIES");
             living.engulfing = on("ENGULF");
             living.sizes = on("SIZES");
+            living.rooting = on("ROOTS");
             living
         })
         .insert_resource(FoodTextures {

@@ -993,7 +993,6 @@ impl PlantSpeciesId {
 }
 
 impl PlantGenome {
-    #[cfg(test)]
     pub fn from_rng(rng: &mut impl RngExt) -> Self {
         let mut bytes = vec![0u8; 40];
         for b in bytes.iter_mut() {

@@ -148,7 +148,7 @@ const FEEDING_CURRENT: f32 = 7.5;
 /// Brownian motion strength for microbe drift (pixels/sec).
 const MICROBE_DRIFT: f32 = 8.0;
 /// Chance per second for a well-fed microbe to evolve into a creature when population is low.
-const MICROBE_EVOLUTION_RATE: f32 = 0.05;
+pub(crate) const MICROBE_EVOLUTION_RATE: f32 = 0.05;
 /// Population threshold below which microbe evolution can occur (per biome).
 const EVOLUTION_POP_THRESHOLD: usize = 20;
 /// Fraction of nutrient tiles that get new microbes each second when total population is low.
@@ -425,6 +425,7 @@ impl Plugin for SimulationPlugin {
                             crate::microbes::attach_cells,
                             crate::microbes::living_microbe_system,
                             crate::microbes::engulf_system,
+                            crate::rooting::rooting_system,
                             microbe_system,
                             crate::plankton::plankton_system,
                         )
@@ -2223,6 +2224,7 @@ pub fn microbe_system(
     };
 
     let by_colony = env.living.as_ref().is_some_and(|l| l.colonies);
+    let rooting = env.living.as_ref().is_some_and(|l| l.rooting);
     for (entity, microbe_type, mut pos, mut vel, mut energy, cell, _) in query.iter_mut() {
         let living = cell.is_some();
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
@@ -2333,7 +2335,8 @@ pub fn microbe_system(
         // Whether this colony holds enough is worked out below, for the few
         // whose turn it is.
         let ready = match cell.filter(|_| by_colony) {
-            Some(cell) => cell.colony != 0,
+            // Where colonies can take root, those that make food become plants.
+            Some(cell) => cell.colony != 0 && !(rooting && cell.genes.makes_food()),
             None => energy.current >= MICROBE_MAX_ENERGY * 0.5,
         };
         // If the world is nearly empty, microbes evolve much faster so life always bootstraps.

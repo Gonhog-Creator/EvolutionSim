@@ -233,7 +233,7 @@ Eight chambers of an hour with mouths and colonies, seeds 501 to 508. `MICROBE_S
 
 **An animal inherits its genes from the cells it grows from.** Every heritable cell carries a full set of body genes that it never uses. They copy and mutate at each division, as rarely as the genes the cell does use. The animal takes them over whole, diet and number of body links included. Its family remembers which cell family it came from and after how many divisions.
 
-**Where cells can form colonies, only a colony becomes an animal.** All of its cells go into it. Together they must hold what a mother of that kind would give one of her young. Without colonies a single cell with 30 energy still can.
+**Where cells can form colonies, only a colony becomes an animal.** All of its cells go into it. Together they must hold what a mother of that kind would give one of her young. Without colonies a single cell with 30 energy still can. [Colonies can become plants as well](research/food-chain.md#oceans-that-start-with-cells), under a rule that starts off.
 
 Four seas, seeds 1101 to 1104, 20 minutes, every rule on. The bars were set before each arm ran. [Animals](../experiments/origins/founders.csv), [seas](../experiments/origins/oceans.csv).
 

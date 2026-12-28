@@ -14,6 +14,7 @@
 //! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers, journal or families the right panel.
 //! PREVIEW_WALL=edge outlines the thinnest wall of a shut water, and PREVIEW_WALL=open breaks it.
 //! PREVIEW_BLOOM=1 puts made-up plankton into the water, to judge its colours.
+//! PREVIEW_ROOTS=1 starts without plants, which then grow out of colonies.
 //! PREVIEW_PLANKTON=1 grows real plankton, and animals live on it.
 //! PREVIEW_LAYER=1 shows the plankton layer.
 //! PREVIEW_REVEAL=1 lifts the dark from waters that are still shut.
@@ -95,6 +96,7 @@ fn main() {
             let mut r = microbes::LivingMicrobes::new(on("PREVIEW_MICROBES"));
             r.colonies = on("PREVIEW_COLONIES");
             r.engulfing = on("PREVIEW_ENGULF");
+            r.rooting = on("PREVIEW_ROOTS");
             r
         })
         .add_systems(

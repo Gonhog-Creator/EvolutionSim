@@ -76,3 +76,32 @@ Eight oceans of 40 minutes, seeds 2201 to 2208, no dissolved food. From minute 2
 **Cost.** 33 µs a tick for growth and 10 for the drift, of about 1,400 with eight oceans running at once.
 
 **Not physical yet.** Plankton does not shade the water below, feels no temperature, and is not eaten by the cells we can see. At night the light model leaves some light at every depth, which plankton ignores.
+
+## Oceans that start with cells
+
+*Life starts with cells* in a new ocean sets `LivingMicrobes::rooting`. Off by default. Then no plant is placed. In `life_trial`: `ROOTS=1`.
+
+**Why.** Seaweeds descend from cells that stayed together. The oldest known one, a billion years old, already had [a foot that held it to the ground](https://www.cambridge.org/core/services/aop-cambridge-core/content/view/S0094837300021485) and stood up into the light. Read as a search excerpt.
+
+[**How a plant begins.**](../../src/rooting.rs)
+
+- A colony of two or more cells has to touch rock, make more food than it eats, and be able to live there as a plant. There must be room.
+- Then it may settle, with the chance per second that also founds animals. All its energy goes into the spore. From there it is a plant like any other.
+- Every cell carries the genes of a plant, unused, beside those of an animal. They mutate as rarely. The plant keeps the light machinery of its cells, which was tested in them.
+- **Makers become plants and eaters become animals.** Under this rule a colony that makes its own food no longer turns into an animal.
+
+**Test.** Eight oceans of 40 minutes, seeds 2301 to 2308, with plankton and no dissolved food for animals. From minute 20 on no colony could become a plant or an animal. Expectations written down first. [Rows](../../experiments/food/first-plants.csv).
+
+| | Result | Expected | Met |
+|---|---|---|---|
+| A colony took root by minute 20 | 8 of 8, first after 1 to 15 minutes | 7 of 8 | Yes |
+| More plants at minute 40 than at 20 | 3 of 8, and none left in 3 | 6 of 8 | **No** |
+| Animals alive at minute 40 | 8 of 8 | 7 of 8 | Yes |
+
+**Plants arise, but stay rare.** One to 14 colonies took root in an ocean. Afterwards 0 to 21 plants stood there, too few to be safe from chance. Of all the energy in spores, 43% fell where another plant already stood, and 40% where there is no rock.
+
+**With newcomers all the way**, as in the game, 6 of the 8 oceans have 2 to 26 plants at minute 40, and two have none.
+
+**With dissolved food** in place of plankton, animals number 144 to 500 at minute 40, the most allowed. Plants took root in 7 of 8 and were left in 3.
+
+**Open.** Which of the plant kinds of its region a colony becomes is drawn at random. Animals still arrive before plants, within the first minute, as they need only a colony that eats.

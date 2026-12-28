@@ -35,6 +35,7 @@ pub mod plankton;
 pub mod plant_growth;
 pub mod plants;
 pub mod preview;
+pub mod rooting;
 pub mod save;
 pub mod sim;
 pub mod skin;
