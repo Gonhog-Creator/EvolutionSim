@@ -237,8 +237,10 @@ impl TerrainMaps {
 
 /// Seconds of real time between two looks at the plankton.
 const BLOOM_INTERVAL: f32 = 0.5;
-/// Plankton in a tile, in units of nutrients, that colours its water halfway.
-const BLOOM: f32 = 0.25;
+/// Plankton in a tile, in units of nutrients, that colours its water halfway. The
+/// kind that lives on light, then the kind that lives on vent gas. Seas hold up to
+/// about 0.13 of the first near the surface and 0.6 of the second at vents.
+pub(crate) const BLOOM: [f32; 2] = [0.08, 0.25];
 /// Seconds of real time between light map uploads.
 const LIGHT_INTERVAL: f32 = 0.066;
 
@@ -571,7 +573,7 @@ fn bloom_tint(grid: &WorldGrid, clear: &[u8], plankton: &crate::plankton::Plankt
     let mut rich: Vec<Vec2> = plankton
         .living
         .iter()
-        .map(|v| Vec2::from_array(*v))
+        .map(|v| Vec2::from_array(*v) / Vec2::from_array(BLOOM))
         .collect();
     // Solids take the richness beside them, so that no clear line follows the shore.
     sweep(w, h, &mut rich, |i, own, other| {
@@ -594,7 +596,7 @@ fn bloom_tint(grid: &WorldGrid, clear: &[u8], plankton: &crate::plankton::Plankt
             let life =
                 (Vec3::new(0.15, 0.46, 0.13) * rich.x + Vec3::new(0.52, 0.55, 0.50) * rich.y) / all;
             let water = Vec3::new(old[0].into(), old[1].into(), old[2].into()) / 255.0;
-            let [r, g, b] = (water.lerp(life, 0.85 * all / (all + BLOOM)) * 255.0)
+            let [r, g, b] = (water.lerp(life, 0.85 * all / (all + 1.0)) * 255.0)
                 .to_array()
                 .map(|v| v.round() as u8);
             [r, g, b, old[3]]

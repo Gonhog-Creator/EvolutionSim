@@ -1657,9 +1657,10 @@ fn update_zone_overlays(
     if debug_zones.show_plankton
         && let Some(plankton) = &grid.plankton
     {
-        for (i, [light, gas]) in plankton.living.iter().enumerate() {
+        for (i, living) in plankton.living.iter().enumerate() {
+            let [light, gas] = std::array::from_fn(|k| living[k] / crate::world_mesh::BLOOM[k]);
             let all = light + gas;
-            if all <= 0.001 {
+            if all <= 0.01 {
                 continue;
             }
             let at = Vec2::new((i % w) as f32 + 0.5, (i / w) as f32 + 0.5);
@@ -1670,7 +1671,7 @@ fn update_zone_overlays(
                         0.35 + 0.65 * part,
                         1.0 - 0.6 * part,
                         0.3 + 0.4 * part,
-                        0.7 * all / (all + 0.25),
+                        0.7 * all / (all + 1.0),
                     ),
                     custom_size: Some(Vec2::new(tile_w, tile_h)),
                     ..default()
