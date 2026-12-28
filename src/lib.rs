@@ -2,6 +2,7 @@
 
 pub mod analytics;
 pub mod biomes;
+pub mod bubbles;
 pub mod budget;
 pub mod camera;
 pub mod carcass;

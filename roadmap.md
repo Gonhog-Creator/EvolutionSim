@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/first-plants` | FOOD-3, oceans that start with cells only, also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/spore-reach` | FOOD-3, spores that sink until they touch rock | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/seep-bubbles` | LOOK, bubbles that rise from seeps and vents | `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -197,6 +197,15 @@ FIRST_SEA=1 JOINTED=1 ENERGY=1 CURRENTS=1 TIDES=1 MICROBES=1 COLONIES=1 ENGULF=1
 - **Not found.** Light users did not evolve, not even with vents in brighter water, which I had predicted. In a closed box gas is everywhere and pays better. The yield of light stays as it is, and the question moves to a whole sea.
 - **Journal.** It notes the first cell to divide on gas, on light and on water, the first to swallow another, and generation records of cell families.
 - **Speed.** At most 7 µs a tick for 500 cells, about the noise.
+
+**28 December 2026, bubbles rise from seeps and vents (LOOK).**
+
+- **Why.** Bubbles used to rise from random places, even out of rock. They now show where gas enters the water, which is where life on gas can live.
+- **Rule.** `bubbles.rs` finds water tiles marked as hot vents or cold seeps, and looks again every five seconds. At most 16 of them, spread evenly, send up 24 bubbles each. Bubbles rise, swing, follow the currents, shrink on the way, and start anew when they meet rock.
+- **Only for the eye.** They have their own random numbers and nothing in the simulation reads them. They mark places and do not measure the gas.
+- **Cost.** 16 µs a frame, 384 sprites at most. With 500 animals at 10x, median frames were 10.6 and 10.1 ms with bubbles, 12.3 and 12.2 ms without. The runs differ by more than bubbles cost, so no gain is claimed.
+- **Checked.** Two tests: gas leaves only from vents and seeps in three oceans, and no bubble enters rock in 600 frames at 10x.
+- **Not tested.** Nobody has played with it, and cold seeps have not been pictured. `assets/particles/bubble.png` is no longer used.
 
 **28 December 2026, plankton drifts with the water (FOOD-1).**
 

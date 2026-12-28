@@ -741,25 +741,24 @@ pub fn update_terrain_light(
     }
 }
 
-/// Marker for a drifting particle (bubble, plankton, sediment).
+/// Marker for a drifting particle (plankton, sediment).
 #[derive(Component, Debug, Clone, Copy)]
 pub struct DriftParticle {
     /// Drift velocity in world units per second.
     pub velocity: Vec2,
-    /// Particle type: 0=bubble, 1=plankton, 2=sediment.
+    /// Particle type: 1=plankton, 2=sediment. Gas is drawn in `bubbles.rs`.
     #[allow(dead_code)]
     pub kind: u8,
 }
 
 /// Spawn pooled drift particles across the world (P3-4).
-/// Bubbles rise, sediment falls, plankton drifts slowly.
+/// Sediment falls, plankton drifts slowly.
 pub(crate) fn spawn_drift_particles(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
 ) {
-    let bubble_tex: Handle<Image> = asset_server.load("particles/bubble.png");
     let plankton_tex: Handle<Image> = asset_server.load("particles/plankton.png");
     let sediment_tex: Handle<Image> = asset_server.load("particles/sediment.png");
 
@@ -783,16 +782,8 @@ pub(crate) fn spawn_drift_particles(
             (tx as f32 + 0.5) * (world_w / grid.width as f32) - half_w,
             half_h - (ty as f32 + 0.5) * (world_h / grid.height as f32),
         );
-        let kind = rng.random_range(0u8..3);
+        let kind = rng.random_range(1u8..3);
         let (tex, vel, size) = match kind {
-            0 => (
-                bubble_tex.clone(),
-                Vec2::new(
-                    (rng.random::<f32>() - 0.5) * 5.0,
-                    15.0 + rng.random::<f32>() * 10.0,
-                ),
-                2.0 + rng.random::<f32>() * 2.0,
-            ),
             1 => (
                 plankton_tex.clone(),
                 Vec2::new(
@@ -811,7 +802,6 @@ pub(crate) fn spawn_drift_particles(
             ),
         };
         let color = match kind {
-            0 => Color::srgba(0.8, 0.9, 1.0, 0.3),
             1 => Color::srgba(0.6, 0.8, 0.5, 0.4),
             _ => Color::srgba(0.5, 0.4, 0.3, 0.3),
         };
