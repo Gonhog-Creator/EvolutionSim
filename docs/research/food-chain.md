@@ -27,17 +27,52 @@ Animals do nearly as well without plants, because plants feed almost nobody. The
 
 | Dissolved food left | All | Half | Quarter | None |
 |---|---:|---:|---:|---:|
-| Animals per ocean, last five minutes | 156 | 131 | 79 | 52 |
-| Young per animal that lived | 0.80 | 0.74 | 0.51 | 0.26 |
-| Animals grown from cells, all oceans | 333 | 373 | 471 | 577 |
-| Share of what cells make that animals eat | 9.0% | 8.6% | 4.4% | 5.7% |
+| Animals per ocean, last five minutes | 156 | 131 | 130 | 43 |
+| Young per animal that lived | 0.80 | 0.74 | 0.68 | 0.27 |
 
-Expected beforehand: fewer animals, more cells and plants, and extinction somewhere below a quarter. Animals fell and cells rose. Plants did not change. Animals did not vanish, but **with none they only last because cells keep growing into new ones.** Those leave a quarter of a child each.
+Expected beforehand: fewer animals, more cells and plants, and extinction somewhere below a quarter. Animals fell and cells rose. Plants did not change, and nothing died out.
 
-**More cells do not help.** With [cells of many sizes](../origins.md#cells-of-many-sizes) an ocean holds 1,500 cells, again the most allowed. Animals had food in reach 11% of the time, not 3%, and still numbered 27 an ocean, not 52, because most cells are tiny.
+**Two corrections.** At first animals still smelled the food they could no longer take up, which misled them. The table holds the repeat without that fault. And the pilot was too short: this page said that with no dissolved food animals only last because cells keep growing into new ones. [Longer oceans](#plankton) show that to be wrong. They live on cells, and settle after some 20 minutes.
 
-## Why living food is not enough
+**More cells did not help** in the pilot. With [cells of many sizes](../origins.md#cells-of-many-sizes) an ocean holds 1,500 cells, again the most allowed, and animals numbered 27, not 52, because most cells are tiny. That comparison had the misleading smell on both sides.
 
-The ocean may hold 500 cells, a limit for speed. That is roughly one for each 30,000 square pixels of water. A mouth 10 wide on an animal moving 20 a second then meets one in two or three minutes. A whole cell of 30 energy pays for about that long. These are estimates by hand, but they say why a good hunter only just breaks even. The dissolved pool holds roughly ten times as much energy as all cells together.
+## Why living food is thin
+
+The ocean may hold 500 cells, a limit for speed. That is roughly one for each 30,000 square pixels of water. A mouth 10 wide on an animal moving 20 a second then meets one in two or three minutes. A whole cell of 30 energy pays for about that long. These are estimates by hand, but they say why life without dissolved food is lean. The dissolved pool holds roughly ten times as much energy as all cells together.
 
 A real sea holds millions of cells for each animal. Drawing each one is out of reach, so the cells too many and too small to draw are missing. Dissolved food stands in for them today, wrongly: it needs no light or gas, and grows back where nothing lives.
+
+## Plankton
+
+`WorldGrid::plankton` holds that unseen life as an amount per tile, [one kind on light and one on vent gas](../../src/plankton.rs). It has no genes and does not evolve. In a new ocean *Animals need living food* turns it on and bars animals from dissolved food. Off by default. In `life_trial`: `PLANKTON=1 DISSOLVED=0`.
+
+- **Growth** takes matter from nutrients, at the pace of the smallest cell that ours can evolve into. Vent gas needs oxygen to burn. Light pays the upkeep at 1% of the light at the surface, [the common limit of the sunlit sea](https://www.frontiersin.org/articles/10.3389/fmars.2023.1052307). Full light gives ten times the upkeep, an assumption.
+- **Loss.** It burns its upkeep, and unseen hunters clear more where it is thick. Matter goes back to the nutrients, as its energy came from light or gas.
+- **Eating.** An open mouth strains the water that swimming and its own current bring. That clears up to 12 times the body a second, a million a day, [the measured value for animals of the plankton](https://www.journals.uchicago.edu/doi/reader/10.1086/675241). The current costs nothing yet, which is generous.
+- **It moves** with the water, and never enters rock or air.
+
+Light plankton fills the upper 40 tiles and gas plankton lies around vents and below. Nobody drew that.
+
+### Do animals gain by it?
+
+Eight oceans of 40 minutes, seeds 2201 to 2208, no dissolved food. From minute 20 on no cell could become an animal. Expectations written down first. [Animals](../../experiments/food/plankton-animals.csv), [diet](../../experiments/food/plankton-diet.csv).
+
+| | With plankton | Without | Expected | Met |
+|---|---:|---:|---|---|
+| Animals at minute 20, mean | 86 | 70 | More in 7 of 8 | No, 3 of 8 |
+| Plankton in the food | 21 to 39% | 0 | A quarter in 7 of 8 | Yes, 7 of 8 |
+| Oceans with animals at minute 40 | 8 | 8 | 6 of 8 | Yes, but the control as well |
+| Animals at minute 40, mean | 78 | 66 | none set | |
+
+**Plankton is a third of the diet and no proven gain.** Animals live without dissolved food either way. The means lean toward plankton, but single oceans differ far more than the two rules do.
+
+| Share of what plankton makes | Here | Real seas |
+|---|---:|---:|
+| Eaten by unseen hunters | 52% | 59 to 74% |
+| Eaten by animals | 14% | 12 to 35% |
+
+**What limits them.** Animals swim 1 to 3 pixels a second, under a fifth of their length. They empty their tile and stay in it. A current seven times stronger brought only 1.7 times the plankton. So a faster swimmer should eat more here, which our ocean never offered before. Whether speed evolves for it has not been tested.
+
+**Cost.** 33 µs a tick for growth and 10 for the drift, of about 1,400 with eight oceans running at once.
+
+**Not physical yet.** Plankton does not shade the water below, feels no temperature, and is not eaten by the cells we can see. At night the light model leaves some light at every depth, which plankton ignores.

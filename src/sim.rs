@@ -141,6 +141,10 @@ const MICROBE_CLONE_COST: f32 = 20.0;
 const MICROBE_MAX_ENERGY: f32 = 60.0;
 /// Visual size of microbes.
 const MICROBE_SIZE: f32 = 3.0;
+/// Speed of the water that a feeding animal draws to its mouth, in body lengths
+/// a second. It then clears about 12 times its own body a second, as animals of
+/// the plankton do at most, a million a day (Kiørboe and Hirst 2014).
+const FEEDING_CURRENT: f32 = 7.5;
 /// Brownian motion strength for microbe drift (pixels/sec).
 const MICROBE_DRIFT: f32 = 8.0;
 /// Chance per second for a well-fed microbe to evolve into a creature when population is low.
@@ -422,6 +426,7 @@ impl Plugin for SimulationPlugin {
                             crate::microbes::living_microbe_system,
                             crate::microbes::engulf_system,
                             microbe_system,
+                            crate::plankton::plankton_system,
                         )
                             .chain(),
                         (corpse_system, crate::carcass::carcass_system).chain(),
@@ -831,7 +836,7 @@ pub fn forage_system(
     mut creature_forage: Query<
         (
             Entity,
-            &Position,
+            (&Position, &Velocity),
             &mut Energy,
             &CreaturePhenotype,
             &CreatureBodyPlan,
@@ -874,9 +879,10 @@ pub fn forage_system(
     already_eating.clear();
 
     let dissolved = budget.dissolved();
+    let tile_area = world_width * world_height / (grid.width * grid.height) as f32;
     'forager: for (
         creature_entity,
-        pos,
+        (pos, velocity),
         mut energy,
         phenotype,
         body_plan,
@@ -1160,9 +1166,16 @@ pub fn forage_system(
         }
 
         let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
+        let here = ty * grid.width + tx;
+        // An open mouth strains the water that swimming and its own current
+        // bring to it.
+        let stream = velocity.0.length() + FEEDING_CURRENT * 2.0 * creature_visual;
+        let strained = (2.0 * eat_radius * stream * dt / tile_area).min(1.0);
+        let plankton = grid.plankton.as_ref().map_or(0.0, |p| p.amount(here));
+        let food_here = plankton * strained > 0.0;
         let tile = grid.tile_mut(tx, ty);
 
-        if tile.nutrients > 0.01 && dissolved > 0.0 {
+        if tile.nutrients > 0.01 && dissolved > 0.0 || food_here {
             let nutrient_type = FoodType::Nutrient;
 
             let nutrient_outside_mask = phenotype.0.food_mask & nutrient_type.mask() == 0;
@@ -1191,20 +1204,40 @@ pub fn forage_system(
                         1.0
                     };
                     let [haste, kept] = budget.bite(efficiency, false);
-                    let sip =
-                        NUTRIENT_DRAIN * dt * phenotype.0.metabolism * haste * vigor * dissolved;
-                    let consumed = sip.min(tile.nutrients);
-                    let before = tile.nutrients;
-                    tile.nutrients -= consumed;
-                    meter.change(Nutrient, "forage", before, tile.nutrients);
-                    ate_this_frame = true;
+                    let sip = NUTRIENT_DRAIN * dt * phenotype.0.metabolism * haste * vigor;
+                    if tile.nutrients > 0.01 && dissolved > 0.0 {
+                        let consumed = (sip * dissolved).min(tile.nutrients);
+                        let before = tile.nutrients;
+                        tile.nutrients -= consumed;
+                        meter.change(Nutrient, "forage", before, tile.nutrients);
 
-                    let gained = consumed * TILE_FORAGE_RATE * kept;
-                    meter.meal(Nutrient, &energy, consumed * TILE_FORAGE_RATE, gained);
-                    energy.current = (energy.current + gained).min(energy.max * 2.0);
-                    stats.nutrients_eaten += gained;
-                    gained_nutrient += gained;
-                    gained_tile += gained;
+                        let gained = consumed * TILE_FORAGE_RATE * kept;
+                        meter.meal(Nutrient, &energy, consumed * TILE_FORAGE_RATE, gained);
+                        energy.current = (energy.current + gained).min(energy.max * 2.0);
+                        stats.nutrients_eaten += gained;
+                        gained_nutrient += gained;
+                        gained_tile += gained;
+                    }
+                    // A gut holds as much plankton as it held dissolved food.
+                    if food_here {
+                        let share = strained * eat_effort;
+                        let eaten = grid.plankton.as_mut().unwrap().strain(here, share, sip);
+                        meter.add(Plankton, "grazing", -f64::from(eaten));
+                        let kept = budget.bite(efficiency, true)[1];
+                        let (base, gained) =
+                            (eaten * TILE_FORAGE_RATE, eaten * TILE_FORAGE_RATE * kept);
+                        meter.meal(Plankton, &energy, base, gained);
+                        energy.current = (energy.current + gained).min(energy.max * 2.0);
+                        stats.nutrients_eaten += gained;
+                        gained_nutrient += gained;
+                        gained_tile += gained;
+                        let tile = grid.tile_mut(tx, ty);
+                        let before = tile.nutrients;
+                        let raw = before + eaten * (1.0 - kept);
+                        tile.nutrients = raw.min(before.max(1.0));
+                        meter.credit(Nutrient, "grazer waste", before, raw, tile.nutrients);
+                    }
+                    ate_this_frame = true;
 
                     // Nutrients also reinforce the lock. Starvation accelerates the shift.
                     let flex = phenotype.0.dietary_flexibility;
@@ -5324,6 +5357,42 @@ pub(crate) mod tests {
             assert!(hot < cold && cold < 0.7 * ideal, "{hot} {cold} {ideal}");
             assert_eq!(eaten(false, 10.0), eaten(false, 0.0));
         }
+    }
+
+    /// A mouth strains what swimming and its own current bring to it.
+    #[test]
+    fn a_moving_mouth_strains_plankton() {
+        let meal = |speed: f32| {
+            let (mut app, eater) = forage_setup(false, 1.0, 20.0, FOOD_NUTRIENT, 0.0);
+            app.insert_resource(crate::budget::RealEnergy::new(true));
+            let size = app.world().get::<CreaturePhenotype>(eater).unwrap().0.size;
+            let current = FEEDING_CURRENT * 16.0 * size;
+            app.world_mut().get_mut::<Velocity>(eater).unwrap().0 = Vec2::X * speed * current;
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (x, y) = grid.world_to_tile(Vec2::ZERO, 2400.0, 2400.0);
+            let mut plankton = crate::plankton::Plankton::barren(grid.width * grid.height);
+            let here = y * grid.width + x;
+            plankton.living[here] = [0.002, 0.001];
+            grid.plankton = Some(plankton);
+            step(&mut app, 1);
+            let gained = app.world().resource::<SimStats>().nutrients_eaten;
+            let left = app.world().resource::<WorldGrid>().plankton.as_ref();
+            [0.003 - left.unwrap().amount(here), gained]
+        };
+        // A still animal feeds from the current it makes. Swimming as fast as
+        // that doubles the water it strains.
+        let [still, fast] = [0.0, 1.0].map(meal);
+        assert!(still[0] > 0.0);
+        assert!(
+            (fast[0] / still[0] - 2.0).abs() < 0.01,
+            "{still:?} {fast:?}"
+        );
+        let worth = fast[0] * TILE_FORAGE_RATE * crate::budget::FLESH_ABSORBED;
+        // Never more than was in the food, a little less for a new diet.
+        assert!(
+            (0.8..1.0001).contains(&(fast[1] / worth)),
+            "{fast:?} {worth}"
+        );
     }
 
     /// What animals may not take up stays in the water, down to nothing eaten.

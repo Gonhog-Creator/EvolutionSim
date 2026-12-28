@@ -126,6 +126,9 @@ pub fn generated_ocean(seed: u64) -> App {
     if on("YOUNG") {
         grid.make_young();
     }
+    if on("PLANKTON") {
+        grid.plankton = Some(crate::plankton::Plankton::seeded(&grid));
+    }
     let mut app = App::new();
     app.add_plugins((TimePlugin, SimulationPlugin, crate::plants::PlantsPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))

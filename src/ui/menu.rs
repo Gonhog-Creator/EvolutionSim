@@ -319,6 +319,7 @@ pub struct Survey {
     jointed: bool,
     real_energy: bool,
     warmth: bool,
+    plankton: bool,
     currents: bool,
     tide: bool,
     microbes: bool,
@@ -345,6 +346,7 @@ impl Default for Survey {
             jointed: true,
             real_energy: true,
             warmth: false,
+            plankton: false,
             currents: true,
             tide: true,
             microbes: true,
@@ -488,7 +490,7 @@ fn draw_survey(
                 }
                 ui.add_space(16.);
                 egui::CollapsingHeader::new("Advanced rules").show(ui, |ui| {
-                ui.weak("Untick a rule to see an ocean without it. The two marked as trials start off.");
+                ui.weak("Untick a rule to see an ocean without it. Those marked as trials start off.");
                 ui.checkbox(&mut survey.jointed, "Jointed swimmers")
                     .on_hover_text("Brains pull muscles on a three-part body, and water resistance moves it. Cannot be changed after the ocean is created.");
                 ui.checkbox(&mut survey.real_energy, "Real energy budget")
@@ -498,6 +500,11 @@ fn draw_survey(
                     egui::Checkbox::new(&mut survey.warmth, "Temperature matters (trial)"),
                 )
                 .on_hover_text("Bodies and cells slow down in water they are not made for, and warm water costs more. Expect far fewer animals.");
+                ui.add_enabled(
+                    survey.real_energy,
+                    egui::Checkbox::new(&mut survey.plankton, "Animals need living food (trial)"),
+                )
+                .on_hover_text("Tiny plankton grows in sunlit water and around vents, and turns the water green. Animals strain it from the water and can no longer live on dissolved food. Expect fewer animals, and a slow start.");
                 ui.checkbox(&mut survey.currents, "Heat-driven currents")
                     .on_hover_text("Hot vents push warm water up and draw cool water in. The flow carries heat, gases, nutrients and anything afloat. Without it, vents feed few plants. Cannot be changed after the ocean is created.");
                 ui.add_enabled(
@@ -539,6 +546,7 @@ fn draw_survey(
                     let cfg = &mut settings.simulation;
                     cfg.map = survey.map;
                     cfg.seed = seed;
+                    cfg.plankton = survey.real_energy && survey.plankton;
                     cfg.world_tiles_width = w;
                     cfg.world_tiles_height = h;
                     cfg.world_width = w as f32 * 20.;
@@ -548,7 +556,7 @@ fn draw_survey(
                     *energy = crate::budget::RealEnergy {
                         on: survey.real_energy,
                         warmth: survey.real_energy && survey.warmth,
-                        ..default()
+                        barred: f32::from(survey.real_energy && survey.plankton),
                     };
                     *currents = crate::currents::Currents::new(survey.currents)
                         .with_tide(survey.currents && survey.tide);

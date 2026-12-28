@@ -15,6 +15,9 @@ pub struct SimulationSettings {
     /// Kept only until the ocean is made. Saves hold the tiles themselves.
     #[serde(default)]
     pub map: crate::world_gen::Map,
+    /// Seed the new ocean with life too small to draw. Kept only until then.
+    #[serde(default)]
+    pub plankton: bool,
     pub world_width: f32,
     pub world_height: f32,
     pub world_tiles_width: usize,
@@ -54,6 +57,7 @@ impl Default for Settings {
                 target_ups: 60.0,
                 seed: 42,
                 map: crate::world_gen::Map::Chambers,
+                plankton: false,
                 world_width: 2400.0,
                 world_height: 2400.0,
                 world_tiles_width: 120,

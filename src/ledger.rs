@@ -106,6 +106,13 @@ impl Meter<'_> {
         }
     }
 
+    /// Any amount, already summed.
+    pub(crate) fn add(&mut self, pool: Pool, cause: &'static str, amount: f64) {
+        if let Some(l) = &mut self.0 {
+            l.post(pool, cause, amount);
+        }
+    }
+
     pub(crate) fn credit(
         &mut self,
         pool: Pool,
@@ -154,6 +161,7 @@ impl Meter<'_> {
                 Meat => "meat",
                 Microbial => "microbes",
                 Nutrient => "tiles",
+                Plankton => "plankton",
                 _ => unreachable!(),
             };
             let raw = energy.current + gained;

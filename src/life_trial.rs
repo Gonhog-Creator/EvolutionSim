@@ -8,7 +8,7 @@ use crate::config::Settings;
 use crate::ledger::{Ledger, Pool};
 use crate::lineage::Lineage;
 use crate::sim::FamilyAudit;
-use crate::world::WorldGrid;
+use crate::world::{LightGrid, WorldGrid};
 
 /// What one animal was, and what happened to it.
 #[derive(Default)]
@@ -28,6 +28,7 @@ struct Life {
     /// Sum over samples of the distance to its preferred temperature.
     off: f64,
     liking: f32,
+    at: Option<Vec2>,
     samples: u32,
     children: u32,
     alive: bool,
@@ -75,6 +76,8 @@ fn life_trial() {
     let mut clock = std::time::Duration::ZERO;
     let mut lives = BTreeMap::<u64, Life>::new();
     println!("minute,seed,minute,animals,families,births,deaths,killed");
+    // Samples, then sums of speed, seen speed, plankton and their product.
+    let mut strain = [0.0f64; 5];
     // CLOSE stops new founders after that many minutes.
     let close = number("CLOSE", u64::MAX);
     for minute in 1..=minutes {
@@ -89,7 +92,7 @@ fn life_trial() {
             world.resource::<Ledger>().assert_balanced();
             let mut query = world.query_filtered::<(
                 &Lineage,
-                &Position,
+                (&Position, &Velocity),
                 &Energy,
                 &Age,
                 &CreaturePhenotype,
@@ -103,7 +106,7 @@ fn life_trial() {
             let mut roots = Vec::new();
             let families = &world.resource::<AnalyticsData>().families.active;
             let origin = |root| families.get(&root).and_then(|f| f.cell);
-            for (line, pos, energy, age, body, genome, brain) in query.iter(world) {
+            for (line, (pos, vel), energy, age, body, genome, brain) in query.iter(world) {
                 let life = lives.entry(line.id).or_insert_with(|| {
                     parents.push(line.parent);
                     roots.push(line.root);
@@ -130,6 +133,16 @@ fn life_trial() {
                 let (x, y) = grid.world_to_tile(pos.0, w, h);
                 let tile = grid.tile(x, y);
                 life.nutrients += f64::from(tile.nutrients);
+                if let Some(plankton) = &grid.plankton {
+                    // Speed as told and as seen, and food around the animal.
+                    let seen = life.at.map_or(0.0, |at| at.distance(pos.0) * 60.0);
+                    life.at = Some(pos.0);
+                    let food = plankton.amount(y * grid.width + x);
+                    let now = [vel.0.length(), seen, food, food * vel.0.length()];
+                    for (sum, v) in strain.iter_mut().zip([1.0].into_iter().chain(now)) {
+                        *sum += f64::from(v);
+                    }
+                }
                 let air = tile.oxygen / crate::world::do_saturation(tile.temperature).max(0.001);
                 breaths[((air * 4.0) as usize).min(3)] += 1;
                 let region = regions.entry(format!("{:?}", tile.biome)).or_default();
@@ -201,6 +214,43 @@ fn life_trial() {
             food / f64::from(wet),
             air / f64::from(wet)
         );
+        if let Some(plankton) = &grid.plankton {
+            // Light by depth, then what swimming animals have around them.
+            let lights = world.resource::<LightGrid>();
+            for y in (0..grid.height).step_by(10) {
+                let rows = (0..grid.width).filter(|x| grid.tile(*x, y).kind.is_water());
+                let of = |x: usize| -> [f32; 4] {
+                    let bands = &lights.light(x, y).spectrum.bands;
+                    let here = plankton.living[y * grid.width + x];
+                    let food = grid.tile(x, y).nutrients;
+                    [bands.iter().sum(), here[0], here[1], food]
+                };
+                let all: Vec<_> = rows.map(of).collect();
+                let mean = |k: usize| all.iter().map(|v| v[k]).sum::<f32>() / all.len() as f32;
+                println!("depth,{seed},{minute},{y},{:.4?}", [0, 1, 2, 3].map(mean));
+            }
+            let sum = |k: usize| plankton.living.iter().map(|v| f64::from(v[k])).sum::<f64>();
+            let mut rich: Vec<f32> = (0..plankton.living.len())
+                .filter(|i| grid.tile(i % grid.width, i / grid.width).kind.is_water())
+                .map(|i| plankton.amount(i))
+                .collect();
+            rich.sort_by(f32::total_cmp);
+            let at = |share: f32| rich[((rich.len() - 1) as f32 * share) as usize];
+            println!(
+                "plankton,{seed},{minute},{:.5},{:.5},{:.4},{:.4},{:.4},{:.4}",
+                sum(crate::plankton::LIGHT) / f64::from(wet),
+                sum(crate::plankton::GAS) / f64::from(wet),
+                at(0.5),
+                at(0.9),
+                at(0.99),
+                at(1.0)
+            );
+        }
+        println!(
+            "strain,{seed},{minute},{:.3?}",
+            strain.map(|v| v / strain[0].max(1.0))
+        );
+        strain = [0.0; 5];
         let most = held.values().map(|c| c.0).max().unwrap_or(0);
         let rich = |least: f32| held.values().filter(|c| c.1 >= least).count();
         println!(

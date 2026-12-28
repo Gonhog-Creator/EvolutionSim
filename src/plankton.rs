@@ -2,7 +2,10 @@
 //! it, which drifts and spreads with the water. An ocean without plankton has no
 //! `Plankton` and pays nothing.
 use crate::currents::Currents;
-use crate::world::{DX, Tile};
+use crate::ledger::{Meter, Pool};
+use crate::microbes::{self as cells, Bulk};
+use crate::world::{DX, LightGrid, Tile, WorldGrid};
+use bevy::prelude::*;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +21,9 @@ pub const GAS: usize = 1;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Plankton {
     pub living: Vec<[f32; 2]>,
+    /// Ticks since it last grew.
+    #[serde(default)]
+    waited: u8,
     /// The amounts after a step while the old ones are still read.
     #[serde(skip)]
     next: Vec<[f32; 2]>,
@@ -28,8 +34,44 @@ impl Plankton {
     pub fn barren(tiles: usize) -> Self {
         Self {
             living: vec![[0.0; 2]; tiles],
-            next: Vec::new(),
+            ..default()
         }
+    }
+
+    /// A trace of both kinds in all water. Where neither can live it dies out.
+    /// Living on light and water had yet to evolve in an ocean without oxygen,
+    /// so there only the gas kind starts.
+    pub fn seeded(grid: &WorldGrid) -> Self {
+        let light = if grid.young.is_some() { 0.0 } else { TRACE };
+        let tiles = grid.export_tiles().2.iter();
+        let wet = tiles.map(|t| {
+            if t.kind.is_water() {
+                [light, TRACE]
+            } else {
+                [0.0; 2]
+            }
+        });
+        Self {
+            living: wet.collect(),
+            ..default()
+        }
+    }
+
+    /// Both kinds together in one tile.
+    pub fn amount(&self, tile: usize) -> f32 {
+        self.living[tile][LIGHT] + self.living[tile][GAS]
+    }
+
+    /// Take a share of what lives in a tile, but no more than `most`.
+    pub(crate) fn strain(&mut self, tile: usize, share: f32, most: f32) -> f32 {
+        let here = &mut self.living[tile];
+        let all = here[LIGHT] + here[GAS];
+        let taken = (all * share.min(1.0)).min(most);
+        if taken <= 0.0 {
+            return 0.0;
+        }
+        *here = here.map(|v| (v * (1.0 - taken / all)).max(0.0));
+        all - (here[LIGHT] + here[GAS])
     }
 
     /// All plankton of the ocean, both kinds together.
@@ -81,6 +123,179 @@ impl Plankton {
     }
 }
 
+/// Amount that new oceans start with.
+const TRACE: f32 = 0.01;
+/// Ticks between two steps of growth. Plankton changes over minutes.
+const PAUSE: u8 = 6;
+/// Share that unseen hunters clear per second for each unit in the tile, so
+/// that thick plankton is eaten faster. Chosen by its result: they take half of
+/// what plankton makes. In real seas it is 59 to 74%, by some authors less
+/// (Calbet and Landry 2004).
+const HUNTED: f32 = 0.03;
+
+/// Growth in full light over the upkeep, for algae. An assumption: reviews put
+/// the upkeep at a small part of the fastest growth.
+const VIGOR: f32 = 10.0;
+/// Share of the light at the surface that just pays the upkeep. The common
+/// limit of the sunlit sea is 1%, and estimates run from 0.1 to 1%.
+const LEAST_LIGHT: f32 = 0.01;
+/// Light under the surface at noon, all bands together.
+const NOON: f32 = 8.0;
+/// Light that the night leaves everywhere, at any depth. Nothing grows by it.
+const STARLIGHT: f32 = 0.1;
+
+/// Plankton is made of the smallest cells that ours can evolve into, and works
+/// at their rates, for one unit of itself. Half of what such a cell spends on
+/// parts brings in matter, and half energy.
+struct Rates {
+    /// Share of the nutrients, and of vent gas, taken in per second.
+    intake: f32,
+    /// Share burnt per second to stay alive.
+    upkeep: f32,
+}
+
+impl Rates {
+    fn new() -> Self {
+        let bulk = Bulk::new(cells::SMALLEST, true);
+        let per_unit = cells::NUTRIENT_YIELD / cells::SMALLEST;
+        let half = 0.5 * 255.0 / (255.0 + cells::HOUSEKEEPING);
+        Self {
+            intake: half * cells::UPTAKE * bulk.wide * per_unit,
+            upkeep: cells::UPKEEP * bulk.power / cells::SMALLEST,
+        }
+    }
+}
+
+/// What happened to plankton and to the matter it is made of.
+#[derive(Default, Clone, Copy)]
+struct Tally {
+    light: f64,
+    gas: f64,
+    burnt: f64,
+    hunted: f64,
+    returned: f64,
+}
+
+/// One tile for `dt` seconds. Light and gas give the energy, nutrients the
+/// matter. What dies or is burnt gives its matter back, because the energy in it
+/// came from light or gas.
+fn live(rates: &Rates, tile: &mut Tile, here: &mut [f32; 2], bright: f32, dt: f32) -> Tally {
+    let start = here.map(f64::from);
+    let energy = cells::NUTRIENT_YIELD;
+    let mut matter = here.map(|v| tile.nutrients * rates.intake * v * dt);
+    let wanted = matter[LIGHT] + matter[GAS];
+    if wanted > tile.nutrients {
+        matter = matter.map(|v| v * tile.nutrients / wanted);
+    }
+    // Growth rises with light and then levels off, from the two facts above.
+    let bend = -(1.0 - 1.0 / VIGOR).ln() / (LEAST_LIGHT * NOON);
+    let lit = VIGOR * rates.upkeep * (1.0 - (-bend * (bright - STARLIGHT).max(0.0)).exp());
+    let lit = (lit * here[LIGHT] * dt).min(matter[LIGHT]);
+    let pace = (rates.intake * here[GAS] * dt).min(1.0) * cells::share(tile.oxygen);
+    let mut fed = 0.0;
+    for (gas, cost, air) in [
+        (&mut tile.h2s, cells::BURNT_SULFIDE, cells::BURNING),
+        (&mut tile.h2, cells::BURNT_HYDROGEN, cells::HYDROGEN_BURNING),
+    ] {
+        let burns = (*gas * pace)
+            .min(tile.oxygen / air)
+            .min((matter[GAS] - fed) * energy * cost)
+            .max(0.0);
+        *gas -= burns;
+        tile.oxygen = (tile.oxygen - burns * air).max(0.0);
+        fed += burns / cost / energy;
+    }
+    let gone = |v: f32| {
+        let all = here[LIGHT] + here[GAS];
+        let burnt = rates.upkeep * dt;
+        let hunted = HUNTED * all * dt;
+        let most = (burnt + hunted).max(1.0);
+        [burnt, hunted].map(|share| v * share / most)
+    };
+    let [a, b] = here.map(gone);
+    let lost = a[0] + a[1] + b[0] + b[1];
+    // A tile holds one unit of nutrients at most. The rest is not freed yet.
+    let used = lit + fed;
+    let freed = lost.min((1.0 - (tile.nutrients - used)).max(0.0));
+    let part = if lost > 0.0 { freed / lost } else { 0.0 };
+    let grown = [lit, fed];
+    let losses = [a[0] + a[1], b[0] + b[1]];
+    for k in [LIGHT, GAS] {
+        here[k] = (here[k] + grown[k] - losses[k] * part).max(0.0);
+    }
+    let before = tile.nutrients;
+    tile.nutrients = (before - used + freed).max(0.0);
+    tile.oxygen = (tile.oxygen + cells::OXYGEN * energy * (lit - freed)).max(0.0);
+    let (light, gas) = (f64::from(lit), f64::from(fed));
+    let hunted = f64::from((a[1] + b[1]) * part);
+    let end: f64 = here.map(f64::from).iter().sum();
+    Tally {
+        light,
+        gas,
+        hunted: -hunted,
+        // Closes the sum, with the rounding of this tile in it.
+        burnt: end - start[LIGHT] - start[GAS] - light - gas + hunted,
+        returned: f64::from(tile.nutrients) - f64::from(before) + light + gas,
+    }
+}
+
+/// Grow, burn and be eaten, everywhere at once.
+pub(crate) fn plankton_system(
+    mut meter: Meter,
+    mut grid: ResMut<WorldGrid>,
+    light: Res<LightGrid>,
+    time: Res<Time>,
+    mut timings: ResMut<crate::state::SystemTimings>,
+) {
+    let begun = std::time::Instant::now();
+    if grid.plankton.is_none() {
+        return;
+    }
+    let w = grid.width;
+    let (plankton, tiles) = grid.plankton_and_tiles().unwrap();
+    plankton.waited += 1;
+    if plankton.waited < PAUSE {
+        return;
+    }
+    plankton.waited = 0;
+    let dt = time.delta_secs() * f32::from(PAUSE);
+    let rates = Rates::new();
+    let rows = tiles.par_chunks_exact_mut(w).with_min_len(16);
+    let life = plankton.living.par_chunks_exact_mut(w);
+    let rows: Vec<Tally> = rows
+        .zip(life)
+        .enumerate()
+        .map(|(y, (tiles, life))| {
+            let mut sum = Tally::default();
+            for (x, (tile, here)) in tiles.iter_mut().zip(life).enumerate() {
+                if !tile.kind.is_water() || *here == [0.0; 2] {
+                    continue;
+                }
+                let bright = light.light(x, y).spectrum.bands.iter().sum();
+                let now = live(&rates, tile, here, bright, dt);
+                sum.light += now.light;
+                sum.gas += now.gas;
+                sum.burnt += now.burnt;
+                sum.hunted += now.hunted;
+                sum.returned += now.returned;
+            }
+            sum
+        })
+        .collect();
+    let sum = |of: fn(&Tally) -> f64| rows.iter().map(of).sum::<f64>();
+    for (pool, cause, amount) in [
+        (Pool::Plankton, "photosynthesis", sum(|t| t.light)),
+        (Pool::Plankton, "chemosynthesis", sum(|t| t.gas)),
+        (Pool::Plankton, "upkeep", sum(|t| t.burnt)),
+        (Pool::Plankton, "unseen hunters", sum(|t| t.hunted)),
+        (Pool::Nutrient, "plankton uptake", -sum(|t| t.light + t.gas)),
+        (Pool::Nutrient, "plankton remains", sum(|t| t.returned)),
+    ] {
+        meter.add(pool, cause, amount);
+    }
+    timings.record("plankton", begun.elapsed());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,6 +345,46 @@ mod tests {
                 assert!(amount.iter().all(|v| v.is_finite() && *v >= 0.0));
                 assert!(tile.kind.is_water() || *amount == [0.0; 2]);
             }
+        }
+    }
+
+    /// One tile of water that starts with some plankton of one kind.
+    fn grow(kind: usize, bright: f32, set: fn(&mut Tile), seconds: u32) -> (Tile, [f32; 2]) {
+        let grid = sea();
+        let tiles = grid.export_tiles().2;
+        let mut tile = tiles.iter().find(|t| t.kind.is_water()).unwrap().clone();
+        (tile.nutrients, tile.oxygen, tile.h2s) = (0.5, 8.0, 0.0);
+        set(&mut tile);
+        let mut here = [0.0; 2];
+        here[kind] = 0.05;
+        let before = tile.nutrients + 0.05;
+        let mut sum = 0.0;
+        for _ in 0..seconds * 10 {
+            let t = live(&Rates::new(), &mut tile, &mut here, bright, 0.1);
+            sum += t.light + t.gas + t.burnt + t.hunted;
+        }
+        // Matter only changes hands, and the postings add up.
+        let after = tile.nutrients + here[0] + here[1];
+        assert!((after - before).abs() < 1e-3, "{before} {after}");
+        let change = f64::from(here[0] + here[1]) - f64::from(0.05f32);
+        assert!((sum - change).abs() < 1e-6, "{sum} {change}");
+        (tile, here)
+    }
+
+    #[test]
+    fn plankton_needs_light_or_gas_with_oxygen() {
+        let gas = |tile: &mut Tile| tile.h2s = 5.0;
+        let airless = |tile: &mut Tile| (tile.h2s, tile.oxygen) = (5.0, 0.0);
+        let (tile, lit) = grow(LIGHT, 5.0, |_| {}, 300);
+        assert!(lit[LIGHT] > 0.1 && tile.oxygen > 8.0, "{lit:?}");
+        let (tile, fed) = grow(GAS, 0.0, gas, 60);
+        assert!(
+            fed[GAS] > 0.1 && tile.h2s < 5.0 && tile.oxygen < 8.0,
+            "{fed:?}"
+        );
+        for (kind, set) in [(LIGHT, gas as fn(&mut Tile)), (GAS, airless)] {
+            let (_, starved) = grow(kind, 0.0, set, 600);
+            assert!(starved[kind] < 0.02, "{starved:?}");
         }
     }
 

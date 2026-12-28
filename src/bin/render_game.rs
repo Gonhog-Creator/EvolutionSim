@@ -14,6 +14,7 @@
 //! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers, journal or families the right panel.
 //! PREVIEW_WALL=edge outlines the thinnest wall of a shut water, and PREVIEW_WALL=open breaks it.
 //! PREVIEW_BLOOM=1 puts made-up plankton into the water, to judge its colours.
+//! PREVIEW_PLANKTON=1 grows real plankton, and animals live on it.
 //! PREVIEW_LAYER=1 shows the plankton layer.
 //! PREVIEW_REVEAL=1 lifts the dark from waters that are still shut.
 //! PREVIEW_SPEED=1 sets the simulation speed, 10 by default.
@@ -32,6 +33,7 @@ fn main() {
         .unwrap_or_else(|| "test_output/game.png".to_string());
     let mut settings = config::Settings::default();
     settings.simulation.seed = 42;
+    settings.simulation.plankton = on("PREVIEW_PLANKTON");
     if on("PREVIEW_FIRST_SEA") {
         let sim = &mut settings.simulation;
         sim.map = world_gen::Map::FirstSea(first_sea::Shape::Volcano);
@@ -84,7 +86,11 @@ fn main() {
                 .with_tide(on("PREVIEW_TIDE")),
         )
         .insert_resource(jointed::JointedWorld(on("PREVIEW_JOINTED")))
-        .insert_resource(budget::RealEnergy::new(on("PREVIEW_ENERGY")))
+        .insert_resource(budget::RealEnergy {
+            on: on("PREVIEW_ENERGY"),
+            barred: f32::from(on("PREVIEW_PLANKTON")),
+            ..default()
+        })
         .insert_resource({
             let mut r = microbes::LivingMicrobes::new(on("PREVIEW_MICROBES"));
             r.colonies = on("PREVIEW_COLONIES");

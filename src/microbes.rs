@@ -50,19 +50,19 @@ pub const CELL_CAP: usize = 500;
 /// 1,000 in a chamber, so this is a stop for the computer's sake.
 const SMALL_CELL_CAP: usize = 1500;
 /// Energy per second from one unit of light if the whole budget harvests it.
-const LIGHT_YIELD: f32 = 0.1;
+pub(crate) const LIGHT_YIELD: f32 = 0.1;
 /// Share of a tile's nutrients an all-uptake cell takes per second.
-const UPTAKE: f32 = 0.2;
+pub(crate) const UPTAKE: f32 = 0.2;
 /// Energy per unit of tile nutrients. Animals grazing a tile get the same.
-const NUTRIENT_YIELD: f32 = 12.0;
+pub(crate) const NUTRIENT_YIELD: f32 = 12.0;
 /// Energy per second spent on staying alive.
-const UPKEEP: f32 = 0.05;
+pub(crate) const UPKEEP: f32 = 0.05;
 /// Extra energy per second for running an all-motor cell.
 const MOTOR_COST: f32 = 0.2;
 /// World units per second of an all-motor cell.
 const MOTOR_SPEED: f32 = 60.0;
 /// Budget weight every cell spends on parts that earn nothing.
-const HOUSEKEEPING: f32 = 64.0;
+pub(crate) const HOUSEKEEPING: f32 = 64.0;
 /// Turns per second with no sensory signal.
 const TUMBLE_RATE: f32 = 0.5;
 /// How strongly an all-sensor cell reacts to a relative change in income.
@@ -104,19 +104,19 @@ pub const MAX_ENERGY: f32 = 60.0;
 const MIDDLE: f32 = 30.0;
 /// With `sizes`, the smallest energy at which a cell can split, and the largest
 /// over it. 400 times the volume is 7 times the width. Real cells differ more.
-const SMALLEST: f32 = 5.0;
+pub(crate) const SMALLEST: f32 = 5.0;
 const SPAN: f32 = 400.0;
 /// How upkeep, digestion and motor power grow with volume. What plankton eat
 /// for their volume falls as volume to the -0.23 (Hansen et al. 1997).
 const POWER: f32 = 0.77;
 /// Oxygen in mg/L behind one unit of energy in a tile. Plants make as much.
 /// It stands for 0.0025 mmol of carbon, which the numbers below share.
-const OXYGEN: f32 = 0.08;
+pub(crate) const OXYGEN: f32 = 0.08;
 /// Hydrogen sulfide for one unit of energy when oxygen burns it. Measured in
 /// a vent bacterium: 0.35 carbon fixed for each sulfide.
-const BURNT_SULFIDE: f32 = 0.243;
+pub(crate) const BURNT_SULFIDE: f32 = 0.243;
 /// Oxygen used by each mg of that sulfide, 1.65 molecules for each one.
-const BURNING: f32 = 1.55;
+pub(crate) const BURNING: f32 = 1.55;
 /// Sulfide for one unit of energy without oxygen. Turning it into pyrite and
 /// methane frees 74 kJ/mol instead of 829.
 const BARE_SULFIDE: f32 = BURNT_SULFIDE * 829.0 / 74.0;
@@ -125,10 +125,10 @@ const LIT_SULFIDE: f32 = 0.0425;
 /// The same three numbers for hydrogen, on the same scale of energy: 32.75
 /// kJ/mol with carbon dioxide, 237 with oxygen, and two molecules a carbon.
 const BARE_HYDROGEN: f32 = 0.364;
-const BURNT_HYDROGEN: f32 = BARE_HYDROGEN * 32.75 / 237.0;
+pub(crate) const BURNT_HYDROGEN: f32 = BARE_HYDROGEN * 32.75 / 237.0;
 const LIT_HYDROGEN: f32 = 0.0101;
 /// Oxygen used by each mg of hydrogen that burns.
-const HYDROGEN_BURNING: f32 = 7.94;
+pub(crate) const HYDROGEN_BURNING: f32 = 7.94;
 /// Energy from light with sulfide, against light with water. A bacterium that
 /// can do both fixed 0.059 and 0.033 carbon for each photon.
 const EASY_LIGHT: f32 = 1.8;
@@ -271,7 +271,7 @@ impl Gases {
 }
 
 /// How well a cell can use something this dilute.
-fn share(amount: f32) -> f32 {
+pub(crate) fn share(amount: f32) -> f32 {
     let amount = amount.max(0.0);
     amount / (amount + HALF)
 }
@@ -625,20 +625,20 @@ const BODY: u64 = 6;
 /// What size does to a cell, each as a multiple of a cell of `MIDDLE` energy.
 /// Energy stands for volume.
 #[derive(Clone, Copy)]
-struct Bulk {
+pub(crate) struct Bulk {
     /// Radius. Food that diffuses to a ball arrives in proportion to it.
-    wide: f32,
+    pub wide: f32,
     /// Outline, which catches light and holds glue.
-    area: f32,
+    pub area: f32,
     /// Upkeep, digestion and motor.
-    power: f32,
+    pub power: f32,
     /// Speed at that motor power against the drag on a small ball, which is
     /// radius times speed. Power is drag times speed.
     speed: f32,
 }
 
 impl Bulk {
-    fn new(energy: f32, on: bool) -> Self {
+    pub fn new(energy: f32, on: bool) -> Self {
         if !on {
             return Self {
                 wide: 1.0,

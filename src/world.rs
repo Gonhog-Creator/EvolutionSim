@@ -450,6 +450,13 @@ impl WorldGrid {
         &mut self.tiles[i]
     }
 
+    /// Plankton together with the water it lives in, in an ocean that has any.
+    pub(crate) fn plankton_and_tiles(
+        &mut self,
+    ) -> Option<(&mut crate::plankton::Plankton, &mut [Tile])> {
+        Some((self.plankton.as_mut()?, &mut self.tiles))
+    }
+
     /// Food in the water at a point, blended between the nearest tiles of water.
     /// Rock holds none and says nothing. `None` when there is only rock.
     /// `extra` holds more food for each tile, or is empty. `share` is how much
@@ -1514,7 +1521,7 @@ pub fn init_world(
     // When loading a save, the WorldGrid is restored from the save file before
     // this system runs. Skip procedural generation so we don't overwrite it.
     if !loaded.0 {
-        let grid = match *test_mode {
+        let mut grid = match *test_mode {
             TestScenarioMode::PlantDiversity => {
                 crate::test_scenarios::generate_plant_diversity_grid()
             }
@@ -1525,6 +1532,9 @@ pub fn init_world(
                     .generate(settings.simulation.seed, w, h)
             }
         };
+        if settings.simulation.plankton {
+            grid.plankton = Some(crate::plankton::Plankton::seeded(&grid));
+        }
         commands.insert_resource(grid);
     }
 
@@ -1841,6 +1851,27 @@ pub(crate) fn step_world_physics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_ocean_has_plankton_only_where_asked() {
+        for asked in [false, true] {
+            let mut app = App::new();
+            let mut settings = Settings::default();
+            settings.simulation.plankton = asked;
+            app.insert_resource(settings)
+                .insert_resource(crate::save::LoadedFromSave(false))
+                .init_resource::<TestScenarioMode>()
+                .add_plugins(AssetPlugin::default())
+                .add_systems(Update, init_world);
+            app.update();
+            let grid = app.world().resource::<WorldGrid>();
+            assert_eq!(grid.plankton.is_some(), asked);
+            for (i, tile) in grid.tiles.iter().enumerate() {
+                let here = grid.plankton.as_ref().map_or(0.0, |p| p.amount(i));
+                assert_eq!(here > 0.0, asked && tile.kind.is_water());
+            }
+        }
+    }
 
     #[test]
     fn signals_spread_exactly_as_the_plain_rule_says() {

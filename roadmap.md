@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/food-chain` | FOOD-1, animals live on living food. Then oceans that start with cells only | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/plankton` | FOOD-2, plankton as food, also in `plankton.rs`. Then oceans that start with cells only | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/plankton-looks` | FOOD-1, plankton that drifts and colours the water. Growth and grazing are the other agent's | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -82,11 +82,19 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**28 December 2026, plankton too small to draw (FOOD-2).**
+
+- **Why.** 500 cells are too few to stand for the small life of a sea, and drawing more is out of reach. So [an amount per tile](docs/research/food-chain.md#plankton) grows from light or vent gas and nutrients, drifts, and is strained by mouths. The water and visuals agent wrote the drift, the saving and the colours.
+- **Result.** Eight new oceans without dissolved food. Plankton is a third of what animals eat, but [they are not proven to do better by it](docs/research/food-chain.md#do-animals-gain-by-it): more animals in 3 of 8, where 7 were expected. They lasted 20 minutes without newcomers in all oceans, with and without plankton.
+- **Fault found.** Animals smelled dissolved food that they could not take up. Now they do not.
+- **Speed.** 43 µs a tick with it, nothing without.
+- **Next.** Oceans that start with cells and plankton only. Then whether speed evolves now that it brings food.
+
 **28 December 2026, oceans with less dissolved food (FOOD-1).**
 
 - **Asked.** Should an ocean be full of plants before life begins? No, but [plants feed almost nobody](docs/research/food-chain.md#an-ocean-without-plants). Animals drink three quarters of their food straight from the water, which only sponges do in nature.
 - **Changed.** A rule sets how much dissolved food animals may take up. Off by default, no menu entry yet, no cost in speed.
-- **Result.** [With none left](docs/research/food-chain.md#less-dissolved-food) a third of the animals remain, and only because cells keep growing into new ones. Living food is spread too thin, and more cells do not mend it.
+- **Result.** [With none left](docs/research/food-chain.md#less-dissolved-food) about a quarter of the animals remain after 15 minutes. First we said that they only last because cells keep growing into new ones. FOOD-2 shows that they last without.
 - **Next.** Living food dense enough to live on, then oceans that start with cells only.
 
 **27 December 2026, the wrong temperature costs an animal (TEMP-1).**

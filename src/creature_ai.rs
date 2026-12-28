@@ -140,7 +140,7 @@ fn spectral_signal(spectrum: &crate::world::LightSpectrum, peak: f32, half_width
     num / den
 }
 
-/// Energy held by microbes in each tile, in units of dissolved food. A mouth
+/// Energy held by microbes and plankton in each tile, in units of dissolved food. A mouth
 /// cannot tell a cloud of cells from the food leaking out of them, so the two
 /// smell as one. Refilled before every use and never saved. Empty in worlds
 /// without jointed animals.
@@ -168,6 +168,11 @@ pub fn scent_microbes(
         // load changes, cannot change the sum.
         let units = energy.current / crate::sim::TILE_FORAGE_RATE;
         scent.0[y * grid.width + x] += (units * 1024.0).round() / 1024.0;
+    }
+    if let Some(plankton) = &grid.plankton {
+        for (i, smell) in scent.0.iter_mut().enumerate() {
+            *smell += plankton.amount(i);
+        }
     }
     timings.record("microbe scent", _start.elapsed());
 }
@@ -501,7 +506,9 @@ pub fn sensor_system(
             };
             sensor.data[14] = ((sig_fwd - sig_here) / 255.0).clamp(-1.0, 1.0);
             sensor.data[15] = ((sig_lr - sig_here) / 255.0).clamp(-1.0, 1.0);
-            sensor.sense_tile_nutrients(tile.nutrients * dissolved);
+            let plankton = grid.plankton.as_ref();
+            let plankton = plankton.map_or(0.0, |p| p.amount(ty * w + tx));
+            sensor.sense_tile_nutrients(tile.nutrients * dissolved + plankton);
 
             // === Vision (17-26) ===
             for i in 0..eye_count {
