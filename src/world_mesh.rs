@@ -204,6 +204,10 @@ fn visual_id(kind: TileKind) -> u8 {
 pub struct TerrainMaps {
     pub(crate) light: Handle<Image>,
     materials: Vec<Handle<TerrainMaterial>>,
+    /// Colour of the water, as drawn and as it is without plankton.
+    tint: Handle<Image>,
+    clear: Vec<u8>,
+    next_bloom: f32,
     /// Static light from magma, heat sources and glowstone.
     glow: Vec<Vec3>,
     /// Currently displayed light, eased towards the simulated value.
@@ -231,6 +235,10 @@ impl TerrainMaps {
     }
 }
 
+/// Seconds of real time between two looks at the plankton.
+const BLOOM_INTERVAL: f32 = 0.5;
+/// Plankton in a tile, in units of nutrients, that colours its water halfway.
+const BLOOM: f32 = 0.25;
 /// Seconds of real time between light map uploads.
 const LIGHT_INTERVAL: f32 = 0.066;
 
@@ -320,9 +328,10 @@ fn spawn_terrain_meshes_impl(
         .map(|i| visual_id(grid.tile(i % grid.width, i / grid.width).kind))
         .collect();
     let tiles = images.add(map_image(&grid, ids.clone(), TextureFormat::R8Uint));
+    let clear = water_tint(&grid);
     let tint = images.add(map_image(
         &grid,
-        water_tint(&grid),
+        clear.clone(),
         TextureFormat::Rgba8UnormSrgb,
     ));
     let light = images.add(map_image(
@@ -398,6 +407,9 @@ fn spawn_terrain_meshes_impl(
     commands.insert_resource(TerrainMaps {
         light,
         materials: handles,
+        tint,
+        clear,
+        next_bloom: 0.0,
         glow: glow_field(&grid),
         shown: Vec::new(),
         next_update: 0.0,
@@ -552,6 +564,44 @@ fn water_tint(grid: &WorldGrid) -> Vec<u8> {
         .collect()
 }
 
+/// Water coloured by the life in it: green where it lives on light, milky where
+/// it lives on vent gas.
+fn bloom_tint(grid: &WorldGrid, clear: &[u8], plankton: &crate::plankton::Plankton) -> Vec<u8> {
+    let (w, h) = (grid.width, grid.height);
+    let mut rich: Vec<Vec2> = plankton
+        .living
+        .iter()
+        .map(|v| Vec2::from_array(*v))
+        .collect();
+    // Solids take the richness beside them, so that no clear line follows the shore.
+    sweep(w, h, &mut rich, |i, own, other| {
+        if is_opaque(grid.tile(i % w, i / w).kind) {
+            own.max(other * 0.8)
+        } else {
+            own
+        }
+    });
+    clear
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(blur(w, h, &rich))
+        .flat_map(|(old, rich)| {
+            let all = rich.x + rich.y;
+            if all < 1e-4 {
+                return [old[0], old[1], old[2], old[3]];
+            }
+            let life =
+                (Vec3::new(0.15, 0.46, 0.13) * rich.x + Vec3::new(0.52, 0.55, 0.50) * rich.y) / all;
+            let water = Vec3::new(old[0].into(), old[1].into(), old[2].into()) / 255.0;
+            let [r, g, b] = (water.lerp(life, 0.85 * all / (all + BLOOM)) * 255.0)
+                .to_array()
+                .map(|v| v.round() as u8);
+            [r, g, b, old[3]]
+        })
+        .collect()
+}
+
 /// Static coloured light spreading from luminous tiles.
 fn glow_field(grid: &WorldGrid) -> Vec<Vec3> {
     let (w, h) = (grid.width, grid.height);
@@ -629,6 +679,17 @@ pub fn update_terrain_light(
     let first = maps.shown.is_empty();
     if maps.glow.len() != grid.width * grid.height || (!first && now < maps.next_update) {
         return;
+    }
+    if let Some(plankton) = &grid.plankton
+        && now >= maps.next_bloom
+    {
+        maps.next_bloom = now + BLOOM_INTERVAL;
+        if let Some(image) = images.get_mut(&maps.tint) {
+            image.data = Some(bloom_tint(&grid, &maps.clear, plankton));
+        }
+        for handle in &maps.materials {
+            materials.get_mut(handle);
+        }
     }
     maps.next_update = now + LIGHT_INTERVAL;
     let elapsed = stats.map_or(0.0, |s| s.elapsed);
@@ -851,6 +912,29 @@ mod tests {
                 .all(|p| p[0] >= -50.0 && p[1] <= 50.0)
         );
         assert!(build_kind_mesh(&ids, 5, 5, 9, world).is_none());
+    }
+
+    #[test]
+    fn plankton_colours_only_the_water_it_lives_in() {
+        use crate::{first_sea::Shape, plankton::Plankton, world_gen::Map};
+        let map = Map::FirstSea(Shape::Volcano);
+        let grid = map.generate(42, map.width(120), 120);
+        let (w, h, tiles) = grid.export_tiles();
+        let clear = water_tint(&grid);
+        let mut plankton = Plankton::barren(w * h);
+        assert!(bloom_tint(&grid, &clear, &plankton) == clear);
+        let wet = |i: usize| tiles[i].kind.is_water();
+        let at = (0..w * h)
+            .find(|i| i / w > 30 && [i - 2, i - 1, *i, i + 1, i + 2].into_iter().all(wet))
+            .unwrap();
+        let green = |tint: &[u8]| i32::from(tint[at * 4 + 1]) - i32::from(tint[at * 4 + 2]);
+        plankton.living[at] = [2.0, 0.0];
+        let rich = bloom_tint(&grid, &clear, &plankton);
+        assert!(green(&rich) > green(&clear) + 20);
+        // Depth is kept, and water farther away stays clear.
+        let depth = |tint: &[u8]| tint.iter().skip(3).step_by(4).copied().collect::<Vec<_>>();
+        assert!(depth(&rich) == depth(&clear));
+        assert!(rich[..(at - 4 * w) * 4] == clear[..(at - 4 * w) * 4]);
     }
 
     #[test]

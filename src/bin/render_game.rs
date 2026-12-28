@@ -13,6 +13,8 @@
 //! PREVIEW_CROWD=500 keeps that many animals alive and prints frame times without vsync.
 //! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers, journal or families the right panel.
 //! PREVIEW_WALL=edge outlines the thinnest wall of a shut water, and PREVIEW_WALL=open breaks it.
+//! PREVIEW_BLOOM=1 puts made-up plankton into the water, to judge its colours.
+//! PREVIEW_LAYER=1 shows the plankton layer.
 //! PREVIEW_REVEAL=1 lifts the dark from waters that are still shut.
 //! PREVIEW_SPEED=1 sets the simulation speed, 10 by default.
 use bevy::prelude::*;
@@ -93,7 +95,7 @@ fn main() {
             PostUpdate,
             close_up.before(bevy::transform::TransformSystems::Propagate),
         )
-        .add_systems(Update, (run, preview::capture_preview.run_if(ready)))
+        .add_systems(Update, (run, bloom, preview::capture_preview.run_if(ready)))
         .add_systems(
             Update,
             wall.run_if(
@@ -292,6 +294,20 @@ fn close_up(
     }
 }
 
+/// Made-up plankton, green patches near the surface and pale ones at vents.
+fn bloom(mut grid: ResMut<world::WorldGrid>) {
+    if on("PREVIEW_BLOOM") && grid.plankton.is_none() {
+        let (w, h, tiles) = grid.export_tiles();
+        let mut plankton = plankton::Plankton::barren(w * h);
+        for (i, tile) in tiles.iter().enumerate().filter(|t| t.1.kind.is_water()) {
+            let deep = (i / w) as f32 / h as f32;
+            let patch = 0.5 + 0.5 * ((i % w) as f32 * 0.13).sin();
+            plankton.living[i] = [0.5 * patch * (1.0 - deep * 3.0).max(0.0), tile.h2s.min(0.5)];
+        }
+        grid.plankton = Some(plankton);
+    }
+}
+
 fn run(
     mut paused: ResMut<Paused>,
     mut speed: ResMut<SimSpeed>,
@@ -318,4 +334,8 @@ fn run(
     paused.0 = false;
     speed.0 = std::env::var("PREVIEW_SPEED").map_or(10.0, |v| v.parse().unwrap());
     zones.show_currents = std::env::var("PREVIEW_CURRENTS").as_deref() == Ok("lines");
+    let layer = on("PREVIEW_LAYER");
+    if zones.show_plankton != layer {
+        zones.show_plankton = layer;
+    }
 }

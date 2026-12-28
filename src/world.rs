@@ -1654,6 +1654,34 @@ fn update_zone_overlays(
         }
     }
 
+    if debug_zones.show_plankton
+        && let Some(plankton) = &grid.plankton
+    {
+        for (i, [light, gas]) in plankton.living.iter().enumerate() {
+            let all = light + gas;
+            if all <= 0.001 {
+                continue;
+            }
+            let at = Vec2::new((i % w) as f32 + 0.5, (i / w) as f32 + 0.5);
+            let part = gas / all;
+            commands.spawn((
+                Sprite {
+                    color: Color::srgba(
+                        0.35 + 0.65 * part,
+                        1.0 - 0.6 * part,
+                        0.3 + 0.4 * part,
+                        0.7 * all / (all + 0.25),
+                    ),
+                    custom_size: Some(Vec2::new(tile_w, tile_h)),
+                    ..default()
+                },
+                Transform::from_xyz(at.x * tile_w - half_w, half_h - at.y * tile_h, 0.15),
+                ZoneOverlay,
+                DespawnOnExit(AppState::InGame),
+            ));
+        }
+    }
+
     if debug_zones.show_temperature {
         for y in 0..h {
             for x in 0..w {

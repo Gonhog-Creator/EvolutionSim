@@ -1003,6 +1003,10 @@ fn render_layers_tab(
     crate::ui::theme::section_header(ui, "Overlays");
     ui.checkbox(&mut debug_zones.show_plant_zones, "Show Plant Zones");
     ui.checkbox(&mut debug_zones.show_nutrients, "Show Nutrients");
+    ui.checkbox(&mut debug_zones.show_plankton, "Show Plankton")
+        .on_hover_text(
+            "Life too small to draw. Green lives on light, pink on vent gas. Empty unless this ocean has plankton. Shows the moment you switched it on.",
+        );
     ui.checkbox(&mut debug_zones.show_temperature, "Show Temperature");
     ui.checkbox(&mut debug_zones.show_currents, "Show Currents")
         .on_hover_text(

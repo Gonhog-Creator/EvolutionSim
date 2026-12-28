@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/food-chain` | FOOD-1, animals live on living food. Then oceans that start with cells only | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/fern-glow` | LOOK, plants that hold on to rock and light their caves | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/plankton-looks` | FOOD-1, plankton that drifts and colours the water. Growth and grazing are the other agent's | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -165,6 +165,20 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Not found.** Light users did not evolve, not even with vents in brighter water, which I had predicted. In a closed box gas is everywhere and pays better. The yield of light stays as it is, and the question moves to a whole sea.
 - **Journal.** It notes the first cell to divide on gas, on light and on water, the first to swallow another, and generation records of cell families.
 - **Speed.** At most 7 µs a tick for 500 cells, about the noise.
+
+**28 December 2026, plankton drifts with the water (FOOD-1).**
+
+- **Why.** Fruit is scarce: in two oceans it could feed animals only 12 and 42% of what they live on, if they ate all of it. In the sea, life too small to see feeds the rest. The owner said yes to a layer of it.
+- **State.** Storage, drift, saving, ledger pool, water colour and a layer. **Nothing grows or eats it yet, so no ocean in the game has any.** Growth and grazing come with `agent/plankton`.
+- **Rule.** `Plankton` in `plankton.rs` holds two amounts per tile, in units of nutrients: one lives on light, one on vent gas. They spread like nutrients, follow the currents and stay out of rock and air. Kept apart from `Tile`, which is copied whole for each step, so oceans without plankton pay nothing.
+- **Checked.** The total stays the same within a ten-thousandth over a minute, with and without currents. The water is the same to the bit with and without plankton. Both captures and the restores that bring back terrain keep it.
+- **Cost.** 55 to 68 µs a pass over the first sea, one pass in six ticks, so about 10 µs a tick (`drift_cost`).
+- **Looks.** Light life turns water green and gas life milky, renewed twice a second and never by the frame. Colours were judged on made-up amounts.
+- **Not tested by hand.** Checked in pictures and tests.
+
+```sh
+PREVIEW_FIRST_SEA=1 PREVIEW_BLOOM=1 PREVIEW_AT=100,30 PREVIEW_ZOOM=0.8 cargo run --locked --release --bin render_game -- 30 bloom.png
+```
 
 **28 December 2026, plants hold on to rock and light their caves (LOOK).**
 
