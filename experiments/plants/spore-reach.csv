@@ -1,0 +1,161 @@
+start,rule,seed,minute,animals,colonies_rooted,plants
+cells only,swim,2401,5,21,0,0
+cells only,swim,2401,10,49,0,0
+cells only,swim,2401,15,106,0,0
+cells only,swim,2401,20,202,0,0
+cells only,swim,2401,25,266,0,0
+cells only,swim,2401,30,245,0,0
+cells only,swim,2401,35,241,0,0
+cells only,swim,2401,40,248,0,0
+cells only,swim,2402,5,12,2,2
+cells only,swim,2402,10,32,2,1
+cells only,swim,2402,15,37,3,4
+cells only,swim,2402,20,93,3,5
+cells only,swim,2402,25,178,3,5
+cells only,swim,2402,30,188,3,5
+cells only,swim,2402,35,176,3,1
+cells only,swim,2402,40,208,3,0
+cells only,swim,2403,5,18,0,0
+cells only,swim,2403,10,35,0,0
+cells only,swim,2403,15,49,1,2
+cells only,swim,2403,20,92,1,2
+cells only,swim,2403,25,182,1,2
+cells only,swim,2403,30,167,1,2
+cells only,swim,2403,35,156,1,1
+cells only,swim,2403,40,134,1,1
+cells only,swim,2404,5,18,1,0
+cells only,swim,2404,10,44,2,1
+cells only,swim,2404,15,55,3,2
+cells only,swim,2404,20,68,4,2
+cells only,swim,2404,25,76,4,1
+cells only,swim,2404,30,105,4,0
+cells only,swim,2404,35,125,4,0
+cells only,swim,2404,40,272,4,0
+cells only,swim,2405,5,13,1,1
+cells only,swim,2405,10,40,1,5
+cells only,swim,2405,15,68,1,5
+cells only,swim,2405,20,125,1,4
+cells only,swim,2405,25,78,1,5
+cells only,swim,2405,30,109,1,6
+cells only,swim,2405,35,103,1,9
+cells only,swim,2405,40,106,1,10
+cells only,swim,2406,5,17,0,0
+cells only,swim,2406,10,41,1,2
+cells only,swim,2406,15,74,3,2
+cells only,swim,2406,20,96,7,6
+cells only,swim,2406,25,96,7,0
+cells only,swim,2406,30,87,7,0
+cells only,swim,2406,35,98,7,0
+cells only,swim,2406,40,137,7,0
+cells only,swim,2407,5,15,0,0
+cells only,swim,2407,10,46,0,0
+cells only,swim,2407,15,64,0,0
+cells only,swim,2407,20,69,0,0
+cells only,swim,2407,25,62,0,0
+cells only,swim,2407,30,48,0,0
+cells only,swim,2407,35,45,0,0
+cells only,swim,2407,40,33,0,0
+cells only,swim,2408,5,10,3,6
+cells only,swim,2408,10,22,3,5
+cells only,swim,2408,15,32,4,4
+cells only,swim,2408,20,43,4,7
+cells only,swim,2408,25,21,4,10
+cells only,swim,2408,30,19,4,9
+cells only,swim,2408,35,12,4,7
+cells only,swim,2408,40,6,4,8
+cells only,swim then sink,2401,5,21,0,0
+cells only,swim then sink,2401,10,49,0,0
+cells only,swim then sink,2401,15,106,0,0
+cells only,swim then sink,2401,20,202,0,0
+cells only,swim then sink,2401,25,266,0,0
+cells only,swim then sink,2401,30,245,0,0
+cells only,swim then sink,2401,35,241,0,0
+cells only,swim then sink,2401,40,248,0,0
+cells only,swim then sink,2402,5,12,2,2
+cells only,swim then sink,2402,10,43,2,1
+cells only,swim then sink,2402,15,59,2,0
+cells only,swim then sink,2402,20,76,2,0
+cells only,swim then sink,2402,25,65,2,0
+cells only,swim then sink,2402,30,71,2,0
+cells only,swim then sink,2402,35,55,2,0
+cells only,swim then sink,2402,40,63,2,0
+cells only,swim then sink,2403,5,18,0,0
+cells only,swim then sink,2403,10,35,0,0
+cells only,swim then sink,2403,15,49,1,2
+cells only,swim then sink,2403,20,82,1,3
+cells only,swim then sink,2403,25,179,1,3
+cells only,swim then sink,2403,30,170,1,5
+cells only,swim then sink,2403,35,144,1,8
+cells only,swim then sink,2403,40,156,1,9
+cells only,swim then sink,2404,5,20,1,9
+cells only,swim then sink,2404,10,44,1,16
+cells only,swim then sink,2404,15,54,1,17
+cells only,swim then sink,2404,20,55,2,26
+cells only,swim then sink,2404,25,46,2,36
+cells only,swim then sink,2404,30,44,2,33
+cells only,swim then sink,2404,35,45,2,36
+cells only,swim then sink,2404,40,43,2,40
+cells only,swim then sink,2405,5,12,1,5
+cells only,swim then sink,2405,10,35,1,24
+cells only,swim then sink,2405,15,75,2,47
+cells only,swim then sink,2405,20,75,2,56
+cells only,swim then sink,2405,25,62,2,71
+cells only,swim then sink,2405,30,57,2,67
+cells only,swim then sink,2405,35,70,2,68
+cells only,swim then sink,2405,40,97,2,67
+cells only,swim then sink,2406,5,17,0,0
+cells only,swim then sink,2406,10,44,1,3
+cells only,swim then sink,2406,15,62,2,4
+cells only,swim then sink,2406,20,102,4,2
+cells only,swim then sink,2406,25,113,4,1
+cells only,swim then sink,2406,30,117,4,0
+cells only,swim then sink,2406,35,132,4,0
+cells only,swim then sink,2406,40,153,4,0
+cells only,swim then sink,2407,5,15,0,0
+cells only,swim then sink,2407,10,46,0,0
+cells only,swim then sink,2407,15,64,0,0
+cells only,swim then sink,2407,20,69,0,0
+cells only,swim then sink,2407,25,62,0,0
+cells only,swim then sink,2407,30,48,0,0
+cells only,swim then sink,2407,35,45,0,0
+cells only,swim then sink,2407,40,33,0,0
+cells only,swim then sink,2408,5,11,2,13
+cells only,swim then sink,2408,10,54,2,10
+cells only,swim then sink,2408,15,59,2,15
+cells only,swim then sink,2408,20,65,2,15
+cells only,swim then sink,2408,25,55,2,13
+cells only,swim then sink,2408,30,55,2,13
+cells only,swim then sink,2408,35,54,2,17
+cells only,swim then sink,2408,40,39,2,22
+plants,swim,2411,5,21,0,59
+plants,swim,2411,10,101,0,57
+plants,swim,2411,15,218,0,48
+plants,swim,2411,20,294,0,45
+plants,swim,2412,5,32,0,68
+plants,swim,2412,10,121,0,84
+plants,swim,2412,15,244,0,98
+plants,swim,2412,20,257,0,97
+plants,swim,2413,5,34,0,56
+plants,swim,2413,10,228,0,52
+plants,swim,2413,15,308,0,33
+plants,swim,2413,20,265,0,24
+plants,swim,2414,5,20,0,78
+plants,swim,2414,10,81,0,76
+plants,swim,2414,15,142,0,60
+plants,swim,2414,20,190,0,64
+plants,swim then sink,2411,5,19,0,84
+plants,swim then sink,2411,10,78,0,106
+plants,swim then sink,2411,15,157,0,112
+plants,swim then sink,2411,20,202,0,115
+plants,swim then sink,2412,5,44,0,109
+plants,swim then sink,2412,10,136,0,134
+plants,swim then sink,2412,15,149,0,147
+plants,swim then sink,2412,20,154,0,152
+plants,swim then sink,2413,5,32,0,87
+plants,swim then sink,2413,10,155,0,98
+plants,swim then sink,2413,15,299,0,100
+plants,swim then sink,2413,20,236,0,103
+plants,swim then sink,2414,5,27,0,89
+plants,swim then sink,2414,10,53,0,115
+plants,swim then sink,2414,15,108,0,117
+plants,swim then sink,2414,20,214,0,132

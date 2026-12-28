@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/first-plants` | FOOD-3, oceans that start with cells only, also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/plankton-looks` | FOOD-1, plankton that drifts and colours the water. Growth and grazing are the other agent's | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/spore-reach` | FOOD-3, spores that sink until they touch rock | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -81,6 +81,22 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**28 December 2026, spores sink until they touch rock (FOOD-3).**
+
+- **Why.** A spore whose swimming time ended in open water dissolved at once, with all its energy left. That took 40% of the energy in spores, while one that touched rock could wait for minutes.
+- **Rule.** A spore has 38 seconds for each unit of energy, afloat or at rest. It swims for the first eight, then sinks at its own speed. It settles where it touches rock and waits there for what is left. That it sinks as fast as it swims is an assumption.
+- **Oceans that start with cells.** Seeds 2401 to 2408, 40 minutes, no newcomers after 20, old rule against new. Expectations written down first. "No ground" fell from 42 to 9% of spore energy (expected below 10%). **More plants in 4 of 8, expected 6: not met.** Fewer in none. In two of the other four no colony ever took root. Plants left in 4 oceans, 3 before. In all 138 against 19, nearly half of them in one ocean. Promising, not proven.
+- **Oceans with plants from the start.** Seeds 2411 to 2414, 20 minutes. Plants 502 against 230, more in 4 of 4, at most 152 in an ocean, far from the cap of 600.
+- **Watch.** Animals there were 806 against 1006, fewer in 3 of 4. Four oceans cannot tell this from chance.
+- **Cost.** 6 to 8% more a tick in three of those oceans and 1% in the other, 1.08 against 1.02 ms on average, with four oceans running at once.
+- **Next.** "No room" is now 76% of spore energy in oceans that start with cells. Spores land beside plants that already stand there.
+
+Rows in `experiments/plants/spore-reach.csv`. To repeat, add `SEED`:
+
+```sh
+FIRST_SEA=1 JOINTED=1 ENERGY=1 CURRENTS=1 TIDES=1 MICROBES=1 COLONIES=1 ENGULF=1 ROOTS=1 PLANKTON=1 DISSOLVED=0 CLOSE=20 MINUTES=40 cargo test --locked --release --lib life_trial::life_trial -- --exact --ignored --nocapture
+```
 
 **28 December 2026, oceans that start with cells (FOOD-3).**
 

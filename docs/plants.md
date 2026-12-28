@@ -125,6 +125,8 @@ Not modelled: roots, stems and leaves cost no energy.
 
 ### Spores that rest
 
+A spore that finds no rock while it swims sinks until it touches some or its energy is spent. [Rows of the test](../experiments/plants/spore-reach.csv), results in the roadmap.
+
 A kind of plant lost from a sealed cave stayed lost, because a spore that found no room died at once. Now it lies where it settled and looks around once a second. Kelp does the same: resting stages were still there [at least seven months](https://biology.sdsu.edu/pub/andy/Carney2013.pdf) after the parents had gone. Only kinds that already live in an ocean return this way. Nothing arrives from outside, so no loss is hidden.
 
 Eight new oceans, seeds 2101 to 2108, first sea with every rule, without and with rest:

@@ -4305,11 +4305,11 @@ pub const PLANT_MIN_SPACING_TILES: f32 = 1.2;
 /// Maximum total stem length a single plant can reach. This is a temporary
 /// gameplay/visual cap until the growth systems support true world-scale canopies.
 pub const MAX_PLANT_TOTAL_LENGTH: f32 = 360.0;
-/// Seconds a spore lives on one unit of energy. The longest-lived drift for 48
-/// seconds, which is ten hours of the day here.
+/// Seconds a spore swims on one unit of energy. The longest-lived swim for 48
+/// seconds, which is ten hours of the day here. Then it sinks.
 const SPORE_ENDURANCE: f32 = 8.;
-/// Seconds a settled spore can wait for room and food on one unit of energy, at
-/// most three minutes. Kelp waits at least seven months in the field, about a
+/// Seconds more that it can sink, or lie and wait for room and food, on one unit
+/// of energy, at most three minutes. Kelp waits at least seven months in the field, about a
 /// quarter of its life. Plants here live for about 450 seconds on average.
 const SPORE_REST: f32 = 30.;
 /// A spore costs a plant at most this share of its fruit. One that is grazed
@@ -4419,7 +4419,7 @@ fn spore_emission_system(
             },
             SporeDispersal {
                 drift_speed,
-                lifetime: p.spore_energy * SPORE_ENDURANCE,
+                lifetime: p.spore_energy * (SPORE_ENDURANCE + SPORE_REST),
             },
             *species,
             Position(pos.0 + offset),
@@ -4437,27 +4437,33 @@ fn spore_emission_system(
     timings.record("plant_spore", _start.elapsed());
 }
 
-/// Drift plant spores and age them. A spore keeps its heading until its time is
-/// up or it touches rock, where it settles. `spore_germination_system` decides
-/// what becomes of it.
+/// Drift plant spores and age them. A spore keeps its heading for a while and
+/// then sinks. It settles where it touches rock, or when its energy is spent.
+/// `spore_germination_system` decides what becomes of it.
 fn spore_drift_system(
     time: Res<Time>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
     mut timings: ResMut<SystemTimings>,
-    mut query: Query<(&mut Spore, &SporeDispersal, &mut Position, &Velocity)>,
+    mut query: Query<(&mut Spore, &mut SporeDispersal, &mut Position, &Velocity)>,
 ) {
     let _start = std::time::Instant::now();
     let dt = time.delta_secs();
     let world_w = settings.simulation.world_width;
     let world_h = settings.simulation.world_height;
-    for (mut spore, dispersal, mut pos, vel) in query.iter_mut() {
+    for (mut spore, mut dispersal, mut pos, vel) in query.iter_mut() {
         spore.age += dt;
         // One that lay still before this tick stays where it is.
         if spore.age - dt >= dispersal.lifetime {
             continue;
         }
-        let next = pos.0 + vel.0 * dt;
+        let sinks = spore.age > spore.energy * SPORE_ENDURANCE;
+        let heading = if sinks {
+            Vec2::NEG_Y * vel.0.length()
+        } else {
+            vel.0
+        };
+        let next = pos.0 + heading * dt;
         let (tx, ty) = grid.world_to_tile(next, world_w, world_h);
         if tx == 0
             || ty == 0
@@ -4465,7 +4471,7 @@ fn spore_drift_system(
             || ty >= grid.height - 1
             || !grid.tile(tx, ty).kind.is_water()
         {
-            spore.age = spore.age.max(dispersal.lifetime);
+            dispersal.lifetime = dispersal.lifetime.min(spore.age);
         } else {
             pos.0 = next;
         }
@@ -4541,7 +4547,11 @@ fn spore_germination_system(
             );
         }
         *was_full = full;
-        if ground && native && (!fits || full) && waited < spore.energy * SPORE_REST {
+        if ground
+            && native
+            && (!fits || full)
+            && spore.age < spore.energy * (SPORE_ENDURANCE + SPORE_REST)
+        {
             let beds = beds.get_or_insert_with(|| {
                 let resting = spore_query.iter().filter(|s| rested(s.1, s.3) >= dt);
                 resting
@@ -5022,6 +5032,59 @@ mod tests {
         let mesh = world.get::<Mesh2d>(base).unwrap();
         let meshes = world.resource::<Assets<Mesh>>();
         assert!(meshes.get(&mesh.0).unwrap().count_vertices() > 200);
+    }
+
+    /// One that has swum its time lives on, and settles where it lands.
+    #[test]
+    fn a_tired_spore_sinks_until_it_touches_rock_or_is_spent() {
+        let mut app = crate::testing::generated_ocean(42);
+        app.update();
+        let world = app.world_mut();
+        let [_, open] = beds(world);
+        let start = {
+            let grid = world.resource::<WorldGrid>();
+            let size = Vec2::new(grid.width as f32, grid.height as f32) * 20.;
+            let rock = |at: Vec2| grid.is_blocked_at(at, size.x, size.y);
+            let lands = |at: &&Vec2| (3..9).any(|n| rock(**at - Vec2::Y * 20. * n as f32));
+            *open.iter().find(lands).expect("rock below open water")
+        };
+        for (energy, lands) in [(10., true), (0.5, false)] {
+            let world = app.world_mut();
+            let swum = energy * SPORE_ENDURANCE;
+            let all = energy * (SPORE_ENDURANCE + SPORE_REST);
+            drop_spore(world, start, energy);
+            let mut spores = world.query::<(&mut Spore, &mut SporeDispersal, &mut Velocity)>();
+            for (mut spore, mut way, mut vel) in spores.iter_mut(world) {
+                if way.drift_speed == 0. {
+                    (spore.age, way.lifetime, vel.0) = (swum, all, Vec2::X * 5.);
+                }
+            }
+            let mut last = None;
+            for _ in 0..60 * 60 {
+                app.update();
+                let world = app.world_mut();
+                let mut spores = world.query::<(&Spore, &SporeDispersal, &Position)>();
+                let mine = spores.iter(world).find(|s| s.1.drift_speed == 0.);
+                let Some((spore, way, at)) = mine else { break };
+                assert_eq!(at.0.x, start.x);
+                last = Some((spore.age, at.0.y));
+                if spore.settled(way) {
+                    break;
+                }
+            }
+            let (age, y) = last.expect("it lived on");
+            assert!(y < start.y - if lands { 30. } else { 5. }, "{y}");
+            assert_eq!(age < all - 1., lands, "{age} of {all}");
+            let world = app.world_mut();
+            world.resource::<crate::ledger::Ledger>().assert_balanced();
+            let mut spores = world.query::<(Entity, &SporeDispersal)>();
+            let mine: Vec<_> = spores
+                .iter(world)
+                .filter(|s| s.1.drift_speed == 0.)
+                .collect();
+            let mine: Vec<_> = mine.into_iter().map(|s| s.0).collect();
+            mine.into_iter().for_each(|e| _ = world.despawn(e));
+        }
     }
 
     #[test]
