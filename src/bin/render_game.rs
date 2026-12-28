@@ -7,10 +7,13 @@
 //! PREVIEW_TIDE=1 adds a tide to those currents.
 //! PREVIEW_AT=x,y holds the camera on a tile at the scale in PREVIEW_ZOOM.
 //! PREVIEW_ZOOM=0.2 alone selects the most central animal and shows it at that camera scale.
+//! PREVIEW_PLANT=glowfern shows the largest plant of that kind, and prints its tile.
+//! PREVIEW_DEEP=1 with it shows the deepest one instead.
 //! PREVIEW_CARCASS=0.5 follows the dead body with nearest that share of its flesh left.
 //! PREVIEW_CROWD=500 keeps that many animals alive and prints frame times without vsync.
 //! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers, journal or families the right panel.
 //! PREVIEW_WALL=edge outlines the thinnest wall of a shut water, and PREVIEW_WALL=open breaks it.
+//! PREVIEW_REVEAL=1 lifts the dark from waters that are still shut.
 //! PREVIEW_SPEED=1 sets the simulation speed, 10 by default.
 use bevy::prelude::*;
 use bevy::window::WindowResolution;
@@ -226,7 +229,13 @@ fn close_up(
     mut selected: ResMut<creature_inspect::SelectedCreature>,
     animals: Query<(Entity, &components::Position), With<components::Creature>>,
     dead: Query<(&components::Position, &components::FoodBud), With<carcass::Carcass>>,
+    plants: Query<(
+        &components::Position,
+        &components::PlantSpecies,
+        &components::StemSkeleton,
+    )>,
     mut camera: Single<(&mut Transform, &mut Projection), With<Camera2d>>,
+    grid: Res<world::WorldGrid>,
 ) {
     let Some(zoom) = std::env::var("PREVIEW_ZOOM")
         .ok()
@@ -244,6 +253,23 @@ fn close_up(
         let sim = &settings.simulation;
         camera.0.translation.x = (x + 0.5) * 20.0 - sim.world_width * 0.5;
         camera.0.translation.y = sim.world_height * 0.5 - (y + 0.5) * 20.0;
+        return;
+    }
+    if let Ok(kind) = std::env::var("PREVIEW_PLANT") {
+        let of_kind = |k: &components::PlantSpecies| format!("{k:?}").eq_ignore_ascii_case(&kind);
+        if let Some((at, ..)) = plants.iter().filter(|p| of_kind(p.1)).max_by_key(|p| {
+            let sim = &settings.simulation;
+            let (_, y) = grid.world_to_tile(p.0.0, sim.world_width, sim.world_height);
+            let deep = if on("PREVIEW_DEEP") { y } else { 0 };
+            (deep, p.2.grown_nodes)
+        }) {
+            let sim = &settings.simulation;
+            let tile = (at.0 * Vec2::new(1., -1.)
+                + Vec2::new(sim.world_width, sim.world_height) * 0.5)
+                / 20.0;
+            println!("{kind},{},{}", tile.x as usize, tile.y as usize);
+            camera.0.translation = at.0.extend(camera.0.translation.z);
+        }
         return;
     }
     let share = std::env::var("PREVIEW_CARCASS").ok();
@@ -273,7 +299,9 @@ fn run(
     mut welcome: ResMut<ui::onboarding::OnboardingState>,
     mut layout: ResMut<ui::layout::UiLayout>,
     mut menu: ResMut<state::PauseMenuOpen>,
+    mut walls: ResMut<ui::walls::WallTool>,
 ) {
+    walls.reveal = on("PREVIEW_REVEAL");
     let panel = std::env::var("PREVIEW_PANEL").unwrap_or_default();
     menu.0 = panel == "pause";
     let tab = match panel.as_str() {

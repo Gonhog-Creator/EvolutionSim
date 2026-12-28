@@ -348,7 +348,7 @@ impl Plugin for PlantsPlugin {
                 .in_set(crate::sim::OceanPhase::Plants)
                 .run_if(sim_active),
         )
-        .add_systems(Update, dress_stems)
+        .add_systems(Update, (dress_stems, dress_bases))
         .add_systems(FixedPreUpdate, sway_stems.run_if(sim_active));
     }
 }
@@ -1277,6 +1277,7 @@ enum Tissue {
     Stem = 6,
     Holdfast = 7,
     Fruit = 8,
+    Root = 9,
 }
 
 impl Tissue {
@@ -1304,6 +1305,7 @@ impl Tissue {
                 }
             }
             Tissue::Fruit => bell.sqrt(),
+            Tissue::Root => 1. - 0.82 * t,
             _ => 1.,
         }
     }
@@ -1387,6 +1389,146 @@ impl OrganMesh {
 
 fn mix_color(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// Fasten each new plant to the rock beside it. A plant stands in the middle of
+/// its tile, so without this it floats next to the rock it lives on. Roots, or
+/// the crystal foot of a stalactite, reach over to every solid neighbour.
+/// Restored plants, saved without a mesh, get theirs here as well.
+#[allow(clippy::type_complexity)]
+pub fn dress_bases(
+    mut commands: Commands,
+    bases: Query<(Entity, &PlantBase, &Transform), Added<PlantBase>>,
+    roots: Query<(&PlantSpecies, &PlantPhenotype)>,
+    (grid, settings): (Option<Res<WorldGrid>>, Res<Settings>),
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+) {
+    let Some(grid) = grid else {
+        return;
+    };
+    let world = Vec2::new(
+        settings.simulation.world_width,
+        settings.simulation.world_height,
+    );
+    let tile = world / Vec2::new(grid.width as f32, grid.height as f32);
+    for (entity, plant, at) in &bases {
+        let Ok((species, traits)) = roots.get(plant.0) else {
+            continue;
+        };
+        let pos = at.translation.truncate();
+        let solid = |x: i32, y: i32| {
+            let there = pos + Vec2::new(x as f32, y as f32) * tile;
+            let (x, y) = grid.world_to_tile(there, world.x, world.y);
+            grid.tile(x, y).kind.is_solid()
+        };
+        let color = species_stem_color(*species, &traits.0);
+        let mut mesh = build_base_mesh(tile * 0.9, color);
+        let feet = foot_mesh(*species, color, tile, pos, solid);
+        if !feet.positions.is_empty() {
+            let mut organ = Mesh::new(
+                bevy::render::render_resource::PrimitiveTopology::TriangleList,
+                default(),
+            );
+            organ.insert_attribute(
+                Mesh::ATTRIBUTE_NORMAL,
+                vec![[0., 0., 1.]; feet.positions.len()],
+            );
+            organ.insert_attribute(Mesh::ATTRIBUTE_POSITION, feet.positions);
+            organ.insert_attribute(Mesh::ATTRIBUTE_COLOR, feet.colors);
+            organ.insert_attribute(Mesh::ATTRIBUTE_UV_0, feet.uvs);
+            // Roots first, so that the holdfast covers where they begin.
+            if *species != PlantSpecies::Stalactite {
+                organ.merge(&mesh).expect("matching root attributes");
+            }
+            mesh = organ;
+        }
+        commands.entity(entity).try_remove::<Sprite>().try_insert((
+            Mesh2d(meshes.add(mesh)),
+            MeshMaterial2d(materials.add(ColorMaterial::default())),
+        ));
+    }
+}
+
+/// What holds a plant in the middle of a tile to the solid tiles around it.
+fn foot_mesh(
+    species: PlantSpecies,
+    color: Color,
+    tile: Vec2,
+    pos: Vec2,
+    solid: impl Fn(i32, i32) -> bool,
+) -> OrganMesh {
+    let sides = [(0, -1), (0, 1), (-1, 0), (1, 0)];
+    let corners = [(-1, -1), (1, -1), (-1, 1), (1, 1)];
+    let mut held: Vec<_> = sides.into_iter().filter(|s| solid(s.0, s.1)).collect();
+    if held.is_empty() {
+        held.extend(corners.into_iter().filter(|s| solid(s.0, s.1)));
+    }
+    let lanes = if species == PlantSpecies::Stalactite {
+        // One crystal grows one way, so it has one foot.
+        held.truncate(1);
+        5
+    } else if held.len() > 1 {
+        3
+    } else {
+        4
+    };
+    let stem = color.to_linear().to_f32_array();
+    let earth = mix_color(stem, [0.10, 0.07, 0.045, 1.], 0.8);
+    // Differs between plants, and stays the same for one.
+    let place = pos.x.to_bits().rotate_left(13) ^ pos.y.to_bits();
+    let vary = |k: usize| {
+        let n = (place ^ k as u32).wrapping_mul(0x9E37_79B9);
+        ((n ^ (n >> 15)).wrapping_mul(0x85EB_CA6B) >> 16) as f32 / 65535.
+    };
+    let mut out = OrganMesh::default();
+    for (n, (x, y)) in held.into_iter().enumerate() {
+        let way = Vec2::new(x as f32, y as f32) * tile;
+        let across = way.perp();
+        for k in 0..lanes {
+            let r = |i: usize| vary(n * 64 + k * 8 + i);
+            let lane = k as f32 * 2. / (lanes - 1) as f32 - 1.;
+            if species == PlantSpecies::Stalactite {
+                // Crystals that grew out of the rock around the first one.
+                let from = way * 1.02 + across * lane * 0.42;
+                let tall = way * -(1.25 - 0.6 * lane.abs() - 0.2 * r(0));
+                let lean = across * lane * 0.16;
+                out.organ(
+                    Tissue::Crystal,
+                    from,
+                    tall + lean,
+                    0.,
+                    tile.x * (0.20 - 0.05 * lane.abs()),
+                    0.,
+                    8,
+                    [mix_color(stem, [0.2, 0.2, 0.2, 1.], 0.4), stem],
+                );
+            } else {
+                let reach = 0.92 + 0.22 * r(0) - 0.14 * lane.abs();
+                let to = way * reach + across * (lane * 0.62 + (r(1) - 0.5) * 0.22);
+                out.organ(
+                    Tissue::Root,
+                    Vec2::ZERO,
+                    to,
+                    tile.x * (0.10 * lane + (r(2) - 0.5) * 0.14),
+                    tile.x * (0.06 + 0.035 * r(3)),
+                    0.12,
+                    8,
+                    [mix_color(stem, earth, 0.6), earth],
+                );
+            }
+        }
+    }
+    // Where an organ enters the rock it fades, so that no cut end shows.
+    for (tint, uv) in out.colors.iter_mut().zip(&out.uvs) {
+        let along = uv[0] % 2.;
+        let from_rock = match species {
+            PlantSpecies::Stalactite => along,
+            _ => 1. - along,
+        };
+        tint[3] = (from_rock / 0.4).clamp(0., 1.);
+    }
+    out
 }
 
 /// Bake blades, feeding crowns and crystals into a segment once. No leaf
@@ -4826,6 +4968,53 @@ mod tests {
             }
         }
         found
+    }
+
+    #[test]
+    fn plants_hold_on_to_the_rock_beside_them() {
+        let tile = Vec2::splat(20.);
+        let feet = |species, solid: &dyn Fn(i32, i32) -> bool| {
+            foot_mesh(species, Color::WHITE, tile, Vec2::new(30., 50.), solid)
+        };
+        for (x, y) in [(0, -1), (0, 1), (-1, 0), (1, 0), (1, -1)] {
+            let way = Vec2::new(x as f32, y as f32);
+            for species in [PlantSpecies::Kelp, PlantSpecies::Stalactite] {
+                let out = feet(species, &|a, b| (a, b) == (x, y));
+                // In tiles.
+                let along =
+                    |p: &[f32; 3]| Vec2::new(p[0], p[1]).dot(way) / way.length_squared() / tile.x;
+                let far = out.positions.iter().map(along).fold(0., f32::max);
+                let near = out.positions.iter().map(along).fold(1., f32::min);
+                // From the plant to well inside the rock, whose edge is at a half.
+                assert!((0.75..1.3).contains(&far), "{species:?} {way} {far}");
+                assert!(near < 0.1, "{species:?} {way} {near}");
+                assert!(out.positions.len() < 600);
+            }
+        }
+        assert!(feet(PlantSpecies::Kelp, &|_, _| false).positions.is_empty());
+    }
+
+    #[test]
+    fn a_restored_base_is_drawn_like_a_new_one() {
+        let mut app = crate::testing::generated_ocean(42);
+        app.add_systems(Update, dress_bases);
+        app.update();
+        let world = app.world_mut();
+        let mut plants = world.query_filtered::<(Entity, &Position), With<Plant>>();
+        let (plant, at) = plants.iter(world).next().map(|p| (p.0, p.1.0)).unwrap();
+        // What loading a save leaves behind.
+        let base = world.spawn((
+            PlantBase(plant),
+            Sprite::from_color(Color::WHITE, Vec2::splat(20.)),
+            Transform::from_translation(at.extend(0.55)),
+        ));
+        let base = base.id();
+        app.update();
+        let world = app.world();
+        assert!(world.get::<Sprite>(base).is_none());
+        let mesh = world.get::<Mesh2d>(base).unwrap();
+        let meshes = world.resource::<Assets<Mesh>>();
+        assert!(meshes.get(&mesh.0).unwrap().count_vertices() > 200);
     }
 
     #[test]

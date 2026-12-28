@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/cell-warmth` | BREATH-1 and TEMP-1, animals and cells pay for bad water. Next: a wide range of cell sizes | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/spore-drift` | PLANT-2, spores that rest | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/fern-glow` | LOOK, plants that hold on to rock and light their caves | `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -158,6 +158,19 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Not found.** Light users did not evolve, not even with vents in brighter water, which I had predicted. In a closed box gas is everywhere and pays better. The yield of light stays as it is, and the question moves to a whole sea.
 - **Journal.** It notes the first cell to divide on gas, on light and on water, the first to swallow another, and generation records of cell families.
 - **Speed.** At most 7 µs a tick for 500 cells, about the noise.
+
+**28 December 2026, plants hold on to rock and light their caves (LOOK).**
+
+- **Problem.** A plant stands in the middle of its tile, so it hung in the water beside the rock it lives on. Stalactites were black in the dark, and every kelp had a wide teal haze. After loading a save each plant stood on a plain coloured square.
+- **Looks.** Roots reach into every solid tile beside a plant and fade out in it. Stalactites stand on a cluster of crystals and hold light inside. Halos take the colour of their plant, and are faint for kelp and tubeworms.
+- **Where.** `dress_bases` in `plants.rs`, once for each new or restored plant. It reads the world and changes nothing the simulation reads.
+- **Cost.** One mesh per plant, built once, under 600 points for the roots of one side. Nothing per tick. Frame times were not measured.
+- **Tried and dropped.** Halos above the dark that covers shut waters. They looked like floating blobs. Plants show through that dark as faint outlines.
+- **Not tested by hand.** Checked in pictures and tests, loading only in a test.
+
+```sh
+PREVIEW_FIRST_SEA=1 PREVIEW_REVEAL=1 PREVIEW_PLANT=stalactite PREVIEW_ZOOM=0.35 cargo run --locked --release --bin render_game -- 60 cave.png
+```
 
 **27 December 2026, spores that rest (PLANT-2).**
 

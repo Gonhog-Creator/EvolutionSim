@@ -10,7 +10,7 @@
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var light_sampler: sampler;
 
 // Tissue ids match Tissue in plants.rs.
-// Returns reflectance and, in alpha, the share that glows in ferns.
+// Returns reflectance and, in alpha, the share that glows in ferns and crystals.
 fn tissue(id: u32, t: f32, s: f32, fine: f32, base: vec3<f32>) -> vec4<f32> {
     let a = abs(s);
     let dome = sqrt(max(1.0 - s * s, 0.0));
@@ -66,7 +66,9 @@ fn tissue(id: u32, t: f32, s: f32, fine: f32, base: vec3<f32>) -> vec4<f32> {
             let arris = max(1.0 - smoothstep(0.0, 0.07, abs(s + 0.22)), 1.0 - smoothstep(0.0, 0.07, abs(s - 0.42)));
             let core = (1.0 - a) * t;
             let c = base * face + (base + 0.12) * (0.55 * arris + 0.45 * core);
-            return vec4(mix(c, base * 1.6 + 0.08, smoothstep(0.86, 0.97, a) * 0.6), 0.0);
+            // Light held inside the crystal shows at its heart and edges.
+            let held = 0.10 + 0.42 * core + 0.22 * arris;
+            return vec4(mix(c, base * 1.6 + 0.08, smoothstep(0.86, 0.97, a) * 0.6), held);
         }
         case 6u: {
             // Fibrous round stem.
@@ -87,6 +89,12 @@ fn tissue(id: u32, t: f32, s: f32, fine: f32, base: vec3<f32>) -> vec4<f32> {
             c += base * 0.55 * smoothstep(0.72, 0.95, r2);
             let shine = 1.0 - smoothstep(0.04, 0.22, length(vec2(s + 0.30, v - 0.34)));
             return vec4(c + vec3(0.62) * shine, 0.35);
+        }
+        case 9u: {
+            // Root: a dull cord that pales towards its tip.
+            var c = base * (0.40 + 0.55 * dome + 0.18 * s);
+            c *= 0.90 + 0.16 * sin(t * 31.0 + s * 2.0) * (1.0 - fine);
+            return vec4(c * (0.75 + 0.5 * t), 0.0);
         }
         default: { return vec4(base, 1.0); }
     }

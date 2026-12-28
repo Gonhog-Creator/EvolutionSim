@@ -13,7 +13,7 @@ use bevy::sprite_render::{
 };
 
 use crate::components::{
-    CreaturePartTextures, FoodBud, PlantBase, PlantGlow, PlantSpecies, StemSegment,
+    CreaturePartTextures, FoodBud, PlantBase, PlantGlow, PlantPhenotype, PlantSpecies, StemSegment,
 };
 use crate::config::Settings;
 use crate::world::WorldGrid;
@@ -22,7 +22,7 @@ use crate::world_mesh::TerrainMaps;
 /// Share of an animal or plant that ignores darkness, so life stays visible.
 /// Keep in step with `plant.wgsl`.
 const VISIBILITY: f32 = 0.22;
-/// Fraction of a glowfern's colour that it emits itself.
+/// Fraction of its colour that a glowfern or a crystal emits itself.
 const FERN_GLOW: f32 = 0.55;
 
 pub struct EntityLightPlugin;
@@ -103,9 +103,18 @@ impl FromWorld for Halo {
 fn soften_glow(
     glow: On<Add, PlantGlow>,
     halo: Res<Halo>,
-    mut sprites: Query<&mut Sprite, With<PlantGlow>>,
+    mut sprites: Query<(&mut Sprite, &PlantGlow)>,
+    plants: Query<(&PlantSpecies, &PlantPhenotype)>,
 ) {
-    if let Ok(mut sprite) = sprites.get_mut(glow.entity) {
+    if let Ok((mut sprite, glow)) = sprites.get_mut(glow.entity) {
+        // Plants that live by light only shimmer. The others light their cave
+        // in their own colour.
+        if let Ok((species, traits)) = plants.get(glow.plant) {
+            let faint = matches!(species, PlantSpecies::Kelp | PlantSpecies::Tubeworm);
+            let strength = sprite.color.alpha() * if faint { 0.25 } else { 0.8 };
+            sprite.color =
+                crate::plants::species_stem_color(*species, &traits.0).with_alpha(strength);
+        }
         sprite.image = halo.0.clone();
         // The falloff hides most of the sprite, so let it reach further.
         sprite.custom_size = sprite.custom_size.map(|size| size * 2.4);
@@ -260,7 +269,10 @@ fn light_plants(
             .map(|s| s.plant)
             .or(base.map(|b| b.0))
             .or(bud.and_then(|b| b.plant));
-        let glows = plant.and_then(|p| species.get(p).ok()) == Some(&PlantSpecies::Glowfern);
+        let glows = matches!(
+            plant.and_then(|p| species.get(p).ok()),
+            Some(PlantSpecies::Glowfern | PlantSpecies::Stalactite)
+        );
         let material = if glows {
             &shared.glowing
         } else {
