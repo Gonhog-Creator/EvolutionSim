@@ -450,21 +450,23 @@ impl WorldGrid {
         &mut self.tiles[i]
     }
 
-    /// Dissolved food at a point, blended between the nearest tiles of water.
+    /// Food in the water at a point, blended between the nearest tiles of water.
     /// Rock holds none and says nothing. `None` when there is only rock.
-    /// `extra` holds more food for each tile, or is empty.
+    /// `extra` holds more food for each tile, or is empty. `share` is how much
+    /// of the dissolved food the nose cares for.
     pub fn dissolved(
         &self,
         at: Vec2,
         world_width: f32,
         world_height: f32,
         extra: &[f32],
+        share: f32,
     ) -> Option<f32> {
         let x = (at.x / world_width + 0.5) * self.width as f32 - 0.5;
         let y = (0.5 - at.y / world_height) * self.height as f32 - 0.5;
         let (fx, fy) = (x - x.floor(), y - y.floor());
         let (mut sum, mut weight) = (0.0, 0.0);
-        for (dx, dy, share) in [
+        for (dx, dy, part) in [
             (0.0, 0.0, (1.0 - fx) * (1.0 - fy)),
             (1.0, 0.0, fx * (1.0 - fy)),
             (0.0, 1.0, (1.0 - fx) * fy),
@@ -475,8 +477,8 @@ impl WorldGrid {
             let tile = self.tile(x, y);
             if tile.kind.is_water() {
                 let more = extra.get(y * self.width + x).copied().unwrap_or(0.0);
-                sum += share * (tile.nutrients + more);
-                weight += share;
+                sum += part * (tile.nutrients * share + more);
+                weight += part;
             }
         }
         (weight > 1e-3).then(|| sum / weight)

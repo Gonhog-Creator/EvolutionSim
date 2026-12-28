@@ -180,7 +180,7 @@ pub fn sensor_system(
     light_grid: Res<LightGrid>,
     signal_grid: Res<SignalGrid>,
     sensor_spatial: Res<crate::spatial::SensorSpatialHash>,
-    microbes: Option<Res<MicrobeScent>>,
+    (microbes, budget): (Option<Res<MicrobeScent>>, crate::budget::Budget),
     stats: Res<crate::state::SimStats>,
     mut timings: ResMut<SystemTimings>,
     mut creature_query: Query<
@@ -224,6 +224,8 @@ pub fn sensor_system(
     let sensor_spatial = &*sensor_spatial;
     let elapsed_secs = stats.elapsed;
     let microbes = microbes.as_ref().map_or(&[][..], |m| &m.0);
+    // Food that an animal cannot take up does not smell like food.
+    let dissolved = budget.dissolved();
 
     // Each creature writes only its own SensorArray — safe to parallelize.
     creature_query.par_iter_mut().for_each(
@@ -499,7 +501,7 @@ pub fn sensor_system(
             };
             sensor.data[14] = ((sig_fwd - sig_here) / 255.0).clamp(-1.0, 1.0);
             sensor.data[15] = ((sig_lr - sig_here) / 255.0).clamp(-1.0, 1.0);
-            sensor.sense_tile_nutrients(tile.nutrients);
+            sensor.sense_tile_nutrients(tile.nutrients * dissolved);
 
             // === Vision (17-26) ===
             for i in 0..eye_count {
@@ -532,7 +534,13 @@ pub fn sensor_system(
                 let mouth = pos.0 + jointed.mouth();
                 let apart = 8.0 * phenotype.0.size;
                 let smell = |d: Vec2| {
-                    grid.dissolved(mouth + d * apart, world_width, world_height, microbes)
+                    grid.dissolved(
+                        mouth + d * apart,
+                        world_width,
+                        world_height,
+                        microbes,
+                        dissolved,
+                    )
                 };
                 // Beside rock only one side smells anything, so there is nothing
                 // to compare.
