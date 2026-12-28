@@ -123,11 +123,11 @@ pub(crate) const ALPHA_THERMAL: f32 = 2.1e-4; // 1/°C thermal expansion coeffic
 const D_TEMP: f32 = 0.5; // m²/s thermal diffusivity (boosted for gameplay so hot/cold tiles equalize visibly)
 const D_O2: f32 = 1.5e-5; // m²/s oxygen diffusivity
 const D_CO2: f32 = 1.9e-5; // m²/s CO2 diffusivity (slightly higher than O2)
-const D_NUTRIENTS: f32 = 0.01; // m²/s nutrient diffusivity (boosted for gameplay)
+pub(crate) const D_NUTRIENTS: f32 = 0.01; // m²/s nutrient diffusivity (boosted for gameplay)
 const D_H2S: f32 = 1.0e-5; // m²/s hydrogen sulfide diffusivity
 const D_H2: f32 = 3.0e-5; // m²/s hydrogen, about three times as fast as the sulfide
 const D_CH4: f32 = 1.2e-5; // m²/s methane diffusivity
-const DX: f32 = 1.0; // tile size in metres
+pub(crate) const DX: f32 = 1.0; // tile size in metres
 const GAS_TRANSFER_K: f32 = 0.01; // surface reaeration rate
 pub(crate) const CONVECT_DAMPING: f32 = 0.5; // 1/s vertical velocity damping
 
@@ -380,6 +380,8 @@ pub struct WorldGrid {
     pub(crate) rock_rings: std::sync::OnceLock<Vec<u8>>,
     /// Chemistry of an ocean that began without oxygen. Absent in all others.
     pub young: Option<crate::young_ocean::YoungOcean>,
+    /// Life too small to draw, where the rules of the ocean have any.
+    pub plankton: Option<crate::plankton::Plankton>,
 }
 
 impl WorldGrid {
@@ -406,6 +408,7 @@ impl WorldGrid {
             next,
             rock_rings: default(),
             young: None,
+            plankton: None,
         }
     }
 
@@ -429,6 +432,7 @@ impl WorldGrid {
             next,
             rock_rings: default(),
             young: None,
+            plankton: None,
         }
     }
 
@@ -1009,6 +1013,13 @@ impl WorldGrid {
         std::mem::swap(&mut self.tiles, &mut self.next);
         if let Some(young) = &mut self.young {
             young.step(&mut self.tiles, w, dt);
+        }
+        if let Some(plankton) = &mut self.plankton {
+            let before = meter.enabled().then(|| plankton.total());
+            plankton.drift(&self.tiles, w, dt, flow);
+            if let Some(before) = before {
+                meter.drifted(before, plankton.total());
+            }
         }
     }
 }

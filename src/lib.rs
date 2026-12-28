@@ -31,6 +31,7 @@ pub mod neat;
 pub mod neural;
 pub mod passages;
 mod pelt;
+pub mod plankton;
 pub mod plant_growth;
 pub mod plants;
 pub mod preview;

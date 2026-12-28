@@ -15,10 +15,12 @@ pub enum Pool {
     Nutrient,
     /// Bound in living bodies. Empty unless `RealEnergy` is on.
     Tissue,
+    /// Life too small to draw, in units of `Nutrient`.
+    Plankton,
 }
 use Pool::*;
-pub const POOLS: [Pool; 8] = [
-    Animal, Microbial, Bud, Meat, Carcass, Spores, Nutrient, Tissue,
+pub const POOLS: [Pool; 9] = [
+    Animal, Microbial, Bud, Meat, Carcass, Spores, Nutrient, Tissue, Plankton,
 ];
 pub const TOLERANCE: f64 = 1e-7;
 pub type Inventory = [f64; POOLS.len()];
@@ -209,6 +211,12 @@ impl Meter<'_> {
             );
         }
     }
+    /// Drifting only moves plankton, so what changes is the rounding.
+    pub(crate) fn drifted(&mut self, before: f64, after: f64) {
+        if let Some(l) = &mut self.0 {
+            l.post(Plankton, "drift rounding", after - before);
+        }
+    }
     pub(crate) fn water(&mut self, w: Water) {
         if let Some(l) = &mut self.0 {
             l.post(Nutrient, "regeneration", w.regen);
@@ -286,6 +294,7 @@ impl Stocks<'_, '_> {
             .iter()
             .map(|x| x.nutrients as f64)
             .sum();
+        a[Plankton as usize] = self.grid.plankton.as_ref().map_or(0., |p| p.total());
         a
     }
 }
@@ -413,8 +422,11 @@ mod tests {
         app.update();
         let l = app.world().resource::<Ledger>();
         l.assert_balanced();
-        assert_eq!(l.start, [12., 12., 4., 4., 20., 8., 0.99_f32 as f64, 0.]);
-        assert_eq!(l.end, [12., 12., 4., 20., 0., 8., 1., 0.]);
+        assert_eq!(
+            l.start,
+            [12., 12., 4., 4., 20., 8., 0.99_f32 as f64, 0., 0.]
+        );
+        assert_eq!(l.end, [12., 12., 4., 20., 0., 8., 1., 0., 0.]);
         assert!(l.flows[&(Nutrient, "capacity")] < 0.);
     }
 

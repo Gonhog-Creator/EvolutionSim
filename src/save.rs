@@ -283,6 +283,8 @@ pub(crate) struct WorldRecord {
     tiles: Vec<Tile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     young: Option<crate::young_ocean::YoungOcean>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plankton: Option<crate::plankton::Plankton>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -372,6 +374,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
             height: h,
             tiles: tiles.to_vec(),
             young: grid.young.clone(),
+            plankton: grid.plankton.clone(),
         }
     };
 
@@ -735,6 +738,7 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
         let mut grid =
             WorldGrid::from_tiles(world_rec.width, world_rec.height, world_rec.tiles.clone());
         grid.young = world_rec.young.clone();
+        grid.plankton = world_rec.plankton.clone();
         world.insert_resource(grid);
     }
 
@@ -1511,6 +1515,7 @@ fn build_save_data(
         height: h,
         tiles: tiles_slice.to_vec(),
         young: grid.young.clone(),
+        plankton: grid.plankton.clone(),
     };
 
     SaveData {
@@ -2019,6 +2024,7 @@ fn load_system(
         let mut grid =
             WorldGrid::from_tiles(world_rec.width, world_rec.height, world_rec.tiles.clone());
         grid.young = world_rec.young.clone();
+        grid.plankton = world_rec.plankton.clone();
         commands.insert_resource(grid);
     }
 
@@ -3268,6 +3274,7 @@ mod tests {
             layout: Some((4242, 240., 260.)),
             tiles: grid.export_tiles().2.to_vec(),
             young: None,
+            plankton: None,
         });
         let mut pending = PendingLoad::default();
         let write = |data: &SaveData| {
@@ -3701,6 +3708,7 @@ mod tests {
             layout: Some((cfg.seed, cfg.world_width, cfg.world_height)),
             tiles: grid.export_tiles().2.to_vec(),
             young: None,
+            plankton: None,
         });
         let source = |x, energy, microbe_type| MicrobeRecord {
             x,
@@ -3796,6 +3804,7 @@ mod tests {
             layout: Some((cfg.seed, cfg.world_width, cfg.world_height)),
             tiles: grid.export_tiles().2.to_vec(),
             young: None,
+            plankton: None,
         });
         data.microbe_respawn_timer = timer;
         data
@@ -4184,7 +4193,7 @@ mod tests {
     }
 
     #[test]
-    fn a_young_ocean_survives_both_captures_and_every_restore() {
+    fn a_young_ocean_and_its_plankton_survive_both_captures_and_every_restore() {
         use bevy::ecs::system::RunSystemOnce;
         let mut world = bare_world();
         load_world(&mut world, mapped_fixture_data(0.0));
@@ -4199,10 +4208,18 @@ mod tests {
             let tiles: Vec<_> = tiles
                 .map(|t| (t.oxygen.to_bits(), t.h2s.to_bits(), t.h2.to_bits()))
                 .collect();
-            (grid.young.clone().unwrap(), tiles)
+            let plankton = grid.plankton.as_ref().unwrap().living.clone();
+            (grid.young.clone().unwrap(), plankton, tiles)
         };
         let mut grid = world.resource_mut::<WorldGrid>();
         grid.make_young();
+        let mut plankton = crate::plankton::Plankton::barren(grid.width * grid.height);
+        let wet = (0..grid.width * grid.height).find(|i| {
+            let (x, y) = (i % grid.width, i / grid.width);
+            y > 20 && grid.tile(x, y).kind.is_water()
+        });
+        plankton.living[wet.unwrap()] = [3.0, 0.7];
+        grid.plankton = Some(plankton);
         (0..100).for_each(|_| step(&mut grid));
         assert!(grid.young.as_ref().unwrap().used.iron > 0.0);
         let now = state(&grid);
