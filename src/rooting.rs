@@ -142,6 +142,43 @@ pub(crate) fn rooting_system(
     }
 }
 
+/// Attached cells in all, those that make food, of these those beside rock,
+/// and those that could live there as a plant. Then the lone cells that make
+/// food, and the deepest and mean row of the attached that make food.
+#[cfg(test)]
+pub(crate) fn chances(world: &mut World) -> [f32; 7] {
+    let mut cells = world.query::<(&Cell, &Position, &BodyGenes)>();
+    let settings = world.resource::<crate::config::Settings>();
+    let (w, h) = (
+        settings.simulation.world_width,
+        settings.simulation.world_height,
+    );
+    let grid = world.resource::<WorldGrid>();
+    let mut n = [0.; 7];
+    for (cell, pos, body) in cells.iter(world) {
+        if cell.colony == 0 {
+            n[4] += f32::from(cell.genes.makes_food());
+            continue;
+        }
+        n[0] += 1.;
+        if !cell.genes.makes_food() {
+            continue;
+        }
+        n[1] += 1.;
+        let (x, y) = grid.world_to_tile(pos.0, w, h);
+        n[5] = n[5].max(y as f32);
+        n[6] += y as f32;
+        if grid.tile(x, y).terrain_flags & BIOME_PLANT_ZONE != 0 {
+            n[2] += 1.;
+            let plant = body.plant(&cell.genes, false).decode();
+            let living = crate::plants::livelihood(&plant, grid, x, y);
+            n[3] += f32::from(living >= crate::plants::LEAST_LIVELIHOOD);
+        }
+    }
+    n[6] /= n[1].max(1.);
+    n
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

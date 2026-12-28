@@ -185,6 +185,10 @@ fn life_trial() {
         let rooted = world.resource::<crate::microbes::LivingMicrobes>().rooted;
         let standing: u32 = plants.values().sum();
         println!("rooted,{seed},{minute},{rooted},{standing}");
+        println!(
+            "chances,{seed},{minute},{:.1?}",
+            crate::rooting::chances(world)
+        );
         for (species, n) in &plants {
             println!("plants,{seed},{minute},{species},{n}");
         }

@@ -105,3 +105,5 @@ Eight oceans of 40 minutes, seeds 2201 to 2208, no dissolved food. From minute 2
 **With dissolved food** in place of plankton, animals number 144 to 500 at minute 40, the most allowed. Plants took root in 7 of 8 and were left in 3.
 
 **Open.** Which of the plant kinds of its region a colony becomes is drawn at random. Animals still arrive before plants, within the first minute, as they need only a colony that eats.
+
+**Why some oceans get no plants.** Seeds 2401 to 2408, 20 minutes, counted once a minute. Of 50 to 86 attached cells only 1 to 7 make their own food, and about one in thirty of those is beside rock. Most that touch rock could live there. So the two hurdles are that few colonies live on light, and that they float in open water, as nothing holds a sticky cell to rock.
