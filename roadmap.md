@@ -85,12 +85,13 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 **27 December 2026, the wrong temperature costs an animal (TEMP-1).**
 
 - **Found.** Upkeep fell with the distance from the preferred temperature, so genes for the right water were worth nothing.
-- **Changed.** Under real energy, [upkeep follows the warmth of the water, and muscles and mouth weaken away from home](docs/research/energetics.md#temperature), with slopes measured in real animals.
+- **Changed.** As a rule of its own, [upkeep follows the warmth of the water, and muscles and mouth weaken away from home](docs/research/energetics.md#temperature), with slopes measured in real animals.
 - **Result.** Animals born in the ocean live 11.5 °C from their preference, not 16.2. Closer in 5 of 6 oceans, as expected. A third as many animals live.
 - **Cells too.** Founders arrived with random preferences, because cells did not feel temperature. [Now they do](docs/research/energetics.md#cells-feel-it-too), and founders are 5.8 °C from theirs, not 11.7. Animals rose from 362 to 469 in all, but in only 4 of 6 oceans, where 5 were expected.
 - **Speed.** No measurable cost.
-- **Open.** [After 40 minutes](docs/research/energetics.md#forty-minutes) oceans hold a third of the animals, because each now pays four times the upkeep. One family holds over 75% of them in 3 of 4 oceans. No food was added to hide that. TEMP-1 should not land yet.
-- **Why families do not adapt.** Grazing had not been slowed, so being too cold paid. [That is fixed](docs/research/energetics.md#grazing-had-been-left-out), and single families no longer take over. It still paid a little, because water runs out of food about half of the time and thrift beats speed. Now [bodies go numb in deep cold](docs/research/energetics.md#numb-in-the-cold), and animals keep near their own water. Families do not come closer with time. A quarter of the animals of the old rule remain. No further tuning. The owner decides whether it lands.
+- **Open.** [After 40 minutes](docs/research/energetics.md#forty-minutes) oceans hold a third of the animals, because each now pays four times the upkeep. One family holds over 75% of them in 3 of 4 oceans. No food was added to hide that. So it starts switched off.
+- **Why families do not adapt.** Grazing had not been slowed, so being too cold paid. [That is fixed](docs/research/energetics.md#grazing-had-been-left-out), and single families no longer take over. It still paid a little, because water runs out of food about half of the time and thrift beats speed. Now [bodies go numb in deep cold](docs/research/energetics.md#numb-in-the-cold), and animals keep near their own water. Families do not come closer with time. A quarter of the animals of the old rule remain. No further tuning.
+- **Landed switched off,** as the owner decided, with a checkbox for new oceans. Cells of many sizes got one as well. Joining the two, git kept both lines that set a cell's upkeep, and the second threw the warmth away without a conflict. A test now covers both rules together.
 
 **27 December 2026, hunters of all sizes make larger colonies (CELL-4).**
 

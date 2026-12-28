@@ -284,7 +284,7 @@ pub(crate) mod tests {
     /// A hunter at the origin and prey right in front of its mouth.
     fn chamber(sizes: [f32; 2]) -> (App, [Entity; 2]) {
         let mut app = App::new();
-        app.insert_resource(RealEnergy(true))
+        app.insert_resource(RealEnergy::new(true))
             .insert_resource(WorldGrid::new(120, 120))
             .insert_resource(Time::<()>::default())
             .insert_resource(SpatialHash::new(100.0))
@@ -302,12 +302,6 @@ pub(crate) mod tests {
                 )
                     .chain(),
             );
-        // Water that suits both, so that nothing slows them.
-        let ideal = genome(3, 1.0, 1.0).thermal_pref();
-        let mut grid = app.world_mut().resource_mut::<WorldGrid>();
-        for (x, y) in (55..65).flat_map(|x| (55..65).map(move |y| (x, y))) {
-            grid.tile_mut(x, y).temperature = ideal;
-        }
         audit_chamber(&mut app);
         let ids = [0, 1].map(|i| {
             let genome = genome(3, 1.0, 1.0);

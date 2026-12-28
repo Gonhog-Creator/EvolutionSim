@@ -13,8 +13,22 @@ use crate::components::{Health, JuvenileState};
 use crate::hunting::LETHAL;
 
 /// Energy rule of the current world. Saved, and off in older saves.
-#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct RealEnergy(pub bool);
+#[derive(
+    Resource, Debug, Default, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize,
+)]
+#[serde(default)]
+pub struct RealEnergy {
+    pub on: bool,
+    /// Water of the wrong temperature slows bodies and changes their upkeep.
+    /// A rule of its own, because it leaves far fewer animals.
+    pub warmth: bool,
+}
+
+impl RealEnergy {
+    pub fn new(on: bool) -> Self {
+        Self { on, ..default() }
+    }
+}
 
 /// Energy bound in an adult body of size 1. Fish and invertebrates turn about
 /// 10 to 27% of what they assimilate into new tissue. Upkeep over a full life
@@ -101,20 +115,19 @@ pub struct Budget<'w>(
     #[cfg(test)] Option<Res<'w, OldRules>>,
 );
 
-/// Controls for experiments. Water without oxygen, or of the wrong warmth,
-/// makes life cheaper, as in older worlds.
+/// Controls for experiments.
 #[cfg(test)]
 #[derive(Resource, Default)]
 pub struct OldRules {
+    /// Water without oxygen makes life cheaper, as in older worlds.
     pub air: bool,
-    pub warmth: bool,
-    /// For cells only.
+    /// Cells do not feel the temperature that animals feel.
     pub cells: bool,
 }
 
 impl Budget<'_> {
     pub fn real(&self) -> bool {
-        self.0.as_ref().is_some_and(|r| r.0)
+        self.0.as_ref().is_some_and(|r| r.on)
     }
 
     /// Whether animals pay for power that oxygen cannot carry.
@@ -132,16 +145,12 @@ impl Budget<'_> {
         if self.1.as_ref().is_some_and(|old| old.cells) {
             return false;
         }
-        self.real()
+        self.warmth()
     }
 
     /// Whether the wrong warmth costs an animal.
     pub fn warmth(&self) -> bool {
-        #[cfg(test)]
-        if self.1.as_ref().is_some_and(|old| old.warmth) {
-            return false;
-        }
-        self.real()
+        self.0.as_ref().is_some_and(|r| r.on && r.warmth)
     }
 
     /// How fast an animal bites and how much of the bite it keeps, from its
@@ -201,7 +210,7 @@ mod tests {
     /// One animal that has grown for `elapsed` of 10 seconds.
     fn chamber(real: bool, reserve: f32, elapsed: f32) -> (App, Entity) {
         let mut app = App::new();
-        app.insert_resource(RealEnergy(real))
+        app.insert_resource(RealEnergy::new(real))
             .insert_resource(crate::world::WorldGrid::new(120, 120))
             .insert_resource(Time::<()>::default())
             .init_resource::<crate::config::Settings>()
@@ -222,10 +231,6 @@ mod tests {
             elapsed,
             period: 10.0,
         };
-        // Water that suits it, so that nothing slows growth.
-        let ideal = animal.phenotype.0.thermal_pref;
-        let mut grid = app.world_mut().resource_mut::<crate::world::WorldGrid>();
-        grid.tile_mut(60, 60).temperature = ideal;
         let id = app.world_mut().spawn(animal).id();
         (app, id)
     }
@@ -315,7 +320,7 @@ mod tests {
         // Missing rule: the old arithmetic, untouched.
         let budget = state.get(&world);
         assert_eq!(budget.bite(1.4, true), [1.0, 1.4]);
-        world.insert_resource(RealEnergy(true));
+        world.insert_resource(RealEnergy::new(true));
         let budget = state.get(&world);
         for efficiency in [0.1, 0.55, 1.0, 1.2, 1.4] {
             for flesh in [false, true] {

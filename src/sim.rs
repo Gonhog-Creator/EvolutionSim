@@ -4361,7 +4361,7 @@ pub(crate) mod tests {
             if std::env::var("REEF_LEDGER").as_deref() == Ok("1") {
                 app.init_resource::<crate::ledger::Ledger>();
             }
-            app.insert_resource(RealEnergy(real_energy));
+            app.insert_resource(RealEnergy::new(real_energy));
             if std::env::var("REEF_JOINTED").as_deref() == Ok("1") {
                 app.insert_resource(crate::jointed::JointedWorld(true));
             }
@@ -5289,7 +5289,10 @@ pub(crate) mod tests {
     fn the_wrong_temperature_slows_a_mouth() {
         let eaten = |real: bool, off: f32| {
             let (mut app, eater) = forage_setup(false, 1.0, 20.0, FOOD_NUTRIENT, 0.0);
-            app.insert_resource(crate::budget::RealEnergy(real));
+            app.insert_resource(crate::budget::RealEnergy {
+                on: real,
+                warmth: true,
+            });
             comfort(&mut app, eater);
             let mut body = app.world_mut().get_mut::<CreaturePhenotype>(eater).unwrap();
             body.0.thermal_pref -= off;
@@ -5300,7 +5303,10 @@ pub(crate) mod tests {
         // Food dissolved in the water, most of what animals live on.
         let grazed = |real: bool, off: f32| {
             let (mut app, eater) = forage_setup(false, 1.0, 20.0, FOOD_NUTRIENT, 5.0);
-            app.insert_resource(crate::budget::RealEnergy(real));
+            app.insert_resource(crate::budget::RealEnergy {
+                on: real,
+                warmth: true,
+            });
             comfort(&mut app, eater);
             let mut body = app.world_mut().get_mut::<CreaturePhenotype>(eater).unwrap();
             body.0.thermal_pref -= off;
@@ -5320,8 +5326,7 @@ pub(crate) mod tests {
     #[test]
     fn a_carcass_is_eaten_limb_by_limb() {
         let (mut app, eater) = forage_setup(false, 1.0, 20.0, crate::genome::FOOD_MEAT, 0.0);
-        app.insert_resource(crate::budget::RealEnergy(true));
-        comfort(&mut app, eater);
+        app.insert_resource(crate::budget::RealEnergy::new(true));
         let genome = Genome::from_rng(&mut StdRng::seed_from_u64(3));
         let body = crate::jointed::JointedBody::new(&genome, 0.0);
         let carcass = crate::carcass::Carcass::new(&body, 50.0, 1.0);
@@ -5351,9 +5356,8 @@ pub(crate) mod tests {
     #[test]
     fn microbes_are_eaten_like_other_solid_food() {
         let left = |real: bool| {
-            let (mut app, eater) = forage_setup(false, 1.0, 20.0, FOOD_NUTRIENT, 0.0);
-            app.insert_resource(crate::budget::RealEnergy(real));
-            comfort(&mut app, eater);
+            let (mut app, _) = forage_setup(false, 1.0, 20.0, FOOD_NUTRIENT, 0.0);
+            app.insert_resource(crate::budget::RealEnergy::new(real));
             let prey = spawn_microbe(&mut app, Vec2::ZERO, MicrobeType::Photosynthetic, 30.0);
             step(&mut app, 60);
             app.world()
@@ -5657,7 +5661,7 @@ pub(crate) mod tests {
     fn water_without_oxygen_costs_an_animal_more() {
         let left = |real: bool, air: f32| {
             let mut app = test_app();
-            app.insert_resource(crate::budget::RealEnergy(real));
+            app.insert_resource(crate::budget::RealEnergy::new(real));
             let entity = spawn_creature(&mut app, Vec2::ZERO, 50.0);
             let ideal = app
                 .world()
@@ -6692,7 +6696,7 @@ pub(crate) mod tests {
     fn real_worlds_price_strikes_and_signals_by_time() {
         for real in [false, true] {
             let mut app = test_app();
-            app.insert_resource(crate::budget::RealEnergy(real));
+            app.insert_resource(crate::budget::RealEnergy::new(real));
             crate::ledger::audit_chamber(&mut app);
             let attacker = spawn_creature(&mut app, Vec2::ZERO, 100.0);
             let victim = spawn_creature(&mut app, Vec2::new(10.0, 0.0), 100.0);
@@ -8097,7 +8101,7 @@ pub(crate) mod tests {
 
     fn uptake_at_capacity(real: bool, worth: f32) {
         let mut app = test_app();
-        app.insert_resource(crate::budget::RealEnergy(real));
+        app.insert_resource(crate::budget::RealEnergy::new(real));
         let initial = 100.0f32;
         {
             let mut grid = app.world_mut().resource_mut::<WorldGrid>();
@@ -8405,7 +8409,7 @@ pub(crate) mod tests {
 
     fn respawn_in_dark_water(real: bool, charge: f32) {
         let mut app = test_app();
-        app.insert_resource(crate::budget::RealEnergy(real));
+        app.insert_resource(crate::budget::RealEnergy::new(real));
         {
             let mut grid = app.world_mut().resource_mut::<WorldGrid>();
             for ty in 60..62 {

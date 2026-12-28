@@ -320,9 +320,9 @@ pub(crate) struct SaveData {
     /// Movement rule of this world.
     #[serde(default)]
     jointed: bool,
-    /// Energy rule of this world.
+    /// Energy rules of this world.
     #[serde(default)]
-    real_energy: bool,
+    real_energy: RealEnergy,
     /// Heritable microbe rule and its counters.
     #[serde(default)]
     living_microbes: LivingMicrobes,
@@ -348,7 +348,7 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
     let microbe_respawn_timer = world.resource::<MicrobeRespawnTimer>().0;
     let supplemental_founding = world.get_resource::<SupplementalFounding>().cloned();
     let jointed = world.get_resource::<JointedWorld>().is_some_and(|r| r.0);
-    let real_energy = world.get_resource::<RealEnergy>().is_some_and(|r| r.0);
+    let real_energy = world.get_resource().copied().unwrap_or_default();
     let currents = world
         .get_resource::<Currents>()
         .cloned()
@@ -748,7 +748,7 @@ pub(crate) fn load_world(world: &mut World, data: SaveData) {
     world.insert_resource(data.neat_speciation.clone());
     world.insert_resource(MicrobeRespawnTimer::from_save(data.microbe_respawn_timer));
     world.insert_resource(JointedWorld(data.jointed));
-    world.insert_resource(RealEnergy(data.real_energy));
+    world.insert_resource(data.real_energy);
     world.insert_resource(data.currents);
     world.insert_resource(data.living_microbes.clone());
     match SupplementalFounding::from_save(data.supplemental_founding) {
@@ -1274,7 +1274,7 @@ fn build_save_data(
     respawn: &MicrobeRespawnTimer,
     supplemental: Option<&SupplementalFounding>,
     jointed: bool,
-    real_energy: bool,
+    real_energy: RealEnergy,
     living: Option<&LivingMicrobes>,
     currents: Option<&Currents>,
     stats: &SimStats,
@@ -1667,7 +1667,7 @@ fn autosave_system(
         &respawn,
         supplemental.as_deref(),
         jointed.is_some_and(|r| r.0),
-        real_energy.is_some_and(|r| r.0),
+        real_energy.as_deref().copied().unwrap_or_default(),
         living.as_deref(),
         currents.as_deref(),
         &stats,
@@ -1800,7 +1800,7 @@ fn handle_save_request(
         &respawn,
         supplemental.as_deref(),
         jointed.is_some_and(|r| r.0),
-        real_energy.is_some_and(|r| r.0),
+        real_energy.as_deref().copied().unwrap_or_default(),
         living.as_deref(),
         currents.as_deref(),
         &stats,
@@ -2301,7 +2301,7 @@ fn load_system(
     *rng = data.rng.clone();
     *respawn = MicrobeRespawnTimer::from_save(data.microbe_respawn_timer);
     commands.insert_resource(JointedWorld(data.jointed));
-    commands.insert_resource(RealEnergy(data.real_energy));
+    commands.insert_resource(data.real_energy);
     commands.insert_resource(data.currents);
     commands.insert_resource(data.living_microbes.clone());
     match SupplementalFounding::from_save(data.supplemental_founding.clone()) {
@@ -2994,7 +2994,7 @@ mod tests {
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
             jointed: false,
-            real_energy: false,
+            real_energy: default(),
             living_microbes: LivingMicrobes::default(),
             currents: Currents::default(),
             carcasses: default(),
@@ -3044,7 +3044,7 @@ mod tests {
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
             jointed: false,
-            real_energy: false,
+            real_energy: default(),
             living_microbes: LivingMicrobes::default(),
             currents: Currents::default(),
             carcasses: default(),
@@ -3091,7 +3091,7 @@ mod tests {
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
             jointed: false,
-            real_energy: false,
+            real_energy: default(),
             living_microbes: LivingMicrobes::default(),
             currents: Currents::default(),
             carcasses: default(),
@@ -3140,7 +3140,7 @@ mod tests {
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
             jointed: false,
-            real_energy: false,
+            real_energy: default(),
             living_microbes: LivingMicrobes::default(),
             currents: Currents::default(),
             carcasses: default(),
@@ -3484,7 +3484,7 @@ mod tests {
             microbe_respawn_timer: 0.0,
             supplemental_founding: None,
             jointed: false,
-            real_energy: false,
+            real_energy: default(),
             living_microbes: LivingMicrobes::default(),
             currents: Currents::default(),
             carcasses: default(),
@@ -3635,7 +3635,7 @@ mod tests {
             &respawn,
             supplemental.as_deref(),
             jointed.is_some_and(|r| r.0),
-            real_energy.is_some_and(|r| r.0),
+            real_energy.as_deref().copied().unwrap_or_default(),
             living.as_deref(),
             currents.as_deref(),
             &stats,
@@ -3998,7 +3998,11 @@ mod tests {
         let mut world = bare_world();
         load_world(&mut world, mapped_fixture_data(0.0));
         world.insert_resource(JointedWorld(true));
-        world.insert_resource(RealEnergy(true));
+        let energy = RealEnergy {
+            on: true,
+            warmth: true,
+        };
+        world.insert_resource(energy);
         let mut body = JointedBody::new(&genome, 1.25);
         body.phase = 0.1 + 0.2;
         body.body.now.omega[..5].copy_from_slice(&[0.1, -1.0 / 3.0, 7e-9, 2.0, 0.3]);
@@ -4021,8 +4025,9 @@ mod tests {
         for (data, old) in [(&disk, false), (&memory, false), (&memory, true)] {
             let mut text = ron::to_string(data).unwrap();
             if old {
-                assert!(text.contains(",jointed:true,real_energy:true"));
-                text = text.replace(",jointed:true,real_energy:true", "");
+                let rules = ",jointed:true,real_energy:(on:true,warmth:true)";
+                assert!(text.contains(rules));
+                text = text.replace(rules, "");
                 let start = text.find(",pose:Some(").unwrap();
                 let end = start + text[start..].find("))").unwrap() + 2;
                 text.replace_range(start..end, "");
@@ -4032,7 +4037,7 @@ mod tests {
                 let mut world = bare_world();
                 world.init_resource::<MicrobeRespawnTimer>();
                 world.insert_resource(JointedWorld(old));
-                world.insert_resource(RealEnergy(old));
+                world.insert_resource(RealEnergy::new(old));
                 world.resource_mut::<PendingLoad>().path = Some(path.to_str().unwrap().into());
                 restore(&mut world);
                 assert!(world.resource::<LoadedFromSave>().0, "{name}");
@@ -4041,7 +4046,8 @@ mod tests {
                     JointedWorld(!old),
                     "{name}"
                 );
-                assert_eq!(*world.resource::<RealEnergy>(), RealEnergy(!old), "{name}");
+                let expected = if old { default() } else { energy };
+                assert_eq!(*world.resource::<RealEnergy>(), expected, "{name}");
                 let bodies: Vec<_> = world
                     .query::<&JointedBody>()
                     .iter(&world)

@@ -57,12 +57,10 @@ fn life_trial() {
             .resource_mut::<crate::microbes::LivingMicrobes>()
             .unrelated = true;
     }
-    // AIR=old and TEMPER=old make life cheaper in water without oxygen, or of a
-    // wrong temperature, as before.
+    // AIR=old makes life cheaper in water without oxygen, as before.
     let old = |name: &str| std::env::var(name).as_deref() == Ok("old");
     app.insert_resource(crate::budget::OldRules {
         air: old("AIR"),
-        warmth: old("TEMPER"),
         // CELLS=old leaves cells without a sense of temperature.
         cells: old("CELLS"),
     });

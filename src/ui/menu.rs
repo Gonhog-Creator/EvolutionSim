@@ -318,11 +318,13 @@ pub struct Survey {
     size: WorldSizePreset,
     jointed: bool,
     real_energy: bool,
+    warmth: bool,
     currents: bool,
     tide: bool,
     microbes: bool,
     colonies: bool,
     engulfing: bool,
+    sizes: bool,
     layer: usize,
     preview: Option<(
         Map,
@@ -334,7 +336,7 @@ pub struct Survey {
     )>,
 }
 
-/// A new ocean has every finished rule, in the sea made for beginners.
+/// A new ocean has every rule that has proved itself, in the sea made for beginners.
 impl Default for Survey {
     fn default() -> Self {
         Self {
@@ -342,11 +344,13 @@ impl Default for Survey {
             size: default(),
             jointed: true,
             real_energy: true,
+            warmth: false,
             currents: true,
             tide: true,
             microbes: true,
             colonies: true,
             engulfing: true,
+            sizes: false,
             layer: 0,
             preview: None,
         }
@@ -484,11 +488,16 @@ fn draw_survey(
                 }
                 ui.add_space(16.);
                 egui::CollapsingHeader::new("Advanced rules").show(ui, |ui| {
-                ui.weak("All on. Untick a rule to see an ocean without it.");
+                ui.weak("Untick a rule to see an ocean without it. The two marked as trials start off.");
                 ui.checkbox(&mut survey.jointed, "Jointed swimmers")
                     .on_hover_text("Brains pull muscles on a three-part body, and water resistance moves it. Cannot be changed after the ocean is created.");
                 ui.checkbox(&mut survey.real_energy, "Real energy budget")
                     .on_hover_text("Bodies are built from food, and a corpse holds what the animal was made of. Eating never yields more than was eaten. Cannot be changed after the ocean is created.");
+                ui.add_enabled(
+                    survey.real_energy,
+                    egui::Checkbox::new(&mut survey.warmth, "Temperature matters (trial)"),
+                )
+                .on_hover_text("Bodies and cells slow down in water they are not made for, and warm water costs more. Expect far fewer animals.");
                 ui.checkbox(&mut survey.currents, "Heat-driven currents")
                     .on_hover_text("Hot vents push warm water up and draw cool water in. The flow carries heat, gases, nutrients and anything afloat. Without it, vents feed few plants. Cannot be changed after the ocean is created.");
                 ui.add_enabled(
@@ -508,6 +517,11 @@ fn draw_survey(
                     egui::Checkbox::new(&mut survey.engulfing, "Microbes can eat each other"),
                 )
                 .on_hover_text("An inherited trait builds a mouth. A cell then takes in any other cell or colony it touches that is smaller than itself.");
+                ui.add_enabled(
+                    survey.microbes,
+                    egui::Checkbox::new(&mut survey.sizes, "Cells of many sizes (trial)"),
+                )
+                .on_hover_text("Cells can evolve from tiny to large. Small ones feed better for their size, and large ones swim faster. Up to three times as many cells, so it runs slower.");
                 });
                 ui.add_space(20.);
                 ui.label("Hover over the survey to inspect a tile. The world starts paused.");
@@ -531,12 +545,16 @@ fn draw_survey(
                     cfg.world_height = h as f32 * 20.;
                     *scenario = crate::state::TestScenarioMode::None;
                     rule.0 = survey.jointed;
-                    energy.0 = survey.real_energy;
+                    *energy = crate::budget::RealEnergy {
+                        on: survey.real_energy,
+                        warmth: survey.real_energy && survey.warmth,
+                    };
                     *currents = crate::currents::Currents::new(survey.currents)
                         .with_tide(survey.currents && survey.tide);
                     *living = crate::microbes::LivingMicrobes::new(survey.microbes);
                     living.colonies = survey.microbes && survey.colonies;
                     living.engulfing = survey.microbes && survey.engulfing;
+                    living.sizes = survey.microbes && survey.sizes;
                     next.set(AppState::InGame);
                 }
                 if ui.button("Back to home").clicked() {

@@ -892,7 +892,7 @@ pub(crate) fn living_microbe_system(
         let tile = grid.tile_mut(tx, ty);
         // Everything a cell does slows in water it is not made for, and its
         // upkeep follows the warmth, as in animals.
-        let mut upkeep = UPKEEP;
+        let mut upkeep = UPKEEP * bulk.power;
         if let Some(genes) = asleep.get(entity).ok().filter(|_| feels) {
             let liking = genes.0.thermal_pref();
             let vigor = crate::budget::vigor(tile.temperature, liking);
@@ -916,7 +916,6 @@ pub(crate) fn living_microbe_system(
         let uptake = taken * NUTRIENT_YIELD;
         let glue = GLUE_COST * build.stick * bulk.area;
         let motor = MOTOR_COST * build.motor * bulk.power;
-        let upkeep = UPKEEP * bulk.power;
         if rule.chemistry {
             build.vent *= bulk.wide;
             [light_rate, gas_rate] = rule.gases.feed(tile, &build, light_rate, dt);
@@ -1382,27 +1381,36 @@ mod tests {
         }
     }
 
-    /// Under real energy, a cell gains most in water it is made for.
+    /// Under the warmth rule, a cell gains most in water it is made for.
     #[test]
     fn the_wrong_temperature_slows_a_cell() {
-        let gain = |real: bool, off: f32| {
+        let gain = |real: bool, off: f32, food: f32, sizes: bool| {
             let mut app = chamber(20, 1);
-            app.insert_resource(crate::budget::RealEnergy(real));
+            app.world_mut().resource_mut::<LivingMicrobes>().sizes = sizes;
+            app.insert_resource(crate::budget::RealEnergy {
+                on: real,
+                warmth: true,
+            });
             let cell = put(&mut app, 1, Vec2::ZERO, 30.0, genes(0, 255, 0, 0));
             let world = app.world_mut();
             let liking = world.get::<BodyGenes>(cell).unwrap().0.thermal_pref();
             let mut grid = world.resource_mut::<WorldGrid>();
             each_water(&mut grid, |tile| {
-                (tile.temperature, tile.nutrients) = (liking + off, 1.0);
+                (tile.temperature, tile.nutrients) = (liking + off, food);
             });
             for _ in 0..30 {
                 app.update();
             }
             app.world().get::<Energy>(cell).unwrap().current - 30.0
         };
-        let [cold, home, hot] = [-10.0, 0.0, 10.0].map(|off| gain(true, off));
-        assert!(hot < cold && cold < home, "{hot} {cold} {home}");
-        assert_eq!(gain(false, 10.0), gain(false, 0.0));
+        for sizes in [false, true] {
+            let [cold, home, hot] = [-10.0, 0.0, 10.0].map(|off| gain(true, off, 1.0, sizes));
+            assert!(hot < cold && cold < home, "{hot} {cold} {home}");
+            // Without food, only upkeep is left, and it grows with warmth.
+            let [cold, home, hot] = [-10.0, 0.0, 10.0].map(|off| gain(true, off, 0.0, sizes));
+            assert!(hot < home && home < cold, "{hot} {home} {cold}");
+        }
+        assert_eq!(gain(false, 10.0, 1.0, true), gain(false, 0.0, 1.0, true));
     }
 
     #[test]

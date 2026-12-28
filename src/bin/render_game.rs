@@ -79,7 +79,7 @@ fn main() {
                 .with_tide(on("PREVIEW_TIDE")),
         )
         .insert_resource(jointed::JointedWorld(on("PREVIEW_JOINTED")))
-        .insert_resource(budget::RealEnergy(on("PREVIEW_ENERGY")))
+        .insert_resource(budget::RealEnergy::new(on("PREVIEW_ENERGY")))
         .insert_resource({
             let mut r = microbes::LivingMicrobes::new(on("PREVIEW_MICROBES"));
             r.colonies = on("PREVIEW_COLONIES");
