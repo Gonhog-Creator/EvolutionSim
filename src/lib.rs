@@ -27,6 +27,7 @@ pub mod ledger;
 mod life_trial;
 pub mod lighting;
 pub mod lineage;
+pub mod mats;
 pub mod microbes;
 pub mod neat;
 pub mod neural;

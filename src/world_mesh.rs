@@ -39,7 +39,7 @@ pub struct TerrainMaterial {
 
 /// Depth of the open water, and of the first solid layer above it.
 const WATER_Z: f32 = 0.005;
-const ROCK_Z: f32 = 0.01;
+pub(crate) const ROCK_Z: f32 = 0.01;
 /// Depth for things adrift. Rock is drawn over them, so its smooth outline
 /// hides whatever passes behind an edge.
 pub(crate) const ADRIFT_Z: f32 = 0.0075;

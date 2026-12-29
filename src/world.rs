@@ -1230,6 +1230,7 @@ impl Plugin for WorldPlugin {
                     crate::world_mesh::drift_particle_system,
                     crate::currents::vent_smoke,
                     crate::bubbles::rise,
+                    crate::mats::grow_films,
                     crate::currents::draw_streamlines,
                 )
                     .run_if(in_state(AppState::InGame)),

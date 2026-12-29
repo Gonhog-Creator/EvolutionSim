@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/minerals`, `agent/audit-fixes` | FOOD-4, minerals and edible matter apart. The brain and Swimmer Lab faults from the audit. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/seep-bubbles` | LOOK, bubbles that rise from seeps and vents | `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/living-mats`, `agent/goals-seen` | LOOK, mats of cells on rock. PLAY-1, points and goals the player can see | `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -81,6 +81,17 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**28 December 2026, mats of cells on rock (LOOK).**
+
+- **Why.** With *Microbes cling to rock* cells sit on rock, but nothing showed that they hold on.
+- **Rule.** `mats.rs` draws one film for each cell with `Cell.held`, turned to lie on the rock and tinted like the cell. Neighbours run together. A film spreads in 20 simulated seconds and wears off in 8 once the cell lets go.
+- **Only for the eye.** Cells carry no mark of a film, because a new component could change the order in which they live.
+- **Not tested by hand.** Judged in pictures. No effect unless the trial rule is on.
+
+```sh
+PREVIEW_FIRST_SEA=1 PREVIEW_MICROBES=1 PREVIEW_COLONIES=1 PREVIEW_CURRENTS=1 PREVIEW_CLING=1 PREVIEW_MAT=1 PREVIEW_ZOOM=0.12 cargo run --locked --release --bin render_game -- 420 mats.png
+```
 
 **28 December 2026, switches for the parts of a cell (CELL-6), dropped.**
 

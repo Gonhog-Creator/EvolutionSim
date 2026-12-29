@@ -16,7 +16,7 @@
 //! PREVIEW_BLOOM=1 puts made-up plankton into the water, to judge its colours.
 //! PREVIEW_ROOTS=1 starts without plants, which then grow out of colonies.
 //! PREVIEW_MINERALS=1 keeps minerals and edible matter apart, with plankton.
-//! PREVIEW_CLING=1 lets sticky microbes hold on to rock.
+//! PREVIEW_CLING=1 lets sticky microbes hold on to rock, and PREVIEW_MAT=1 follows the largest mat.
 //! PREVIEW_PLANKTON=1 grows real plankton, and animals live on it.
 //! PREVIEW_LAYER=1 shows the plankton layer.
 //! PREVIEW_REVEAL=1 lifts the dark from waters that are still shut.
@@ -105,7 +105,9 @@ fn main() {
         })
         .add_systems(
             PostUpdate,
-            close_up.before(bevy::transform::TransformSystems::Propagate),
+            (close_up, follow_mat)
+                .chain()
+                .before(bevy::transform::TransformSystems::Propagate),
         )
         .add_systems(Update, (run, bloom, preview::capture_preview.run_if(ready)))
         .add_systems(
@@ -236,6 +238,29 @@ struct Until(f32);
 fn ready(until: Res<Until>, stats: Res<SimStats>, timed: Res<Timed>) -> bool {
     // A slow run must still report, or only the fast ones would be seen.
     stats.elapsed >= until.0 && (timed.0 || crowd() == 0)
+}
+
+/// Hold the camera on the cell with the most others that hold on to rock near it.
+fn follow_mat(
+    cells: Query<(&components::Position, &microbes::Cell)>,
+    (grid, settings): (Res<world::WorldGrid>, Res<config::Settings>),
+    mut camera: Single<&mut Transform, With<Camera2d>>,
+) {
+    if !on("PREVIEW_MAT") {
+        return;
+    }
+    // The middle of the map is open from the start, and lit.
+    let sim = &settings.simulation;
+    let open = |at: Vec2| {
+        let (x, y) = grid.world_to_tile(at, sim.world_width, sim.world_height);
+        x.abs_diff(grid.width / 2) < grid.width / 5 && y < grid.height * 3 / 4
+    };
+    let held = cells.iter().filter(|c| c.1.held && open(c.0.0));
+    let held: Vec<Vec2> = held.map(|c| c.0.0).collect();
+    let near = |at: &&Vec2| held.iter().filter(|o| o.distance(**at) < 40.).count();
+    if let Some(at) = held.iter().max_by_key(near) {
+        camera.translation = at.extend(camera.translation.z);
+    }
 }
 
 fn close_up(
