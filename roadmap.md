@@ -112,6 +112,8 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**29 December 2026, going to food is not proven to pay (FOOD-1).** Half of the families in each first sea were steered. By the nose they passed the bar in 6 of 8 seas, and missed it in the repeat with 5. Toward carcasses they missed it, even when told where each one lay. Present brains turn toward a stronger smell in 53% of clear ticks, near chance. `steer_trial` had counted carcasses as living, which is mended. **Next:** find out whether body or brain makes a family win, before changing food or senses. [Notes](docs/research/going-to-food.md).
+
 **29 December 2026, there is only one way of life (FAMILY-2).** In the same 32 oceans cells and plankton were 90 to 93% of all food eaten, 86 to 90% of animal time was spent in the sunlit top, and animals that cannot eat small life left 0.10 to 0.28 young against about 1. Three quarters of all carcass flesh rots uneaten. Animals do not swim to food, so only sieving pays. **Next:** repeat the steering test of JOINT-5 under present rules, to see what going to food would earn. [Notes](docs/research/families.md#one-way-of-life).
 
 **29 December 2026, why few families last (FAMILY-1), first part.** In 32 oceans the largest family held 57 to 87% of the animals, where luck alone would give 37 to 66%. It was beyond the range of luck in 13 of them. So some families do win by more than luck, which is not yet explained by any trait. For clumps the other agent finds mostly luck. More room alone will not be enough: different ways of life have to pay. [Notes](docs/research/families.md).

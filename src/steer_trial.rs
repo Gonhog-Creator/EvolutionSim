@@ -119,7 +119,7 @@ fn assign(
             &Position,
             &mut JointedBody,
         ),
-        Without<Arm>,
+        (With<Creature>, Without<Arm>),
     >,
     good: Res<GoodStroke>,
     natural: Res<Natural>,
@@ -196,17 +196,22 @@ pub(crate) fn steering(brain: &CreatureBrain, sensor: usize, eyes: usize) -> f32
     total / 64.0
 }
 
+#[allow(clippy::type_complexity)]
 fn steer(
     grid: Res<WorldGrid>,
     settings: Res<Settings>,
-    mut animals: Query<(
-        &Position,
-        &JointedBody,
-        &SensorArray,
-        &mut NeuralOutputs,
-        &mut Arm,
-        &CreaturePhenotype,
-    )>,
+    // The dead keep their brains and senses, but are no longer creatures.
+    mut animals: Query<
+        (
+            &Position,
+            &JointedBody,
+            &SensorArray,
+            &mut NeuralOutputs,
+            &mut Arm,
+            &CreaturePhenotype,
+        ),
+        With<Creature>,
+    >,
     dead: Query<(&Position, &FoodBud), With<crate::carcass::Carcass>>,
 ) {
     let sim = &settings.simulation;
@@ -279,13 +284,13 @@ fn steer(
     }
 }
 
-fn hungry(mut animals: Query<(&Energy, &mut Arm)>) {
+fn hungry(mut animals: Query<(&Energy, &mut Arm), With<Creature>>) {
     for (energy, mut arm) in &mut animals {
         arm.before = energy.current;
     }
 }
 
-fn fed(mut animals: Query<(&Energy, &mut Arm)>) {
+fn fed(mut animals: Query<(&Energy, &mut Arm), With<Creature>>) {
     for (energy, mut arm) in &mut animals {
         arm.eaten += f64::from(energy.current - arm.before);
     }
@@ -323,7 +328,7 @@ fn steer_trial() {
     for tick in 0..minutes as u32 * 3600 {
         app.update();
         let world = app.world_mut();
-        let mut query = world.query::<(&Lineage, &CreaturePhenotype, &Arm, &CreatureGenome)>();
+        let mut query = world.query_filtered::<(&Lineage, &CreaturePhenotype, &Arm, &CreatureGenome), With<Creature>>();
         lives.values_mut().for_each(|l| l.5 = false);
         let mut mothers = Vec::new();
         for (line, body, arm, genome) in query.iter(world) {
