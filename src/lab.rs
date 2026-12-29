@@ -587,9 +587,9 @@ fn details(ui: &mut egui::Ui, a: &Grazer, t: &Ocean) {
     if let Some(strength) = pilot.neighbors {
         let pigment = pilot.pigment;
         ui.collapsing("Camouflage and sight",|ui|{
-            ui.label(format!("Height   {:+.2}    ·    Founder → now",pigment.height));
+            ui.label(format!("Height   {:+.2}    ·    Founder and now",pigment.height));
             for (label,base,now) in [("Back",pigment.founder.back,pigment.skin.back),("Belly",pigment.founder.belly,pigment.skin.belly)]{
-                ui.monospace(format!("{label:7} {:.0}% → {:.0}%",100.*base,100.*now));
+                ui.monospace(format!("{label:7} {:.0}% to {:.0}%",100.*base,100.*now));
             }
             ui.label("Strongest swimmer signal by eye");
             for (i,v) in strength[..form.eyes].iter().enumerate(){
@@ -631,7 +631,7 @@ fn details(ui: &mut egui::Ui, a: &Grazer, t: &Ocean) {
                 false,
             );
         }
-        ui.label("Tail → trunk → head");
+        ui.label("Tail, trunk, head");
         for (label, values) in [
             ("Length", form.lengths),
             ("Founder", base.lengths),
@@ -646,7 +646,7 @@ fn details(ui: &mut egui::Ui, a: &Grazer, t: &Ocean) {
             ));
         }
         ui.label(format!(
-            "Eyes   {} → {}   ·   Fin pairs   {} → {}",
+            "Eyes   {} to {}   ·   Fin pairs   {} to {}",
             base.eyes,
             form.eyes,
             base.fins.iter().filter(|v| **v > 0.).count(),

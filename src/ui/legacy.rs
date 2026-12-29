@@ -79,6 +79,7 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         super::walls::install(app);
         super::progress::install(app);
+        super::ancestry::install(app);
         app.init_resource::<AppStartTime>()
             .init_resource::<crate::state::DebugZones>()
             .init_resource::<crate::state::DebugMenuOpen>()

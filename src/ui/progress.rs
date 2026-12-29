@@ -94,7 +94,7 @@ fn announce(
             toasts.info(
                 clock,
                 format!(
-                    "The {}, a day after its wall broke: oxygen {air:.1} → {air_now:.1} mg/L, {warm:.0} → {warm_now:.0} °C.",
+                    "The {}, a day after its wall broke: oxygen went from {air:.1} to {air_now:.1} mg/L and warmth from {warm:.0} to {warm_now:.0} °C.",
                     water.biome.name()
                 ),
             );

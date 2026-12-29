@@ -4,6 +4,7 @@
 //! new egui theme system from `theme.rs`. As P4 progresses, egui-based
 //! panels will replace the legacy Bevy UI code.
 
+pub mod ancestry;
 pub mod hotkeys;
 pub mod icons;
 pub mod inspector;

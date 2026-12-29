@@ -771,7 +771,7 @@ fn draw_journal(
 fn draw_families(
     ui: &mut egui::Ui,
     analytics: &mut AnalyticsData,
-    individuals: &Query<(Entity, &crate::lineage::Lineage)>,
+    individuals: &crate::ui::ancestry::Members,
     selected: &mut Option<ResMut<crate::creature_inspect::SelectedCreature>>,
     food: &mut Option<ResMut<crate::creature_inspect::SelectedFood>>,
     follow: &mut Option<ResMut<crate::creature_inspect::FollowSelected>>,
@@ -803,7 +803,7 @@ fn draw_families(
     rows.sort_unstable_by_key(rank);
     ui.strong("Largest families · pinned first");
     let mut toggle = None;
-    for (&id, family) in rows {
+    for (place, (&id, family)) in rows.into_iter().enumerate() {
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("#{}  ·  {} alive", id, family.living));
             if ui
@@ -814,10 +814,10 @@ fn draw_families(
             }
             if family.living > 0
                 && ui.button("Follow youngest generation").clicked()
-                && let Some((e, _)) = individuals
+                && let Some((e, ..)) = individuals
                     .iter()
-                    .filter(|(_, l)| l.root == id)
-                    .max_by_key(|(_, l)| (l.generation, l.id))
+                    .filter(|m| m.1.root == id)
+                    .max_by_key(|m| (m.1.generation, m.1.id))
             {
                 if let Some(x) = selected.as_mut() {
                     x.0 = Some(e);
@@ -830,6 +830,16 @@ fn draw_families(
                 }
             }
         });
+        // Open for the pinned or largest family, which stands first.
+        if place == 0 {
+            crate::ui::ancestry::draw(ui, id, family, individuals);
+        } else if family.living > 0 {
+            egui::CollapsingHeader::new("Then and now")
+                .id_salt(("then_and_now_header", id))
+                .show(ui, |ui| {
+                    crate::ui::ancestry::draw(ui, id, family, individuals);
+                });
+        }
         if let Some((kind, biome)) = family.origin {
             ui.label(format!(
                 "{kind:?} · {} · began at {:.0}s",
@@ -868,7 +878,7 @@ fn charts_window_system(
     mut contexts: EguiContexts,
     mut p: ChartsPanelParams,
     mut analytics: ResMut<AnalyticsData>,
-    individuals: Query<(Entity, &crate::lineage::Lineage)>,
+    individuals: crate::ui::ancestry::Members,
     creatures: Query<&CreaturePhenotype>,
     mut selected: Option<ResMut<crate::creature_inspect::SelectedCreature>>,
     mut food: Option<ResMut<crate::creature_inspect::SelectedFood>>,

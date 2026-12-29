@@ -36,6 +36,9 @@ pub struct Family {
     /// that cell's line had divided.
     #[serde(default)]
     pub cell: Option<(u64, u32)>,
+    /// Genes of the first member, once the interface has seen it.
+    #[serde(default)]
+    pub first: Option<Vec<u8>>,
 }
 impl Family {
     /// Share of all food that this family tore from living animals.
@@ -86,6 +89,7 @@ impl Families {
                 carrion: 0.0,
                 prey: 0.0,
                 cell: None,
+                first: None,
             },
         );
         Lineage {

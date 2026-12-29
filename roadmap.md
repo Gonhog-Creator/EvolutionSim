@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/minerals`, `agent/audit-fixes` | FOOD-4, minerals and edible matter apart. The brain and Swimmer Lab faults from the audit. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/living-mats`, `agent/goals-seen` | LOOK, mats of cells on rock. PLAY-1, points and goals the player can see | `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/living-mats`, `agent/goals-seen`, `agent/then-and-now` | LOOK, mats of cells on rock. PLAY-1, points and goals the player can see | `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -82,6 +82,16 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**28 December 2026, a family then and now (PLAY-2).**
+
+- **Why.** Players of similar games [often see no evolution at all](docs/research/players.md). Ours happens, but only charts of all animals together showed it.
+- **Rule.** *Families* shows the founder of the pinned or largest family beside a living member of its youngest generation. Below stand the traits that changed. Other families have it folded.
+- **Honest.** A trait is named only if the founder lies outside the middle 80% of its living relatives, and by enough to matter. Otherwise it says *No clear change*. Under five living members it says that they are too few. It does not tell selection from chance.
+- **State.** `Family::first` holds the founder's genes, 128 bytes and 14 more for each body link, and is saved with the family. The interface records it outside the simulation steps. Families from older saves show no comparison.
+- **Seen.** Pictures of two runs of seed 42: no clear change after 8 generations, and preferred warmth from 19 to 40 °C after 13, in a family of 116.
+- **Not tested by hand.**
+- **Next (PLAY-3).** A recap for a player who was away.
+
 **28 December 2026, points and goals the player can see (PLAY-1).**
 
 - **Why.** Nothing told the player about a success. Points stood only in the Journal, goals showed no progress, and a wall did not say what lay behind it. A new player had no aim for the first 8 to 14 minutes. [What similar games teach](docs/research/players.md).
@@ -90,7 +100,6 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Walls.** **B** starts and stops the tool. Pointing at a dark water says what it is and what the thinnest wall costs. The tool compares warmth and oxygen behind the wall with the sea, without naming the water. A day after a wall broke, a message says how both changed there. That one message is lost if the ocean is saved and loaded in between.
 - **Checked.** Tests for announcing once, silence after loading, progress of one family, and the thinnest wall against a full search in 12 oceans.
 - **Not tested by hand.** The key, the hints under the pointer and the message a day later. The Journal, top bar and announcements were judged in pictures.
-- **Next (PLAY-2).** A founder beside its living descendant, with what changed. Then a recap for a player who was away.
 
 **28 December 2026, mats of cells on rock (LOOK).**
 
