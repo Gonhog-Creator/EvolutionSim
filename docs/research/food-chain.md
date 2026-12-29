@@ -46,7 +46,7 @@ A real sea holds millions of cells for each animal. Drawing each one is out of r
 
 `WorldGrid::plankton` holds that unseen life as an amount per tile, [one kind on light and one on vent gas](../../src/plankton.rs). It has no genes and does not evolve. In a new ocean *Animals need living food* turns it on and bars animals from dissolved food. New oceans have it unless you untick it. In `life_trial`: `PLANKTON=1 DISSOLVED=0`.
 
-- **Growth** takes matter from nutrients, at the pace of the smallest cell that ours can evolve into. Vent gas needs oxygen to burn. Light pays the upkeep at 1% of the light at the surface, [the common limit of the sunlit sea](https://www.frontiersin.org/articles/10.3389/fmars.2023.1052307). Full light gives ten times the upkeep, an assumption.
+- **Growth** takes matter from nutrients, at the pace of the smallest cell that ours can evolve into. Vent gas needs oxygen to burn. Light pays the upkeep at 1% of the light at the surface, [the common limit of the sunlit sea](https://www.frontiersin.org/articles/10.3389/fmars.2023.1052307). Full light gives 30 times the upkeep, [so that the sea is as fertile as a coast](#as-fertile-as-a-coast). It was ten in the trials before that.
 - **Loss.** It burns its upkeep, and unseen hunters clear more where it is thick. Matter goes back to the nutrients, as its energy came from light or gas.
 - **Eating.** An open mouth strains the water that swimming and its own current bring. That clears up to 12 times the body a second, a million a day, [the measured value for animals of the plankton](https://www.journals.uchicago.edu/doi/reader/10.1086/675241). The current costs nothing yet, which is generous.
 - **It moves** with the water, and never enters rock or air.
@@ -243,6 +243,40 @@ Why does a new ocean have far fewer animals than one with the old rules? Seeds 3
 - **The chambers stay poor.** With the four rules they end with 15, 8, 1 and 0 animals. So that map still starts with the rules off.
 - **How long.** In a pilot on seeds 3001 to 3008, 5, 10 and 20 minutes of settling gave 56, 54 and 68 animals at minute 12, against 19.
 - **Cost.** The water takes steps five times as long as in the game, which changes the rows of the map by less than 5%, or by 0.001 where there is next to nothing (`settling_report`). *Create ocean* waits 2, 4 or 7 seconds for a cove, a bay or a sea. Nothing is slower afterwards.
+
+## As fertile as a coast
+
+**Why.** Under the old default, animals [paid 15 to 17% of their upkeep](families.md#a-fault-found-on-the-way). *Temperature matters* charges it in full, and then only a quarter of them could live. Either upkeep was too high or the sea too poor, so both were compared with real ones.
+
+- **Upkeep fits.** At full price an animal pays about 0.27 energy a second, the 0.275 of a [resting fish of 0.5 g](../../src/budget.rs).
+- **The sea was poor.** It made 116 g of carbon per m² and year with *Temperature matters*, 74 without. [Real coasts make 252 on average and 185 in the median, over 131 places](https://bg.copernicus.org/articles/11/2477/2014/), and the [middle of an open ocean under 100](https://courses.washington.edu/ocean101/Lex/Lecture27.pdf). Both read as search excerpts. Ours is shallow, sunlit and has vents.
+- **How it is counted.** Everything plankton builds in an hour, 12 energy a unit. 0.275 energy a second stands for 2.9e-4 W, a gram of carbon for 39 kJ, and the sea is 160 tiles long and one tile wide, 0.49 m².
+
+**The rule.** `VIGOR`, growth in full light over upkeep, was an assumption of 10. It is now 30, the closest of four values to 252. The number of animals did not choose it. Pilot, seeds 3701 to 3704, 40 minutes, *Temperature matters* on:
+
+| `VIGOR` | 10 | 15 | 20 | 30 |
+|---|---:|---:|---:|---:|
+| g of carbon per m² and year | 125 | 184 | 220 | 225 |
+| Animals, minutes 20 to 40 | 25 | 38 | 38 | 82 |
+
+**Test.** Expectations written down first. New is 30 with *Temperature matters*, old is what new oceans had. Seeds 3801 to 3808 for an hour, terraces and chimneys 3801 to 3804 for 40 minutes. [Rows](../../experiments/food/full-upkeep.csv).
+
+| | New | Old | Expected | Met |
+|---|---:|---:|---|---|
+| Animals, minutes 30 to 60 | 71 | 81 | At least 80% of old | Yes, 88% |
+| Animals, minutes 5 to 15 | 75 | 76 | At least 60% of old | Yes |
+| Seas with animals at the end | 8 of 8 | 8 of 8 | All | Yes |
+| The same on the other two maps | 8 of 8 | | 7 of 8 | Yes |
+| g of carbon per m² and year | 199 | 85 | 185 to 320 | Yes |
+| Distance from the preferred temperature | 4.3 °C | 17.1 °C | Under 5 °C | Yes |
+| Seas with rooted plants at the end | 7 | 7 | At least 6 | Yes |
+
+- **One family still wins,** 87% of the animals against 91%. Nothing here was meant to change that.
+- **Lives are shorter.** Most animals starve, and fewer reach old age.
+- **Cost.** 0.75 to 0.78 ms a tick against 0.65 to 0.69 in two seas, as there are more cells and carcasses.
+- **Chambers** keep the old temperature rule, as they keep the other old rules.
+
+**Not physical yet.** Real algae seldom grow more than two or three times a day over. In full light ours can do about twice that by the day of the game, which lasts two minutes. Animals live far faster than that day, so plankton has to as well. No single clock fits both.
 
 ## Cells that sink
 

@@ -22,6 +22,7 @@
 //! PREVIEW_SINK=1 makes microbes heavier than water.
 //! PREVIEW_SIZES=1 lets cells evolve from tiny to large.
 //! PREVIEW_PLANKTON=1 grows real plankton, and animals live on it.
+//! PREVIEW_WARMTH=1 lets the wrong temperature slow bodies.
 //! PREVIEW_LAYER=1 shows the plankton layer.
 //! PREVIEW_REVEAL=1 lifts the dark from waters that are still shut.
 //! PREVIEW_SPEED=1 sets the simulation speed, 10 by default.
@@ -96,8 +97,8 @@ fn main() {
         .insert_resource(jointed::JointedWorld(on("PREVIEW_JOINTED")))
         .insert_resource(budget::RealEnergy {
             on: on("PREVIEW_ENERGY"),
+            warmth: on("PREVIEW_WARMTH"),
             barred: f32::from(on("PREVIEW_PLANKTON")),
-            ..default()
         })
         .insert_resource({
             let mut r = microbes::LivingMicrobes::new(on("PREVIEW_MICROBES"));

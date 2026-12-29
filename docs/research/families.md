@@ -31,7 +31,7 @@ Half of all animals leave no young, and an ocean holds about 80. In a group that
 - Half as many animals after an hour, 34 against 78, and 13 against 89 at minute 10. Three oceans end without rooted plants, against one.
 - One family wins just as often. So the discount is a fault, but not the cause.
 
-This was a look without expectations set beforehand. The rule stays off for now, because it empties young oceans again.
+This was a look without expectations set beforehand. The rule was off when this was measured. [A more fertile sea](food-chain.md#as-fertile-as-a-coast) has since made it livable, and new oceans have it.
 
 ### Heat through rock does not make up for it
 

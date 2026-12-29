@@ -17,7 +17,7 @@ Written 25 December 2026. It sets the optional [real energy budget](../../src/bu
 | Eating meat or microbes | 100% kept, and microbes counted three times | 90.6% kept, and the microbe loses three times as much | Lang et al. 2017 |
 | Growth when hungry | Fixed speed, to the point of starving | Slows as the reserve empties | Dynamic energy budget theory |
 | Air short of oxygen | Upkeep falls, to half in airless water | Power that oxygen cannot carry costs 15 times the food | [Breathing](#breathing) |
-| Water of a wrong warmth | Upkeep falls, whether too cold or too warm | Upkeep follows the warmth. Muscles and mouth weaken. Off unless chosen | [Temperature](#temperature) |
+| Water of a wrong warmth | Upkeep falls, whether too cold or too warm | Upkeep follows the warmth. Muscles and mouth weaken. On in new oceans | [Temperature](#temperature) |
 | Signalling | 0.5 on every tick, about 30 per second | 1% of upkeep at full strength | Bagøien and Kiørboe 2005 for "small". The 1% is an assumption |
 | Striking | 8, or 5 on every tick when the brain drives it | Five millionths of the body, one strike per attack time | [Hunting by physics](hunting.md) |
 | Water beside rock | Rock absorbs nutrients and gases | Nothing crosses | Conservation |
@@ -105,7 +105,7 @@ Six oceans of 12 minutes, seeds 1201 to 1206, with the old and the new rule. `AI
 
 ## Temperature
 
-**A trial rule, off in new oceans.** Tick *Temperature matters* to use it, or set `WARMTH=1` in `life_trial`. It needs the real energy budget. The rows below were made when real energy switched it on by itself. `TEMPER=old` then is `WARMTH` left out today.
+**On in new oceans** since [the sea is fertile enough for it](food-chain.md#as-fertile-as-a-coast), except in the chambers. Untick *Temperature matters* to leave it out. `WARMTH=1` sets it in `life_trial`. It needs the real energy budget. The rows below were made when real energy switched it on by itself. `TEMPER=old` then is `WARMTH` left out today.
 
 Every animal inherits a temperature it prefers. Older worlds charge less upkeep the further the water is from it, too cold or too warm alike. In four oceans of 8 minutes (seeds 1201, 1203, 1204, 1205) animals spent 88% of their time more than 5 °C away and paid 39% of full upkeep on average. Nothing else charged for a wrong temperature.
 
