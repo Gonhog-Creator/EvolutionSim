@@ -4,7 +4,7 @@ use crate::{
     camera::CameraDragState,
     config::Settings,
     first_sea::waters,
-    passages::{Breaking, Passage, Walls},
+    passages::{Breaking, Passage, Walls, conditions},
     state::AppState,
     world::WorldGrid,
 };
@@ -26,6 +26,11 @@ pub struct WallTool {
     /// Shows shut waters as if they were open.
     pub reveal: bool,
     walls: Option<Walls>,
+    /// Tiles of rock in the thinnest wall that can break.
+    pub(super) thinnest: Option<u32>,
+    /// Whether the pointer is over a dark water, and whether any is drawn.
+    over_dark: bool,
+    dark: bool,
     /// The tile under the pointer and the passage through it.
     aim: Option<(usize, Option<Passage>)>,
     /// Which tiles were rock at the last look.
@@ -44,7 +49,12 @@ pub(super) fn install(app: &mut App) {
         })
         .add_systems(
             Update,
-            (look, darken, aim)
+            (
+                look,
+                darken,
+                toggle.run_if(super::hotkeys::world_input_enabled),
+                aim,
+            )
                 .chain()
                 .run_if(in_state(AppState::InGame)),
         )
@@ -52,6 +62,19 @@ pub(super) fn install(app: &mut App) {
             EguiPrimaryContextPass,
             tell.run_if(in_state(AppState::InGame)),
         );
+}
+
+fn toggle(keys: Res<ButtonInput<KeyCode>>, mut tool: ResMut<WallTool>, contexts: EguiContexts) {
+    if keys.just_pressed(KeyCode::KeyB) && !typing(contexts) {
+        tool.on = !tool.on;
+    }
+}
+
+/// Whether a text field has the keyboard.
+fn typing(mut contexts: EguiContexts) -> bool {
+    contexts
+        .ctx_mut()
+        .is_ok_and(|ctx| ctx.wants_keyboard_input())
 }
 
 /// Survey again whenever rock has changed, whoever changed it.
@@ -76,7 +99,9 @@ fn look(
         });
     if tool.walls.is_none() || rock != tool.rock {
         tool.rock = rock;
-        tool.walls = Some(Walls::survey(&grid));
+        let walls = Walls::survey(&grid);
+        tool.thinnest = walls.thinnest(&grid);
+        tool.walls = Some(walls);
         tool.aim = None;
         tool.fresh = true;
     }
@@ -135,6 +160,7 @@ fn darken(
     }
     let Some(walls) = &tool.walls else { return };
     let dark = darkness(&grid, walls);
+    tool.dark = !dark.is_empty();
     if dark.is_empty() {
         return;
     }
@@ -173,13 +199,12 @@ fn aim(
     mut contexts: EguiContexts,
     mut gizmos: Gizmos,
 ) {
+    if tool.on && mouse.just_pressed(MouseButton::Right) {
+        tool.on = false;
+    }
+    tool.over_dark = false;
     if !tool.on {
         tool.aim = None;
-        return;
-    }
-    if mouse.just_pressed(MouseButton::Right) {
-        tool.on = false;
-        return;
     }
     let busy = contexts
         .ctx_mut()
@@ -201,6 +226,11 @@ fn aim(
     );
     let (x, y) = grid.world_to_tile(at, size.0, size.1);
     let i = y * grid.width + x;
+    if !tool.on {
+        let shut = tool.walls.as_ref().is_some_and(|w| w.shut(i));
+        tool.over_dark = tool.dark && !tool.reveal && shut;
+        return;
+    }
     if tool.aim.as_ref().is_none_or(|(old, _)| *old != i) {
         let way = tool.walls.as_ref().and_then(|w| w.passage(&grid, i));
         tool.aim = Some((i, way));
@@ -273,6 +303,12 @@ fn verdict(tool: &WallTool, grid: &WorldGrid, analytics: &AnalyticsData) -> Opti
         "{} tiles of rock   ·   {price} points\n",
         way.thickness.max(1)
     );
+    if let Some(walls) = &tool.walls {
+        let [sea, behind] = walls.sides(way).map(|side| conditions(grid, &side));
+        for (place, [warm, air]) in [("Behind it", behind), ("The sea", sea)] {
+            text += &format!("{place}: {warm:.0} °C, {air:.1} mg/L oxygen\n");
+        }
+    }
     text += &if left >= price {
         "Click to break it. Right click to stop.".to_string()
     } else {
@@ -290,12 +326,21 @@ fn tell(
 ) {
     // Only a paused ocean keeps a wall waiting for longer than a frame.
     let waiting = !breaking.0.is_empty();
-    if !tool.on && !waiting {
+    if !tool.on && !waiting && !tool.over_dark {
         return;
     }
     let Ok(ctx) = contexts.ctx_mut() else { return };
     let text = if waiting {
         "The wall breaks as soon as time runs.".into()
+    } else if !tool.on {
+        let found = &analytics.discoveries;
+        let have = found.left(&analytics.journal);
+        match tool.thinnest.map(|t| found.price(t)) {
+            Some(price) => format!(
+                "Dark water, shut in by rock.\nThe thinnest wall costs {price} points. You have {have}.\nPress B to choose a wall."
+            ),
+            None => "Dark water, shut in by rock too thick to break.".into(),
+        }
     } else {
         verdict(&tool, &grid, &analytics)
             .unwrap_or_else(|| "Point at rock beside a dark water.".into())

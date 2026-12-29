@@ -19,6 +19,7 @@ Evidence behind the rules of EvolutionSim: what a source says, whether we read i
 | [Life on vent gas](vent-life.md) | What cells earn from gas and light, and why light users did not evolve in a closed box |
 | [Body plans](body-plans.md) | Links, fins and limbs that evolve |
 | [Carcasses](carcasses.md) | How dead animals sink, rot and get eaten |
+| [What keeps people watching](players.md) | Reviews and design notes of similar games, and what they suggest here |
 | [Heat-driven currents](currents.md) | How vents move water, measured speeds and cost, and open questions |
 
 Older notes that rest on published work: [origins](../origins.md), [anatomy](../anatomy.md), [cycles](../cycles.md), [vision](../vision.md), [pigmentation](../pigmentation.md) and [scale](../scale.md).

@@ -37,6 +37,15 @@ pub struct Goal {
     pub text: String,
     pub points: u32,
     pub done: bool,
+    need: Need,
+}
+
+/// What an open goal waits for, where a family can be seen on the way to it.
+#[derive(Clone, Copy, PartialEq)]
+enum Need {
+    Other,
+    Depth(u32),
+    Hunting,
 }
 
 /// Whether a family is large and old enough to count.
@@ -74,7 +83,15 @@ impl Discoveries {
     /// Everything reached so far, and what could come next.
     pub fn goals(&self, journal: &Journal) -> Vec<Goal> {
         let mut goals = Vec::new();
-        let mut goal = |text: String, points, done| goals.push(Goal { text, points, done });
+        let mut goal = |text: String, points, done| {
+            let need = Need::Other;
+            goals.push(Goal {
+                text,
+                points,
+                done,
+                need,
+            });
+        };
         let (born, settled, steps) = journal.reached();
         for (step, text, points) in [
             (CellStep::Meal, "A cell swallowed another", 3),
@@ -119,12 +136,49 @@ impl Discoveries {
                 level <= self.depth,
             );
         }
+        let deepest = DEEP << self.depth;
         goal(
             "A lasting family takes a quarter of its food by hunting".into(),
             25,
             self.hunters,
         );
+        let n = goals.len();
+        goals[n - 1].need = Need::Hunting;
+        goals[n - 2].need = Need::Depth(deepest);
         goals
+    }
+
+    /// How far the best family is on the way to an open goal, from 0 to 1.
+    pub fn progress(&self, goal: &Goal, families: &Families) -> Option<(f32, String)> {
+        let living = families.active.iter().filter(|(_, f)| f.living > 0);
+        match goal.need {
+            _ if goal.done => None,
+            Need::Other => None,
+            Need::Depth(deep) => {
+                // Both have to come true in the same family.
+                let near = |f: &Family| {
+                    let many = f.living as f32 / MANY as f32;
+                    many.min(1.) * (f.depth as f32 / deep as f32).min(1.)
+                };
+                let (id, best) = living.max_by(|a, b| near(a.1).total_cmp(&near(b.1)))?;
+                let text = format!(
+                    "Closest is family #{id}: {} living, generation {}",
+                    best.living, best.depth
+                );
+                Some((near(best), text))
+            }
+            Need::Hunting => {
+                let best = living
+                    .filter(|(_, f)| lasting(f))
+                    .max_by(|a, b| a.1.hunted().total_cmp(&b.1.hunted()));
+                let Some((id, best)) = best else {
+                    return Some((0., "No lasting family yet".into()));
+                };
+                let share = best.hunted();
+                let text = format!("Best is family #{id} with {:.0}%", share * 100.);
+                Some(((share / HUNTED).min(1.) as f32, text))
+            }
+        }
     }
 
     /// Points for the next wall of this many tiles. Every wall makes the next one
@@ -206,6 +260,29 @@ mod tests {
                 println!("hunted,{seed},{hunted:.2}");
             }
         }
+    }
+
+    #[test]
+    fn progress_follows_one_family_and_ends_with_the_goal() {
+        let (mut d, mut all) = (Discoveries::default(), Families::default());
+        let shown = |d: &Discoveries, all: &Families| -> Vec<_> {
+            let goals = d.goals(&Journal::default());
+            goals.iter().filter_map(|g| d.progress(g, all)).collect()
+        };
+        // A large shallow family and a small deep one are both halfway.
+        family(&mut all, 400, DEEP / 4);
+        let best = family(&mut all, MANY / 2, 90);
+        let now = shown(&d, &all);
+        assert_eq!(now.len(), 2);
+        assert_eq!(now[0].0, 0.5);
+        assert!(now[0].1.contains(&format!("#{best}:")), "{now:?}");
+        assert_eq!(now[1].1, "No lasting family yet");
+        let root = family(&mut all, MANY, DEEP);
+        all.meal(root, 10.0, 0.0, 1.0);
+        d.observe(1.0, &all);
+        // The next goal takes twice as many generations.
+        let now = shown(&d, &all);
+        assert_eq!((now[0].0, now[1].0), (0.5, 0.4));
     }
 
     #[test]

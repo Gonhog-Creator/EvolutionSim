@@ -67,6 +67,7 @@ pub fn layout_shell_system(
     mut charts: ResMut<crate::charts::ChartsOpen>,
     mut menu: ResMut<crate::state::PauseMenuOpen>,
     mut help: ResMut<crate::ui::onboarding::OnboardingState>,
+    analytics: Res<crate::analytics::AnalyticsData>,
 ) {
     let Ok(ctx) = ctx.ctx_mut() else {
         return;
@@ -123,7 +124,17 @@ pub fn layout_shell_system(
                 ));
             icons::show(ui, Icon::Microbe, palette.accent);
             ui.label(format!("{} microbes", stats.microbes));
-            ui.weak(format!("{} births   {} deaths", stats.births, stats.deaths));
+            ui.weak(format!("{} births   {} deaths", stats.births, stats.deaths))
+                .on_hover_text("Births include animals that grew from microbes.");
+            let points = analytics.discoveries.left(&analytics.journal);
+            let label = format!("{points} points");
+            let journal = layout.right_panel_open && layout.right_tab == RightTab::Journal;
+            if icons::button(ui, Icon::Journal, &label, &label, journal)
+                .on_hover_text("Earned by what evolution leads to. See what to discover next in the Journal, and press B to open a dark water with them.")
+                .clicked()
+            {
+                layout.toggle_panel(RightTab::Journal, &mut charts);
+            }
             if icons::button(ui, Icon::Menu, "Menu", "Menu", false)
                 .on_hover_text("Pause and save · Esc")
                 .clicked()

@@ -82,6 +82,16 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**28 December 2026, points and goals the player can see (PLAY-1).**
+
+- **Why.** Nothing told the player about a success. Points stood only in the Journal, goals showed no progress, and a wall did not say what lay behind it. A new player had no aim for the first 8 to 14 minutes. [What similar games teach](docs/research/players.md).
+- **Said at once.** `ui/progress.rs` looks twice a real second and announces each goal with its points, the moment when points first reach the price of the thinnest wall, and an ocean without creatures. Opening or loading an ocean stays silent.
+- **Shown.** Points stand in the top bar and lead to the Journal. The two goals that a family works towards show which one is closest. Goals can be read before the first Play.
+- **Walls.** **B** starts and stops the tool. Pointing at a dark water says what it is and what the thinnest wall costs. The tool compares warmth and oxygen behind the wall with the sea, without naming the water. A day after a wall broke, a message says how both changed there. That one message is lost if the ocean is saved and loaded in between.
+- **Checked.** Tests for announcing once, silence after loading, progress of one family, and the thinnest wall against a full search in 12 oceans.
+- **Not tested by hand.** The key, the hints under the pointer and the message a day later. The Journal, top bar and announcements were judged in pictures.
+- **Next (PLAY-2).** A founder beside its living descendant, with what changed. Then a recap for a player who was away.
+
 **28 December 2026, mats of cells on rock (LOOK).**
 
 - **Why.** With *Microbes cling to rock* cells sit on rock, but nothing showed that they hold on.

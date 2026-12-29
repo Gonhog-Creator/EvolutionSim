@@ -69,6 +69,19 @@ fn steps(tiles: &[Tile], w: usize, from: impl Fn(usize) -> bool) -> Vec<(u32, us
     found
 }
 
+/// Mean temperature and oxygen of some tiles.
+pub fn conditions(grid: &WorldGrid, tiles: &[usize]) -> [f32; 2] {
+    let all = grid.export_tiles().2;
+    let sum = tiles.iter().fold([0.0f64; 2], |[warm, air], i| {
+        let tile = &all[*i];
+        [
+            warm + f64::from(tile.temperature),
+            air + f64::from(tile.oxygen),
+        ]
+    });
+    sum.map(|v| (v / tiles.len().max(1) as f64) as f32)
+}
+
 /// Rock that can fall away. Magma and heated rock would boil the water instead.
 fn breaks(tiles: &[Tile], w: usize, i: usize) -> bool {
     let (x, y, h) = (i % w, i / w, tiles.len() / w);
@@ -92,6 +105,26 @@ impl Walls {
     /// Whether this tile is water that the sea cannot reach.
     pub fn shut(&self, i: usize) -> bool {
         self.water[i].is_some_and(|n| n != self.sea)
+    }
+
+    /// The tiles of the open sea, and those of the water behind a passage.
+    pub fn sides(&self, way: &Passage) -> [Vec<usize>; 2] {
+        let behind = way.way.last().and_then(|i| self.water[*i]);
+        [Some(self.sea), behind].map(|n| {
+            let all = 0..self.water.len();
+            all.filter(|i| n.is_some() && self.water[*i] == n).collect()
+        })
+    }
+
+    /// Tiles of rock in the thinnest wall that can break.
+    pub fn thinnest(&self, grid: &WorldGrid) -> Option<u32> {
+        let mut rock: Vec<(u32, usize)> = (0..self.out.len())
+            .filter_map(|i| Some((self.out[i].0.checked_add(self.back[i].0)?, i)))
+            .filter(|(steps, i)| *steps <= THICKEST && self.water[*i].is_none())
+            .collect();
+        rock.sort_unstable();
+        let mut ways = rock.iter().filter_map(|(_, i)| self.passage(grid, *i));
+        ways.next().map(|p| p.thickness)
     }
 
     /// The passage through one tile of rock, if a wall can break there.
@@ -206,18 +239,34 @@ pub fn open(grid: &mut WorldGrid, passage: &Passage) {
 #[derive(Resource, Default)]
 pub struct Breaking(pub Vec<(Passage, u64)>);
 
+/// Waters opened within the last day, and how they were before. Only the player
+/// is told about them, so they are not saved.
+#[derive(Resource, Default)]
+pub struct Opened(pub Vec<OpenedWater>);
+
+pub struct OpenedWater {
+    pub biome: Biome,
+    pub tiles: Vec<usize>,
+    /// Mean temperature and oxygen.
+    pub before: [f32; 2],
+    /// Simulated seconds.
+    pub at: f32,
+}
+
 /// A plant whose foothold fell away. It dies in the usual way within the step.
 #[derive(Component)]
 pub struct Uprooted;
 
 pub(crate) fn install(app: &mut App) {
-    app.init_resource::<Breaking>().add_systems(
-        FixedUpdate,
-        break_walls
-            .before(crate::sim::OceanPhase::Water)
-            .run_if(crate::state::sim_active)
-            .run_if(|walls: Res<Breaking>| !walls.0.is_empty()),
-    );
+    app.init_resource::<Breaking>()
+        .init_resource::<Opened>()
+        .add_systems(
+            FixedUpdate,
+            break_walls
+                .before(crate::sim::OceanPhase::Water)
+                .run_if(crate::state::sim_active)
+                .run_if(|walls: Res<Breaking>| !walls.0.is_empty()),
+        );
 }
 
 fn break_walls(
@@ -226,16 +275,30 @@ fn break_walls(
     mut commands: Commands,
     settings: Res<Settings>,
     mut analytics: ResMut<AnalyticsData>,
-    redraw: Option<ResMut<crate::state::TerrainMeshDirty>>,
+    (redraw, opened): (
+        Option<ResMut<crate::state::TerrainMeshDirty>>,
+        Option<ResMut<Opened>>,
+    ),
     plants: Query<(Entity, &Position), With<Plant>>,
 ) {
     let analytics = &mut *analytics;
+    let mut news = Vec::new();
     for (passage, price) in std::mem::take(&mut walls.0) {
         if !analytics.discoveries.pay(&analytics.journal, price) {
             continue;
         }
+        let [_, tiles] = Walls::survey(&grid).sides(&passage);
+        news.push(OpenedWater {
+            biome: passage.behind,
+            before: conditions(&grid, &tiles),
+            tiles,
+            at: analytics.journal.latest.map_or(0., |s| s.seconds),
+        });
         open(&mut grid, &passage);
         analytics.journal.wall_broke(passage.behind);
+    }
+    if let Some(mut opened) = opened {
+        opened.0.extend(news);
     }
     if let Some(mut redraw) = redraw {
         redraw.0 = true;
@@ -290,6 +353,8 @@ mod tests {
                     let mut ways: Vec<_> = thinnest(&grid).into_values().collect();
                     ways.sort_by_key(|p| (p.thickness, p.tiles[0]));
                     assert!(!ways.is_empty(), "{place}: the rest stays shut");
+                    let quick = Walls::survey(&grid).thinnest(&grid);
+                    assert_eq!(quick, Some(ways[0].thickness), "{place}");
                     let left = waters(&grid).1.len();
                     for passage in &ways {
                         let mut opened = grid.clone();

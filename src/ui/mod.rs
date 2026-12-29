@@ -13,6 +13,7 @@ pub mod menu;
 pub mod notifications;
 pub mod onboarding;
 pub mod pause_menu;
+pub mod progress;
 pub mod settings;
 pub mod theme;
 pub mod walls;

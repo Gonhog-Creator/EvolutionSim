@@ -615,6 +615,15 @@ fn draw_discoveries(
                 ui.weak(&goal.text);
             }
         });
+        if let Some((share, text)) = found.progress(goal, families) {
+            ui.add(
+                egui::ProgressBar::new(share)
+                    .desired_width(180.0)
+                    .desired_height(5.0),
+            );
+            ui.weak(egui::RichText::new(text).size(12.0));
+            ui.add_space(4.0);
+        }
     };
     ui.add_space(4.0);
     ui.weak("Still to discover");
@@ -638,6 +647,8 @@ fn draw_journal(
     ui.heading("Ocean journal");
     let Some(now) = journal.latest else {
         ui.label("Press Play to begin recording this ocean.");
+        ui.separator();
+        draw_discoveries(ui, &analytics.discoveries, journal, families, tool);
         return;
     };
     ui.horizontal_wrapped(|ui| {

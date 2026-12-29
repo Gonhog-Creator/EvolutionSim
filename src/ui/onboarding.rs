@@ -126,7 +126,14 @@ pub fn onboarding_system(
                     "Families",
                     "Pin a family to follow descendants. F2 hides the panels.",
                 ),
-                ("Journal", "Bookmark an ocean before leaving it to run."),
+                (
+                    "Points",
+                    "Families that last earn points. Points open the dark waters: press B.",
+                ),
+                (
+                    "Journal",
+                    "See what to discover next. Bookmark an ocean before leaving it to run.",
+                ),
                 (
                     "Layers",
                     "Inspect light, temperature and nutrients in Layers.",

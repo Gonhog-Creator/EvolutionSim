@@ -48,14 +48,16 @@ impl Default for Toasts {
 impl Toasts {
     /// Push a toast at `elapsed` seconds.
     pub fn push(&mut self, elapsed: f32, kind: ToastKind, text: impl Into<String>) {
+        let text = text.into();
         if self.items.len() >= self.max {
             self.items.pop_front();
         }
         self.items.push_back(Toast {
-            text: text.into(),
+            // Long enough to read.
+            ttl: 4.0 + text.len() as f32 / 20.0,
+            text,
             kind,
             created: elapsed,
-            ttl: 5.0,
         });
     }
 

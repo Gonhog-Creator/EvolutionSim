@@ -89,6 +89,11 @@ impl Default for Keymap {
                     key_label: "M",
                 },
                 Binding {
+                    action: "Break a wall",
+                    key: KeyCode::KeyB,
+                    key_label: "B",
+                },
+                Binding {
                     action: "Quick save",
                     key: KeyCode::F5,
                     key_label: "F5",
