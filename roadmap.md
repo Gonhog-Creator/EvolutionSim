@@ -120,6 +120,7 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Report.** Life trials print a `parts` row every minute with the living animals that have a hinge, three links, muscle, fins, limbs and eyes. It shows when each first appears.
 - **Bar, set before any run.** Seeds 3901 to 3908, two hours, with today's bodies as a control. Animals alive in all eight. Muscle does over 5% of the swimming work at the end in at least four. Own bodies longer than strangers' bodies. A pilot on seeds 3701 to 3704 does not count.
 - **To see it.** `BLOBS=1 cargo run --release --bin render_jointed`.
+- **A start among cells would look empty today.** Seen in the first sea at 60 and 200 seconds, close up where cells crowd most. The vent, smoke and rock hold up well. But at most 10 cells lie within 40 units of each other, because about 450 are spread over the whole ocean, and they come in two drawn shapes. There were 13 animals after a minute already, so cells never have the sea to themselves. Such a start needs many cells in a small space, looks that follow their genes, and animals that come later. Pictures: `PREVIEW_CELLS=1 PREVIEW_ZOOM=0.06` with `render_game`.
 
 **29 December 2026, an ocean to watch and to read (UI-20).**
 

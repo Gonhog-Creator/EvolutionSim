@@ -6,6 +6,7 @@
 //! PREVIEW_FIRST_SEA=1 begins in the open sea with a volcano instead of the chambers.
 //! PREVIEW_TIDE=1 adds a tide to those currents.
 //! PREVIEW_AT=x,y holds the camera on a tile at the scale in PREVIEW_ZOOM.
+//! PREVIEW_CELLS=1 holds it where cells crowd together most.
 //! PREVIEW_ZOOM=0.2 alone selects the most central animal and shows it at that camera scale.
 //! PREVIEW_PLANT=glowfern shows the largest plant of that kind, and prints its tile.
 //! PREVIEW_DEEP=1 with it shows the deepest one instead.
@@ -379,6 +380,7 @@ fn close_up(
     mut selected: ResMut<creature_inspect::SelectedCreature>,
     animals: Query<(Entity, &components::Position), With<components::Creature>>,
     dead: Query<(&components::Position, &components::FoodBud), With<carcass::Carcass>>,
+    cells: Query<&components::Position, With<microbes::Cell>>,
     plants: Query<(
         &components::Position,
         &components::PlantSpecies,
@@ -403,6 +405,15 @@ fn close_up(
         let sim = &settings.simulation;
         camera.0.translation.x = (x + 0.5) * 20.0 - sim.world_width * 0.5;
         camera.0.translation.y = sim.world_height * 0.5 - (y + 0.5) * 20.0;
+        return;
+    }
+    if on("PREVIEW_CELLS") {
+        let all: Vec<Vec2> = cells.iter().map(|at| at.0).collect();
+        let near = |at: &Vec2| all.iter().filter(|b| b.distance(*at) < 40.0).count();
+        if let Some(at) = all.iter().max_by_key(|at| near(at)) {
+            println!("cells,{},{} near {at}", all.len(), near(at));
+            camera.0.translation = at.extend(camera.0.translation.z);
+        }
         return;
     }
     if let Ok(kind) = std::env::var("PREVIEW_PLANT") {
