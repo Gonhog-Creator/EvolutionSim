@@ -128,7 +128,8 @@ pub struct OldRules {
     pub cells: bool,
     /// Newborns get the body genes, or the brain, of any animal of the ocean,
     /// but stay in the family and at the place of their mother.
-    pub foster: [bool; 2],
+    /// The third choice leaves both alone and only takes away the mate.
+    pub foster: [bool; 3],
 }
 
 impl Budget<'_> {
@@ -138,8 +139,8 @@ impl Budget<'_> {
 
     /// Which of body and brain a fostered newborn gets from elsewhere.
     #[cfg(test)]
-    pub fn fostered(&self) -> [bool; 2] {
-        self.1.as_ref().map_or([false; 2], |old| old.foster)
+    pub fn fostered(&self) -> [bool; 3] {
+        self.1.as_ref().map_or([false; 3], |old| old.foster)
     }
 
     /// For experiments: whose genes the child of this mother gets, among all
@@ -147,7 +148,7 @@ impl Budget<'_> {
     #[cfg(test)]
     pub fn foster<T: Copy>(&self, mother: u64, births: u64, mut all: Vec<(u64, T)>) -> Option<T> {
         use rand::{RngExt, SeedableRng};
-        if self.fostered() == [false; 2] || all.is_empty() {
+        if self.fostered() == [false; 3] || all.is_empty() {
             return None;
         }
         all.sort_by_key(|a| a.0);
