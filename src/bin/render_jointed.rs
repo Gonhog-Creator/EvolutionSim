@@ -38,6 +38,19 @@ fn populate(mut commands: Commands) {
             }
         }
     }
+    // BLOBS=1 shows bodies without muscle, as first animals may have them.
+    let blobs = std::env::var_os("BLOBS").is_some();
+    if blobs {
+        for (i, genome) in genomes.iter_mut().enumerate() {
+            genome.list_links();
+            genome.links.truncate([1, 1, 1, 2, 4][i % 5]);
+            for link in &mut genome.links {
+                // Length, width, stiffness, strength, delay, fin.
+                (link[0], link[1]) = ([70, 100, 140, 80, 60][i % 5], 255 - 18 * (i % 7) as u8);
+                (link[3], link[5]) = (0, 0);
+            }
+        }
+    }
     for i in 0..30 {
         // The last row repeats one animal at five moments, then shows game size.
         let (genome, ticks) = match i {
@@ -56,7 +69,7 @@ fn populate(mut commands: Commands) {
         }
         // Founders are blind. Show the eyes that descendants can evolve.
         let mut phenotype = genome.decode();
-        phenotype.eye_count = i % 3;
+        phenotype.eye_count = if blobs { 0 } else { i % 3 };
         commands.spawn((
             Creature,
             body,

@@ -33,6 +33,32 @@ This also bends the owner's rule that only evolution defines shapes. Three links
 
 Read: the pages on contraction, *Ikaria* and *Trichoplax* in part, the snail as an abstract, the others as search excerpts.
 
+## How fast cilia are
+
+Among similar animals, speed hardly depends on length. Across groups it rises to about 2 to 4 mm/s and stays there.
+
+| Animal | Length, mm | Speed, mm/s |
+|---|---|---|
+| [*Trichoplax*](https://pmc.ncbi.nlm.nih.gov/articles/PMC10089153/), crawling | 0.2 to 2 | 0.005 |
+| [A rotifer, *Brachionus*](https://arxiv.org/pdf/2407.00439) | 0.21 | 0.2 to 0.4 |
+| [Coral larva, *Acropora*](https://www.biorxiv.org/content/10.1101/2022.09.19.508546.full.pdf) | 0.79 | 0.86 |
+| [Coral larva, *Pocillopora*](https://pmc.ncbi.nlm.nih.gov/articles/PMC5440398/) | 1.18 | 2.0 |
+| [Comb jelly, *Pleurobrachia*](https://erddap.bco-dmo.org/erddap/tabledap/bcodmo_dataset_894939_v1.csv), 16 animals | 4.6 to 13 | 1.7 to 8.0, mean 3.6 |
+| [Young jellyfish](https://link.springer.com/10.1038/s41598-023-34927-w), with muscle | under 10 | 5 or 8, by order |
+
+**A rule for the trial, fitted by hand and not from a paper.** With length L in mm, speed in mm/s is 3.6 L / (L + 1.6). It lies within a factor of two of the free swimmers above. [*Bugula* larvae](https://archive.org/stream/biostor-10993/biostor-10993_djvu.txt) are at least ten times faster than it says, and crawling is a hundred times slower. Above 5 mm it rests on comb jellies, whose cilia are fused into plates.
+
+| Length, mm | Speed, mm/s | World units per second |
+|---|---|---|
+| 1 | 1.4 | 0.5 |
+| 3 | 2.3 | 0.8 |
+| 10 | 3.1 | 1.1 |
+| 20 | 3.3 | 1.2 |
+
+**Where muscle takes over.** With this rule, the Reynolds numbers of 5 to 20 fall at lengths of about 2 to 7 mm. That fits squeezing and flapping. Bending works in smaller bodies too: [a 1 mm roundworm swims at 0.45 mm/s](https://pmc.ncbi.nlm.nih.gov/articles/PMC2820645).
+
+**What cilia cost.** Little is measured. Swimming takes [about 62% of a rotifer's metabolism](https://link.springer.com/article/10.1007/BF00379624), from a search excerpt, and [71% of that of *Paramecium*](https://bionumbers.hms.harvard.edu/bionumber.aspx?id=110788), a single cell. So cilia are dear for small bodies. The cost should grow with surface, and weigh less as bodies grow.
+
 ## Is it too complicated?
 
 **Simulating organelles inside animals is.** An animal stands for thousands of cells. Organelles belong to the cells, which already share their budget between swimming, light, food, sensing and swallowing.
@@ -49,7 +75,5 @@ Read: the pages on contraction, *Ikaria* and *Trichoplax* in part, the snail as 
 6. **Cilia cost food.** The current that a mouth makes to feed is free today. Both should share one budget.
 
 **Risks.** Slow blobs strain less water, so oceans may start with fewer animals. And it takes time: animals go through about 25 to 35 generations an hour, so oceans may hold only blobs for hours. If muscle never appears, that is a result and no reason for a hidden push. A second start with today's bodies can stay for players who want fish at once.
-
-**Still to look up.** Measured speeds of ciliated animals against their length, and the size at which muscle takes over. They set the numbers.
 
 **A fair test, before it becomes the default.** Eight oceans for two hours. Bars: animals alive in all eight, muscles above zero in at least four, and more length over width in own bodies than in bodies swapped between strangers, as in the [earlier trial](body-plans.md#does-shape-evolve).

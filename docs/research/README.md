@@ -19,6 +19,7 @@ Evidence behind the rules of EvolutionSim: what a source says, whether we read i
 | [A first sea, and waters to open](first-sea.md) | A map with vents that climb into the light, and how points could open new areas |
 | [Life on vent gas](vent-life.md) | What cells earn from gas and light, and why light users did not evolve in a closed box |
 | [Body plans](body-plans.md) | Links, fins and limbs that evolve |
+| [Other games](other-games.md) | How evolution games start, what players dislike, and how many creatures they hold |
 | [First bodies](first-bodies.md) | Why first animals should start as blobs, and how |
 | [Carcasses](carcasses.md) | How dead animals sink, rot and get eaten |
 | [What keeps people watching](players.md) | Reviews and design notes of similar games, and what they suggest here |

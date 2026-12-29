@@ -3,6 +3,7 @@
 // across, the normal holds the sideways direction and z / |xy| the pattern.
 // Vertex colours are the inherited dark, warm and mirror pigments, not RGB.
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
+#import bevy_sprite::mesh2d_view_bindings::globals
 
 // World width, world height, unused, unused.
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> info: vec4<f32>;
@@ -151,6 +152,66 @@ fn eye(p: vec2<f32>, side: vec2<f32>, pigments: vec3<f32>) -> vec4<f32> {
     return vec4(c, 1.0 - smoothstep(1.0 - 2.0 * px, 1.0, r));
 }
 
+// A clump of cells: clear flesh, a mosaic of cells with their nuclei, a pale
+// gut in the middle and a beating fringe. p is 1 at the skin.
+fn soft(p: vec2<f32>, side: vec2<f32>, pattern: f32, pigments: vec3<f32>, px: f32) -> vec4<f32> {
+    let t = globals.time;
+    let seed = dot(pigments, vec3(31.0, 57.0, 83.0)) + pattern * 19.0;
+    let turn = atan2(p.y, p.x);
+    // An uneven outline of its own, which breathes a little.
+    let ring = vec2(cos(turn), sin(turn));
+    let lumps = noise(ring * 1.6 + seed) - 0.5;
+    let small = noise(ring * 3.4 + seed * 1.7 + 0.15 * t) - 0.5;
+    let skin = 0.94 + (0.22 + 0.30 * pattern) * lumps + 0.07 * small;
+    let r = length(p) / skin;
+    let inside = 1.0 - smoothstep(1.0 - 2.0 * px, 1.0 + px, r);
+
+    // Cells: nearest and second nearest point of a jittered lattice.
+    let q = p * (3.0 + 2.6 * fract(seed * 0.37)) + seed;
+    var one = 9.0;
+    var two = 9.0;
+    var near = vec2(0.0);
+    for (var i = -1; i <= 1; i++) {
+        for (var j = -1; j <= 1; j++) {
+            let id = floor(q) + vec2(f32(i), f32(j));
+            let c = id + 0.2 + 0.6 * vec2(hash(vec2<i32>(id)), hash(vec2<i32>(id) + vec2(71, 13)));
+            let d = distance(q, c);
+            if (d < one) { two = one; one = d; near = id; } else if (d < two) { two = d; }
+        }
+    }
+    let close = 1.0 - smoothstep(0.10, 0.28, px);
+    let wall = (1.0 - smoothstep(0.03, 0.16, two - one)) * close;
+    let kind = hash(vec2<i32>(near) + vec2(5, 41));
+
+    let base = tissue(pigments.y, pigments.z) * (1.0 - 0.45 * pigments.x);
+    let dome = sqrt(max(1.0 - r * r, 0.0));
+    let world = side * p.y + vec2(side.y, -side.x) * p.x;
+    let normal = normalize(vec3(world, dome + 0.25));
+    let lit = 0.45 + 0.55 * max(dot(normal, SUN), 0.0);
+    var c = base * (0.55 + 0.5 * kind * close) * lit;
+    c = mix(c, mix(base, vec3(1.0), 0.35) * lit, wall * 0.55);
+    let nucleus = (1.0 - smoothstep(0.10, 0.17, one)) * close;
+    c = mix(c, INK + base * 0.25, nucleus * 0.7);
+    // The gut shows through where flesh is thickest.
+    let gut = 1.0 - smoothstep(0.18, 0.52, length(p * vec2(1.0, 1.25) - vec2(0.18, 0.0)));
+    c = mix(c, vec3(0.62, 0.42, 0.20) * lit, gut * 0.45);
+    let halfway = normalize(SUN + vec3(0.0, 0.0, 1.0));
+    c += vec3(0.32, 0.38, 0.40) * pow(max(dot(normal, halfway), 0.0), 26.0);
+    // Light gathers in the rim of clear flesh.
+    c += mix(base, vec3(0.45, 0.80, 0.88), 0.6) * smoothstep(0.62, 0.98, r) * 0.55;
+    let flesh = inside * (0.62 + 0.30 * smoothstep(0.55, 1.0, r) + 0.18 * gut);
+
+    // Cilia beat in waves that run around the body.
+    let wave = 0.16 * sin(turn * 5.0 - t * 7.0);
+    let hair = pow(0.5 + 0.5 * cos((turn + wave * (r - 1.0) * 3.0) * 44.0), 3.0);
+    let reach = 0.17 + 0.05 * sin(turn * 5.0 - t * 7.0);
+    let out = smoothstep(0.96, 1.0, r) * (1.0 - smoothstep(0.4 * reach, reach, r - 1.0));
+    let cilia = out * mix(0.30, hair, 1.0 - smoothstep(0.012, 0.035, px)) * 0.62;
+    let pale = mix(base, vec3(0.75, 0.93, 0.95), 0.7);
+    let alpha = max(flesh, cilia);
+    return vec4(mix(pale, c, inside), min(alpha, 0.96));
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let uv = vec2(0.5 + in.world_position.x / info.x, 0.5 - in.world_position.y / info.y);
@@ -175,6 +236,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         surface = body(along, in.uv.y, side, in.world_normal.z / length_, pigments, px);
     } else if (id == 2u) {
         surface = fin(clamp(along, 0.0, 1.0), in.uv.y, side, pigments, px);
+    } else if (id == 4u) {
+        surface = soft(vec2(along - 2.0, in.uv.y), side, in.world_normal.z / length_, pigments, px);
     }
     // A soft edge of cool light, strongest from above, keeps animals clear of
     // dark water at any hour. It is light from the camera's lamp, so to speak.

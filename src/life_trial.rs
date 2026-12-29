@@ -229,6 +229,24 @@ fn life_trial() {
                 );
             }
         }
+        // How many living animals have each part of a body that can evolve.
+        let mut parts = [0u32; 6];
+        let mut all = world.query_filtered::<&CreatureGenome, With<Creature>>();
+        for genome in all.iter(world) {
+            let links = genome.0.body_links();
+            for (n, has) in parts.iter_mut().zip([
+                links.len() > 1,
+                links.len() > 2,
+                links.iter().any(|l| l.strength > 0.0),
+                links.iter().any(|l| l.fin > 0.0),
+                links.iter().any(|l| l.limb.is_some()),
+                genome.0.decode().eye_count > 0,
+            ]) {
+                *n += u32::from(has);
+            }
+        }
+        let [hinge, three, muscle, fin, limb, eye] = parts;
+        println!("parts,{seed},{minute},{hinge},{three},{muscle},{fin},{limb},{eye}");
         // Colonies: how many, their largest, and the energy they hold.
         let mut held = BTreeMap::<u64, (u32, f32, u32)>::new();
         let mut cells = world.query::<(&crate::microbes::Cell, &Energy)>();

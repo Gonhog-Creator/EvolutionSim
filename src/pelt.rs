@@ -20,6 +20,9 @@ enum Surface {
     Fin = 2,
     /// `along` and `v` are disc coordinates. `along` is shifted by one.
     Eye = 3,
+    /// A body without muscle, as a clump of cells. `along` and `v` measure from
+    /// its middle to its skin at 1, along it and across. `along` is shifted by two.
+    Soft = 4,
 }
 
 /// Cross-sections drawn per link.
@@ -29,6 +32,18 @@ const FIN_ROWS: usize = 7;
 const DETAIL: f32 = 15.0;
 /// The body strip extends past the skin, which leaves room for a soft edge.
 const FRINGE: f32 = 1.12;
+/// The same for a soft body, which wears a fringe of cilia.
+const CILIA: f32 = 1.45;
+/// Muscle strength from which a body looks firm.
+const FIRM: f64 = 8.0;
+
+/// Whether an animal looks like the clump of cells it grew from. Muscle, fins
+/// and limbs give a body its firm skin.
+fn is_soft(links: &[Link]) -> bool {
+    links
+        .iter()
+        .all(|l| l.strength < FIRM && l.fin <= 0.0 && l.limb.is_none())
+}
 
 pub(crate) struct Look<'a> {
     /// Inherited dark, warm and mirror pigment, each from 0 to 1.
@@ -89,6 +104,52 @@ impl Pelt {
     }
 }
 
+impl Pelt {
+    /// A patch that covers the body and its cilia, bent along the links. The
+    /// shader finds the outline in it.
+    fn soft(&mut self, spine: &Spine, links: &[Link]) {
+        let count = links.len() as f32;
+        // As wide as `Spine::of` makes a link, but the same from end to end.
+        let half = links.iter().map(|l| l.width as f32).sum::<f32>() / count * 0.19 * DETAIL;
+        let rows = 4 * links.len() + 4;
+        for i in 0..=rows {
+            let along = CILIA * (2.0 * i as f32 / rows as f32 - 1.0);
+            let t = (along + 1.0) * 0.5 * count;
+            let inside = t.clamp(0.0, count - 0.05);
+            let (_, normal) = spine.section(inside.max(0.05));
+            let across = normal.normalized();
+            // Beyond its ends the patch goes on straight.
+            let link = links[inside as usize].length as f32 * DETAIL;
+            let center = spine.at(inside, 0.0) - across.rot90() * ((t - inside) * link);
+            for v in [-CILIA, 0.0, CILIA] {
+                self.vertex(
+                    center + across * (half * v),
+                    across,
+                    Surface::Soft,
+                    along + 2.0,
+                    v,
+                );
+            }
+            if i > 0 {
+                self.join(3);
+            }
+        }
+    }
+
+    fn finish(self, [dark, warm, mirror]: [f32; 3]) -> Mesh {
+        let colors = vec![[dark, warm, mirror, 1.0]; self.positions.len()];
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_indices(Indices::U32(self.indices))
+    }
+}
+
 /// `points` are tail tip, hinges and mouth in world units.
 pub(crate) fn mesh(points: &[Vec2], unit: f32, look: &Look) -> Mesh {
     let scale = DETAIL / unit;
@@ -121,6 +182,10 @@ pub(crate) fn mesh(points: &[Vec2], unit: f32, look: &Look) -> Mesh {
                 pelt.fin(spine.fin(i, sign, DETAIL, pelt.pattern));
             }
         }
+    }
+    if is_soft(look.links) {
+        pelt.soft(&spine, look.links);
+        return pelt.finish(look.pigments);
     }
     // Many short links need fewer rows each.
     let rows = (3 * ROWS).div_ceil(count).clamp(4, ROWS);
@@ -163,23 +228,56 @@ pub(crate) fn mesh(points: &[Vec2], unit: f32, look: &Look) -> Mesh {
         pelt.indices
             .extend([0, 1, 2, 0, 2, 3].map(|corner| first + corner));
     }
-    let [dark, warm, mirror] = look.pigments;
-    let colors = vec![[dark, warm, mirror, 1.0]; pelt.positions.len()];
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pelt.positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, pelt.normals)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, pelt.uvs)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_indices(Indices::U32(pelt.indices))
+    pelt.finish(look.pigments)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use bevy::mesh::VertexAttributeValues::{Float32x2, Float32x3};
+
+    #[test]
+    fn a_body_without_muscle_is_a_soft_patch_around_its_links() {
+        for (count, bend) in [(1, 0.0), (2, 0.8), (5, -0.5)] {
+            let mut link = Link {
+                length: 1.0,
+                width: 1.6,
+                fin: 0.0,
+                stiffness: 1.0,
+                strength: 0.0,
+                lag: 0.0,
+                limb: None,
+            };
+            let mut points = vec![Vec2::ZERO; count + 1];
+            for i in 0..count {
+                points[i + 1] = points[i] + Vec2::from_angle(bend * i as f32) * 6.0;
+            }
+            let surfaces = |link: Link| {
+                let look = Look {
+                    pigments: [0.5; 3],
+                    links: &vec![link; count],
+                    limbs: &vec![[0.0; 2]; count],
+                    pattern: 0.4,
+                    eyes: 0,
+                };
+                let mesh = mesh(&points, 6.0, &look);
+                let Some(Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+                    panic!("no positions");
+                };
+                assert!(at.iter().flatten().all(|v| v.is_finite()));
+                let Some(Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
+                    panic!("no uvs");
+                };
+                // Coordinates must not spill into the next surface.
+                uvs.iter()
+                    .map(|uv| (uv[0] / 8.0) as u32)
+                    .collect::<Vec<_>>()
+            };
+            assert!(surfaces(link).iter().all(|id| *id == 4));
+            link.strength = 50.0;
+            assert!(surfaces(link).iter().all(|id| *id == 1));
+        }
+    }
 
     #[test]
     fn every_pose_gives_finite_vertices_and_one_surface_per_triangle() {
@@ -199,7 +297,7 @@ mod tests {
                     width: 0.3 + 0.5 * (i % 3) as f64,
                     fin: 0.6 * (i % 2) as f64,
                     stiffness: 1.0,
-                    strength: 1.0,
+                    strength: 60.0,
                     lag: 0.0,
                     limb: (i % 2 == 0).then_some(crate::genome::Limb {
                         length: 0.8,
@@ -238,7 +336,7 @@ mod tests {
             let indices: Vec<usize> = mesh.indices().unwrap().iter().collect();
             for triangle in indices.chunks(3) {
                 let id = |i: usize| (uvs[i][0] / 8.0) as u32;
-                assert!((1..=3).contains(&id(triangle[0])));
+                assert!((1..=4).contains(&id(triangle[0])));
                 assert!(triangle.iter().all(|&i| id(i) == id(triangle[0])));
             }
             // The snout still ends at the simulated mouth.

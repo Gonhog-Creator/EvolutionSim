@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/honest-upkeep` | FOOD-11, animals that live at full upkeep. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/heat-and-ground`, `agent/live-tank` | HEAT-1, heat through rock, and UI-20, screens like a live fish tank. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/blob-look` | BODY-1, how first animals without muscle look, and a report of evolved parts. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## What the owner wants
@@ -33,7 +33,7 @@ Collected on 29 December 2026 from the owner's messages. Decided points stand un
 
 **Wished for, not yet planned in detail**
 
-- First animals that are not pigeonholed into long bodies with fins. [Research and proposal](docs/research/first-bodies.md).
+- First animals that are not pigeonholed into long bodies with fins, possibly after a start among cells. To be tested before a direction is chosen. [Research and proposal](docs/research/first-bodies.md), [other games](docs/research/other-games.md).
 - Behavior that comes from brains, niches and living together: animal with animal, animal with plant, and animals that eat only one species.
 
 **Open.** The number of animals, the order of the larger plan, and prices of points.
@@ -111,6 +111,15 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**29 December 2026, first animals as clumps of cells (BODY-1, trial, in progress).**
+
+- **Question.** Can animals start as small round blobs that move by cilia, and still evolve long, muscular bodies? How long does that take? The answer decides whether a start among cells is worth building.
+- **Look.** A body with almost no muscle, no fin and no limb is drawn as clear flesh with cells, nuclei, a gut and a beating fringe. It turns firm once one of them evolves. All in the shader on a patch of a few triangles, so it costs less to build than a fish. Not timed in a full ocean.
+- **Nothing changes in game yet.** Today's first animals all have muscle. Only a descendant that loses its muscle and fins would show the new skin.
+- **Report.** Life trials print a `parts` row every minute with the living animals that have a hinge, three links, muscle, fins, limbs and eyes. It shows when each first appears.
+- **Bar, set before any run.** Seeds 3901 to 3908, two hours, with today's bodies as a control. Animals alive in all eight. Muscle does over 5% of the swimming work at the end in at least four. Own bodies longer than strangers' bodies. A pilot on seeds 3701 to 3704 does not count.
+- **To see it.** `BLOBS=1 cargo run --release --bin render_jointed`.
 
 **29 December 2026, an ocean to watch and to read (UI-20).**
 
