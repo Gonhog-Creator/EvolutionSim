@@ -333,6 +333,7 @@ pub struct Survey {
     clinging: bool,
     sinking: bool,
     blobs: bool,
+    squeeze: bool,
     layer: usize,
     preview: Option<(
         Map,
@@ -366,6 +367,7 @@ impl Default for Survey {
             clinging: true,
             sinking: false,
             blobs: false,
+            squeeze: false,
             layer: 0,
             preview: None,
         }
@@ -601,6 +603,11 @@ fn draw_survey(
                     egui::Checkbox::new(&mut survey.blobs, "Animals start as clumps of cells (trial)"),
                 )
                 .on_hover_text("The first animals are round and swim slowly with cilia. Muscle, fins, limbs and longer bodies have to evolve.");
+                ui.add_enabled(
+                    survey.microbes && survey.colonies && survey.blobs,
+                    egui::Checkbox::new(&mut survey.squeeze, "Muscle can squeeze (trial)"),
+                )
+                .on_hover_text("Muscle in a clump of cells pushes water out behind it, as in small jellyfish. Without this, muscle only bends bodies.");
                 });
                 ui.add_space(20.);
                 ui.label("Hover over the survey to inspect a tile. The world starts paused.");
@@ -641,6 +648,7 @@ fn draw_survey(
                     living.clinging = living.colonies && survey.clinging;
                     living.sinking = survey.microbes && survey.sinking;
                     living.blobs = living.colonies && survey.blobs;
+                    living.squeeze = living.blobs && survey.squeeze;
                     if cfg.plankton {
                         survey.opening = Some(0);
                     } else {

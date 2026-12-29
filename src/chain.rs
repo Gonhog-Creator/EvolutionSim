@@ -41,6 +41,8 @@ pub struct Effort {
     /// Speed at which cilia on the left and right skin beat water backwards.
     /// `None` for bodies that never had any.
     pub cilia: Option<[f64; 2]>,
+    /// Push and torque of water that the last link squeezes out behind it.
+    pub jet: [f64; 2],
 }
 
 impl Effort {
@@ -48,6 +50,7 @@ impl Effort {
         hinge: [0.0; MOST],
         limb: [[0.0; 2]; MOST],
         cilia: None,
+        jet: [0.0; 2],
     };
 }
 
@@ -360,6 +363,10 @@ impl Shape {
                     load.tangent += drag;
                     load.torque -= arm * drag;
                 }
+            }
+            if i == 0 {
+                load.tangent += effort.jet[0];
+                load.torque += effort.jet[1];
             }
             part.add(&load, &mut mass, &mut force, size);
             force[2 + i] += load.torque;

@@ -197,6 +197,9 @@ pub struct LivingMicrobes {
     /// First animals are round clumps that move by cilia, without muscle or fins.
     #[serde(default)]
     pub blobs: bool,
+    /// Muscle also squeezes water out behind animals that began that way.
+    #[serde(default)]
+    pub squeeze: bool,
     next_id: u64,
     seed: u64,
     pub arrivals: u64,
@@ -226,6 +229,10 @@ pub struct LivingMicrobes {
     #[cfg(test)]
     #[serde(skip)]
     pub(crate) unrelated: bool,
+    /// Experiment: strength and rhythm genes that every other clump starts with.
+    #[cfg(test)]
+    #[serde(skip)]
+    pub(crate) given: Option<[u8; 2]>,
     /// Control for jobs: cells are told their job and build the first anyway.
     #[cfg(test)]
     #[serde(skip)]

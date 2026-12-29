@@ -2568,6 +2568,12 @@ pub fn microbe_system(
         });
         if let Some((energy, motor)) = clump {
             genome.round_up(energy, motor);
+            #[cfg(test)]
+            if let Some(genes) = env.living.as_ref().and_then(|l| l.given)
+                && pulse_rank(colony) & 1 == 1
+            {
+                genome.give_muscle(genes);
+            }
         }
         let phenotype = genome.decode();
         // A microbe can occupy a crevice too narrow for its adult collider.
