@@ -111,6 +111,8 @@ Mostly because shorter ones fail. In 24 oceans every animal got its own body wit
 
 [Rows](../../experiments/reef/jointed/extra_links.csv), [script](../../experiments/reef/jointed/extra_links.py).
 
+**Corrected on 29 December 2026.** `steer_trial` also counted the time that dead bodies drifted, since carcasses keep their bodies. Speed in still water and young per animal are not touched, so one link less still costs young in all 24 oceans. Food and travel per second are too low, by more where animals die sooner. That a longer body brings no more food, and that extra speed does not pay, is therefore **open until measured again**. The 13 and 23 of 24 oceans above rest on these figures.
+
 **A void first run.** Bodies were drawn from animal IDs, which start at one in every ocean, so the same founders got the same body in all 24. The draw now depends on the ocean too.
 
 ## Does speed evolve when food has to be swum for?

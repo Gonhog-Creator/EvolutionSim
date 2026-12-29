@@ -71,7 +71,7 @@ The rules are chosen with the variables of `testing::generated_ocean`: `FIRST_SE
 
 - **More than luck.** The largest family was above that range in 13 of 32 seas and below it in none. Luck alone would give about one.
 - **Luck is still a large part.** Among equals the largest family would hold a third to two thirds as well. A sea with few animals left cannot show an edge, so 19 seas within the range do not mean that no family was better there.
-- **"Better" may be a place and not genes.** Relatives are born near each other, and the shuffling cannot tell a good family from a good spot.
+- **"Better" could mean a place or genes.** Relatives are born near each other, and the shuffling cannot tell a good family from a good spot. [It is what they inherit](#genes-not-places).
 - **No trait explains it so far.** In 24 seas where one family held 60% or more, its mean size, metabolism, preferred warmth, length and limbs were compared with those of its rivals. None leaned the same way in all four groups. Winners began early, on average between minute 2 and 9, but early families also had more time to grow, so this comparison says little.
 - **Winners hunt little.** At most 11% of a winner's food was hunted.
 

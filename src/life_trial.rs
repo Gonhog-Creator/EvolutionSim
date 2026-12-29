@@ -68,7 +68,9 @@ fn life_trial() {
     let old = |name: &str| std::env::var(name).as_deref() == Ok("old");
     app.insert_resource(crate::budget::OldRules {
         air: old("AIR"),
-        foster: std::env::var("FOSTER").as_deref() == Ok("1"),
+        // FOSTER=1 swaps body genes and brain, FOSTER=body or brain only one.
+        foster: ["body", "brain"]
+            .map(|part| std::env::var("FOSTER").is_ok_and(|v| v == "1" || v == part)),
         // CELLS=old leaves cells without a sense of temperature.
         cells: old("CELLS"),
     });

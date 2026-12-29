@@ -112,6 +112,8 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**29 December 2026, a fault in `steer_trial`.** It counted dead bodies as living animals, since carcasses keep their bodies. Found by the other agent when its oceans held twice as many animals as `life_trial`. JOINT-5 was measured before carcasses existed and stands, and so do all counts of young. Food and travel per second in JOINT-9 are too low and have to be measured again. Its main result, that losing a link costs young, stands. [Correction](docs/research/body-plans.md#why-do-longer-bodies-win).
+
 **29 December 2026, families win by what they inherit (FAMILY-3).** When every newborn gets the genes and brain of a random living animal but keeps its family and place, the largest family holds 28% instead of 85%, no more than luck gives. 17 families last instead of 5, with as many animals. So neither the place nor separate waters is the answer. Seeds 4101 to 4108. **Next:** whether the body or the brain wins, and carcasses that can be smelled, which only eyes find today. [Notes](docs/research/families.md#genes-not-places).
 
 **29 December 2026, there is only one way of life (FAMILY-2).** In the same 32 oceans cells and plankton were 90 to 93% of all food eaten, 86 to 90% of animal time was spent in the sunlit top, and animals that cannot eat small life left 0.10 to 0.28 young against about 1. Three quarters of all carcass flesh rots uneaten. Animals do not swim to food, so only sieving pays. **Next:** repeat the steering test of JOINT-5 under present rules, to see what going to food would earn. [Notes](docs/research/families.md#one-way-of-life).
