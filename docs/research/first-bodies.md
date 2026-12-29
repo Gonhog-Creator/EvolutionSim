@@ -100,6 +100,7 @@ An option for new oceans, off by default (BODY-3): "Animals start as clumps of c
 
 - **Parts do appear.** At the end 82% of the clumps have a muscle gene above zero, 34% a hinge, 53% eyes and 32% limbs. Nearly all are still too small to gain from muscle.
 - **Growing does not pay.** Clumps under size 0.45 leave 0.82 to 0.89 young, those of size 0.6 to 1 leave 0.76, and larger ones 0.62.
+- **Nobody hunts.** 5 of about 17,900 deaths were kills, since jaws have to evolve too. So size protects clumps from nothing, which may be one reason why growing does not pay.
 - **Founders hide weakness.** With them, every trial ocean looked healthy. Only stopping them showed which families last.
 
 **Where muscle starts to help** (`first_muscle_trial` in `jointed.rs`). Below about 10 mm it changes speed by less than a tenth and costs almost nothing. From about 15 mm and three links it wins.
