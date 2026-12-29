@@ -419,8 +419,8 @@ fn draw_creature(
         ui,
         "Speed",
         ph.speed,
-        10.0,
-        120.0,
+        0.5,
+        2.0,
         egui::Color32::from_rgb(50, 180, 80),
     );
     stat_bar(
@@ -436,15 +436,15 @@ fn draw_creature(
         "Metabolism",
         ph.metabolism,
         0.5,
-        4.0,
+        5.0,
         egui::Color32::from_rgb(50, 180, 80),
     );
     stat_bar(
         ui,
         "Thermal pref",
         ph.thermal_pref,
-        -10.0,
-        60.0,
+        0.0,
+        40.0,
         egui::Color32::from_rgb(50, 180, 80),
     );
     ui.add_space(4.0);

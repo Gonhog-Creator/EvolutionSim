@@ -2696,7 +2696,7 @@ fn render_genealogy_tab(
 
                                 // --- Movement ---
                                 ui.label("Movement:");
-                                stat_bar(ui, "Speed", ph.speed, 10.0, 120.0, green);
+                                stat_bar(ui, "Speed", ph.speed, 0.5, 2.0, green);
                                 stat_bar(ui, "Size", ph.size, 0.3, 2.5, green);
                                 stat_bar(ui, "Buoyancy", ph.buoyancy, -1.0, 1.0, green);
                                 stat_bar(
@@ -2732,7 +2732,7 @@ fn render_genealogy_tab(
                                 // --- Metabolism ---
                                 ui.add_space(4.0);
                                 ui.label("Metabolism:");
-                                stat_bar(ui, "Base cost", ph.metabolism, 0.5, 4.0, green);
+                                stat_bar(ui, "Base cost", ph.metabolism, 0.5, 5.0, green);
                                 stat_bar(
                                     ui,
                                     "Gill efficiency",
@@ -2844,8 +2844,8 @@ fn render_genealogy_tab(
                                     ui,
                                     "Thermal preference",
                                     ph.thermal_pref,
-                                    -10.0,
-                                    60.0,
+                                    0.0,
+                                    40.0,
                                     green,
                                 );
                                 stat_bar(
