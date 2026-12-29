@@ -376,12 +376,18 @@ fn draw_creature(
         .map(|j| (j.elapsed / j.period.max(f32::EPSILON)).clamp(0.0, 1.0))
         .unwrap_or(1.0);
     stat_row(ui, "Maturity", &format!("{:.0}%", maturity * 100.0));
-    if let Some((_, outputs)) = swimmer {
+    if let Some((body, outputs)) = swimmer {
         let pull = |side: usize| crate::jointed::tension(outputs.values[side]);
         let pull = pull(motor::LEFT).max(pull(motor::RIGHT));
-        let manner = if pull < SLACK { "drifting" } else { "swimming" };
-        stat_row(ui, "Muscles", &format!("{:.0}% · {manner}", pull * 100.0));
-        if pull < SLACK {
+        let (parts, share) = propulsion(&body.gait);
+        let manner = match (pull < SLACK, share) {
+            (true, _) => "drifting",
+            (_, Some(_)) => "gliding",
+            _ => "swimming",
+        };
+        let effort = pull * share.unwrap_or(1.0) * 100.0;
+        stat_row(ui, parts, &format!("{effort:.0}% · {manner}"));
+        if pull < SLACK && share.is_none() {
             ui.weak("It keeps its muscles slack and lets the water carry it, which costs next to nothing.");
         }
     }
@@ -658,6 +664,16 @@ fn draw_plant(
 
 /// stat_row wrapper that borrows theme internally (kept for parity with the
 /// theme helper, but the inspector uses it heavily).
+/// What drives an animal, and for cilia the share of their fastest beat.
+fn propulsion(gait: &crate::jointed::Gait) -> (&'static str, Option<f64>) {
+    let muscled = gait.links.iter().any(|l| l.strength >= crate::pelt::FIRM);
+    match gait.cilia {
+        Some(share) if muscled => ("Muscles and cilia", Some(share)),
+        Some(share) => ("Cilia", Some(share)),
+        None => ("Muscles", None),
+    }
+}
+
 fn stat_row(ui: &mut egui::Ui, label: &str, value: &str) {
     theme::stat_row(ui, label, value);
 }

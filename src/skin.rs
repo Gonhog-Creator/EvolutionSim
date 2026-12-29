@@ -323,6 +323,71 @@ fn body(spine: &Spine, scale: f32, color: C, pattern: f64) -> Mesh {
     mesh
 }
 
+/// Half the width of a soft body, in units of the drawing scale.
+pub(crate) fn soft_width(links: &[Link]) -> f32 {
+    links.iter().map(|l| l.width as f32).sum::<f32>() / links.len() as f32 * 0.19
+}
+
+/// A body without muscle in an interface panel, as `creature.wgsl` paints it in
+/// the water: clear flesh with cells and a gut, and a fringe of cilia.
+pub(crate) fn draw_soft(p: &Painter, spine: &Spine, half: f32, color: C, pattern: f32) {
+    const AROUND: usize = 72;
+    let count = spine.links() as f32;
+    let place = |along: f32, across: f32| {
+        let t = (along + 1.) * 0.5 * count;
+        let (center, normal) = spine.section(t.clamp(0.02, count - 0.05));
+        center + normal.normalized() * (half * across)
+    };
+    // An outline of its own, as uneven as its pattern.
+    let ring = |angle: f32, r: f32| {
+        let lumps = (angle * 2. + pattern * 21.).sin() + 0.6 * (angle * 3. + pattern * 47.).sin();
+        let r = r * (0.94 + 0.06 * lumps);
+        place(r * angle.cos(), r * angle.sin())
+    };
+    let turn = |i: usize| i as f32 / AROUND as f32 * std::f32::consts::TAU;
+    let hair = Stroke::new(
+        (half * 0.025).max(0.8),
+        color.lerp_to_gamma(PEARL, 0.7).gamma_multiply(0.55),
+    );
+    for i in 0..AROUND {
+        let root = ring(turn(i), 0.98);
+        let out = root - ring(turn(i), 0.6);
+        p.line_segment([root, root + out.normalized() * (half * 0.2)], hair);
+    }
+    let mut flesh = Mesh::default();
+    flesh.colored_vertex(place(0., 0.), color.lerp_to_gamma(INK, 0.45));
+    for (r, tint) in [
+        (0.75, color.lerp_to_gamma(INK, 0.35)),
+        (1., color.lerp_to_gamma(PEARL, 0.45)),
+    ] {
+        for i in 0..AROUND {
+            flesh.colored_vertex(ring(turn(i), r), tint);
+        }
+    }
+    let n = AROUND as u32;
+    for i in 0..n {
+        let (a, b) = (1 + i, 1 + (i + 1) % n);
+        flesh.add_triangle(0, a, b);
+        flesh.add_triangle(a, b, a + n);
+        flesh.add_triangle(b, b + n, a + n);
+    }
+    p.add(flesh);
+    p.circle_filled(
+        place(0.18, 0.),
+        half * 0.34,
+        C::from_rgb(158, 107, 51).gamma_multiply(0.5),
+    );
+    // Cells lie in rings, each with a nucleus.
+    for (r, many) in [(0.28, 5), (0.56, 10), (0.80, 15)] {
+        for i in 0..many {
+            let at = ring((i as f32 + r * 3.) / many as f32 * std::f32::consts::TAU, r);
+            let wall = color.lerp_to_gamma(PEARL, 0.4).gamma_multiply(0.45);
+            p.circle_stroke(at, half * 0.145, Stroke::new(0.8_f32, wall));
+            p.circle_filled(at, half * 0.045, INK.gamma_multiply(0.7));
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     p: &Painter,

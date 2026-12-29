@@ -6,6 +6,7 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::render::{Extract, ExtractSchedule, RenderApp};
@@ -24,6 +25,11 @@ const BODY: f32 = 0.78;
 /// What the patch around a cell covers, in body radii: behind it for the whips,
 /// then ahead and to the sides.
 const REACH: [f32; 3] = [-3.0, 1.7, 1.7];
+/// Cells are 3 world units wide in the simulation, as wide as a whole small
+/// animal. Up close they are drawn at this share of that, and from afar not
+/// smaller on screen than `LEAST` pixels in radius, up to their full width.
+const CLOSE: f32 = 0.3;
+const LEAST: f32 = 6.0;
 /// Layer of cells, as of their sprites.
 const LAYER: f32 = 0.5;
 
@@ -79,7 +85,7 @@ struct Patches {
 }
 
 impl Patches {
-    fn add(&mut self, cell: &Cell, at: Vec3, ahead: Vec2, radius: f32, color: Color) {
+    fn add(&mut self, cell: &Cell, at: Vec2, ahead: Vec2, radius: f32, color: Color) {
         let build = cell.genes.build();
         let [behind, front, side] = REACH;
         let c = color.to_linear();
@@ -91,7 +97,7 @@ impl Patches {
             (front, side),
             (behind, side),
         ] {
-            let p = at.truncate() + (ahead * x + ahead.perp() * y) * radius;
+            let p = at + (ahead * x + ahead.perp() * y) * radius;
             self.positions.push([p.x, p.y, 0.0]);
             self.normals.push([build.motor, build.sense, build.mouth]);
             self.tangents
@@ -129,6 +135,11 @@ type Skins<'w, 's> = Query<
         &'static mut Visibility,
     ),
 >;
+
+/// Share of its full width that a cell is drawn at.
+fn shrink(radius: f32, pixel: f32) -> f32 {
+    (LEAST * pixel / radius.max(1e-3)).clamp(CLOSE, 1.0)
+}
 
 /// Rebuild the mesh from the cells that the camera sees.
 fn draw_cells(
@@ -175,17 +186,30 @@ fn draw_cells(
         .find(|(c, _)| c.is_active)
         .and_then(|(camera, at)| {
             let size = camera.logical_viewport_size()?;
+            // World units to a pixel come from the same corners.
             let a = camera.viewport_to_world_2d(at, Vec2::ZERO).ok()?;
             let b = camera.viewport_to_world_2d(at, size).ok()?;
-            Some(Rect::from_corners(a, b))
+            Some(Rect::from_corners(a, b)).map(|seen| (seen, seen.width() / size.x))
         });
+    let pixel = view.map_or(1.0, |(_, pixel)| pixel);
+    // Cells of a colony draw together, or they would seem to come apart.
+    let mut middles = HashMap::<u64, (Vec2, f32)>::default();
+    for (cell, at, _) in cells.iter().filter(|(c, ..)| c.colony != 0) {
+        let sum = middles.entry(cell.colony).or_default();
+        *sum = (sum.0 + at.translation.truncate(), sum.1 + 1.0);
+    }
     let mut patches = Patches::default();
     for (cell, at, sprite) in &cells {
         let radius = sprite.custom_size.map_or(1.0, |s| s.x) * 0.5 * BODY;
-        let place = at.translation.truncate();
-        if view.is_none_or(|v| v.inflate(radius * 3.5).contains(place)) {
+        let shrink = shrink(radius, pixel);
+        let mut place = at.translation.truncate();
+        if let Some((sum, count)) = middles.get(&cell.colony) {
+            place = (sum / *count).lerp(place, shrink);
+        }
+        let radius = radius * shrink;
+        if view.is_none_or(|(v, _)| v.inflate(radius * 3.5).contains(place)) {
             let ahead = (at.rotation * Vec3::X).truncate();
-            patches.add(cell, at.translation, ahead, radius, sprite.color);
+            patches.add(cell, place, ahead, radius, sprite.color);
         }
     }
     let wanted = if patches.positions.is_empty() {
@@ -245,7 +269,7 @@ mod tests {
         let cell = Cell::sample(7, swimmer());
         let build = cell.genes.build();
         let mut patches = Patches::default();
-        let at = Vec3::new(10.0, 20.0, LAYER);
+        let at = Vec2::new(10.0, 20.0);
         patches.add(&cell, at, Vec2::Y, 2.0, Color::WHITE);
         let mesh = patches.mesh();
         assert_eq!(mesh.indices().unwrap().len(), 6);
@@ -275,6 +299,14 @@ mod tests {
     }
 
     #[test]
+    fn cells_are_small_up_close_and_never_lost_from_afar() {
+        assert_eq!(shrink(1.2, 0.01), CLOSE);
+        let far = shrink(1.2, 0.1);
+        assert!((1.2 * far / 0.1 - LEAST).abs() < 1e-4);
+        assert_eq!(shrink(1.2, 1.0), 1.0);
+    }
+
+    #[test]
     #[ignore = "measures time"]
     fn patches_for_a_full_ocean_are_quick() {
         let cell = Cell::sample(7, swimmer());
@@ -282,7 +314,7 @@ mod tests {
         for _ in 0..1000 {
             let mut patches = Patches::default();
             for _ in 0..500 {
-                patches.add(&cell, Vec3::ZERO, Vec2::X, 1.0, cell.genes.color());
+                patches.add(&cell, Vec2::ZERO, Vec2::X, 1.0, cell.genes.color());
             }
             std::hint::black_box(patches.mesh());
         }

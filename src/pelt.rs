@@ -35,11 +35,11 @@ const FRINGE: f32 = 1.12;
 /// The same for a soft body, which wears a fringe of cilia.
 const CILIA: f32 = 1.45;
 /// Muscle strength from which a body looks firm.
-const FIRM: f64 = 8.0;
+pub(crate) const FIRM: f64 = 8.0;
 
 /// Whether an animal looks like the clump of cells it grew from. Muscle, fins
 /// and limbs give a body its firm skin.
-fn is_soft(links: &[Link]) -> bool {
+pub(crate) fn is_soft(links: &[Link]) -> bool {
     links
         .iter()
         .all(|l| l.strength < FIRM && l.fin <= 0.0 && l.limb.is_none())
@@ -110,7 +110,7 @@ impl Pelt {
     fn soft(&mut self, spine: &Spine, links: &[Link]) {
         let count = links.len() as f32;
         // As wide as `Spine::of` makes a link, but the same from end to end.
-        let half = links.iter().map(|l| l.width as f32).sum::<f32>() / count * 0.19 * DETAIL;
+        let half = crate::skin::soft_width(links) * DETAIL;
         let rows = 4 * links.len() + 4;
         for i in 0..=rows {
             let along = CILIA * (2.0 * i as f32 / rows as f32 - 1.0);

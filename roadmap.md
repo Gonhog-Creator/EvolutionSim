@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, water and visuals | `agent/cell-looks` | CELL-LOOK, cells drawn from their genes. Also two small public functions in `microbes.rs`. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/blob-screens` | CELL-LOOK and BODY-1, cells and clumps on screen. Also `draw_portrait` in `jointed.rs`. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Claude, evolution and food web | `agent/first-blobs` | BODY-3, first animals as round clumps of cells with cilia. A trial, off by default. Also in `genome.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Codex | none active | | |
 
@@ -120,7 +120,7 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Why no muscle.** Our bodies can only bend, which helps from about 15 mm. Clumps stay at 4 to 10 mm, because larger ones leave fewer young.
 - **Next.** Measure on the bench whether a single link that squeezes, as small jellyfish do, beats cilia below 15 mm. Rules change only once the owner has said how long a start among blobs may last.
 - **Speed.** Oceans without the option are identical to before. With it about 0.3 ms a step more, measured with eight at once.
-- **Not ready to play.** In pictures a newborn clump is smaller than the cells it grew from, because cells are drawn far larger than life. The Inspector still shows it as a cut-off fish and calls its cilia muscles.
+- **On screen.** Up close, cells are now drawn smaller than the clumps that grow from them. The Inspector shows a clump as one, and speaks of cilia and gliding. The brain picture still says left and right muscle where cilia do the work.
 - **Not tested by hand.** The checkbox was not clicked.
 
 **29 December 2026, cells that look like their genes (CELL-LOOK).**
@@ -128,7 +128,8 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Why.** Cells came in two drawn shapes, tinted. A start among cells would have been dull to watch, and even now a player could not see what a cell does.
 - **Now each part of the budget shows.** Swimmers are long and have whips. Users of light hold green discs, those of vent gas golden grains. Takers of food have hairs, eaters lobes, food bubbles and a groove for a mouth. Sensitive cells have a red spot. Sticky cells wear a coat of slime. How much of each follows the share in the budget. The shapes are signs for the player, inspired by real single-celled life, and not models of it.
 - **Speed.** All cells on screen share one mesh and one material, so they are one draw. Building it takes 0.1 ms a frame for 500 cells, measured while other work ran. Fine parts fade out when zoomed out.
-- **Limits.** The simulation is unchanged. A cell at its second job still shows its first one. The Inspector and the menus keep the old pictures.
+- **Scale.** The simulation treats a cell as up to 3 world units wide, or 8 mm, as large as a whole small animal. Up close cells are now drawn at 30% of that, and grow back to it as you zoom out, so they never vanish. Colonies draw together by the same share. The camera goes 2.5 times closer than before.
+- **Limits.** The simulation is unchanged, so a cell still touches food and rock at its full width, which looks like a gap up close. A cell at its second job still shows its first one. The Inspector and the menus keep the old pictures.
 - **To see it.** `cargo run --release --bin render_cells`, or `PREVIEW_CELLS=1` with `render_game`.
 
 **29 December 2026, first animals as clumps of cells (BODY-1, trial, in progress).**

@@ -757,7 +757,12 @@ pub fn draw_portrait(
         (lo.min(*p), hi.max(*p))
     });
     // Room for fins and snout around the joints.
-    let size = high - low + Vec2::new(1.9, 1.7);
+    let room = if crate::pelt::is_soft(&body.gait.links) {
+        Vec2::new(0.6, 1.1)
+    } else {
+        Vec2::new(1.9, 1.7)
+    };
+    let size = high - low + room;
     let scale = (rect.width() / size.x).min(rect.height() / size.y);
     let middle = (low + high) * 0.5;
     let [r, g, b, _] = pigment(ph.color).to_srgba().to_u8_array();
@@ -768,11 +773,19 @@ pub fn draw_portrait(
             rect.center() + egui::vec2(p.x, p.y)
         })
         .collect();
+    let (painter, color) = (painter.with_clip_rect(rect), Color32::from_rgb(r, g, b));
+    let links = &body.gait.links;
+    let spine = crate::skin::Spine::of(&joints, scale, links, &body.body.now.limbs, 1.0);
+    if crate::pelt::is_soft(links) {
+        let half = crate::skin::soft_width(links) * scale;
+        crate::skin::draw_soft(&painter, &spine, half, color, ph.mark_strength);
+        return;
+    }
     crate::skin::draw_spine(
-        &painter.with_clip_rect(rect),
-        crate::skin::Spine::of(&joints, scale, &body.gait.links, &body.body.now.limbs, 1.0),
+        &painter,
+        spine,
         scale,
-        Color32::from_rgb(r, g, b),
+        color,
         f64::from(ph.mark_strength),
         ph.eye_count.min(2),
         false,
