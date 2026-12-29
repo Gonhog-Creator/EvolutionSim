@@ -56,12 +56,29 @@ const FULL_TURN: f64 = 3.0;
 /// that flesh is laid out, so a copied link makes a body longer and thinner and
 /// never heavier for free. This is the mean of random founders.
 const VOLUME: f64 = 2.6;
+/// Speed of animals that swim with cilia, in metres a second, is `BEAT` times
+/// L / (L + `BEAT_LENGTH`) for a body L metres long. A fit by hand, within a
+/// factor of two of six free swimmers from 0.2 to 13 mm. Sources are in
+/// `docs/research/first-bodies.md`.
+const BEAT: f64 = 3.6e-3;
+const BEAT_LENGTH: f64 = 1.6e-3;
+/// Energy a second for cilia at full beat on a round body of size 1. A guess
+/// for animals this large: swimming takes 62% of what a rotifer of 0.2 mm burns,
+/// so 1.63 times the rest of its upkeep. Cilia grow with length to the 2 and
+/// upkeep to the 2.25, which leaves 0.43 at 4 cm.
+const BEAT_COST: f64 = 0.43 * 0.275;
+/// How that price grows with body size, on the scale of `WORK_SCALE`.
+const BEAT_SCALE: f64 = 2.0 - 2.25 + 0.75;
+/// Length times width of that body, in links.
+const BALL: f64 = 0.6 * 2.0;
 
 /// Inherited skeleton and muscle rhythm, tail first.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Gait {
     pub links: Vec<Link>,
     pub frequency: f64,
+    /// Share of the fastest beat that the cilia reach. `None` without a gene.
+    pub cilia: Option<f64>,
 }
 
 impl Gait {
@@ -69,6 +86,7 @@ impl Gait {
         Self {
             links: genome.body_links(),
             frequency: genome.stroke_rate(),
+            cilia: genome.cilia.map(|gene| f64::from(gene) / 255.0),
         }
     }
 
@@ -414,20 +432,63 @@ impl JointedBody {
         (self.body.now.omega[self.body.count() - 1] / FULL_TURN).clamp(-1.0, 1.0) as f32
     }
 
-    /// Run the muscles for one tick. Returns the energy spent.
+    /// Energy a second for the cilia, which cover the skin.
+    pub(crate) fn beating(&self) -> f64 {
+        let skin: f64 = self.gait.links.iter().map(|l| l.length * l.width).sum();
+        let link = f64::from(self.unit / (LINK * REFERENCE));
+        // `firm` undoes the shape, which leaves the size that upkeep goes by.
+        let size = link * self.firm.sqrt();
+        let share = self.gait.cilia.unwrap_or(0.0);
+        BEAT_COST * share * skin / BALL * (link / size).powi(2) * size.powf(BEAT_SCALE)
+    }
+
+    /// Energy its muscles have used so far.
+    #[cfg(test)]
+    pub(crate) fn muscled(&self) -> f64 {
+        WORK_COST * self.body.work * self.price
+    }
+
+    /// Share of its swimming energy that comes from muscle, over `age` seconds.
+    #[cfg(test)]
+    pub(crate) fn muscle_share(&self, age: f64) -> f64 {
+        let cilia = self.beating() * age;
+        self.muscled() / (self.muscled() + cilia).max(1e-12)
+    }
+
+    /// How strongly this animal draws water to its mouth, from 0 to 1. Where
+    /// there is a gene for cilia they do it, with the same beat that swims, as
+    /// in the larvae of snails and worms.
+    pub fn feeding(&self) -> f32 {
+        self.gait.cilia.map_or(1.0, |share| share as f32)
+    }
+
+    /// Run muscles and cilia for one tick. Returns the energy spent.
     fn stroke(&mut self, left: f64, right: f64) -> f64 {
-        let mut cost = 0.0;
+        let (mut cost, mut cilia) = (0.0, 0.0);
+        let beat = self.gait.cilia.map(|share| {
+            cilia = self.beating() * DT * SUBSTEPS as f64;
+            // Links a second.
+            let link = f64::from(self.unit) / 20.0 * f64::from(crate::currents::TILE_METRES);
+            let long = self.body.length() * link;
+            let fastest = BEAT * long / (long + BEAT_LENGTH);
+            [left, right].map(|side| fastest * share * side / link)
+        });
         let turn = TAU * self.gait.frequency * DT;
         for _ in 0..SUBSTEPS {
             let effort = [0.0, 0.5].map(|part| {
-                self.gait
-                    .effort(self.phase + part * turn, left, right, self.firm)
+                let muscles = self
+                    .gait
+                    .effort(self.phase + part * turn, left, right, self.firm);
+                Effort {
+                    cilia: beat,
+                    ..muscles
+                }
             });
             let [work, held] = self.body.step(&self.water, [&effort[0], &effort[1]], DT);
             self.phase = (self.phase + turn) % TAU;
             cost += WORK_COST * work + TENSION_COST * held;
         }
-        cost * self.price
+        cost * self.price + cilia
     }
 }
 
@@ -792,6 +853,77 @@ mod tests {
         let gait = [114, 114, 114, 112, 112, 112, 116, 116, 255, 255, 64, 85];
         genome.set_gait_bytes(gait);
         genome
+    }
+
+    /// A clump of cells swims as fast as measured animals of its length, turns
+    /// to the side that beats less, and pays for it. Without cilia it stays put.
+    #[test]
+    fn a_ball_of_cells_swims_and_steers_with_cilia() {
+        let mut genome = genome();
+        genome.round_up(50.0, 255);
+        assert_eq!(genome.body_links().len(), 1);
+        let body = JointedBody::new(&genome, 0.0);
+        let metres = f64::from(crate::currents::TILE_METRES) / 20.0;
+        let long = f64::from(body.length()) * metres;
+        let trial = SwimTrial::run(&genome);
+        let speed = trial.speed * f64::from(body.unit) * metres;
+        let measured = 3.6e-3 * long / (long + 1.6e-3);
+        println!("{long} m long, {speed} m/s, {trial:?}");
+        assert!((speed / measured - 1.0).abs() < 0.1, "{speed} {measured}");
+        assert!(trial.turn.abs() > 0.01, "{trial:?}");
+        assert!((trial.cost - body.beating()).abs() < 1e-9);
+        assert_eq!(body.muscled(), 0.0);
+
+        genome.cilia = Some(0);
+        let still = SwimTrial::run(&genome);
+        assert!(still.speed.abs() < 1e-9 && still.cost == 0.0, "{still:?}");
+        assert_eq!(JointedBody::new(&genome, 0.0).feeding(), 0.0);
+    }
+
+    /// What the first muscle does to speed and cost, against the same body
+    /// without any, for bodies between a clump and a worm.
+    #[test]
+    #[ignore = "prints a table"]
+    fn first_muscle_trial() {
+        println!("size,links,length,mm,cilia mm/s,cost,then mm/s and cost at each strength");
+        let mm = f64::from(crate::currents::TILE_METRES) * 50.0;
+        for (size, count, length) in [0u8, 80, 160].into_iter().flat_map(|size| {
+            [
+                (2, 57),
+                (2, 130),
+                (3, 57),
+                (3, 90),
+                (3, 130),
+                (3, 200),
+                (5, 130),
+            ]
+            .map(|(count, length)| (size, count, length))
+        }) {
+            let trial = |strength: u8, lag: u8| {
+                let mut genome = genome();
+                genome.round_up(40.0, 100);
+                genome.bytes[2] = size;
+                genome.bytes[64 + 11] = 60;
+                let link = &mut genome.links[0];
+                (link[0], link[3], link[4]) = (length, strength, lag);
+                genome.links = vec![genome.links[0]; count];
+                let body = JointedBody::new(&genome, 0.0);
+                let trial = SwimTrial::run(&genome);
+                let speed = trial.speed * f64::from(body.unit) * mm;
+                (f64::from(body.length()) * mm, speed, trial.cost)
+            };
+            let (long, speed, cost) = trial(0, 0);
+            print!("{size},{count},{length},{long:.1},{speed:.2},{cost:.4}");
+            for strength in [6, 19, 51, 128] {
+                // The delay that suits this body best.
+                let best = (0..8)
+                    .map(|k| trial(strength, k * 32))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .unwrap();
+                print!(" | {:.2} {:.4}", best.1, best.2);
+            }
+            println!();
+        }
     }
 
     fn run(jointed: &mut JointedBody, muscles: [f32; 2], ticks: usize) -> (Vec2, f64) {

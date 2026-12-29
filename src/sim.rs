@@ -1179,7 +1179,8 @@ pub fn forage_system(
         let here = ty * grid.width + tx;
         // An open mouth strains the water that swimming and its own current
         // bring to it.
-        let stream = velocity.0.length() + FEEDING_CURRENT * 2.0 * creature_visual;
+        let current = jointed.map_or(1.0, |j| j.feeding());
+        let stream = velocity.0.length() + FEEDING_CURRENT * current * 2.0 * creature_visual;
         let strained = (2.0 * eat_radius * stream * dt / tile_area).min(1.0);
         let plankton = grid.plankton.as_ref().map_or(0.0, |p| p.amount(here));
         let food_here = plankton * strained > 0.0;
@@ -2505,7 +2506,7 @@ pub fn microbe_system(
         let meat_pressure = nearby_creatures as f32 / total as f32;
         // A living cell hands on the body genes of its line, diet included.
         // Other microbes have no genes, so theirs are drawn here.
-        let (cell, inherited, colony) =
+        let (cell, mut inherited, colony) =
             query
                 .get(microbe_entity)
                 .map_or((None, None, 0), |(.., cell, body)| {
@@ -2516,23 +2517,31 @@ pub fn microbe_system(
                     )
                 });
         let whole = by_colony && cell.is_some();
+        // Energy of the cells and their mean motor gene, where animals start as those.
+        let mut clump = None;
         if whole {
             // Another of its cells may have been first, in this very tick.
             if grown.contains(&colony) {
                 continue;
             }
-            let mut members = 0;
+            let (mut members, mut motor) = (0, 0);
             microbe_charge = 0.0;
             for (.., energy, cell, _) in query.iter() {
-                if cell.is_some_and(|c| c.colony == colony) {
+                if let Some(cell) = cell.filter(|c| c.colony == colony) {
                     members += 1;
+                    motor += usize::from(cell.genes.motor);
                     microbe_charge += energy.current;
                 }
             }
+            if env.living.as_ref().is_some_and(|l| l.blobs) {
+                clump = Some((microbe_charge, (motor / members.max(1)) as u8));
+            }
             // It has to give what a mother of this kind gives her young.
-            let price = inherited.as_ref().map_or(0.0, |g| {
-                let kind = g.decode();
-                (60.0 + 40.0 * kind.size) * kind.maternal_investment
+            let price = inherited.as_mut().map_or(0.0, |g| {
+                if let Some((energy, motor)) = clump {
+                    g.round_up(energy, motor);
+                }
+                g.reserve() * g.decode().maternal_investment
             });
             if members < 2 || microbe_charge < price {
                 continue;
@@ -2540,7 +2549,7 @@ pub fn microbe_system(
         }
         #[cfg(test)]
         let inherited = inherited.filter(|_| !env.living.as_ref().is_some_and(|l| l.unrelated));
-        let genome = inherited.unwrap_or_else(|| {
+        let mut genome = inherited.unwrap_or_else(|| {
             let mut genome = Genome::from_rng(&mut rng.0);
             let roll = rng.0.random_range(0.0..1.0);
             // (herbivore_threshold, omnivore_threshold)
@@ -2557,6 +2566,9 @@ pub fn microbe_system(
             genome.bytes[crate::genome::OFF_FOOD_MASK] = food_mask;
             genome
         });
+        if let Some((energy, motor)) = clump {
+            genome.round_up(energy, motor);
+        }
         let phenotype = genome.decode();
         // A microbe can occupy a crevice too narrow for its adult collider.
         let half = (4. * phenotype.size).clamp(2., 12.);

@@ -106,6 +106,7 @@ fn selection_tracks_rotation_and_juvenile_scale() {
     let mut genome = crate::genome::Genome {
         bytes: [0; 128],
         links: Vec::new(),
+        cilia: None,
     };
     genome.bytes[crate::genome::OFF_BP_SEGMENT_COUNT] = 3;
     let plan = CreatureBodyPlan(genome.build_body_plan());

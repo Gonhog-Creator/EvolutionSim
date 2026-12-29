@@ -23,6 +23,7 @@
 //! PREVIEW_ROOTS=1 starts without plants, which then grow out of colonies.
 //! PREVIEW_MINERALS=1 keeps minerals and edible matter apart, with plankton.
 //! PREVIEW_CLING=1 lets sticky microbes hold on to rock, and PREVIEW_MAT=1 follows the largest mat.
+//! PREVIEW_BLOBS=1 lets animals start as round clumps of cells with cilia.
 //! PREVIEW_SINK=1 makes microbes heavier than water.
 //! PREVIEW_SIZES=1 lets cells evolve from tiny to large.
 //! PREVIEW_PLANKTON=1 grows real plankton, and animals live on it.
@@ -111,6 +112,7 @@ fn main() {
             r.rooting = on("PREVIEW_ROOTS");
             r.clinging = on("PREVIEW_CLING");
             r.sinking = on("PREVIEW_SINK");
+            r.blobs = on("PREVIEW_BLOBS");
             r.sizes = on("PREVIEW_SIZES");
             r
         })

@@ -4011,6 +4011,7 @@ mod tests {
         genome.list_links();
         genome.links.extend([genome.links[0], genome.links[2]]);
         genome.links[1][6..].copy_from_slice(&[255, 100, 170, 200, 0, 90, 128, 220]);
+        genome.cilia = Some(200);
         let mut world = bare_world();
         load_world(&mut world, mapped_fixture_data(0.0));
         world.insert_resource(JointedWorld(true));
@@ -4089,6 +4090,7 @@ mod tests {
         genome.list_links();
         genome.links.extend([genome.links[0], genome.links[2]]);
         genome.links[1][6..].copy_from_slice(&[255, 100, 170, 200, 0, 90, 128, 220]);
+        genome.cilia = Some(200);
         let mut world = bare_world();
         load_world(&mut world, mapped_fixture_data(0.0));
         world.insert_resource(JointedWorld(true));
@@ -4273,6 +4275,7 @@ mod tests {
         rule.sizes = true;
         rule.clinging = true;
         rule.sinking = true;
+        rule.blobs = true;
         world.insert_resource(rule);
         world.insert_resource(crate::world::LightGrid::new(120, 120));
         world.init_resource::<Time>();

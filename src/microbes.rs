@@ -194,6 +194,9 @@ pub struct LivingMicrobes {
     /// Cells are a little heavier than water.
     #[serde(default)]
     pub sinking: bool,
+    /// First animals are round clumps that move by cilia, without muscle or fins.
+    #[serde(default)]
+    pub blobs: bool,
     next_id: u64,
     seed: u64,
     pub arrivals: u64,

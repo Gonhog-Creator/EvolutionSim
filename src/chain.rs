@@ -38,12 +38,16 @@ const HALF: f64 = 0.15;
 pub struct Effort {
     pub hinge: [f64; MOST],
     pub limb: [[f64; 2]; MOST],
+    /// Speed at which cilia on the left and right skin beat water backwards.
+    /// `None` for bodies that never had any.
+    pub cilia: Option<[f64; 2]>,
 }
 
 impl Effort {
     pub const NONE: Self = Self {
         hinge: [0.0; MOST],
         limb: [[0.0; 2]; MOST],
+        cilia: None,
     };
 }
 
@@ -343,7 +347,20 @@ impl Shape {
                 own,
                 carried,
             };
-            let load = part.load(water, width, |_| width, ahead);
+            let mut load = part.load(water, width, |_| width, ahead);
+            if let Some(beat) = effort.cilia {
+                // Skin drags on the water next to it, and cilia make that water
+                // slide. So a body can swim about as fast as they beat, at any
+                // size, and turns when one side beats faster.
+                load.tangent += water.lengthways(width, vt) * length;
+                for side in 0..2 {
+                    let arm = SIDES[side] * HALF * self.widths[i];
+                    let slip = vt - arm * spin - beat[side];
+                    let drag = -0.5 * water.lengthways(width, slip) * length;
+                    load.tangent += drag;
+                    load.torque -= arm * drag;
+                }
+            }
             part.add(&load, &mut mass, &mut force, size);
             force[2 + i] += load.torque;
             mass[2 + i][2 + i] += (load.heavy + load.grip) * length * length / 12.0;

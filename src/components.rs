@@ -860,7 +860,7 @@ impl CreatureBundle {
         let clamped_size = size.clamp(4.0, 24.0);
         let color = pigment(phenotype.color);
         // Energy scales with creature size so deaths are staggered.
-        let max_energy = 60.0 + 40.0 * phenotype.size;
+        let max_energy = genome.reserve();
         // Birth energy is no longer drawn from nothing: every caller funds the
         // newborn explicitly (maternal endowment, founding microbe charge or a
         // documented import subsidy), so energy is conserved across births.

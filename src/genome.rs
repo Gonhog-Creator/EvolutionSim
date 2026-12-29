@@ -47,6 +47,9 @@ pub struct Genome {
     /// and in animals saved before links could be copied. Those read three
     /// links from the gait bytes.
     pub links: Vec<LinkGene>,
+    /// How fast the skin beats water backwards with cilia. `None` in animals
+    /// that did not start as a clump of cells. Their mouths draw water for free.
+    pub cilia: Option<u8>,
 }
 
 /// Genes of one body link: length, width, stiffness, muscle, delay of the
@@ -59,6 +62,8 @@ pub const LINK_GENES: usize = 14;
 const LIMBLESS: usize = 6;
 /// First byte of a saved genome whose links have limb genes.
 const WITH_LIMBS: u8 = 2;
+/// The same, followed by one gene for cilia.
+const WITH_CILIA: u8 = 3;
 /// Genes that go around a circle.
 const WRAPS: [usize; 3] = [LINK_LAG, 10, 11];
 /// No limbs yet, and average values for what they would be like.
@@ -511,6 +516,7 @@ impl Genome {
         Self {
             bytes,
             links: Vec::new(),
+            cilia: None,
         }
     }
 
@@ -738,6 +744,51 @@ impl Genome {
         0.5 + f64::from(self.gait_bytes()[GAIT_BYTES - 1]) / 255.0 * 3.5
     }
 
+    /// Energy that an adult can store. Animals that began as clumps of cells
+    /// store it like they build tissue, in proportion to their lifetime upkeep.
+    /// Older rules give a tiny animal nearly as much as a large one, so its
+    /// young cost it far more than they need.
+    pub fn reserve(&self) -> f32 {
+        let size = self.decode().size;
+        if self.cilia.is_some() {
+            100.0 * size.powf(0.75)
+        } else {
+            60.0 + 40.0 * size
+        }
+    }
+
+    /// Make this the first body of a clump of cells: a ball without fins, limbs
+    /// or muscle, driven by the flagella its cells had. All else has to evolve.
+    pub fn round_up(&mut self, energy: f32, motor: u8) {
+        // A link is 0.3 thick for each unit of width, so this one is round.
+        let ball = Link {
+            length: 0.6,
+            width: 2.0,
+            fin: 0.0,
+            stiffness: 1.0,
+            strength: 0.0,
+            lag: 0.0,
+            limb: None,
+        };
+        self.links = vec![ball.encode()];
+        self.cilia = Some(motor);
+        self.bytes[OFF_GAIT + GAIT_BYTES - 1] = 0;
+        // Nor does it have the parts that an animal pays for, but for a mouth.
+        for part in [
+            OFF_EYE_COUNT,
+            OFF_JAW_SIZE,
+            OFF_GLAND_SIZE,
+            OFF_BP_SEGMENT_COUNT,
+            OFF_BP_TAIL_LEN,
+            OFF_BP_FIN_SIZE,
+        ] {
+            self.bytes[part] = 0;
+        }
+        // As large as the cells can fill, so nothing of them is lost.
+        let size = (energy / 100.0).powf(1.0 / 0.75).clamp(0.3, 2.5);
+        self.bytes[OFF_SIZE] = ((size - 0.3) / 2.2 * 255.0).round().min(255.0) as u8;
+    }
+
     /// Write the body down as a list, which mutation can then lengthen.
     pub fn list_links(&mut self) {
         if self.links.is_empty() {
@@ -760,6 +811,11 @@ impl Genome {
                 }
             }
         }
+        if let (Some(mine), Some(theirs)) = (&mut self.cilia, other.cilia)
+            && rng.random_range(0.0..1.0_f32) < 0.5
+        {
+            *mine = theirs;
+        }
     }
 
     /// Change single genes, and now and then copy or lose a whole link. A copy
@@ -771,6 +827,11 @@ impl Genome {
         if rng.random_range(0.0..1.0_f32) < params.field_gauss_prob {
             let rhythm = &mut self.bytes[OFF_GAIT + GAIT_BYTES - 1];
             *rhythm = rhythm.saturating_add_signed(gaussian(rng, params.field_sigma));
+        }
+        if let Some(cilia) = &mut self.cilia
+            && rng.random_range(0.0..1.0_f32) < params.field_gauss_prob
+        {
+            *cilia = cilia.saturating_add_signed(gaussian(rng, params.field_sigma));
         }
         for gene in &mut self.links {
             for (i, byte) in gene.iter_mut().enumerate() {
@@ -802,13 +863,24 @@ impl Genome {
             all[OFF_VERSION] = WITH_LIMBS;
             all.extend(self.links.iter().flatten());
         }
+        if let Some(cilia) = self.cilia {
+            all[OFF_VERSION] = WITH_CILIA;
+            all.push(cilia);
+        }
         all
     }
 
     /// `None` when there are too few bytes, a broken link or too many links.
     pub fn from_bytes(all: &[u8]) -> Option<Self> {
-        let (bytes, rest) = all.split_at_checked(128)?;
+        let (bytes, mut rest) = all.split_at_checked(128)?;
         let mut bytes: [u8; 128] = bytes.try_into().ok()?;
+        let mut cilia = None;
+        if bytes[OFF_VERSION] == WITH_CILIA
+            && let Some((last, links)) = rest.split_last()
+        {
+            (cilia, rest) = (Some(*last), links);
+            bytes[OFF_VERSION] = if links.is_empty() { 1 } else { WITH_LIMBS };
+        }
         let size = if bytes[OFF_VERSION] == WITH_LIMBS && !rest.is_empty() {
             bytes[OFF_VERSION] = 1;
             LINK_GENES
@@ -827,7 +899,11 @@ impl Genome {
                 link
             })
             .collect();
-        Some(Self { bytes, links })
+        Some(Self {
+            bytes,
+            links,
+            cilia,
+        })
     }
 
     /// Sexual reproduction: uniform crossover with another parent, then mutate.
@@ -1112,6 +1188,37 @@ mod tests {
             start.mutate_links(&mut rng, MutationParams::default());
             assert!((1..=crate::chain::MOST).contains(&start.links.len()));
         }
+    }
+
+    /// A first body survives bytes, and all it lacks can still evolve.
+    #[test]
+    fn a_first_body_is_round_and_can_evolve() {
+        let mut rng = StdRng::seed_from_u64(4);
+        let mut genome = Genome::from_rng(&mut rng);
+        genome.round_up(40.0, 90);
+        let small = genome.decode().size;
+        assert!(small < 0.31);
+        let [ball] = genome.body_links()[..] else {
+            panic!("one link")
+        };
+        assert_eq!((ball.fin, ball.strength, ball.limb), (0.0, 0.0, None));
+        assert!((ball.length - 0.3 * ball.width).abs() < 0.01);
+        assert_eq!(genome.decode().eye_count, 0);
+        let mouth = genome.build_body_plan().mouth_size;
+        assert_eq!(genome.build_body_plan().organ_metabolic_cost(), mouth * 0.3);
+        let again = Genome::from_bytes(&genome.to_bytes()).unwrap();
+        assert_eq!((&again.bytes, &again.links), (&genome.bytes, &genome.links));
+        assert_eq!(again.cilia, Some(90));
+
+        let mut large = genome.clone();
+        large.round_up(80.0, 90);
+        assert!((large.reserve() - 80.0).abs() < 1.0);
+
+        for _ in 0..3_000 {
+            genome.mutate_links(&mut rng, MutationParams::default());
+        }
+        assert_ne!(genome.cilia, Some(90));
+        assert!(genome.body_links().iter().any(|l| l.strength > 0.0));
     }
 
     #[test]
@@ -1445,6 +1552,7 @@ mod tests {
         fn arb_genome() -> impl Strategy<Value = Genome> {
             proptest::collection::vec(proptest::num::u8::ANY, 128).prop_map(|v| Genome {
                 links: Vec::new(),
+                cilia: None,
                 bytes: v.try_into().unwrap(),
             })
         }

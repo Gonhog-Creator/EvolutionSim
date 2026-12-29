@@ -247,6 +247,30 @@ fn life_trial() {
         }
         let [hinge, three, muscle, fin, limb, eye] = parts;
         println!("parts,{seed},{minute},{hinge},{three},{muscle},{fin},{limb},{eye}");
+        // Animals, those with muscle doing 5% of their swimming, the share of
+        // all swimming energy, links, length in mm, speed in mm/s and cilia.
+        let mut all = world
+            .query_filtered::<(&crate::jointed::JointedBody, &Age, &Velocity), With<Creature>>();
+        let mut sums = [0.0f64; 7];
+        for (body, age, vel) in all.iter(world) {
+            let share = body.muscle_share(age.0.into());
+            let mm = f64::from(crate::currents::TILE_METRES) * 50.0;
+            let more = [
+                1.0,
+                f64::from(u8::from(share > 0.05)),
+                share,
+                body.gait.links.len() as f64,
+                f64::from(body.length()) * mm,
+                f64::from(vel.0.length()) * mm,
+                body.gait.cilia.unwrap_or(0.0),
+            ];
+            sums.iter_mut().zip(more).for_each(|(s, v)| *s += v);
+        }
+        let [n, strong, rest @ ..] = sums;
+        let [share, links, long, fast, cilia] = rest.map(|v| v / n.max(1.0));
+        println!(
+            "swims,{seed},{minute},{n},{strong},{share:.3},{links:.2},{long:.1},{fast:.2},{cilia:.2}"
+        );
         // Colonies: how many, their largest, and the energy they hold.
         let mut held = BTreeMap::<u64, (u32, f32, u32)>::new();
         let mut cells = world.query::<(&crate::microbes::Cell, &Energy)>();

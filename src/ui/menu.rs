@@ -332,6 +332,7 @@ pub struct Survey {
     rooting: bool,
     clinging: bool,
     sinking: bool,
+    blobs: bool,
     layer: usize,
     preview: Option<(
         Map,
@@ -364,6 +365,7 @@ impl Default for Survey {
             rooting: true,
             clinging: true,
             sinking: false,
+            blobs: false,
             layer: 0,
             preview: None,
         }
@@ -594,6 +596,11 @@ fn draw_survey(
                     egui::Checkbox::new(&mut survey.sinking, "Microbes sink (trial)"),
                 )
                 .on_hover_text("Microbes are a little heavier than water, and colonies sink faster than single cells. More of them may reach rock and grow into plants, which helped on Chimneys and not on the volcano.");
+                ui.add_enabled(
+                    survey.microbes && survey.colonies,
+                    egui::Checkbox::new(&mut survey.blobs, "Animals start as clumps of cells (trial)"),
+                )
+                .on_hover_text("The first animals are round and swim slowly with cilia. Muscle, fins, limbs and longer bodies have to evolve.");
                 });
                 ui.add_space(20.);
                 ui.label("Hover over the survey to inspect a tile. The world starts paused.");
@@ -633,6 +640,7 @@ fn draw_survey(
                     living.rooting = living.colonies && survey.rooting;
                     living.clinging = living.colonies && survey.clinging;
                     living.sinking = survey.microbes && survey.sinking;
+                    living.blobs = living.colonies && survey.blobs;
                     if cfg.plankton {
                         survey.opening = Some(0);
                     } else {

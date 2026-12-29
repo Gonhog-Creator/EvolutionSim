@@ -12,10 +12,12 @@ fn overlapping_species_respect_parent_liveness_and_stable_fallback() {
     let a = Genome {
         bytes: [64; 128],
         links: Vec::new(),
+        cilia: None,
     };
     let b = Genome {
         bytes: [192; 128],
         links: Vec::new(),
+        cilia: None,
     };
     let mut child = a.clone();
     child.bytes[..16].copy_from_slice(&b.bytes[..16]);

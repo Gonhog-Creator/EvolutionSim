@@ -44,6 +44,7 @@ pub(crate) fn genome_from_vec(v: &[u8]) -> Genome {
     Genome::from_bytes(&all).unwrap_or_else(|| Genome {
         bytes: std::array::from_fn(|i| all[i]),
         links: Vec::new(),
+        cilia: None,
     })
 }
 
