@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, water and visuals | `agent/blob-screens` | CELL-LOOK and BODY-1, cells and clumps on screen. Also `draw_portrait` in `jointed.rs`. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/swallow` | BODY-4, clumps that swallow, tried and dropped. Next a small crowded sea among cells. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Claude, evolution and food web | `agent/first-blobs` | BODY-3, first animals as round clumps of cells with cilia. A trial, off by default. Also in `genome.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Codex | none active | | |
 
@@ -122,6 +122,14 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Speed.** Oceans without the option are identical to before. With it about 0.3 ms a step more, measured with eight at once.
 - **On screen.** Up close, cells are now drawn smaller than the clumps that grow from them. The Inspector shows a clump as one, and speaks of cilia and gliding. The brain picture still says left and right muscle where cilia do the work.
 - **Not tested by hand.** The checkbox was not clicked.
+
+**29 December 2026, clumps that swallow smaller ones (BODY-4), tried and not merged.**
+
+- **Idea.** Clumps do not gain from growing, and nobody hunts them. If a clump swallowed what it touches and what fits its mouth, as cells do, size would protect and feed it.
+- **First version.** The brain's wish to attack counted through the mouth. In four oceans, about 45 minutes each, 2 of about 2,100 deaths were kills. The brains never asked for a strike at the moment something that fitted lay at the mouth. The run was planned for 75 minutes and stopped early, since the rule hardly ever acted.
+- **Second version.** Anything that fits goes down while the mouth is open to eat. In the same oceans, 15 minutes each, 4 of 1,118 deaths were kills.
+- **Why.** Prey is rare. A clump touches another animal 1% of the time, nearly always its own family, which animals spare unless they starve. Some 40 to 90 small animals share an ocean of 160 by 120 tiles.
+- **So** hunting cannot push clumps to grow in an ocean this empty. It may in a small crowded one, which is untested. Seeds 3701 to 3704. The code is on `agent/swallow`, with a count of where chances are lost.
 
 **29 December 2026, cells that look like their genes (CELL-LOOK).**
 
