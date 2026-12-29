@@ -179,6 +179,11 @@ pub fn generated_ocean(seed: u64) -> App {
             living.sinking = on("SINK");
             living.blobs = on("BLOBS");
             living.squeeze = on("SQUEEZE");
+            // GIVEN=51,160 starts every other clump with that much muscle.
+            living.given = std::env::var("GIVEN").ok().map(|v| {
+                let genes: Vec<u8> = v.split(',').map(|g| g.parse().unwrap()).collect();
+                genes.try_into().unwrap()
+            });
             living
         })
         .insert_resource(FoodTextures {

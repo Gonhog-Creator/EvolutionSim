@@ -229,6 +229,10 @@ pub struct LivingMicrobes {
     #[cfg(test)]
     #[serde(skip)]
     pub(crate) unrelated: bool,
+    /// Experiment: strength and rhythm genes that every other clump starts with.
+    #[cfg(test)]
+    #[serde(skip)]
+    pub(crate) given: Option<[u8; 2]>,
     /// Control for jobs: cells are told their job and build the first anyway.
     #[cfg(test)]
     #[serde(skip)]

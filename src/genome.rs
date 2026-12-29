@@ -789,6 +789,13 @@ impl Genome {
         self.bytes[OFF_SIZE] = ((size - 0.3) / 2.2 * 255.0).round().min(255.0) as u8;
     }
 
+    /// For experiments: muscle and rhythm that a first body did not evolve.
+    #[cfg(test)]
+    pub(crate) fn give_muscle(&mut self, [strength, rhythm]: [u8; 2]) {
+        self.links[0][3] = strength;
+        self.bytes[OFF_GAIT + GAIT_BYTES - 1] = rhythm;
+    }
+
     /// Write the body down as a list, which mutation can then lengthen.
     pub fn list_links(&mut self) {
         if self.links.is_empty() {

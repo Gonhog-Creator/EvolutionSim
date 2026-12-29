@@ -41,6 +41,8 @@ struct Life {
     cell: Option<(u64, u32)>,
     brain: Option<CreatureBrain>,
     eyes: usize,
+    /// Muscle of its hindmost link at birth.
+    strength: f64,
 }
 
 /// SEED and MINUTES, plus the rules of `testing::generated_ocean`. GAIT set to
@@ -129,6 +131,7 @@ fn life_trial() {
                         cell: (line.parent == 0).then(|| origin(line.root)).flatten(),
                         brain: swim.then(|| brain.clone()),
                         eyes: body.0.eye_count.min(2),
+                        strength: genome.0.body_links()[0].strength,
                         ..default()
                     }
                 });
@@ -359,6 +362,16 @@ fn life_trial() {
         );
     }
     // Who descends from whom, for `scripts/family_luck.py`.
+    for (id, l) in &lives {
+        println!(
+            "given,{seed},{id},{},{},{:.1},{:.2},{}",
+            l.root,
+            l.generation,
+            l.strength,
+            l.born as f64 / 3600.0,
+            l.children
+        );
+    }
     println!("kin,seed,id,root,parent,born,seconds,alive");
     for (id, l) in &lives {
         println!(
