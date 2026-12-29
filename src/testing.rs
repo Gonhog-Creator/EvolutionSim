@@ -98,7 +98,7 @@ pub fn assert_no_orphans(world: &mut World) {
 /// A generated ocean filled the way the game fills it, with its real water and
 /// an energy ledger. CURRENTS, TIDES, JOINTED, ENERGY and MICROBES set to 1 turn on
 /// rules. FIRST_SEA=1 takes the open sea with a volcano, or the one that SHAPE
-/// names, terraces or chimneys. YOUNG=1 begins
+/// names, terraces, chimneys or hollow. YOUNG=1 begins
 /// without oxygen. One update is one fixed tick.
 pub fn generated_ocean(seed: u64) -> App {
     use crate::analytics::AnalyticsData;
@@ -122,8 +122,13 @@ pub fn generated_ocean(seed: u64) -> App {
         sim.map = crate::world_gen::Map::FirstSea(match std::env::var("SHAPE").as_deref() {
             Ok("terraces") => Shape::Terraces,
             Ok("chimneys") => Shape::Chimneys,
+            Ok("hollow") => Shape::Hollow,
             _ => Shape::Volcano,
         });
+        if sim.map == crate::world_gen::Map::FirstSea(Shape::Hollow) {
+            sim.world_tiles_height = Shape::HOLLOW;
+            sim.world_height = Shape::HOLLOW as f32 * 20.0;
+        }
         sim.world_tiles_width = sim.map.width(sim.world_tiles_height);
         sim.world_width = sim.world_tiles_width as f32 * 20.0;
     }

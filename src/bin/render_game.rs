@@ -6,6 +6,7 @@
 //! PREVIEW_FIRST_SEA=1 begins in the open sea with a volcano instead of the chambers.
 //! PREVIEW_TIDE=1 adds a tide to those currents.
 //! PREVIEW_AT=x,y holds the camera on a tile at the scale in PREVIEW_ZOOM.
+//! PREVIEW_HOLLOW=1 with it begins in a small bowl around one hot chimney.
 //! PREVIEW_CELLS=1 holds it where cells crowd together most.
 //! PREVIEW_ZOOM=0.2 alone selects the most central animal and shows it at that camera scale.
 //! PREVIEW_PLANT=glowfern shows the largest plant of that kind, and prints its tile.
@@ -51,6 +52,11 @@ fn main() {
     if on("PREVIEW_FIRST_SEA") {
         let sim = &mut settings.simulation;
         sim.map = world_gen::Map::FirstSea(first_sea::Shape::Volcano);
+        if on("PREVIEW_HOLLOW") {
+            sim.map = world_gen::Map::FirstSea(first_sea::Shape::Hollow);
+            sim.world_tiles_height = first_sea::Shape::HOLLOW;
+            sim.world_height = sim.world_tiles_height as f32 * 20.0;
+        }
         sim.world_tiles_width = sim.map.width(sim.world_tiles_height);
         sim.world_width = sim.world_tiles_width as f32 * 20.0;
     }

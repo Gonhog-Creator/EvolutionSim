@@ -19,10 +19,15 @@ pub enum Shape {
     Terraces,
     /// Thin towers of different heights stand on a wide, deep plain.
     Chimneys,
+    /// A small bowl with one hot chimney and no other waters, for a start among
+    /// cells. Made for maps `Shape::HOLLOW` tiles high. A trial.
+    Hollow,
 }
 
 impl Shape {
     pub const ALL: [Shape; 3] = [Shape::Volcano, Shape::Terraces, Shape::Chimneys];
+    /// Rows of tiles in a map with a hollow: a tenth of the usual area.
+    pub const HOLLOW: usize = 38;
 
     /// Depth of the floor at `u`, from 0 at the west side to 1 at the east, as
     /// a share of the water below the surface.
@@ -50,6 +55,11 @@ impl Shape {
                 };
                 TOWERS.into_iter().map(tower).fold(bowl, f32::min)
             }
+            Shape::Hollow => {
+                let bowl = 0.84 - 0.80 * (1.0 - ramp(0.02, 0.24)) - 0.80 * ramp(0.80, 0.98);
+                let side = ((u - VENT).abs() - 0.03).max(0.0);
+                return bowl.min(0.36 + 6.0 * side);
+            }
         };
         // Stacks of rock on the shelf give kelp more to hold on to.
         let stack = |(at, top): (f32, f32)| top + 9.0 * ((u - at).abs() - 0.008).max(0.0);
@@ -62,6 +72,7 @@ impl Shape {
             Shape::Volcano => (u - VOLCANO).abs() < 0.17,
             Shape::Terraces => (0.42..0.80).contains(&u),
             Shape::Chimneys => (0.31..0.75).contains(&u),
+            Shape::Hollow => (u - VENT).abs() < 0.17,
         }
     }
 
@@ -76,6 +87,7 @@ impl Shape {
             }
             Shape::Terraces => chamber(0.54, 0.66, 0.05) || chamber(0.72, 0.83, 0.05),
             Shape::Chimneys => chamber(0.42, 0.79, 0.05) || chamber(0.62, 0.79, 0.06),
+            Shape::Hollow => chamber(VENT, 0.88, 0.09),
         }
     }
 }
@@ -86,6 +98,8 @@ const FOREST: f32 = 0.28;
 const STACKS: [(f32, f32); 3] = [(0.065, 0.07), (0.145, 0.10), (0.225, 0.08)];
 /// Where the volcano stands.
 const VOLCANO: f32 = 0.64;
+/// Where the chimney of the hollow stands.
+const VENT: f32 = 0.55;
 /// Middle, depth of the top, and half the width of each chimney.
 const TOWERS: [(f32, f32, f32); 4] = [
     (0.38, 0.40, 0.012),
@@ -169,6 +183,11 @@ pub(crate) fn generate(grid: &mut WorldGrid, shape: Shape, seed: u64) {
     for (x, y) in (AIR_ROWS..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
         let (fx, fy) = (x as f32, y as f32);
         let rough = 3.6 * noise(fx, fy, 13.0, seed) + 1.6 * noise(fx, fy, 5.0, seed ^ 1);
+        let rough = if shape == Shape::Hollow {
+            rough * 0.5
+        } else {
+            rough
+        };
         let u = across(x) + slide;
         let v = (fy + 0.5 - AIR_ROWS as f32) / wet_rows;
         // Tiles outside each water, negative inside it.
@@ -183,7 +202,10 @@ pub(crate) fn generate(grid: &mut WorldGrid, shape: Shape, seed: u64) {
                 pocket.biome,
             )
         });
-        let (outside, behind) = pockets.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        let (outside, behind) = match shape {
+            Shape::Hollow => (f32::MAX, Biome::OpenOcean),
+            _ => pockets.min_by(|a, b| a.0.total_cmp(&b.0)).unwrap(),
+        };
         let floor = shape.floor(u) * stretch;
         // Smooth rock near the summit, so it does not reach the air.
         let below = (v - floor) * wet_rows + rough * (floor * 4.0).min(1.0);
@@ -193,7 +215,9 @@ pub(crate) fn generate(grid: &mut WorldGrid, shape: Shape, seed: u64) {
         let is_hot = shape.hot(u) && outside > LINING;
         tile.biome = match () {
             _ if outside < LINING => behind,
-            _ if u + rough * 0.004 < FOREST && v < 0.34 => Biome::KelpForest,
+            _ if shape != Shape::Hollow && u + rough * 0.004 < FOREST && v < 0.34 => {
+                Biome::KelpForest
+            }
             _ if v < 0.22 => Biome::SunlitShallows,
             _ => Biome::OpenOcean,
         };
@@ -224,7 +248,9 @@ pub(crate) fn generate(grid: &mut WorldGrid, shape: Shape, seed: u64) {
     biomes::apply_biome_ambient(grid);
     // Seeps and cold vents of the caverns. No cavern here is hot.
     biomes::place_biome_features(grid, &mut rng, seed);
-    heat(grid, &hot, &molten, &mut rng);
+    // One small chimney needs its vents closer together.
+    let vents = if shape == Shape::Hollow { 2 } else { VENTS };
+    heat(grid, &hot, &molten, vents, &mut rng);
     biomes::mark_biome_plant_zones(grid);
 }
 
@@ -275,7 +301,7 @@ pub(crate) fn fill_puddles(grid: &mut WorldGrid) {
 }
 
 /// Put magma under the hot floor and vents along it, at every depth.
-fn heat(grid: &mut WorldGrid, hot: &[bool], molten: &[bool], rng: &mut StdRng) {
+fn heat(grid: &mut WorldGrid, hot: &[bool], molten: &[bool], vents: u32, rng: &mut StdRng) {
     let (w, h) = (grid.width, grid.height);
     let mut depth = vec![0_u32; w * h];
     // Steps through hot rock to the nearest tile that is not.
@@ -328,7 +354,7 @@ fn heat(grid: &mut WorldGrid, hot: &[bool], molten: &[bool], rng: &mut StdRng) {
             continue;
         }
         let basalt = |j: usize| grid.tile(j % w, j / w).kind == TileKind::Basalt;
-        if [i - 1, i + 1, i + w].into_iter().any(basalt) && rng.random_range(0..VENTS) == 0 {
+        if [i - 1, i + 1, i + w].into_iter().any(basalt) && rng.random_range(0..vents) == 0 {
             let tile = grid.tile_mut(x, y);
             tile.terrain_flags |= flags::HOT_VENT | flags::VENT;
             tile.heat_source = 0.12;
@@ -345,6 +371,29 @@ mod tests {
     use crate::world_gen::Map;
 
     const SEEDS: [u64; 8] = [42, 7, 314, 5, 99, 777, 1001, 2026];
+
+    #[test]
+    fn a_hollow_is_one_small_sea_around_a_hot_chimney() {
+        let map = Map::FirstSea(Shape::Hollow);
+        for seed in SEEDS {
+            let (w, h) = (map.width(Shape::HOLLOW), Shape::HOLLOW);
+            let grid = map.generate(seed, w, h);
+            let (_, sizes) = waters(&grid);
+            assert_eq!(sizes.len(), 1, "seed {seed}: {sizes:?}");
+            let (_, _, tiles) = grid.export_tiles();
+            let count =
+                |f: &dyn Fn(&crate::world::Tile) -> bool| tiles.iter().filter(|t| f(t)).count();
+            let vents = count(&|t| t.kind.is_water() && t.terrain_flags & flags::VENT != 0);
+            let magma = count(&|t| t.kind == TileKind::Magma);
+            println!(
+                "hollow,{seed},{w}x{h},water {},vents {vents},magma {magma}",
+                sizes[0]
+            );
+            assert!((500..1300).contains(&sizes[0]), "seed {seed}: {sizes:?}");
+            assert!(vents >= 4, "seed {seed}: {vents} vents");
+            assert!(magma >= 3, "seed {seed}: {magma} magma");
+        }
+    }
 
     #[test]
     fn vents_climb_into_the_light_and_other_waters_stay_shut() {
