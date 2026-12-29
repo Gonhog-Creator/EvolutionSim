@@ -19,3 +19,5 @@ Read in the code and counted from the 32 oceans of 29 December. A carcass has no
 - **Measure.** Young per animal, founders included, of animals that appeared before minute 30. Steering families over the others in the same ocean.
 - **Going to food pays if** the ratio is at least 1.3 in at least 6 of 8 seas. Asked for each arm by itself.
 - **Also reported.** The same for flesh eaters alone, and how often present brains turn toward the stronger smell. Chance is 50%.
+
+**The repeat, written before it ended.** `smell` passed on seeds 4201 to 4208, just. It is repeated on 4211 to 4218 with the same bar, 1.3 in 6 of 8, by itself and not pooled with the first eight.
