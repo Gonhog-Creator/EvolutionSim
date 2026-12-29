@@ -82,6 +82,13 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**28 December 2026, why new oceans stay thin (FOOD-7).**
+
+- **Found.** [Young animals do not starve more often](docs/research/food-chain.md#the-first-days). The cells run out, from 480 to 132 in six days, and with them the colonies that animals grow from.
+- **Dropped.** Cells that eat plankton. They ate it faster than it grew, and there were fewer animals.
+- **Helps.** Plants from the start double the animals at minute 12, 39 against 19.
+- **Next.** What keeps the cells from living on light, as most life in the sunlit sea does.
+
 **28 December 2026, four rules on by default (FOOD-6).**
 
 - **Why.** The owner decided. New oceans have living food, minerals that feed nobody, life that starts with cells, and cells that cling to rock.
