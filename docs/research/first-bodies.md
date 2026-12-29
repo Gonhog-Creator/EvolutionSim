@@ -125,3 +125,21 @@ In nature muscle takes over at about 2 to 7 mm. Those animals squeeze or flap, a
 | 5 | A clump is as large as its cells can fill. Before, 9 to 14% of all energy was lost | 20, 43, 38 and 3 on the same seeds, and 24, 4, 60 and 9 on four more. Then tested above |
 
 With the option off, two oceans of eight minutes came out identical to those of the version before. A clump ocean takes about 1.7 ms a step with eight at once, against 1.4.
+
+## Would a squeeze fill the gap?
+
+**On paper, yes.** `scripts/squeeze_bench.py` calculates a ball that pushes 30% of its volume through an opening of half its cross-section, then refills. It is a calculation beside the game, and no rule uses it.
+
+| Length, mm | Cilia, mm/s | Squeeze at 2 beats a second | At 4 beats a second |
+|---|---|---|---|
+| 2 | 2.0 | 0.1 | 0.7 |
+| 4 | 2.6 | 1.5 | 4.9 |
+| 6 | 2.8 | 4.0 | 11 |
+| 8 | 3.0 | 7.1 | 18 |
+| 15 | 3.3 | 20 | 48 |
+
+- **Where it wins.** From 9 mm at one beat a second, 5 mm at two, 4 mm at three and 3 mm at four. Bending needs about 15 mm. Clumps are 4 to 10 mm long.
+- **Against nature.** Young jellyfish under 10 mm swim at 5 or 8 mm/s, by order. They [pulse more than three times a second](https://link.springer.com/10.1038/s41598-023-34927-w) (search excerpt). At 6 mm and 3 beats the calculation gives 7 mm/s. For larger bodies that beat fast it is probably too high.
+- **Cost.** 1 to 7% of resting upkeep at 6 mm, against 69% for cilia. Do not lean on this: the price of cilia is a guess, and tissue that resists the squeeze is left out.
+- **Assumptions.** The share and the opening are chosen, not measured. Below a Reynolds number of about 10 a jet loses half or more of its push to the refill, a rule of thumb. Without that loss, or with three times the limit, the crossing moves by up to a millimetre.
+- **What it does not solve.** Size still protects a clump from nothing while nobody hunts.

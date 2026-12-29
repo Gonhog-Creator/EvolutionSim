@@ -118,7 +118,7 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Rule.** Option for new oceans, off by default. A first animal is one round link of a few millimetres that swims and feeds with cilia. Muscle, fins, limbs, eyes and more links have to evolve. [Rules, sources and numbers](docs/research/first-bodies.md#tried-first-animals-as-clumps-of-cells).
 - **Result.** Both bars missed on eight held-out seeds. 7 of 8 oceans lived on for an hour without new founders, and muscle was in use in none after two hours. The oceans hold about as many animals as today's, 68 against 62.
 - **Why no muscle.** Our bodies can only bend, which helps from about 15 mm. Clumps stay at 4 to 10 mm, because larger ones leave fewer young.
-- **Next.** Measure on the bench whether a single link that squeezes, as small jellyfish do, beats cilia below 15 mm. Rules change only once the owner has said how long a start among blobs may last.
+- **Next.** A calculation says that a single link that squeezes, as small jellyfish do, beats cilia from [about 4 to 5 mm](docs/research/first-bodies.md#would-a-squeeze-fill-the-gap). So it could carry clumps to muscle. Rules change only once the owner has said how long a start among blobs may last.
 - **Speed.** Oceans without the option are identical to before. With it about 0.3 ms a step more, measured with eight at once.
 - **On screen.** Up close, cells are now drawn smaller than the clumps that grow from them. The Inspector shows a clump as one, and speaks of cilia and gliding. The brain picture still says left and right muscle where cilia do the work.
 - **Not tested by hand.** The checkbox was not clicked.
