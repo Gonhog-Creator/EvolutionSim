@@ -47,12 +47,17 @@ fn mark(
     cameras: Query<(&Camera, &GlobalTransform, &Projection), With<Camera2d>>,
     animals: Query<(&Position, &Lineage), With<Creature>>,
     (grid, settings, analytics): (Res<WorldGrid>, Res<Settings>, Res<AnalyticsData>),
-    walls: Res<WallTool>,
+    (walls, shown): (Res<WallTool>, Res<super::layers::Shown>),
 ) {
     let Ok((camera, place, Projection::Orthographic(lens))) = cameras.single() else {
         return;
     };
-    let strength = strength(lens.scale);
+    // A layer covers the animals, so it shows their markers from any height.
+    let strength = if shown.0.is_some() {
+        1.0
+    } else {
+        strength(lens.scale)
+    };
     let Ok(ctx) = contexts.ctx_mut() else { return };
     if strength == 0.0 {
         return;

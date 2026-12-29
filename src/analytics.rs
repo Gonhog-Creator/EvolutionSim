@@ -543,6 +543,19 @@ pub struct AnalyticsData {
 }
 
 impl AnalyticsData {
+    /// Animals alive over the last quarter of an hour, all diets together.
+    pub fn animals(&self) -> TimeSeries {
+        let [a, b, c] = [&self.herbivore_pop, &self.omnivore_pop, &self.carnivore_pop]
+            .map(|s| &s.points[s.points.len().saturating_sub(900)..]);
+        let sum = |((a, b), c): ((&DataPoint, &DataPoint), &DataPoint)| DataPoint {
+            time: a.time,
+            value: a.value + b.value + c.value,
+        };
+        TimeSeries {
+            points: a.iter().zip(b).zip(c).map(sum).collect(),
+        }
+    }
+
     /// Sample current simulation stats into time series.
     pub fn sample(
         &mut self,

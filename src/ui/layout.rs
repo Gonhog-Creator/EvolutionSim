@@ -68,6 +68,7 @@ pub fn layout_shell_system(
     mut menu: ResMut<crate::state::PauseMenuOpen>,
     mut help: ResMut<crate::ui::onboarding::OnboardingState>,
     analytics: Res<crate::analytics::AnalyticsData>,
+    mut tab: ResMut<crate::charts::ChartTab>,
 ) {
     let Ok(ctx) = ctx.ctx_mut() else {
         return;
@@ -114,18 +115,6 @@ pub fn layout_shell_system(
                     ));
             }
             ui.separator();
-            icons::show(ui, Icon::Fish, palette.accent);
-            // `population` counts microbes too.
-            let animals = stats.herbivores + stats.omnivores + stats.carnivores;
-            ui.strong(format!("{animals} creatures"))
-                .on_hover_text(format!(
-                    "{} herbivores · {} omnivores · {} carnivores",
-                    stats.herbivores, stats.omnivores, stats.carnivores
-                ));
-            icons::show(ui, Icon::Microbe, palette.accent);
-            ui.label(format!("{} microbes", stats.microbes));
-            ui.weak(format!("{} births   {} deaths", stats.births, stats.deaths))
-                .on_hover_text("Births include animals that grew from microbes.");
             let points = analytics.discoveries.left(&analytics.journal);
             let label = format!("{points} points");
             let journal = layout.right_panel_open && layout.right_tab == RightTab::Journal;
@@ -159,7 +148,7 @@ pub fn layout_shell_system(
             }
             ui.separator();
             if icons::button(ui, Icon::Watch, "Watch   F2", "Watch", false)
-                .on_hover_text("Hide panels. F2 or Escape brings them back.")
+                .on_hover_text("A live fish tank. The camera finds animals worth a look. Move it yourself at any time. F2 or Escape brings the panels back.")
                 .clicked()
             {
                 layout.watch = true;
@@ -167,9 +156,10 @@ pub fn layout_shell_system(
             if icons::button(ui, Icon::Help, "Help   F1", "Help", false).clicked() {
                 help.help_open = true;
             }
-            ui.weak("WASD pan    Scroll zoom    F follow    H find life");
+            ui.weak("WASD pan    Scroll zoom    F follow    H find life    1–7 layers");
         });
     });
+    super::vitals::show(ctx, &stats, &analytics, &mut layout, &mut charts, &mut tab);
 }
 
 pub fn panels_visible(layout: Res<UiLayout>) -> bool {

@@ -507,19 +507,19 @@ fn water_tint(grid: &WorldGrid) -> Vec<u8> {
         .map(|i| {
             let tile = grid.tile(i % w, i / w);
             if !tile.kind.is_water() {
-                return (f32::MAX, Vec3::new(0.06, 0.30, 0.44));
+                return (f32::MAX, Vec3::new(0.02, 0.19, 0.33));
             }
             let (r, g, b) = match tile.biome {
-                Biome::SunlitShallows => (0.07, 0.49, 0.56),
-                Biome::OpenOcean => (0.06, 0.30, 0.44),
-                Biome::CoralReef => (0.04, 0.42, 0.47),
-                Biome::KelpForest => (0.08, 0.34, 0.30),
-                Biome::HydrothermalVent => (0.19, 0.16, 0.22),
-                Biome::AbyssalPlain => (0.06, 0.12, 0.24),
-                Biome::FrozenSea => (0.21, 0.42, 0.57),
-                Biome::SlimeBiome => (0.20, 0.32, 0.17),
-                Biome::SaltFlats => (0.19, 0.26, 0.43),
-                Biome::FossilCave => (0.15, 0.18, 0.25),
+                Biome::SunlitShallows => (0.04, 0.34, 0.46),
+                Biome::OpenOcean => (0.02, 0.19, 0.33),
+                Biome::CoralReef => (0.03, 0.28, 0.40),
+                Biome::KelpForest => (0.03, 0.24, 0.29),
+                Biome::HydrothermalVent => (0.09, 0.09, 0.17),
+                Biome::AbyssalPlain => (0.02, 0.07, 0.17),
+                Biome::FrozenSea => (0.13, 0.31, 0.46),
+                Biome::SlimeBiome => (0.10, 0.22, 0.17),
+                Biome::SaltFlats => (0.11, 0.17, 0.33),
+                Biome::FossilCave => (0.08, 0.10, 0.18),
             };
             let base = Vec3::new(r, g, b);
             let color = match tile.kind {
@@ -594,9 +594,9 @@ fn bloom_tint(grid: &WorldGrid, clear: &[u8], plankton: &crate::plankton::Plankt
                 return [old[0], old[1], old[2], old[3]];
             }
             let life =
-                (Vec3::new(0.15, 0.46, 0.13) * rich.x + Vec3::new(0.52, 0.55, 0.50) * rich.y) / all;
+                (Vec3::new(0.05, 0.34, 0.27) * rich.x + Vec3::new(0.24, 0.31, 0.36) * rich.y) / all;
             let water = Vec3::new(old[0].into(), old[1].into(), old[2].into()) / 255.0;
-            let [r, g, b] = (water.lerp(life, 0.85 * all / (all + 1.0)) * 255.0)
+            let [r, g, b] = (water.lerp(life, 0.6 * all / (all + 1.0)) * 255.0)
                 .to_array()
                 .map(|v| v.round() as u8);
             [r, g, b, old[3]]
@@ -655,7 +655,7 @@ fn display_light(grid: &WorldGrid, light: &LightGrid, glow: &[Vec3], elapsed: f3
     (0..w * h)
         .map(|i| {
             let depth = (i / w) as f32 / h as f32;
-            let ambient = Vec3::new(0.34, 0.40, 0.48) * (0.55 + 0.45 * day) * (1.0 - 0.45 * depth);
+            let ambient = Vec3::new(0.34, 0.40, 0.48) * (0.55 + 0.45 * day) * (1.0 - 0.65 * depth);
             let absorbed = Vec3::ONE.lerp(Vec3::new(0.55, 0.85, 1.0), depth);
             let sun = Vec3::new(0.86, 0.83, 0.74) * absorbed * direct[i];
             (ambient + sun + glow[i]).extend(direct[i] * day)

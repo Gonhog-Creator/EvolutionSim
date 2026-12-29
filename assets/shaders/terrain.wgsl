@@ -198,18 +198,18 @@ fn water(p: vec2<f32>, world: vec2<f32>, pixel: f32, light: vec4<f32>) -> vec4<f
 
     // Three ranges of cliffs recede behind the water and drift with the camera.
     let eye = view.world_position.xy * vec2(1.0, -1.0);
-    let far = cliffs((p - eye * 0.020) * vec2(0.055, 0.045) + 3.0, 0.49, 0.06);
-    let mid = cliffs((p - eye * 0.013) * vec2(0.080, 0.062) + 37.0, 0.53, 0.03);
-    let near = cliffs((p - eye * 0.006) * vec2(0.115, 0.090) + 71.0, 0.57, 0.018);
+    let far = cliffs((p - eye * 0.020) * vec2(0.055, 0.045) + 3.0, 0.46, 0.24);
+    let mid = cliffs((p - eye * 0.013) * vec2(0.080, 0.062) + 37.0, 0.50, 0.20);
+    let near = cliffs((p - eye * 0.006) * vec2(0.115, 0.090) + 71.0, 0.55, 0.14);
     // Haze towards the open sky keeps distant ranges pale in bright water.
     var color = tint * (1.10 + 0.22 * light.a);
-    color = mix(color, tint * 0.76, far.x * 0.85);
-    color += tint * 0.16 * far.y;
-    color = mix(color, tint * 0.54, mid.x * 0.85);
-    color += tint * 0.20 * mid.y;
+    color = mix(color, tint * 0.94, far.x * 0.85);
+    color += tint * 0.07 * far.y;
+    color = mix(color, tint * 0.78, mid.x * 0.85);
+    color += tint * 0.09 * mid.y;
     let grit = fbm(p * 1.4 - eye * 0.01) - 0.5;
-    color = mix(color, tint * (0.36 + 0.18 * grit), near.x * 0.70);
-    color += tint * 0.26 * near.y;
+    color = mix(color, tint * (0.52 + 0.18 * grit), near.x * 0.70);
+    color += tint * 0.13 * near.y;
 
     // Broad shafts stay in world space as the camera moves.
     let q = world * 0.013;
@@ -217,7 +217,7 @@ fn water(p: vec2<f32>, world: vec2<f32>, pixel: f32, light: vec4<f32>) -> vec4<f
     let rays = 0.5+0.5*sin(lane*2.7+0.24*t + 1.3*sin(lane*1.1-0.13*t));
     let silk = 0.5+0.5*sin(lane*7.9-0.31*t + sin(q.y*2.0+0.3*t));
     let gleam = (rays*rays + 0.35*silk*rays) * light.a * light.a;
-    color = color * light.rgb * 1.25 + (tint * 0.55 + vec3(0.01, 0.03, 0.035)) * gleam;
+    color = color * light.rgb * 1.05 + (tint * 0.55 + vec3(0.01, 0.03, 0.035)) * gleam;
 
     // Marine snow in two depths. Fade it before the lattice aliases.
     let close = 1.0 - smoothstep(0.05, 0.14, pixel);
@@ -437,7 +437,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let sunny = smoothstep(0.03, 0.25, light.a);
         let thick = (0.07 + 0.24 * tuft) * mix(0.45, 1.0, patches);
         let cover = (1.0 - smoothstep(thick - 0.02 - pixel, thick, shore)) * ledge;
-        let turf = mix(vec3(0.05, 0.16, 0.07), vec3(0.22, 0.40, 0.11), 1.0 - shore / max(thick, 0.01))
+        let turf = mix(vec3(0.03, 0.12, 0.07), vec3(0.13, 0.29, 0.12), 1.0 - shore / max(thick, 0.01))
                  * (0.75 + 0.6 * tuft);
         let silt = mix(stone, vec3(0.24, 0.27, 0.30), 0.55) * (0.95 + 0.3 * tuft);
         var film = mix(silt, turf, sunny);
@@ -452,7 +452,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let grey = dot(base, vec3(0.30, 0.55, 0.15));
     base = mix(base, mix(base, vec3(grey) * vec3(0.86, 0.95, 1.12), 0.35) * 0.50, buried);
 
-    var lit = base * light.rgb * 1.35;
+    var lit = base * light.rgb * 1.10;
     let up = max(normal.y, 0.0) * crust;
     if (light.a > 0.02 && up > 0.0) {
         lit += base * caustic(raw, t) * up * light.a * light.a * 0.9;

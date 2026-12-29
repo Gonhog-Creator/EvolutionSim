@@ -59,6 +59,11 @@ impl Default for Keymap {
                     key_label: "L",
                 },
                 Binding {
+                    action: "Look at heat, oxygen, food and more",
+                    key: KeyCode::Digit1,
+                    key_label: "1 to 7, 0 for none",
+                },
+                Binding {
                     action: "Quick load · replaces current ocean",
                     key: KeyCode::F9,
                     key_label: "F9",

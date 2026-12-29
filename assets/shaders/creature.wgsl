@@ -176,5 +176,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if (id == 2u) {
         surface = fin(clamp(along, 0.0, 1.0), in.uv.y, side, pigments, px);
     }
-    return vec4(surface.rgb * tint, surface.a);
+    // A soft edge of cool light, strongest from above, keeps animals clear of
+    // dark water at any hour. It is light from the camera's lamp, so to speak.
+    var rim = 0.0;
+    if (id == 1u) {
+        let up = max(side.y * in.uv.y, 0.0);
+        rim = smoothstep(0.50, 0.92, abs(in.uv.y)) * (0.30 + 0.70 * up);
+    } else if (id == 2u) {
+        rim = 0.16;
+    }
+    let lamp = vec3(0.34, 0.62, 0.70) * rim;
+    return vec4(surface.rgb * max(tint, vec3(0.62, 0.66, 0.70)) + lamp, surface.a);
 }

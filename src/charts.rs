@@ -6,8 +6,6 @@ use egui_plot::{Bar, BarChart, Line, Plot, PlotPoints};
 use crate::analytics::{AnalyticsData, TimeSeries, genome_from_vec};
 use crate::components::CreaturePhenotype;
 use crate::genome::{BodyPlan, Diet, OFF_COLOR, Phenotype, derive_diet};
-use crate::neat::{NeatGenome, NodeKind};
-use crate::neural::{Activation, Brain, N_INPUTS, N_OUTPUTS};
 use crate::state::{AppState, PerformanceMetrics};
 
 /// Apply a legend click result: left toggles the line, right isolates it.
@@ -42,7 +40,7 @@ pub struct ChartsPanelParams<'w> {
     pub perf_lines: ResMut<'w, PerformanceLines>,
     pub layout: ResMut<'w, crate::ui::layout::UiLayout>,
     pub debug_zones: ResMut<'w, crate::state::DebugZones>,
-    pub light_band: ResMut<'w, crate::world::SelectedLightBand>,
+    pub shown: ResMut<'w, crate::ui::layers::Shown>,
     pub tile_creator: ResMut<'w, crate::ui::legacy::DebugTileCreator>,
     pub sim_log: Res<'w, crate::state::SimLog>,
     pub walls: Option<ResMut<'w, crate::ui::walls::WallTool>>,
@@ -77,11 +75,12 @@ pub struct PopulationLines {
 impl Default for PopulationLines {
     fn default() -> Self {
         Self {
-            total: true,
+            // Cells outnumber animals twenty to one and would flatten their lines.
+            total: false,
             herbivores: true,
             omnivores: true,
             carnivores: true,
-            microbes: true,
+            microbes: false,
             plant_species: false,
             plant_population: false,
         }
@@ -515,19 +514,6 @@ impl Plugin for ChartsPlugin {
                 Update,
                 crate::ui::onboarding::onboarding_keys_system.run_if(in_state(AppState::InGame)),
             );
-    }
-}
-
-/// Outline color for a neuron's activation gene in the brain visualizers.
-/// Plain functions keep the default gray; stateful/exotic variants get a hue.
-fn activation_outline_color(act: Activation) -> egui::Color32 {
-    match act {
-        Activation::Latch => egui::Color32::from_rgb(255, 165, 0),
-        Activation::Differential => egui::Color32::from_rgb(255, 215, 0),
-        Activation::Multiply => egui::Color32::from_rgb(186, 85, 211),
-        Activation::Inhibitory => egui::Color32::from_rgb(220, 80, 120),
-        Activation::Sine | Activation::Gaussian => egui::Color32::from_rgb(120, 180, 255),
-        _ => egui::Color32::from_gray(60),
     }
 }
 
@@ -1048,9 +1034,8 @@ fn charts_window_system(
                     render_layers_tab(
                         ui,
                         &mut p.debug_zones,
-                        &mut p.light_band,
+                        &mut p.shown,
                         &mut p.tile_creator,
-                        &spectral_config,
                         p.walls.as_deref_mut(),
                     );
                 }
@@ -1066,55 +1051,28 @@ fn charts_window_system(
 fn render_layers_tab(
     ui: &mut egui::Ui,
     debug_zones: &mut crate::state::DebugZones,
-    light_band: &mut crate::world::SelectedLightBand,
+    shown: &mut crate::ui::layers::Shown,
     tile_creator: &mut crate::ui::legacy::DebugTileCreator,
-    spectral_config: &crate::world::SpectralConfig,
     walls: Option<&mut crate::ui::walls::WallTool>,
 ) {
-    use crate::world::{N_SPECTRAL_BANDS, TileKind};
+    use crate::{ui::layers::Layer, world::TileKind};
 
-    crate::ui::theme::section_header(ui, "Overlays");
-    ui.checkbox(&mut debug_zones.show_plant_zones, "Show Plant Zones");
-    ui.checkbox(&mut debug_zones.show_nutrients, "Show Nutrients");
-    ui.checkbox(&mut debug_zones.show_plankton, "Show Plankton")
-        .on_hover_text(
-            "Life too small to draw. Green lives on light, pink on vent gas. Empty unless this ocean has plankton. Shows the moment you switched it on.",
-        );
-    ui.checkbox(&mut debug_zones.show_temperature, "Show Temperature");
-    ui.checkbox(&mut debug_zones.show_currents, "Show Currents")
-        .on_hover_text(
-            "Paths of moving water. Empty unless this ocean was created with heat-driven currents.",
-        );
-    ui.checkbox(&mut debug_zones.show_light, "Show Light");
-    if let Some(walls) = walls {
-        ui.checkbox(&mut walls.reveal, "Show Shut Waters")
-            .on_hover_text("Look into waters that no wall has opened yet.");
+    crate::ui::theme::section_header(ui, "Layers");
+    ui.weak("One at a time. Keys 1 to 7, and 0 for none.");
+    for layer in Layer::ALL {
+        let on = shown.0 == Some(layer);
+        if ui.selectable_label(on, layer.label()).clicked() {
+            shown.0 = (!on).then_some(layer);
+        }
+        ui.add(egui::Label::new(egui::RichText::new(layer.about()).weak().size(12.0)).wrap());
+        ui.add_space(4.0);
     }
-    ui.add_space(8.0);
-
-    crate::ui::theme::section_header(ui, "Spectral Band");
-    let band = light_band.band.min(N_SPECTRAL_BANDS - 1);
-    egui::ComboBox::from_id_salt("light_band_combo")
-        .selected_text(format!(
-            "Band {} ({:.0}-{:.0} nm)",
-            band,
-            crate::world::LightSpectrum::band_start_nm(band),
-            crate::world::LightSpectrum::band_start_nm(band + 1),
-        ))
-        .show_ui(ui, |ui| {
-            for b in 0..N_SPECTRAL_BANDS {
-                let lo = crate::world::LightSpectrum::band_start_nm(b);
-                let hi = crate::world::LightSpectrum::band_start_nm(b + 1);
-                let label = if b < spectral_config.uv_end {
-                    format!("Band {} ({:.0}-{:.0} nm, UV)", b, lo, hi)
-                } else if b < spectral_config.visible_end {
-                    format!("Band {} ({:.0}-{:.0} nm)", b, lo, hi)
-                } else {
-                    format!("Band {} ({:.0}-{:.0} nm, IR)", b, lo, hi)
-                };
-                ui.selectable_value(&mut light_band.band, b, label);
-            }
-        });
+    crate::ui::theme::section_header(ui, "On top");
+    ui.checkbox(&mut debug_zones.show_plant_zones, "Where plants can root");
+    if let Some(walls) = walls {
+        ui.checkbox(&mut walls.reveal, "Look into shut waters")
+            .on_hover_text("Shows waters that no wall has opened yet.");
+    }
     ui.add_space(8.0);
 
     if !crate::ui::legacy::developer_terrain_enabled() {
@@ -2935,17 +2893,37 @@ pub fn stat_bar(
     color: egui::Color32,
 ) {
     let ratio = ((value - min) / (max - min)).clamp(0.0, 1.0);
-    ui.horizontal(|ui| {
-        ui.label(format!("  {}: {:.1}", label, value));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add(
-                egui::ProgressBar::new(ratio)
-                    .desired_width(80.0)
-                    .fill(color)
-                    .text(""),
-            );
-        });
+    let colors = crate::ui::theme::ThemeColors::load();
+    let size = egui::vec2(ui.available_width(), 20.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let text = format!("{label} {value:.1}");
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::ProgressIndicator, true, &text)
     });
+    let painter = ui.painter_at(rect);
+    let font = egui::FontId::proportional(12.5);
+    let middle = rect.center().y;
+    painter.text(
+        rect.left_center(),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font.clone(),
+        colors.muted,
+    );
+    painter.text(
+        rect.right_center(),
+        egui::Align2::RIGHT_CENTER,
+        format!("{value:.1}"),
+        font,
+        colors.text,
+    );
+    let track = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + rect.width() * 0.44, middle - 2.0),
+        egui::pos2(rect.right() - 44.0, middle + 2.0),
+    );
+    painter.rect_filled(track, 2.0, colors.panel_light);
+    let full = track.with_max_x(track.left() + track.width() * ratio);
+    painter.rect_filled(full, 2.0, color);
 }
 
 /// Draw a creature preview using its body plan: main body, segments, tail, and fins.
@@ -3139,528 +3117,6 @@ fn draw_ellipse(
         points,
         color,
         egui::Stroke::NONE,
-    ));
-}
-
-// ============================================================================
-// NEURAL NETWORK VISUALIZATION
-// ============================================================================
-
-const SENSOR_LABELS: [&str; N_INPUTS] = [
-    // Proprioception
-    "Energy",
-    "Health",
-    "Age",
-    "Hunger",
-    "Temp",
-    "Momentum",
-    "Ang Vel",
-    "Oscillator",
-    // Tactile
-    "Touch F",
-    "Touch L",
-    "Touch R",
-    "Touch B",
-    // Chemoreception
-    "Food F",
-    "Food LR",
-    "Pher F",
-    "Pher LR",
-    "Nutrient",
-    // Vision (2 eyes x 5)
-    "E0 Int",
-    "E0 Hue",
-    "Scent F",
-    "E0 Cr",
-    "E0 Food",
-    "E1 Int",
-    "E1 Hue",
-    "Scent LR",
-    "E1 Cr",
-    "E1 Food",
-    // Vibration
-    "Sound Dir",
-    "Sound Int",
-    // Social
-    "Kin F",
-    "Kin LR",
-    "Gen Sim",
-    // World
-    "Pressure",
-    "Light",
-];
-
-const OUTPUT_LABELS: [&str; N_OUTPUTS] = ["Left Motor", "Right Motor", "Eat", "Attack", "Emit"];
-
-pub fn draw_neural_network(
-    ui: &mut egui::Ui,
-    activations: &crate::neural::BrainActivations,
-    brain: Option<&Brain>,
-) {
-    use crate::neural::{DEFAULT_H1, DEFAULT_H2, MAX_H1, MAX_H2, N_INPUTS};
-
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), ui.available_height().min(350.0)),
-        egui::Sense::hover(),
-    );
-    let painter = ui.painter();
-
-    // Background
-    painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(15, 15, 20));
-
-    // Active hidden-layer sizes depend on the brain's chosen size class.
-    let h1_active = brain.map(|b| b.size.h1_count()).unwrap_or(DEFAULT_H1);
-    let h2_active = brain.map(|b| b.size.h2_count()).unwrap_or(DEFAULT_H2);
-
-    // Layer layout: inputs (left), hidden1, hidden2, outputs (right)
-    let layers: [&[f32]; 4] = [
-        &activations.inputs,
-        &activations.hidden1[..h1_active],
-        &activations.hidden2[..h2_active],
-        &activations.outputs,
-    ];
-    let layer_labels: [&str; 4] = ["Inputs", "Hidden 1", "Hidden 2", "Outputs"];
-
-    let n_layers = layers.len();
-    let margin = 60.0;
-    let layer_spacing = if n_layers > 1 {
-        (rect.width() - 2.0 * margin) / (n_layers - 1) as f32
-    } else {
-        0.0
-    };
-
-    // Compute node positions for each layer
-    let node_positions: Vec<Vec<egui::Pos2>> = layers
-        .iter()
-        .enumerate()
-        .map(|(li, layer)| {
-            let x = rect.left() + margin + li as f32 * layer_spacing;
-            let n = layer.len();
-            let usable_h = rect.height() - 2.0 * margin;
-            let spacing = if n > 1 {
-                usable_h / (n - 1) as f32
-            } else {
-                0.0
-            };
-            (0..n)
-                .map(|i| {
-                    let y = rect.top() + margin + i as f32 * spacing;
-                    egui::pos2(x, y)
-                })
-                .collect()
-        })
-        .collect();
-
-    // Weight matrix strides (max-size for hidden layers, fixed for inputs).
-    let weight_strides: [usize; 3] = [N_INPUTS, MAX_H1, MAX_H2];
-
-    // Draw connections between layers (sampled — too many to draw all)
-    // For each pair of adjacent layers, draw a subset of connections.
-    for li in 0..n_layers - 1 {
-        let from_layer = layers[li];
-        let to_layer = layers[li + 1];
-        let from_pos = &node_positions[li];
-        let to_pos = &node_positions[li + 1];
-
-        // To keep it readable, sample connections: for each target node,
-        // draw lines from a few source nodes with the strongest activations.
-        let max_lines_per_node = match li {
-            0 => 3, // inputs -> h1: sample 3
-            1 => 2, // h1 -> h2: sample 2
-            _ => 2,
-        };
-
-        // Real weight matrix for this layer pair, if a brain snapshot is
-        // available, used to scale line width by connection strength. The
-        // storage strides are max-size (MAX_H1 / MAX_H2), independent of the
-        // active layer size.
-        let weights: Option<&[f32]> = brain.map(|b| match li {
-            0 => b.w1(),
-            1 => b.w2(),
-            _ => b.w3(),
-        });
-        let weight_stride = weight_strides[li];
-
-        for (ti, &t_val) in to_layer.iter().enumerate() {
-            // Find top source nodes by |activation|
-            let mut indices: Vec<usize> = (0..from_layer.len()).collect();
-            indices.sort_by(|&a, &b| {
-                from_layer[b]
-                    .abs()
-                    .partial_cmp(&from_layer[a].abs())
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
-            for &si in indices.iter().take(max_lines_per_node) {
-                let s_val = from_layer[si];
-                let strength = (s_val * t_val).abs(); // correlation
-                let alpha = (strength * 180.0).min(160.0) as u8;
-                let color = if s_val * t_val > 0.0 {
-                    egui::Color32::from_rgba_unmultiplied(80, 160, 255, alpha) // excitatory: blue
-                } else {
-                    egui::Color32::from_rgba_unmultiplied(255, 80, 80, alpha) // inhibitory: red
-                };
-                let line_width = if let Some(w) = weights {
-                    let weight_mag = w[ti * weight_stride + si].abs();
-                    0.5 + weight_mag.min(3.0) / 3.0 * 3.0
-                } else {
-                    0.8
-                };
-                painter.line_segment(
-                    [from_pos[si], to_pos[ti]],
-                    egui::Stroke::new(line_width, color),
-                );
-            }
-        }
-    }
-
-    // Draw nodes
-    let node_radius = 4.0;
-    for (li, layer) in layers.iter().enumerate() {
-        let positions = &node_positions[li];
-        for (i, &val) in layer.iter().enumerate() {
-            let pos = positions[i];
-            let intensity = val.abs().min(1.0);
-            let color = if val >= 0.0 {
-                egui::Color32::from_rgb(
-                    40 + (intensity * 80.0) as u8,
-                    100 + (intensity * 155.0) as u8,
-                    40 + (intensity * 80.0) as u8,
-                )
-            } else {
-                egui::Color32::from_rgb(
-                    100 + (intensity * 155.0) as u8,
-                    40 + (intensity * 60.0) as u8,
-                    40 + (intensity * 60.0) as u8,
-                )
-            };
-            painter.circle_filled(pos, node_radius, color);
-            // Outline color encodes the neuron's activation gene (inputs and
-            // outputs have no activation type and keep the default gray).
-            let act = brain.map(|b| match li {
-                1 => b.act_h1[i],
-                2 => b.act_h2[i],
-                _ => Activation::Tanh,
-            });
-            let outline = match act {
-                Some(a) if li == 1 || li == 2 => {
-                    egui::Stroke::new(1.5f32, activation_outline_color(a))
-                }
-                _ => egui::Stroke::new(0.5f32, egui::Color32::from_gray(60)),
-            };
-            painter.circle_stroke(pos, node_radius, outline);
-        }
-    }
-
-    // Draw labels for input and output layers
-    let font = egui::FontId::proportional(9.0);
-    // Input labels (left side)
-    for (i, &pos) in node_positions[0].iter().enumerate() {
-        let label = SENSOR_LABELS.get(i).copied().unwrap_or("");
-        let text_pos = egui::pos2(pos.x - node_radius - 4.0, pos.y);
-        painter.text(
-            text_pos,
-            egui::Align2::RIGHT_CENTER,
-            label,
-            font.clone(),
-            egui::Color32::from_gray(160),
-        );
-    }
-    // Output labels (right side)
-    for (i, &pos) in node_positions[3].iter().enumerate() {
-        let label = OUTPUT_LABELS.get(i).copied().unwrap_or("");
-        let text_pos = egui::pos2(pos.x + node_radius + 4.0, pos.y);
-        painter.text(
-            text_pos,
-            egui::Align2::LEFT_CENTER,
-            label,
-            font.clone(),
-            egui::Color32::from_gray(160),
-        );
-    }
-
-    // Layer labels at top
-    let label_font = egui::FontId::proportional(10.0);
-    for (li, &label) in layer_labels.iter().enumerate() {
-        let x = rect.left() + margin + li as f32 * layer_spacing;
-        painter.text(
-            egui::pos2(x, rect.top() + 4.0),
-            egui::Align2::CENTER_TOP,
-            label,
-            label_font.clone(),
-            egui::Color32::from_gray(200),
-        );
-    }
-
-    // Brain complexity summary: at a glance, how many hidden neurons use a
-    // plain activation vs. a Latch (memory) activation, plus the creature's
-    // evolutionary brain level and size class.
-    if let Some(b) = brain {
-        let latch_count = b.latch_neuron_count();
-        let total_hidden = h1_active + h2_active;
-        ui.add_space(4.0);
-        ui.label(format!(
-            "{} — {}: {} hidden neurons ({} normal, {} latch)",
-            b.level().name(),
-            b.size.name(),
-            total_hidden,
-            total_hidden - latch_count,
-            latch_count
-        ));
-    }
-}
-
-pub fn draw_neat_network(ui: &mut egui::Ui, genome: &NeatGenome, values: &[f32]) {
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), ui.available_height().min(350.0)),
-        egui::Sense::hover(),
-    );
-    let painter = ui.painter();
-
-    painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(15, 15, 20));
-
-    let nodes = genome.nodes();
-    if values.len() != nodes.len() {
-        ui.label("Invalid NEAT activation data");
-        return;
-    }
-
-    // Compute topological depth for each node. Inputs and bias start at 0;
-    // other nodes are one step past their deepest enabled predecessor.
-    let mut depth = vec![0usize; nodes.len()];
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (idx, node) in nodes.iter().enumerate() {
-            if node.kind == NodeKind::Input || node.kind == NodeKind::Bias {
-                continue;
-            }
-            let mut d = 0;
-            for conn in genome
-                .connections()
-                .iter()
-                .filter(|c| c.enabled && c.out_node == node.id)
-            {
-                if let Some(src_idx) = genome.index_of(conn.in_node) {
-                    d = d.max(depth[src_idx] + 1);
-                }
-            }
-            if d != depth[idx] {
-                depth[idx] = d;
-                changed = true;
-            }
-        }
-    }
-
-    // Force outputs into a dedicated rightmost column so the output layer is
-    // visually aligned and separated from any hidden nodes.
-    let max_hidden_depth = nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.kind != NodeKind::Output)
-        .map(|(idx, _)| depth[idx])
-        .max()
-        .unwrap_or(0);
-    let output_col = max_hidden_depth + 1;
-    for (idx, node) in nodes.iter().enumerate() {
-        if node.kind == NodeKind::Output {
-            depth[idx] = output_col;
-        }
-    }
-    let total_cols = output_col + 1;
-
-    // Group nodes by depth. Within each column, keep inputs/bias first, then
-    // hidden, then outputs, all in their original order.
-    let mut columns: Vec<Vec<usize>> = vec![Vec::new(); total_cols];
-    for (idx, _node) in nodes.iter().enumerate() {
-        let col = depth[idx];
-        columns[col].push(idx);
-    }
-    for col in columns.iter_mut() {
-        col.sort_by_key(|&idx| (nodes[idx].kind as u8, idx));
-    }
-
-    // Compute screen positions.
-    let margin = 60.0;
-    let col_spacing = if total_cols > 1 {
-        (rect.width() - 2.0 * margin) / (total_cols - 1) as f32
-    } else {
-        0.0
-    };
-    let usable_h = (rect.height() - 2.0 * margin).max(0.0);
-    let mut positions: Vec<Option<egui::Pos2>> = vec![None; nodes.len()];
-    for (col, indices) in columns.iter().enumerate() {
-        let n = indices.len();
-        let x = rect.left() + margin + col as f32 * col_spacing;
-        let spacing = if n > 1 {
-            usable_h / (n - 1) as f32
-        } else {
-            0.0
-        };
-        for (i, &idx) in indices.iter().enumerate() {
-            let y = if n <= 1 {
-                rect.top() + margin + usable_h * 0.5
-            } else {
-                rect.top() + margin + i as f32 * spacing
-            };
-            positions[idx] = Some(egui::pos2(x, y));
-        }
-    }
-
-    // Draw enabled connections.
-    for conn in genome.connections().iter().filter(|c| c.enabled) {
-        let Some(from_idx) = genome.index_of(conn.in_node) else {
-            continue;
-        };
-        let Some(to_idx) = genome.index_of(conn.out_node) else {
-            continue;
-        };
-        let Some(from_pos) = positions[from_idx] else {
-            continue;
-        };
-        let Some(to_pos) = positions[to_idx] else {
-            continue;
-        };
-        let s_val = values[from_idx];
-        let t_val = values[to_idx];
-        let strength = (s_val * t_val).abs();
-        let alpha = (40.0 + strength * 140.0).min(180.0) as u8;
-        let width = 0.5 + conn.weight.abs().min(3.0) / 3.0 * 2.5;
-        if conn.recurrent {
-            // Recurrent edges (Level 5 delay lines) render as purple arcs —
-            // visibly distinct from feedforward connections.
-            let color = egui::Color32::from_rgba_unmultiplied(200, 120, 255, alpha);
-            let mid = egui::pos2(
-                (from_pos.x + to_pos.x) * 0.5,
-                (from_pos.y + to_pos.y) * 0.5 - 24.0,
-            );
-            let curve = egui::epaint::QuadraticBezierShape::from_points_stroke(
-                [from_pos, mid, to_pos],
-                false,
-                egui::Color32::TRANSPARENT,
-                egui::Stroke::new(width.max(1.0), color),
-            );
-            painter.add(egui::Shape::QuadraticBezier(curve));
-        } else {
-            let color = if conn.weight > 0.0 {
-                egui::Color32::from_rgba_unmultiplied(80, 160, 255, alpha)
-            } else {
-                egui::Color32::from_rgba_unmultiplied(255, 80, 80, alpha)
-            };
-            painter.line_segment([from_pos, to_pos], egui::Stroke::new(width, color));
-        }
-    }
-
-    // Draw nodes.
-    let node_radius = 4.0;
-    for (idx, node) in nodes.iter().enumerate() {
-        let Some(pos) = positions[idx] else {
-            continue;
-        };
-        let val = values[idx];
-        let intensity = val.abs().clamp(0.0, 1.0);
-        let color = if val >= 0.0 {
-            egui::Color32::from_rgb(
-                40 + (intensity * 80.0) as u8,
-                100 + (intensity * 155.0) as u8,
-                40 + (intensity * 80.0) as u8,
-            )
-        } else {
-            egui::Color32::from_rgb(
-                100 + (intensity * 155.0) as u8,
-                40 + (intensity * 60.0) as u8,
-                40 + (intensity * 60.0) as u8,
-            )
-        };
-        painter.circle_filled(pos, node_radius, color);
-        // Outline color encodes the per-node activation gene so the visualizer
-        // shows activation diversity at a glance.
-        let outline = match node.kind {
-            NodeKind::Hidden => {
-                egui::Stroke::new(1.5f32, activation_outline_color(node.activation))
-            }
-            _ => egui::Stroke::new(0.5f32, egui::Color32::from_gray(60)),
-        };
-        painter.circle_stroke(pos, node_radius, outline);
-    }
-
-    // Draw labels for inputs, bias, and outputs.
-    let font = egui::FontId::proportional(9.0);
-    let mut input_i = 0;
-    let mut output_i = 0;
-    for (idx, node) in nodes.iter().enumerate() {
-        let Some(pos) = positions[idx] else {
-            continue;
-        };
-        let (text, align, dx) = match node.kind {
-            NodeKind::Input => {
-                let label = SENSOR_LABELS.get(input_i).copied().unwrap_or("");
-                input_i += 1;
-                (label, egui::Align2::RIGHT_CENTER, -node_radius - 4.0)
-            }
-            NodeKind::Bias => ("Bias", egui::Align2::RIGHT_CENTER, -node_radius - 4.0),
-            NodeKind::Output => {
-                let label = OUTPUT_LABELS.get(output_i).copied().unwrap_or("");
-                output_i += 1;
-                (label, egui::Align2::LEFT_CENTER, node_radius + 4.0)
-            }
-            NodeKind::Hidden => continue,
-        };
-        let text_pos = egui::pos2(pos.x + dx, pos.y);
-        painter.text(
-            text_pos,
-            align,
-            text,
-            font.clone(),
-            egui::Color32::from_gray(160),
-        );
-    }
-
-    // Brain complexity summary.
-    let hidden = nodes.iter().filter(|n| n.kind == NodeKind::Hidden).count();
-    let enabled = genome.connections().iter().filter(|c| c.enabled).count();
-    let latch = nodes
-        .iter()
-        .filter(|n| n.kind == NodeKind::Hidden && n.activation == Activation::Latch)
-        .count();
-    let recurrent = genome
-        .connections()
-        .iter()
-        .filter(|c| c.enabled && c.recurrent)
-        .count();
-    let plastic = genome
-        .connections()
-        .iter()
-        .filter(|c| c.enabled && c.plasticity != 0.0)
-        .count();
-    // Compact per-activation counts for the non-default variants (the ones
-    // with a colored outline) so mutation progress is visible.
-    let interesting: [(Activation, &str); 3] = [
-        (Activation::Differential, "diff"),
-        (Activation::Multiply, "mult"),
-        (Activation::Inhibitory, "inhib"),
-    ];
-    let mut extra = String::new();
-    for (act, name) in interesting {
-        let n = nodes
-            .iter()
-            .filter(|node| node.kind == NodeKind::Hidden && node.activation == act)
-            .count();
-        if n > 0 {
-            extra.push_str(&format!(", {n} {name}"));
-        }
-    }
-    ui.add_space(4.0);
-    ui.label(format!(
-        "{} — {} nodes ({} hidden), {} connections ({} enabled), {} latch{}, {} recur, {} plastic",
-        crate::neural::BrainLevel::SimpleNeat.name(),
-        nodes.len(),
-        hidden,
-        genome.connections().len(),
-        enabled,
-        latch,
-        extra,
-        recurrent,
-        plastic
     ));
 }
 

@@ -603,6 +603,15 @@ impl Currents {
         0.5 * (self.up[i] + self.up[i + self.width])
     }
 
+    /// Velocity in the middle of a tile, in tiles per second.
+    pub(crate) fn middle_of(&self, x: usize, y: usize) -> Vec2 {
+        if !self.enabled || self.right.is_empty() {
+            return Vec2::ZERO;
+        }
+        let i = y * (self.width + 1) + x;
+        Vec2::new(0.5 * (self.right[i] + self.right[i + 1]), self.rise(x, y))
+    }
+
     /// Smooth velocity in tiles per second, right and up, at a point measured
     /// in tiles from the top left corner.
     fn sample(&self, at: Vec2) -> Vec2 {

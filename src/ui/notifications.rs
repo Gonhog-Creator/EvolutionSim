@@ -110,7 +110,7 @@ fn show(ctx: &egui::Context, toasts: &mut Toasts, now: f32, clear: f32) {
     egui::Area::new(egui::Id::new("toasts"))
         .anchor(
             egui::Align2::RIGHT_BOTTOM,
-            egui::vec2(-inset(ctx.content_rect().width(), clear), -44.0),
+            egui::vec2(-inset(ctx.content_rect().width(), clear), -106.0),
         )
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {

@@ -1236,8 +1236,7 @@ pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SelectedLightBand>()
-            .init_resource::<SpectralConfig>()
+        app.init_resource::<SpectralConfig>()
             .init_resource::<crate::currents::Currents>()
             .add_systems(OnEnter(AppState::InGame), init_world)
             .add_systems(
@@ -1289,13 +1288,7 @@ impl Plugin for WorldPlugin {
                 Update,
                 update_zone_overlays
                     .run_if(in_state(AppState::InGame))
-                    .run_if(
-                        resource_changed::<DebugZones>.or(resource_changed::<SelectedLightBand>),
-                    ),
-            )
-            .add_systems(
-                Update,
-                update_light_overlay_colors.run_if(in_state(AppState::InGame)),
+                    .run_if(resource_changed::<DebugZones>),
             );
     }
 }
@@ -1646,7 +1639,6 @@ pub fn init_world(
     commands.insert_resource(LightGrid::new(w, h));
     commands.insert_resource(SignalGrid::new(w, h));
     commands.insert_resource(SpectralConfig::default());
-    commands.insert_resource(SelectedLightBand::default());
 }
 
 /// Step the pheromone signal grid: diffuse and decay.
@@ -1682,21 +1674,9 @@ struct WaterTile {
 #[derive(Component)]
 struct ZoneOverlay;
 
-/// Marker for light overlay sprites (updated every frame with the selected band).
-#[derive(Component)]
-struct LightOverlay;
-
-/// Currently selected spectral band for the light debug overlay.
-#[derive(Resource, Clone, Copy, Debug, Default)]
-pub struct SelectedLightBand {
-    pub band: usize,
-}
-
 fn update_zone_overlays(
     debug_zones: Res<DebugZones>,
     grid: Res<WorldGrid>,
-    light_grid: Res<LightGrid>,
-    selected_band: Res<SelectedLightBand>,
     settings: Res<Settings>,
     mut commands: Commands,
     existing_overlays: Query<Entity, With<ZoneOverlay>>,
@@ -1746,175 +1726,6 @@ fn update_zone_overlays(
                 }
             }
         }
-    }
-
-    if debug_zones.show_nutrients {
-        for y in 0..h {
-            for x in 0..w {
-                let tile = grid.tile(x, y);
-                if tile.nutrients > 0.001 {
-                    let wx = (x as f32 + 0.5) * tile_w - half_w;
-                    let wy = half_h - (y as f32 + 0.5) * tile_h;
-                    let intensity = tile.nutrients.sqrt();
-                    commands.spawn((
-                        Sprite {
-                            color: Color::srgba(1.0, 0.6, 0.0, intensity * 0.6),
-                            custom_size: Some(Vec2::new(tile_w, tile_h)),
-                            ..default()
-                        },
-                        Transform::from_xyz(wx, wy, 0.15),
-                        ZoneOverlay,
-                        DespawnOnExit(AppState::InGame),
-                    ));
-                }
-            }
-        }
-    }
-
-    if debug_zones.show_plankton
-        && let Some(plankton) = &grid.plankton
-    {
-        for (i, living) in plankton.living.iter().enumerate() {
-            let [light, gas] = std::array::from_fn(|k| living[k] / crate::world_mesh::BLOOM[k]);
-            let all = light + gas;
-            if all <= 0.01 {
-                continue;
-            }
-            let at = Vec2::new((i % w) as f32 + 0.5, (i / w) as f32 + 0.5);
-            let part = gas / all;
-            commands.spawn((
-                Sprite {
-                    color: Color::srgba(
-                        0.35 + 0.65 * part,
-                        1.0 - 0.6 * part,
-                        0.3 + 0.4 * part,
-                        0.7 * all / (all + 1.0),
-                    ),
-                    custom_size: Some(Vec2::new(tile_w, tile_h)),
-                    ..default()
-                },
-                Transform::from_xyz(at.x * tile_w - half_w, half_h - at.y * tile_h, 0.15),
-                ZoneOverlay,
-                DespawnOnExit(AppState::InGame),
-            ));
-        }
-    }
-
-    if debug_zones.show_temperature {
-        for y in 0..h {
-            for x in 0..w {
-                let tile = grid.tile(x, y);
-                if (tile.terrain_flags & flags::OBSTACLE) == 0 && !tile.kind.is_solid() {
-                    let wx = (x as f32 + 0.5) * tile_w - half_w;
-                    let wy = half_h - (y as f32 + 0.5) * tile_h;
-                    // Map -2..30°C to blue..red.
-                    let t = tile.temperature.clamp(-2.0, 30.0);
-                    let norm = (t + 2.0) / 32.0;
-                    let r = (norm * 2.0).min(1.0);
-                    let b = ((1.0 - norm) * 2.0).min(1.0);
-                    let g = if norm < 0.5 {
-                        norm * 2.0
-                    } else {
-                        (1.0 - norm) * 2.0
-                    };
-                    commands.spawn((
-                        Sprite {
-                            color: Color::srgba(r, g, b, 0.5),
-                            custom_size: Some(Vec2::new(tile_w, tile_h)),
-                            ..default()
-                        },
-                        Transform::from_xyz(wx, wy, 0.12),
-                        ZoneOverlay,
-                        DespawnOnExit(AppState::InGame),
-                    ));
-                }
-            }
-        }
-    }
-
-    if debug_zones.show_light {
-        let band = selected_band.band.min(N_SPECTRAL_BANDS - 1);
-        let center_nm = LightSpectrum::band_center_nm(band);
-        // Approximate color for the selected band: UV=violet, visible=rainbow, IR=red/dark.
-        let (r, g, b) = spectral_color(center_nm);
-        for y in 0..h {
-            for x in 0..w {
-                let light = light_grid.light(x, y);
-                let intensity = light.spectrum.bands[band];
-                if intensity > 0.001 {
-                    let wx = (x as f32 + 0.5) * tile_w - half_w;
-                    let wy = half_h - (y as f32 + 0.5) * tile_h;
-                    commands.spawn((
-                        Sprite {
-                            color: Color::srgba(r, g, b, intensity * 0.5),
-                            custom_size: Some(Vec2::new(tile_w, tile_h)),
-                            ..default()
-                        },
-                        Transform::from_xyz(wx, wy, 0.13),
-                        ZoneOverlay,
-                        LightOverlay,
-                        DespawnOnExit(AppState::InGame),
-                    ));
-                }
-            }
-        }
-    }
-}
-
-/// Map a wavelength (nm) to an approximate RGB color.
-fn spectral_color(nm: f32) -> (f32, f32, f32) {
-    if nm < 400.0 {
-        // UV: violet/white hint
-        (0.7, 0.4, 1.0)
-    } else if nm < 475.0 {
-        // Blue
-        (0.1, 0.4, 1.0)
-    } else if nm < 560.0 {
-        // Green
-        (0.1, 0.9, 0.3)
-    } else if nm < 600.0 {
-        // Yellow
-        (0.9, 0.8, 0.1)
-    } else if nm < 700.0 {
-        // Red
-        (1.0, 0.3, 0.1)
-    } else {
-        // IR: dark red
-        (0.6, 0.05, 0.05)
-    }
-}
-
-/// Update light overlay sprite colors every frame so the day/night cycle animates
-/// without rebuilding the overlay entities.
-fn update_light_overlay_colors(
-    light_grid: Res<LightGrid>,
-    grid: Res<WorldGrid>,
-    selected_band: Res<SelectedLightBand>,
-    settings: Res<crate::config::Settings>,
-    mut query: Query<(&mut Sprite, &Transform), With<LightOverlay>>,
-) {
-    let band = selected_band.band.min(N_SPECTRAL_BANDS - 1);
-    let (r, g, b) = spectral_color(LightSpectrum::band_center_nm(band));
-    let w = grid.width;
-    let h = grid.height;
-    let world_width = settings.simulation.world_width;
-    let world_height = settings.simulation.world_height;
-    let tile_w = world_width / w as f32;
-    let tile_h = world_height / h as f32;
-    let half_w = world_width / 2.0;
-    let half_h = world_height / 2.0;
-
-    for (mut sprite, transform) in query.iter_mut() {
-        let wx = transform.translation.x;
-        let wy = transform.translation.y;
-        let x = ((wx + half_w) / tile_w - 0.5).round() as usize;
-        let y = ((half_h - wy) / tile_h - 0.5).round() as usize;
-        let intensity = if x < w && y < h {
-            light_grid.light(x, y).spectrum.bands[band]
-        } else {
-            0.0
-        };
-        sprite.color = Color::srgba(r, g, b, intensity * 0.5);
     }
 }
 

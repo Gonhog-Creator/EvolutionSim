@@ -11,7 +11,9 @@
 //! PREVIEW_DEEP=1 with it shows the deepest one instead.
 //! PREVIEW_CARCASS=0.5 follows the dead body with nearest that share of its flesh left.
 //! PREVIEW_CROWD=500 keeps that many animals alive and prints frame times without vsync.
-//! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers, journal or families the right panel.
+//! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers, journal, families or charts the right panel.
+//! PREVIEW_PANEL=watch hides the panels and lets the camera find animals.
+//! PREVIEW_PANEL=brain opens the brain of the animal that PREVIEW_ZOOM picks.
 //! PREVIEW_PANEL=away tells what happened in the second half of the run.
 //! PREVIEW_PANEL=toggle pauses, opens both panels, closes them, and saves a picture of each step.
 //! PREVIEW_FALL=30 lets a food fall sink into the middle of the view that many seconds before the end.
@@ -23,7 +25,7 @@
 //! PREVIEW_SINK=1 makes microbes heavier than water.
 //! PREVIEW_SIZES=1 lets cells evolve from tiny to large.
 //! PREVIEW_PLANKTON=1 grows real plankton, and animals live on it.
-//! PREVIEW_LAYER=1 shows the plankton layer.
+//! PREVIEW_LAYER=Heat shows that layer, by the name on its button.
 //! PREVIEW_REVEAL=1 lifts the dark from waters that are still shut.
 //! PREVIEW_SPEED=1 sets the simulation speed, 10 by default.
 use bevy::prelude::*;
@@ -125,7 +127,7 @@ fn main() {
         )
         .add_systems(
             Update,
-            (away, food_fall, toggle.after(run)).run_if(in_state(AppState::InGame)),
+            (away, food_fall, open_brain, toggle.after(run)).run_if(in_state(AppState::InGame)),
         )
         .add_systems(Update, (keep_crowd, time_frames).run_if(|| crowd() > 0))
         .run();
@@ -307,6 +309,17 @@ fn away(
     }
 }
 
+/// Show the whole brain of the animal in view.
+fn open_brain(mut contexts: bevy_egui::EguiContexts, mut done: Local<bool>) {
+    if !*done
+        && std::env::var("PREVIEW_PANEL").as_deref() == Ok("brain")
+        && let Ok(ctx) = contexts.ctx_mut()
+    {
+        ui::brain::open(ctx);
+        *done = true;
+    }
+}
+
 /// Open and close the panels in a still ocean, to see what they leave behind.
 fn toggle(
     (stats, until): (Res<SimStats>, Res<Until>),
@@ -449,7 +462,7 @@ fn bloom(mut grid: ResMut<world::WorldGrid>) {
 fn run(
     mut paused: ResMut<Paused>,
     mut speed: ResMut<SimSpeed>,
-    mut zones: ResMut<state::DebugZones>,
+    mut shown: ResMut<ui::layers::Shown>,
     mut welcome: ResMut<ui::onboarding::OnboardingState>,
     mut layout: ResMut<ui::layout::UiLayout>,
     mut menu: ResMut<state::PauseMenuOpen>,
@@ -462,8 +475,12 @@ fn run(
         "layers" => Some(ui::layout::RightTab::Layers),
         "journal" => Some(ui::layout::RightTab::Journal),
         "families" => Some(ui::layout::RightTab::Families),
+        "charts" => Some(ui::layout::RightTab::Analytics),
         _ => None,
     };
+    if panel == "watch" {
+        layout.watch = true;
+    }
     if let Some(tab) = tab {
         layout.right_panel_open = true;
         layout.right_tab = tab;
@@ -471,9 +488,12 @@ fn run(
     welcome.show_onboarding = false;
     paused.0 = false;
     speed.0 = std::env::var("PREVIEW_SPEED").map_or(10.0, |v| v.parse().unwrap());
-    zones.show_currents = std::env::var("PREVIEW_CURRENTS").as_deref() == Ok("lines");
-    let layer = on("PREVIEW_LAYER");
-    if zones.show_plankton != layer {
-        zones.show_plankton = layer;
+    let layer = std::env::var("PREVIEW_LAYER").ok().and_then(|name| {
+        ui::layers::Layer::ALL
+            .into_iter()
+            .find(|l| l.label() == name)
+    });
+    if shown.0 != layer {
+        shown.0 = layer;
     }
 }

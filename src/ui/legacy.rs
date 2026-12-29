@@ -85,8 +85,9 @@ impl Plugin for UiPlugin {
         super::carry::install(app);
         super::markers::install(app);
         super::ancestry::install(app);
+        super::layers::install(app);
+        super::tank::install(app);
         app.init_resource::<AppStartTime>()
-            .init_resource::<crate::state::DebugZones>()
             .init_resource::<crate::state::DebugMenuOpen>()
             .init_resource::<DisableCameraDrag>()
             .init_resource::<TerrainMeshDirty>()

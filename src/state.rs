@@ -112,10 +112,6 @@ impl SimLog {
 #[derive(Resource, Default)]
 pub struct DebugZones {
     pub show_plant_zones: bool,
-    pub show_nutrients: bool,
-    pub show_plankton: bool,
-    pub show_temperature: bool,
-    pub show_light: bool,
     pub show_currents: bool,
 }
 

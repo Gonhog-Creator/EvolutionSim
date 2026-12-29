@@ -93,9 +93,9 @@ pub const SPACING: [f32; 4] = [4.0, 8.0, 12.0, 16.0];
 /// Spacing scale as i8 for egui Margin.
 pub const SPACING_I8: [i8; 4] = [4, 8, 12, 16];
 
-// Retro/90s bevel edge colors.
-const BEVEL_HI: egui::Color32 = egui::Color32::from_rgb(0x5a, 0x60, 0x68);
-const BEVEL_LO: egui::Color32 = egui::Color32::from_rgb(0x10, 0x12, 0x14);
+// Thin edges, a little lighter than the water at night.
+const BEVEL_HI: egui::Color32 = egui::Color32::from_rgb(0x24, 0x3c, 0x49);
+const BEVEL_LO: egui::Color32 = egui::Color32::from_rgb(0x14, 0x22, 0x2b);
 
 /// Apply the EvolutionSim theme to an egui context.
 ///
@@ -107,7 +107,7 @@ pub fn apply_theme(ctx: &egui::Context) {
     // Panel backgrounds.
     style.visuals.panel_fill = colors.panel;
     style.visuals.window_fill = colors.panel;
-    style.visuals.extreme_bg_color = egui::Color32::from_rgb(0x14, 0x16, 0x19);
+    style.visuals.extreme_bg_color = egui::Color32::from_rgb(0x05, 0x0c, 0x12);
     style.visuals.faint_bg_color = colors.panel_light;
 
     // Keep controls compact for dense telemetry.
@@ -120,34 +120,45 @@ pub fn apply_theme(ctx: &egui::Context) {
     style.visuals.window_corner_radius = square;
     style.visuals.menu_corner_radius = square;
 
-    // No shadows — hard-edged retro panels.
+    // No shadows, the sea behind is dark enough.
     style.visuals.window_shadow = egui::Shadow::NONE;
     style.visuals.popup_shadow = egui::Shadow::NONE;
 
-    // Widgets: dark fill with a visible border — chunky retro chrome.
+    // Widgets: dark fill with a quiet border.
     style.visuals.widgets.noninteractive.bg_fill = colors.panel;
     style.visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0f32, colors.text);
     style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0f32, BEVEL_LO);
     style.visuals.widgets.inactive.bg_fill = colors.panel_light;
     style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0f32, colors.text);
     style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0f32, BEVEL_HI);
-    style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(0x45, 0x4b, 0x52);
+    style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(0x1b, 0x37, 0x45);
     style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0f32, colors.accent);
     style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0f32, colors.accent);
-    style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(0x4e, 0x54, 0x5c);
+    style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(0x23, 0x48, 0x57);
     style.visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0f32, colors.text);
     style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0f32, BEVEL_LO);
     style.visuals.widgets.open.bg_fill = colors.panel_light;
 
+    // Buttons are painted with the weak fill.
+    for look in [
+        &mut style.visuals.widgets.noninteractive,
+        &mut style.visuals.widgets.inactive,
+        &mut style.visuals.widgets.hovered,
+        &mut style.visuals.widgets.active,
+        &mut style.visuals.widgets.open,
+    ] {
+        look.weak_bg_fill = look.bg_fill;
+    }
+
     // Selection.
-    style.visuals.selection.bg_fill = egui::Color32::from_rgb(23, 83, 86);
+    style.visuals.selection.bg_fill = egui::Color32::from_rgb(18, 74, 82);
     style.visuals.selection.stroke = egui::Stroke::new(1.0f32, colors.text);
 
     // Hyperlinks.
     style.visuals.hyperlink_color = colors.accent;
 
-    // Window border: a visible 2px highlight edge.
-    style.visuals.window_stroke = egui::Stroke::new(2.0f32, BEVEL_HI);
+    // Window border.
+    style.visuals.window_stroke = egui::Stroke::new(1.0f32, BEVEL_HI);
 
     // Spacing — a little chunkier than default.
     style.spacing.item_spacing = egui::vec2(SPACING[1], SPACING[1]);
@@ -194,6 +205,23 @@ pub fn apply_theme_system(mut ctx: bevy_egui::EguiContexts) {
     if let Ok(ctx) = ctx.ctx_mut() {
         apply_theme(ctx);
     }
+}
+
+/// A see-through box that floats over the sea.
+pub fn glass() -> egui::Frame {
+    let [r, g, b, _] = ThemeColors::load().panel.to_array();
+    egui::Frame::default()
+        .fill(egui::Color32::from_rgba_unmultiplied(r, g, b, 225))
+        .stroke(egui::Stroke::new(1.0_f32, BEVEL_HI))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(10, 7))
+}
+
+/// The strip of live numbers above the tools.
+pub(super) fn strip() -> egui::Frame {
+    egui::Frame::default()
+        .fill(ThemeColors::load().panel)
+        .inner_margin(egui::Margin::symmetric(8, 4))
 }
 
 /// A panel frame with square corners and a visible border.

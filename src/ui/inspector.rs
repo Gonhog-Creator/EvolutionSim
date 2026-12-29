@@ -10,10 +10,7 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 
 use crate::analytics::AnalyticsData;
-use crate::charts::{
-    ChartTab, SelectedSpecies, draw_creature_preview, draw_neat_network, draw_neural_network,
-    stat_bar,
-};
+use crate::charts::{ChartTab, SelectedSpecies, draw_creature_preview, stat_bar};
 use crate::components::*;
 use crate::creature_ai::{NeuralOutputs, motor};
 use crate::creature_inspect::{FollowSelected, NeuralNetData, SelectedCreature, SelectedFood};
@@ -318,8 +315,8 @@ fn draw_creature(
         }
         ui.label(
             egui::RichText::new(match brain {
-                CreatureBrain::Fixed(_) => "Fixed",
-                CreatureBrain::Neat(_) => "NEAT",
+                CreatureBrain::Fixed(_) => "Simple brain",
+                CreatureBrain::Neat(_) => "Growing brain",
             })
             .color(colors.warning)
             .size(11.0),
@@ -351,6 +348,18 @@ fn draw_creature(
     }
     ui.add_space(4.0);
 
+    // ── Follow / Pin ──
+    ui.horizontal(|ui| {
+        let follow_label = if follow.0 {
+            "Unfollow (F)"
+        } else {
+            "Follow (F)"
+        };
+        if icons::button(ui, Icon::Follow, follow_label, follow_label, follow.0).clicked() {
+            follow.0 = !follow.0;
+        }
+    });
+
     // ── Vitals ──
     theme::icon_header(ui, Icon::Heart, "Vitals");
     stat_bar(
@@ -359,16 +368,9 @@ fn draw_creature(
         energy.current,
         0.0,
         energy.max * 2.0,
-        egui::Color32::from_rgb(50, 180, 80),
+        colors.accent,
     );
-    stat_bar(
-        ui,
-        "Health",
-        health.current,
-        0.0,
-        health.max,
-        egui::Color32::from_rgb(220, 60, 60),
-    );
+    stat_bar(ui, "Health", health.current, 0.0, health.max, colors.danger);
     stat_row(ui, "Age", &format!("{:.0}s", age.0));
     let maturity = juvenile
         .map(|j| (j.elapsed / j.period.max(f32::EPSILON)).clamp(0.0, 1.0))
@@ -383,6 +385,14 @@ fn draw_creature(
             ui.weak("It keeps its muscles slack and lets the water carry it, which costs next to nothing.");
         }
     }
+    ui.add_space(4.0);
+
+    // ── Brain graph (from NeuralNetData snapshot) ──
+    theme::icon_header(ui, Icon::Brain, "Brain");
+    super::brain::show(ui, nn_data);
+    ui.collapsing("Brain in numbers", |ui| {
+        draw_brain_stats(ui, brain, nn_data);
+    });
     ui.add_space(4.0);
 
     // ── Diet / lineage ──
@@ -401,17 +411,20 @@ fn draw_creature(
     stat_row(ui, "Species pop.", &pop.to_string());
     ui.add_space(4.0);
 
-    // ── Follow / Pin ──
-    ui.horizontal(|ui| {
-        let follow_label = if follow.0 {
-            "Unfollow (F)"
-        } else {
-            "Follow (F)"
-        };
-        if icons::button(ui, Icon::Follow, follow_label, follow_label, follow.0).clicked() {
-            follow.0 = !follow.0;
-        }
-    });
+    // ── Traits ──
+    theme::icon_header(ui, Icon::Traits, "Traits");
+    stat_bar(ui, "Speed", ph.speed, 0.5, 2.0, colors.accent);
+    stat_bar(ui, "Size", ph.size, 0.3, 2.5, colors.accent);
+    stat_bar(ui, "Metabolism", ph.metabolism, 0.5, 5.0, colors.accent);
+    stat_bar(
+        ui,
+        "Thermal pref",
+        ph.thermal_pref,
+        0.0,
+        40.0,
+        colors.accent,
+    );
+    ui.add_space(4.0);
     // ── Genome hex strip ──
     ui.collapsing("Raw genome bytes", |ui| {
         egui::Grid::new("genome_hex")
@@ -432,61 +445,6 @@ fn draw_creature(
                 }
             });
     });
-    ui.add_space(4.0);
-
-    // ── Traits ──
-    theme::icon_header(ui, Icon::Traits, "Traits");
-    stat_bar(
-        ui,
-        "Speed",
-        ph.speed,
-        0.5,
-        2.0,
-        egui::Color32::from_rgb(50, 180, 80),
-    );
-    stat_bar(
-        ui,
-        "Size",
-        ph.size,
-        0.3,
-        2.5,
-        egui::Color32::from_rgb(50, 180, 80),
-    );
-    stat_bar(
-        ui,
-        "Metabolism",
-        ph.metabolism,
-        0.5,
-        5.0,
-        egui::Color32::from_rgb(50, 180, 80),
-    );
-    stat_bar(
-        ui,
-        "Thermal pref",
-        ph.thermal_pref,
-        0.0,
-        40.0,
-        egui::Color32::from_rgb(50, 180, 80),
-    );
-    ui.add_space(4.0);
-
-    // ── Brain graph (from NeuralNetData snapshot) ──
-    theme::icon_header(ui, Icon::Brain, "Brain");
-    draw_brain_stats(ui, brain, nn_data);
-    if nn_data.valid {
-        if let Some(ref g) = nn_data.neat_genome {
-            let values = nn_data.neat_values.as_deref().unwrap_or(&[]);
-            draw_neat_network(ui, g, values);
-        } else {
-            draw_neural_network(ui, &nn_data.activations, nn_data.brain.as_ref());
-        }
-    } else {
-        ui.label(
-            egui::RichText::new("No neural data")
-                .color(colors.muted)
-                .size(11.0),
-        );
-    }
     ui.add_space(4.0);
 }
 
@@ -584,7 +542,7 @@ fn draw_microbe(
         energy.current,
         0.0,
         energy.max,
-        egui::Color32::from_rgb(50, 180, 80),
+        theme::ThemeColors::load().accent,
     );
     if let Some(cell) = cell {
         let build = cell.genes.build();

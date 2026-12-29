@@ -5,6 +5,7 @@
 //! panels will replace the legacy Bevy UI code.
 
 pub mod ancestry;
+pub mod brain;
 pub mod carry;
 pub mod falls;
 pub mod find_life;
@@ -13,6 +14,7 @@ mod hands;
 pub mod hotkeys;
 pub mod icons;
 pub mod inspector;
+pub mod layers;
 pub mod layout;
 pub mod legacy;
 pub mod markers;
@@ -23,7 +25,9 @@ pub mod pause_menu;
 pub mod progress;
 pub mod recap;
 pub mod settings;
+pub mod tank;
 pub mod theme;
+pub mod vitals;
 pub mod walls;
 
 pub use legacy::{AppStartTime, UiPlugin};
