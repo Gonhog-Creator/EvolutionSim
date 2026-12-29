@@ -13,6 +13,15 @@ Decisions locked in by the owner (do not re-open without asking):
 
 ---
 
+## Review queue for the living ocean branch
+
+See the [e9f4def audit and regression cases](docs/audit-e9f4def.md).
+
+- [ ] Initialize reef eye inputs correctly before the first sample for newborns and immigrants.
+- [ ] Enforce the recurrent edge limit when reactivating disabled connections.
+- [ ] Run desktop library tests on PRs targeting the living ocean branch.
+- [ ] Record when the final original family disappears in standalone trials.
+
 ## Part A — Current State
 
 ### A.1 Tech stack
