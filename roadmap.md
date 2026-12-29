@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, water and visuals | `agent/small-sea` | SEA-1, a small crowded sea around one vent. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/first-forms` | FORM-1, first animals with many different bodies. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Claude, evolution and food web | `agent/clump-mass` | BODY-6, clumps that pay for what they weigh, part of the clump trial. Also in `genome.rs` and `squeeze.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Codex | none active | | |
 
@@ -111,6 +111,13 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**29 December 2026, flakes of dead matter as patches of food (SNOW-1), tried and not kept.**
+
+- **Why.** Muscle earned nothing in SEA-1 and SEA-2, and food there is even, so there is little to swim to.
+- **Result.** It failed the bar written down before the run. Founders given muscle left 1.33 young and plain ones 1.37. Seeds 3741 to 3748, 40 minutes, three arms. [Notes](docs/research/marine-snow.md), [all rows](experiments/food/marine-snow.csv).
+- **Flakes were plenty and hardly eaten**, about 608 in a sea at the end. The code stays on `agent/marine-snow`.
+- **Where this leaves clumps.** Squeezing, swallowing, a small sea, a fair price and patches of food have not made muscle pay. Next: new oceans whose first animals have many different bodies.
 
 **29 December 2026, the small sea again, with clumps priced by weight (SEA-2, trial).**
 
