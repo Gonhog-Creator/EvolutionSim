@@ -141,6 +141,15 @@ pub fn generated_ocean(seed: u64) -> App {
         };
         grid.plankton = Some(start(&grid));
     }
+    let mut currents = crate::currents::Currents::new(on("CURRENTS")).with_tide(on("TIDES"));
+    // SETTLED is how many minutes water and plankton run before life. With 0
+    // plankton starts evenly spread.
+    let settled = std::env::var("SETTLED").map_or(crate::plankton::SETTLING, |v| {
+        v.parse::<f32>().unwrap() * 60.0
+    });
+    if grid.plankton.is_some() {
+        crate::plankton::settle(&mut grid, &mut currents, on("ENERGY"), settled);
+    }
     let mut app = App::new();
     app.add_plugins((TimePlugin, SimulationPlugin, crate::plants::PlantsPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
@@ -152,7 +161,7 @@ pub fn generated_ocean(seed: u64) -> App {
         .insert_resource(SimRng(ChaCha8Rng::seed_from_u64(seed)))
         .insert_resource(settings)
         .insert_resource(SimSpeed(1.0))
-        .insert_resource(crate::currents::Currents::new(on("CURRENTS")).with_tide(on("TIDES")))
+        .insert_resource(currents)
         .insert_resource(crate::jointed::JointedWorld(on("JOINTED")))
         .insert_resource(crate::budget::RealEnergy {
             on: on("ENERGY"),

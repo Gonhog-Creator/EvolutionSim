@@ -121,7 +121,7 @@ Until now one number per tile was both. Plants built with it, and cells lived on
 - **It rots** to minerals over three of our days, the slow end of the real range.
 - **What is burnt** gives its minerals back. In a sealed chamber the matter in minerals, edible matter, plankton and cells stays the same.
 - **Newcomers** among the cells are paid for with edible matter. In the first pilot minerals still paid, which gave cells as much energy as light did.
-- **A new ocean** starts with the plankton and edible matter that hour-long pilots settled at. From a mere trace there were almost no animals for 15 minutes.
+- **A new ocean** starts with the plankton and edible matter that hour-long pilots settled at. From a mere trace there were almost no animals for 15 minutes. Since then [the water also settles first](#water-that-settles-first).
 
 So energy enters by light and vent gas alone, besides what an ocean starts with and new founders bring.
 
@@ -203,3 +203,43 @@ Why does a new ocean have far fewer animals than one with the old rules? Seeds 3
 - **Born animals have fewer young,** 0.68 each against 0.82. With fewer arrivals too, the numbers stand still instead of growing.
 
 **Tried and dropped: cells that eat plankton.** Unseen hunters take 146,000 of energy in plankton, more than the 85,000 that cells get from dissolved food. In the sea most of those hunters are single cells. So a mouth also caught plankton, at two speeds, a quarter and a half of a tile a second for a cell that is all mouth. Animals at minute 12 fell from 19 to 11 and 7, cells from 132 to 95 and 91. Plankton was eaten faster than it grew back, so it made 34 and 54% less from light. Code on the local branch `trial/cells-eat-plankton`.
+
+**Tried and left off: cells of many sizes.** A large cell that lives on light takes about 250 seconds to double, and an accident takes one after 400 on average. Small ones [need 90](vent-life.md#with-a-way-out-for-sulfide). So the rule for [many sizes](../origins.md#cells-of-many-sizes) might have saved the first cells. A pilot on the seeds above looked good. Then 40 minutes on seeds 3101 to 3108, no newcomers after 20, expectations written down first. [Rows](../../experiments/food/cell-sizes.csv).
+
+| | Many sizes | One range | Expected | Met |
+|---|---:|---:|---|---|
+| Cells at minute 12, mean | 641 | 142 | More in 8 of 8 | Yes |
+| Colonies at minute 12, mean | 70 | 6 | none set | |
+| Seas with more plants at minute 20 | 4 of 8 | | 7 of 8 | **No** |
+| Seas with animals at minute 40 | 8 of 8 | 8 of 8 | 7 of 8 | Yes |
+| Animals at minute 5, mean | 19 | 21 | none set | |
+| Animals at minute 40, mean | 115 | 90 | At least 68 | Yes |
+
+- **Cells and colonies thrive, but no more animals come early.** So a lack of colonies is not what holds animals back. Most of these are tiny and hold too little to become an animal.
+- **On the chimneys** 36 animals at minute 40 against 77 before, on the same seeds. One of the four seas was down to 2.
+- **Artificial cap.** 9 of 16 seas end at the 1,500 cells allowed.
+
+## Water that settles first
+
+**Why.** A new ocean held the same amount of plankton at every depth. In the light that is 40% of what is there after 12 minutes, and in the deep it is up to ten times too much. Minerals had yet to well up. Animals live just under the food they need to multiply, so a thin start holds them back. Models of the sea run the water until it is steady before they add anything else.
+
+**The rule.** Before a new ocean with plankton opens, `plankton::settle` runs water, light and plankton alone for ten of our days. No drawn cell, plant or animal is there yet. Nobody sets where plankton ends up. It follows from light, minerals and currents. Then the same first cells arrive as before.
+
+**Test.** Eight oceans of 40 minutes, seeds 3201 to 3208, no newcomers after 20, expectations written down first. [Rows](../../experiments/food/settled.csv).
+
+| | Settled | Spread evenly | Expected | Met |
+|---|---:|---:|---|---|
+| Animals at minute 2, mean | 42 | 15 | none set | |
+| Animals at minute 5, mean | 58 | 13 | More in 7 of 8 | Yes, 8 of 8 |
+| Animals at minute 12, mean | 68 | 20 | More in 7 of 8, twice as many | Yes, 7 of 8 |
+| Animals at minute 20, mean | 40 | 39 | none set | |
+| Animals at minute 40, mean | 48 | 49 | At least 37 | Yes |
+| Seas with animals at minute 40 | 8 of 8 | 8 of 8 | 7 of 8 | Yes |
+| Cells at minute 12, mean | 286 | 135 | none set | |
+
+- **The quiet first quarter of an hour is gone.** What comes after 20 minutes is as before.
+- **Boom and dip.** Edible matter had piled up in the light with nobody there to eat it. The first animals live well on that and fall by 40% until minute 20. Then they recover.
+- **Terraces and chimneys** keep their animals in 8 of 8, with 79 and 91 at minute 40 against 67 and 77 before.
+- **The chambers stay poor.** With the four rules they end with 15, 8, 1 and 0 animals. So that map still starts with the rules off.
+- **How long.** In a pilot on seeds 3001 to 3008, 5, 10 and 20 minutes of settling gave 56, 54 and 68 animals at minute 12, against 19.
+- **Cost.** The water takes steps five times as long as in the game, which changes the rows of the map by less than 5%, or by 0.001 where there is next to nothing (`settling_report`). *Create ocean* waits 2, 4 or 7 seconds for a cove, a bay or a sea. Nothing is slower afterwards.

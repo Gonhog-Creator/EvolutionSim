@@ -317,6 +317,33 @@ fn live(
     }
 }
 
+/// Seconds of water and unseen life before a new ocean opens, ten whole days, so
+/// that it opens in the morning.
+pub(crate) const SETTLING: f32 = 10.0 * crate::world::DAY_LENGTH;
+/// Ticks of the game in one step of that time.
+const STRIDE: f32 = 5.0;
+
+/// Let the water and the life too small to draw find their balance before
+/// anything else lives there, as models of the sea do. Minerals rise, and
+/// plankton gathers where there is light or gas. Without this it starts as thick
+/// in the dark as in the light, and the first animals find little to eat.
+pub(crate) fn settle(grid: &mut WorldGrid, currents: &mut Currents, real: bool, seconds: f32) {
+    settle_by(grid, currents, real, seconds, STRIDE);
+}
+
+fn settle_by(grid: &mut WorldGrid, currents: &mut Currents, real: bool, seconds: f32, stride: f32) {
+    let mut light = LightGrid::new(grid.width, grid.height);
+    let dt = stride / 60.0;
+    let steps = (seconds / dt).round() as u32;
+    for step in 1..=steps {
+        grid.settle_step(dt, currents, real);
+        if step.is_multiple_of(u32::from(PAUSE)) {
+            crate::world::march_light(&mut light, grid, step as f32 * dt);
+            grow(grid, &light, dt * f32::from(PAUSE));
+        }
+    }
+}
+
 /// Grow, burn and be eaten, everywhere at once.
 pub(crate) fn plankton_system(
     mut meter: Meter,
@@ -326,18 +353,25 @@ pub(crate) fn plankton_system(
     mut timings: ResMut<crate::state::SystemTimings>,
 ) {
     let begun = std::time::Instant::now();
-    if grid.plankton.is_none() {
+    let Some(plankton) = &mut grid.plankton else {
         return;
-    }
-    let w = grid.width;
-    let (plankton, tiles) = grid.plankton_and_tiles().unwrap();
+    };
     plankton.waited += 1;
     if plankton.waited < PAUSE {
         return;
     }
     plankton.waited = 0;
+    for (pool, cause, amount) in grow(&mut grid, &light, time.delta_secs() * f32::from(PAUSE)) {
+        meter.add(pool, cause, amount);
+    }
+    timings.record("plankton", begun.elapsed());
+}
+
+/// `dt` seconds of that, and what it did for the books.
+fn grow(grid: &mut WorldGrid, light: &LightGrid, dt: f32) -> [(Pool, &'static str, f64); 8] {
+    let w = grid.width;
+    let (plankton, tiles) = grid.plankton_and_tiles().unwrap();
     let splits = plankton.splits;
-    let dt = time.delta_secs() * f32::from(PAUSE);
     let rates = Rates::new();
     let rows = tiles.par_chunks_exact_mut(w).with_min_len(16);
     let life = plankton.living.par_chunks_exact_mut(w);
@@ -368,7 +402,7 @@ pub(crate) fn plankton_system(
         })
         .collect();
     let sum = |of: fn(&Tally) -> f64| rows.iter().map(of).sum::<f64>();
-    for (pool, cause, amount) in [
+    [
         (Pool::Plankton, "photosynthesis", sum(|t| t.light)),
         (Pool::Plankton, "chemosynthesis", sum(|t| t.gas)),
         (Pool::Plankton, "upkeep", sum(|t| t.burnt)),
@@ -377,10 +411,7 @@ pub(crate) fn plankton_system(
         (Pool::Nutrient, "plankton remains", sum(|t| t.returned)),
         (Pool::Loose, "unseen hunters", sum(|t| t.left)),
         (Pool::Loose, "decay", sum(|t| t.rotten)),
-    ] {
-        meter.add(pool, cause, amount);
-    }
-    timings.record("plankton", begun.elapsed());
+    ]
 }
 
 #[cfg(test)]
@@ -405,6 +436,74 @@ mod tests {
     fn totals(grid: &WorldGrid) -> [f64; 2] {
         let living = &grid.plankton.as_ref().unwrap().living;
         [LIGHT, GAS].map(|k| living.iter().map(|v| f64::from(v[k])).sum())
+    }
+
+    /// Row means of light plankton, gas plankton, loose matter, minerals and warmth.
+    fn profile(grid: &WorldGrid) -> Vec<[f32; 5]> {
+        let living = &grid.plankton.as_ref().unwrap().living;
+        let rows = (0..grid.height).step_by(10).map(|y| {
+            let wet = (0..grid.width).filter(|x| grid.tile(*x, y).kind.is_water());
+            let all: Vec<_> = wet
+                .map(|x| {
+                    let (v, t) = (living[y * grid.width + x], grid.tile(x, y));
+                    [v[LIGHT], v[GAS], v[LOOSE], t.nutrients, t.temperature]
+                })
+                .collect();
+            std::array::from_fn(|k| all.iter().map(|v| v[k]).sum::<f32>() / all.len().max(1) as f32)
+        });
+        rows.collect()
+    }
+
+    /// What longer steps and shorter settling change, and the time each takes.
+    #[test]
+    #[ignore = "measurement"]
+    fn settling_report() {
+        // ROWS is the height of the sea.
+        let rows = std::env::var("ROWS").map_or(120, |v| v.parse().unwrap());
+        for (minutes, stride) in [(20, 1.0), (20, 5.0), (10, 5.0), (5, 5.0)] {
+            let map = Map::FirstSea(Shape::Volcano);
+            let mut grid = map.generate(3001, map.width(rows), rows);
+            grid.plankton = Some(Plankton::settled(&grid));
+            let mut currents = Currents::new(true).with_tide(true);
+            let begun = std::time::Instant::now();
+            settle_by(
+                &mut grid,
+                &mut currents,
+                true,
+                minutes as f32 * 60.0,
+                stride,
+            );
+            println!("settling,{minutes},{stride},{:.2?}", begun.elapsed());
+            for (row, means) in profile(&grid).iter().enumerate() {
+                println!("row,{},{means:.4?}", row * 10);
+            }
+        }
+    }
+
+    #[test]
+    fn a_settled_sea_has_its_plankton_where_the_light_is() {
+        let settled = |flowing| {
+            let map = Map::FirstSea(Shape::Volcano);
+            let mut grid = map.generate(42, map.width(120), 120);
+            grid.plankton = Some(Plankton::settled(&grid));
+            let mut currents = Currents::new(flowing).with_tide(flowing);
+            settle(&mut grid, &mut currents, true, 240.0);
+            (grid, currents)
+        };
+        for flowing in [true, false] {
+            let (grid, currents) = settled(flowing);
+            let rows = profile(&grid);
+            assert!(rows[1][LIGHT] > 0.08 && rows[7][LIGHT] < 0.03);
+            assert!(rows.iter().flatten().all(|v| v.is_finite()));
+            if !flowing {
+                continue;
+            }
+            // The same seed opens the same ocean.
+            let (again, flow) = settled(flowing);
+            assert_eq!(again.plankton, grid.plankton);
+            assert_eq!(profile(&again), rows);
+            assert_eq!(flow, currents);
+        }
     }
 
     #[test]

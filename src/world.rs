@@ -808,6 +808,21 @@ impl WorldGrid {
         }
     }
 
+    /// The water alone, before an ocean opens. `real` is the energy budget.
+    pub(crate) fn settle_step(
+        &mut self,
+        dt: f32,
+        flow: &mut crate::currents::Currents,
+        real: bool,
+    ) {
+        let mut meter = crate::ledger::Meter::default();
+        if flow.enabled {
+            self.circulate(dt, &mut meter, flow, real);
+        } else {
+            self.measured_step(dt, &mut meter, None, real);
+        }
+    }
+
     /// `physics_step` with water that circulates.
     #[cfg(test)]
     pub(crate) fn flowing_step(&mut self, dt: f32, flow: &mut crate::currents::Currents) {
@@ -1562,6 +1577,8 @@ pub fn init_world(
     _asset_server: Res<AssetServer>,
     loaded: Res<crate::save::LoadedFromSave>,
     test_mode: Res<TestScenarioMode>,
+    currents: Option<ResMut<crate::currents::Currents>>,
+    budget: crate::budget::Budget,
 ) {
     let w = settings.simulation.world_tiles_width;
     let h = settings.simulation.world_tiles_height;
@@ -1588,6 +1605,10 @@ pub fn init_world(
                 Plankton::seeded
             };
             grid.plankton = Some(start(&grid));
+            if let Some(mut currents) = currents {
+                use crate::plankton::{SETTLING, settle};
+                settle(&mut grid, &mut currents, budget.real(), SETTLING);
+            }
         }
         commands.insert_resource(grid);
     }
@@ -1925,6 +1946,29 @@ mod tests {
                 assert_eq!(here > 0.0, asked && tile.kind.is_water());
             }
         }
+    }
+
+    #[test]
+    fn a_new_ocean_opens_with_water_that_has_settled() {
+        let mut app = App::new();
+        let mut settings = Settings::default();
+        settings.simulation.plankton = true;
+        (
+            settings.simulation.world_tiles_width,
+            settings.simulation.world_tiles_height,
+        ) = (60, 40);
+        app.insert_resource(settings)
+            .insert_resource(crate::save::LoadedFromSave(false))
+            .insert_resource(crate::currents::Currents::new(true))
+            .init_resource::<TestScenarioMode>()
+            .add_plugins(AssetPlugin::default())
+            .add_systems(Update, init_world);
+        app.update();
+        let grid = app.world().resource::<WorldGrid>();
+        let plankton = grid.plankton.as_ref().unwrap();
+        // It starts at 0.02 everywhere, and little of this small map is lit.
+        let wet = (0..grid.tiles.len()).filter(|i| grid.tiles[*i].kind.is_water());
+        assert!(wet.map(|i| plankton.amount(i)).all(|amount| amount < 0.01));
     }
 
     #[test]

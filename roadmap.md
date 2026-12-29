@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/early-colonies` | FOOD-8, why the first cells and colonies run out. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/early-colonies` | FOOD-8, water that settles before life, also in `init_world` in `world.rs`. Then life after minute 20. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/family-names` | PLAY-5, families with names and an obituary | `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -81,6 +81,16 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**29 December 2026, water settles before life begins (FOOD-8).**
+
+- **Why.** New oceans were nearly empty for a quarter of an hour. Plankton started as thick in the dark as in the light, so the first animals found little to eat.
+- **Rule.** [Water and plankton run alone for ten days](docs/research/food-chain.md#water-that-settles-first) before anything else lives there, as in models of the sea.
+- **Result.** Animals at minute 5: 58 against 13, more in 8 of 8 new seeds. At minute 12: 68 against 20. After minute 20 as before.
+- **Price.** *Create ocean* waits 2 to 7 seconds. It needs a line on the screen that says so.
+- **Not the cause.** Too few colonies. [Cells of many sizes](docs/research/food-chain.md#the-first-days) bring ten times as many and no more animals early on, so that rule stays off. One of its four expectations was missed.
+- **Speed.** Cells look things up faster, with the same result to the bit. An ocean of 940 cells takes 0.82 ms a step instead of 1.05, one of 190 takes 0.52 instead of 0.57.
+- **Next.** The dip after minute 12, and one family taking over by minute 40.
 
 **28 December 2026, why new oceans stay thin (FOOD-7).**
 
