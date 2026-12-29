@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/minerals`, `agent/audit-fixes` | FOOD-4, minerals and edible matter apart. The brain and Swimmer Lab faults from the audit. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/new-defaults` | FOOD-6, four rules on by default, also in `menu.rs`. Then families that die out. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/living-mats`, `agent/goals-seen`, `agent/then-and-now`, `agent/while-away` | LOOK, mats of cells on rock. PLAY-1, points and goals the player can see | `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -81,6 +81,15 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**28 December 2026, four rules on by default (FOOD-6).**
+
+- **Why.** The owner decided. New oceans have living food, minerals that feed nobody, life that starts with cells, and cells that cling to rock.
+- **Result.** [Animals after 40 minutes](docs/research/food-chain.md#on-by-default) in 8 of 8 open seas on the two maps not tried before.
+- **Exception.** In the chambers they died out in 3 of 4, against 0 of 4 without. That map starts with the four unticked.
+- **Fixed.** Strained plankton was booked after rounding, which stopped one trial. The game itself never runs that check.
+- **Automatic checks.** Two style faults that the newer clippy on GitHub rejects are gone.
+- **Next.** Fewer families dying out.
 
 **28 December 2026, while you were away (PLAY-3).**
 

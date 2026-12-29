@@ -294,7 +294,7 @@ const MAPS: [(Map, &str, &str); 4] = [
     (
         Map::FirstSea(Shape::Volcano),
         "First sea: Volcano",
-        "One large open sea. Vents climb a volcano from the dark into sunlight, beside a kelp forest. Other waters lie behind rock.",
+        "One large open sea. Vents climb a volcano from the dark into sunlight, beside shallows where plants can grow. Other waters lie behind rock.",
     ),
     (
         Map::FirstSea(Shape::Terraces),
@@ -309,7 +309,7 @@ const MAPS: [(Map, &str, &str); 4] = [
     (
         Map::Chambers,
         "Chambers",
-        "Ten habitats, each in its own chamber of rock.",
+        "Ten habitats, each in its own chamber of rock. Too closed in for four of the newer rules, so they start unticked here.",
     ),
 ];
 
@@ -349,19 +349,31 @@ impl Default for Survey {
             jointed: true,
             real_energy: true,
             warmth: false,
-            plankton: false,
-            minerals: false,
+            plankton: true,
+            minerals: true,
             currents: true,
             tide: true,
             microbes: true,
             colonies: true,
             engulfing: true,
             sizes: false,
-            rooting: false,
-            clinging: false,
+            rooting: true,
+            clinging: true,
             layer: 0,
             preview: None,
         }
+    }
+}
+
+impl Survey {
+    /// Animals died out in 3 of 4 trials of the chambers where food had to be
+    /// alive, against none without. See docs/research/food-chain.md.
+    fn suit_map(&mut self) {
+        let open = self.map != Map::Chambers;
+        self.plankton = open;
+        self.minerals = open;
+        self.rooting = open;
+        self.clinging = open;
     }
 }
 
@@ -477,8 +489,10 @@ fn draw_survey(
                 ui.add_space(16.);
                 ui.strong("Map");
                 for (map, name, about) in MAPS {
-                    ui.selectable_value(&mut survey.map, map, name)
-                        .on_hover_text(about);
+                    let choice = ui.selectable_value(&mut survey.map, map, name);
+                    if choice.on_hover_text(about).changed() {
+                        survey.suit_map();
+                    }
                 }
                 ui.add_space(16.);
                 ui.strong("Basin size");
@@ -508,12 +522,12 @@ fn draw_survey(
                 .on_hover_text("Bodies and cells slow down in water they are not made for, and warm water costs more. Expect far fewer animals.");
                 ui.add_enabled(
                     survey.real_energy,
-                    egui::Checkbox::new(&mut survey.plankton, "Animals need living food (trial)"),
+                    egui::Checkbox::new(&mut survey.plankton, "Animals need living food"),
                 )
-                .on_hover_text("Tiny plankton grows in sunlit water and around vents, and turns the water green. Animals strain it from the water and can no longer live on dissolved food. Expect fewer animals, and a slow start.");
+                .on_hover_text("Tiny plankton grows in sunlit water and around vents, and turns the water green. Animals strain it from the water and can no longer live on dissolved food. Without it, there are more animals early on.");
                 ui.add_enabled(
                     survey.real_energy && survey.plankton && survey.microbes,
-                    egui::Checkbox::new(&mut survey.minerals, "Minerals are not food (trial)"),
+                    egui::Checkbox::new(&mut survey.minerals, "Minerals are not food"),
                 )
                 .on_hover_text("Minerals from the sea floor build living matter but feed nobody. Everything that can be eaten comes from light, vent gas, waste or the dead. Needs heritable microbes.");
                 ui.checkbox(&mut survey.currents, "Heat-driven currents")
@@ -542,12 +556,12 @@ fn draw_survey(
                 .on_hover_text("Cells can evolve from tiny to large. Small ones feed better for their size, and large ones swim faster. Up to three times as many cells, so it runs slower.");
                 ui.add_enabled(
                     survey.microbes && survey.colonies,
-                    egui::Checkbox::new(&mut survey.rooting, "Life starts with cells (trial)"),
+                    egui::Checkbox::new(&mut survey.rooting, "Life starts with cells"),
                 )
                 .on_hover_text("The ocean begins without plants. Colonies that live on light can hold on to rock and grow into them. Colonies that eat become animals.");
                 ui.add_enabled(
                     survey.microbes && survey.colonies,
-                    egui::Checkbox::new(&mut survey.clinging, "Microbes cling to rock (trial)"),
+                    egui::Checkbox::new(&mut survey.clinging, "Microbes cling to rock"),
                 )
                 .on_hover_text("Sticky cells hold on to rock that they touch, and their colony grows there as a mat. Currents no longer carry them.");
                 });
@@ -833,4 +847,90 @@ fn survey_draws_all_sizes_and_layers_without_committing_draft() {
         Settings::default().simulation.seed
     );
     assert_eq!(settings.simulation.world_tiles_width, 120);
+}
+
+/// Presses "Create ocean" on the drawn screen, as a player would.
+#[test]
+fn a_new_ocean_gets_the_rules_that_the_screen_shows() {
+    let create = |mut survey: Survey| {
+        let ctx = egui::Context::default();
+        let mut draft = WorldGenState {
+            seed_str: "4242".into(),
+            ..default()
+        };
+        let (mut settings, mut next) = (Settings::default(), NextState::default());
+        let (mut energy, mut living) = (default(), default());
+        let mut at = egui::Pos2::ZERO;
+        for frame in 0..6 {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: default(),
+            };
+            let events = match frame {
+                3 => vec![egui::Event::PointerMoved(at)],
+                4 => vec![button(true)],
+                5 => vec![button(false)],
+                _ => vec![],
+            };
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 1000.));
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..default()
+            };
+            let output = ctx.run(input, |ctx| {
+                draw_survey(
+                    ctx,
+                    &mut next,
+                    &mut draft,
+                    &mut settings,
+                    &mut survey,
+                    &mut default(),
+                    &mut default(),
+                    &mut energy,
+                    &mut default(),
+                    &mut living,
+                );
+            });
+            for shape in output.shapes {
+                if let egui::Shape::Text(text) = shape.shape
+                    && text.galley.text() == "Create ocean"
+                {
+                    at = text.visual_bounding_rect().center();
+                }
+            }
+        }
+        assert!(matches!(next, NextState::Pending(AppState::InGame)));
+        assert_eq!(settings.simulation.seed, 4242);
+        let sim = settings.simulation;
+        (
+            [sim.plankton, sim.minerals, living.rooting, living.clinging],
+            energy.barred,
+        )
+    };
+    assert_eq!(create(Survey::default()), ([true; 4], 1.0));
+    // Each of the four can still be left out, with what cannot do without it.
+    let without = |change: fn(&mut Survey)| {
+        let mut survey = Survey::default();
+        change(&mut survey);
+        create(survey)
+    };
+    let no_plankton = without(|s| s.plankton = false);
+    assert_eq!(no_plankton, ([false, false, true, true], 0.0));
+    let chambers = without(|s| {
+        s.map = Map::Chambers;
+        s.suit_map();
+    });
+    assert_eq!(chambers, ([false; 4], 0.0));
+    let back = without(|s| {
+        s.map = Map::Chambers;
+        s.suit_map();
+        s.map = Map::FirstSea(Shape::Terraces);
+        s.suit_map();
+    });
+    assert_eq!(back, ([true; 4], 1.0));
+    let no_cells = without(|s| s.microbes = false);
+    assert_eq!(no_cells, ([true, false, false, false], 1.0));
 }

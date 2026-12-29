@@ -734,186 +734,6 @@ pub struct PlantTextures {
 /// Threshold above which food gets multi-node cluster visuals.
 pub const FOOD_CLUSTER_THRESHOLD: f32 = 25.0;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn juvenile_mature_factor_grows_from_floor_to_one() {
-        let mut j = JuvenileState {
-            elapsed: 0.0,
-            period: 10.0,
-        };
-        assert!((j.mature_factor() - JUVENILE_FLOOR).abs() < 1e-5);
-        j.elapsed = 10.0;
-        assert!((j.mature_factor() - 1.0).abs() < 1e-5);
-        j.elapsed = 100.0;
-        assert!(
-            (j.mature_factor() - 1.0).abs() < 1e-5,
-            "mature factor must clamp to 1.0"
-        );
-    }
-
-    #[test]
-    fn juvenile_zero_period_skips_growth() {
-        let j = JuvenileState {
-            elapsed: 0.0,
-            period: 0.0,
-        };
-        assert_eq!(j.mature_factor(), 1.0);
-    }
-
-    #[test]
-    fn juvenile_attacker_does_less_damage() {
-        let baseline = apply_attack_modifiers(10.0, 1.0, 1.0);
-        let juvenile = apply_attack_modifiers(10.0, JUVENILE_FLOOR, 1.0);
-        assert!(juvenile < baseline);
-    }
-
-    #[test]
-    fn juvenile_victim_takes_more_damage() {
-        let baseline = apply_attack_modifiers(10.0, 1.0, 1.0);
-        let to_juvenile = apply_attack_modifiers(10.0, 1.0, JUVENILE_FLOOR);
-        assert!(to_juvenile > baseline);
-    }
-
-    #[test]
-    fn memory_entry_refresh_resets_age() {
-        let mut entry = MemoryEntry::new(
-            Entity::from_bits(1),
-            Vec2::new(10.0, 0.0),
-            0.5,
-            MemoryType::FoodPlant,
-        );
-        entry.age = 10.0;
-        entry.refresh(Vec2::new(20.0, 0.0), 0.9);
-        assert_eq!(entry.age, 0.0);
-        assert_eq!(entry.position, Vec2::new(20.0, 0.0));
-        assert!((entry.priority - 0.9).abs() < 1e-5);
-    }
-
-    #[test]
-    fn memory_expires_after_lifetime() {
-        let mut entry =
-            MemoryEntry::new(Entity::from_bits(1), Vec2::ZERO, 0.5, MemoryType::FoodPlant);
-        entry.age = entry.lifetime - 0.1;
-        assert!(!entry.expired());
-        entry.age = entry.lifetime;
-        assert!(entry.expired());
-    }
-
-    #[test]
-    fn memory_remembers_and_refreshes() {
-        let mut memory = CreatureMemory::new(2);
-        let e1 = Entity::from_bits(1);
-        let e2 = Entity::from_bits(2);
-        memory.remember(MemoryEntry::new(
-            e1,
-            Vec2::new(10.0, 0.0),
-            0.5,
-            MemoryType::FoodPlant,
-        ));
-        memory.remember(MemoryEntry::new(
-            e2,
-            Vec2::new(20.0, 0.0),
-            0.6,
-            MemoryType::FoodPlant,
-        ));
-        assert_eq!(memory.food.len(), 2);
-        memory.remember(MemoryEntry::new(
-            e1,
-            Vec2::new(11.0, 0.0),
-            0.7,
-            MemoryType::FoodPlant,
-        ));
-        assert_eq!(memory.food.len(), 2);
-        let entry = memory.food.iter().find(|e| e.entity == e1).unwrap();
-        assert_eq!(entry.position, Vec2::new(11.0, 0.0));
-        assert!((entry.priority - 0.7).abs() < 1e-5);
-    }
-
-    #[test]
-    fn memory_prunes_lowest_priority_when_full() {
-        let mut memory = CreatureMemory::new(2);
-        let e1 = Entity::from_bits(1);
-        let e2 = Entity::from_bits(2);
-        let e3 = Entity::from_bits(3);
-        memory.remember(MemoryEntry::new(
-            e1,
-            Vec2::new(10.0, 0.0),
-            0.9,
-            MemoryType::FoodPlant,
-        ));
-        memory.remember(MemoryEntry::new(
-            e2,
-            Vec2::new(20.0, 0.0),
-            0.1,
-            MemoryType::FoodPlant,
-        ));
-        // Insert a higher-priority entry; the low-priority one should be evicted.
-        memory.remember(MemoryEntry::new(
-            e3,
-            Vec2::new(30.0, 0.0),
-            0.95,
-            MemoryType::FoodPlant,
-        ));
-        assert_eq!(memory.food.len(), 2);
-        assert!(memory.food.iter().any(|e| e.entity == e1));
-        assert!(memory.food.iter().any(|e| e.entity == e3));
-        assert!(!memory.food.iter().any(|e| e.entity == e2));
-    }
-
-    #[test]
-    fn memory_decay_removes_expired_entries() {
-        let mut memory = CreatureMemory::new(4);
-        let e1 = Entity::from_bits(1);
-        let e2 = Entity::from_bits(2);
-        memory.remember(MemoryEntry::new(e1, Vec2::ZERO, 0.5, MemoryType::FoodPlant));
-        memory.remember(MemoryEntry::new(e2, Vec2::ZERO, 0.5, MemoryType::Predator));
-        // Expire the food memory but leave the predator memory intact.
-        for entry in memory.food.iter_mut() {
-            entry.age = entry.lifetime;
-        }
-        memory.decay(0.0);
-        assert!(memory.food.is_empty());
-        assert_eq!(memory.predators.len(), 1);
-    }
-
-    #[test]
-    fn memory_forget_removes_entity_from_all_categories() {
-        let mut memory = CreatureMemory::new(4);
-        let e1 = Entity::from_bits(1);
-        memory.remember(MemoryEntry::new(e1, Vec2::ZERO, 0.5, MemoryType::FoodPlant));
-        memory.remember(MemoryEntry::new(e1, Vec2::ZERO, 0.5, MemoryType::Mate));
-        memory.remember(MemoryEntry::new(e1, Vec2::ZERO, 0.5, MemoryType::Predator));
-        memory.forget(e1);
-        assert!(memory.food.is_empty());
-        assert!(memory.mates.is_empty());
-        assert!(memory.predators.is_empty());
-    }
-
-    #[test]
-    fn memory_nearest_finds_closest_entry() {
-        let mut memory = CreatureMemory::new(4);
-        let e1 = Entity::from_bits(1);
-        let e2 = Entity::from_bits(2);
-        memory.remember(MemoryEntry::new(
-            e1,
-            Vec2::new(10.0, 0.0),
-            0.5,
-            MemoryType::FoodPlant,
-        ));
-        memory.remember(MemoryEntry::new(
-            e2,
-            Vec2::new(20.0, 0.0),
-            0.5,
-            MemoryType::FoodPlant,
-        ));
-        let nearest = memory.nearest(MemoryType::FoodPlant, Vec2::new(12.0, 0.0));
-        assert_eq!(nearest.unwrap().entity, e1);
-    }
-}
-
 /// Create a FoodCluster component for large food items.
 /// A central body sits at the origin with small nodes around the edge.
 pub fn make_food_cluster(max_energy: f32, base_size: f32) -> FoodCluster {
@@ -1102,5 +922,185 @@ impl CreatureBundle {
             memory: CreatureMemory::default(),
             memory_target: MemoryTarget::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn juvenile_mature_factor_grows_from_floor_to_one() {
+        let mut j = JuvenileState {
+            elapsed: 0.0,
+            period: 10.0,
+        };
+        assert!((j.mature_factor() - JUVENILE_FLOOR).abs() < 1e-5);
+        j.elapsed = 10.0;
+        assert!((j.mature_factor() - 1.0).abs() < 1e-5);
+        j.elapsed = 100.0;
+        assert!(
+            (j.mature_factor() - 1.0).abs() < 1e-5,
+            "mature factor must clamp to 1.0"
+        );
+    }
+
+    #[test]
+    fn juvenile_zero_period_skips_growth() {
+        let j = JuvenileState {
+            elapsed: 0.0,
+            period: 0.0,
+        };
+        assert_eq!(j.mature_factor(), 1.0);
+    }
+
+    #[test]
+    fn juvenile_attacker_does_less_damage() {
+        let baseline = apply_attack_modifiers(10.0, 1.0, 1.0);
+        let juvenile = apply_attack_modifiers(10.0, JUVENILE_FLOOR, 1.0);
+        assert!(juvenile < baseline);
+    }
+
+    #[test]
+    fn juvenile_victim_takes_more_damage() {
+        let baseline = apply_attack_modifiers(10.0, 1.0, 1.0);
+        let to_juvenile = apply_attack_modifiers(10.0, 1.0, JUVENILE_FLOOR);
+        assert!(to_juvenile > baseline);
+    }
+
+    #[test]
+    fn memory_entry_refresh_resets_age() {
+        let mut entry = MemoryEntry::new(
+            Entity::from_bits(1),
+            Vec2::new(10.0, 0.0),
+            0.5,
+            MemoryType::FoodPlant,
+        );
+        entry.age = 10.0;
+        entry.refresh(Vec2::new(20.0, 0.0), 0.9);
+        assert_eq!(entry.age, 0.0);
+        assert_eq!(entry.position, Vec2::new(20.0, 0.0));
+        assert!((entry.priority - 0.9).abs() < 1e-5);
+    }
+
+    #[test]
+    fn memory_expires_after_lifetime() {
+        let mut entry =
+            MemoryEntry::new(Entity::from_bits(1), Vec2::ZERO, 0.5, MemoryType::FoodPlant);
+        entry.age = entry.lifetime - 0.1;
+        assert!(!entry.expired());
+        entry.age = entry.lifetime;
+        assert!(entry.expired());
+    }
+
+    #[test]
+    fn memory_remembers_and_refreshes() {
+        let mut memory = CreatureMemory::new(2);
+        let e1 = Entity::from_bits(1);
+        let e2 = Entity::from_bits(2);
+        memory.remember(MemoryEntry::new(
+            e1,
+            Vec2::new(10.0, 0.0),
+            0.5,
+            MemoryType::FoodPlant,
+        ));
+        memory.remember(MemoryEntry::new(
+            e2,
+            Vec2::new(20.0, 0.0),
+            0.6,
+            MemoryType::FoodPlant,
+        ));
+        assert_eq!(memory.food.len(), 2);
+        memory.remember(MemoryEntry::new(
+            e1,
+            Vec2::new(11.0, 0.0),
+            0.7,
+            MemoryType::FoodPlant,
+        ));
+        assert_eq!(memory.food.len(), 2);
+        let entry = memory.food.iter().find(|e| e.entity == e1).unwrap();
+        assert_eq!(entry.position, Vec2::new(11.0, 0.0));
+        assert!((entry.priority - 0.7).abs() < 1e-5);
+    }
+
+    #[test]
+    fn memory_prunes_lowest_priority_when_full() {
+        let mut memory = CreatureMemory::new(2);
+        let e1 = Entity::from_bits(1);
+        let e2 = Entity::from_bits(2);
+        let e3 = Entity::from_bits(3);
+        memory.remember(MemoryEntry::new(
+            e1,
+            Vec2::new(10.0, 0.0),
+            0.9,
+            MemoryType::FoodPlant,
+        ));
+        memory.remember(MemoryEntry::new(
+            e2,
+            Vec2::new(20.0, 0.0),
+            0.1,
+            MemoryType::FoodPlant,
+        ));
+        // Insert a higher-priority entry; the low-priority one should be evicted.
+        memory.remember(MemoryEntry::new(
+            e3,
+            Vec2::new(30.0, 0.0),
+            0.95,
+            MemoryType::FoodPlant,
+        ));
+        assert_eq!(memory.food.len(), 2);
+        assert!(memory.food.iter().any(|e| e.entity == e1));
+        assert!(memory.food.iter().any(|e| e.entity == e3));
+        assert!(!memory.food.iter().any(|e| e.entity == e2));
+    }
+
+    #[test]
+    fn memory_decay_removes_expired_entries() {
+        let mut memory = CreatureMemory::new(4);
+        let e1 = Entity::from_bits(1);
+        let e2 = Entity::from_bits(2);
+        memory.remember(MemoryEntry::new(e1, Vec2::ZERO, 0.5, MemoryType::FoodPlant));
+        memory.remember(MemoryEntry::new(e2, Vec2::ZERO, 0.5, MemoryType::Predator));
+        // Expire the food memory but leave the predator memory intact.
+        for entry in memory.food.iter_mut() {
+            entry.age = entry.lifetime;
+        }
+        memory.decay(0.0);
+        assert!(memory.food.is_empty());
+        assert_eq!(memory.predators.len(), 1);
+    }
+
+    #[test]
+    fn memory_forget_removes_entity_from_all_categories() {
+        let mut memory = CreatureMemory::new(4);
+        let e1 = Entity::from_bits(1);
+        memory.remember(MemoryEntry::new(e1, Vec2::ZERO, 0.5, MemoryType::FoodPlant));
+        memory.remember(MemoryEntry::new(e1, Vec2::ZERO, 0.5, MemoryType::Mate));
+        memory.remember(MemoryEntry::new(e1, Vec2::ZERO, 0.5, MemoryType::Predator));
+        memory.forget(e1);
+        assert!(memory.food.is_empty());
+        assert!(memory.mates.is_empty());
+        assert!(memory.predators.is_empty());
+    }
+
+    #[test]
+    fn memory_nearest_finds_closest_entry() {
+        let mut memory = CreatureMemory::new(4);
+        let e1 = Entity::from_bits(1);
+        let e2 = Entity::from_bits(2);
+        memory.remember(MemoryEntry::new(
+            e1,
+            Vec2::new(10.0, 0.0),
+            0.5,
+            MemoryType::FoodPlant,
+        ));
+        memory.remember(MemoryEntry::new(
+            e2,
+            Vec2::new(20.0, 0.0),
+            0.5,
+            MemoryType::FoodPlant,
+        ));
+        let nearest = memory.nearest(MemoryType::FoodPlant, Vec2::new(12.0, 0.0));
+        assert_eq!(nearest.unwrap().entity, e1);
     }
 }

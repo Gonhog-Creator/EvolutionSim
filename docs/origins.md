@@ -112,7 +112,7 @@ Cells in a colony may overlap, because only the distance to the mother is set at
 
 ### Cells that hold on to rock
 
-*Microbes cling to rock* sets `LivingMicrobes::clinging`, off by default. In `life_trial`: `CLING=1`.
+*Microbes cling to rock* sets `LivingMicrobes::clinging`, on unless you untick it. In `life_trial`: `CLING=1`.
 
 **Why.** The oldest widely accepted traces of life are [layers that microbes built on the sea floor, 3.43 billion years old](https://www.nhm.ac.uk/discover/news/2022/november/oldest-evidence-life-earth-could-help-discover-ancient-life-mars.html). Our cells only bounced off rock. The hope was also that colonies held in the light would [become plants more often](research/food-chain.md#oceans-that-start-with-cells).
 

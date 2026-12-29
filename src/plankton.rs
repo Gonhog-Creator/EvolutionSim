@@ -90,18 +90,21 @@ impl Plankton {
         self.living[tile][LIGHT] + self.living[tile][GAS]
     }
 
-    /// Take a share of what lives in a tile, but no more than `most`.
-    pub(crate) fn strain(&mut self, tile: usize, share: f32, most: f32) -> f32 {
+    /// Take a share of what lives in a tile, but no more than `most`. Gives what
+    /// was taken, and the same without rounding for the books.
+    pub(crate) fn strain(&mut self, tile: usize, share: f32, most: f32) -> (f32, f64) {
         let here = &mut self.living[tile];
+        let exact = |v: &[f32; 3]| f64::from(v[LIGHT]) + f64::from(v[GAS]);
+        let before = exact(here);
         let all = here[LIGHT] + here[GAS];
         let taken = (all * share.min(1.0)).min(most);
         if taken <= 0.0 {
-            return 0.0;
+            return (0.0, 0.0);
         }
         for k in [LIGHT, GAS] {
             here[k] = (here[k] * (1.0 - taken / all)).max(0.0);
         }
-        all - (here[LIGHT] + here[GAS])
+        (all - (here[LIGHT] + here[GAS]), before - exact(here))
     }
 
     /// All plankton of the ocean, both kinds together.
@@ -402,6 +405,22 @@ mod tests {
     fn totals(grid: &WorldGrid) -> [f64; 2] {
         let living = &grid.plankton.as_ref().unwrap().living;
         [LIGHT, GAS].map(|k| living.iter().map(|v| f64::from(v[k])).sum())
+    }
+
+    #[test]
+    fn grazing_thick_plankton_is_booked_without_rounding() {
+        let mut plankton = Plankton::barren(1);
+        let mut worst = 0.0_f64;
+        for i in 0..1000 {
+            plankton.living[0] = [3.0 + i as f32 * 0.00317, 0.7 + i as f32 * 0.00071, 0.0];
+            let before = plankton.total();
+            let (taken, booked) = plankton.strain(0, 0.013, 1.0);
+            let gone = before - plankton.total();
+            assert!((gone - booked).abs() < 1e-12);
+            worst = worst.max((gone - f64::from(taken)).abs());
+        }
+        // What the animal gets is rounded by more than the books allow.
+        assert!(worst > crate::ledger::TOLERANCE);
     }
 
     #[test]

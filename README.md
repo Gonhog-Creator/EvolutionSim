@@ -6,7 +6,7 @@ Leave a desktop ocean running. Pick a founder, follow its descendants and find o
 
 On Windows, install [Rust](https://rustup.rs), download this repository and double-click `Play EvolutionSim.cmd`. The first start builds the game, which takes several minutes. On other systems run `cargo run --locked --release`.
 
-Choose **New Ocean**. The first sea has a volcano that feeds life on vent gas and shallows where kelp grows in the sun. The ocean starts paused, so press play at the top. Other waters stay shut until your ocean has earned the points to open them. Rules marked *trial* are still being tested and start switched off.
+Choose **New Ocean**. The first sea has a volcano that feeds life on vent gas and sunny shallows. It begins with single cells and no plants. The ocean starts paused, so press play at the top. Other waters stay shut until your ocean has earned the points to open them. Rules marked *trial* are still being tested and start switched off.
 
 ## Inspect the artwork
 

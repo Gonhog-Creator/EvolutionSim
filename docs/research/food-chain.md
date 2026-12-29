@@ -44,7 +44,7 @@ A real sea holds millions of cells for each animal. Drawing each one is out of r
 
 ## Plankton
 
-`WorldGrid::plankton` holds that unseen life as an amount per tile, [one kind on light and one on vent gas](../../src/plankton.rs). It has no genes and does not evolve. In a new ocean *Animals need living food* turns it on and bars animals from dissolved food. Off by default. In `life_trial`: `PLANKTON=1 DISSOLVED=0`.
+`WorldGrid::plankton` holds that unseen life as an amount per tile, [one kind on light and one on vent gas](../../src/plankton.rs). It has no genes and does not evolve. In a new ocean *Animals need living food* turns it on and bars animals from dissolved food. New oceans have it unless you untick it. In `life_trial`: `PLANKTON=1 DISSOLVED=0`.
 
 - **Growth** takes matter from nutrients, at the pace of the smallest cell that ours can evolve into. Vent gas needs oxygen to burn. Light pays the upkeep at 1% of the light at the surface, [the common limit of the sunlit sea](https://www.frontiersin.org/articles/10.3389/fmars.2023.1052307). Full light gives ten times the upkeep, an assumption.
 - **Loss.** It burns its upkeep, and unseen hunters clear more where it is thick. Matter goes back to the nutrients, as its energy came from light or gas.
@@ -79,7 +79,7 @@ Eight oceans of 40 minutes, seeds 2201 to 2208, no dissolved food. From minute 2
 
 ## Oceans that start with cells
 
-*Life starts with cells* in a new ocean sets `LivingMicrobes::rooting`. Off by default. Then no plant is placed. In `life_trial`: `ROOTS=1`.
+*Life starts with cells* in a new ocean sets `LivingMicrobes::rooting`, on unless you untick it. Then no plant is placed. In `life_trial`: `ROOTS=1`.
 
 **Why.** Seaweeds descend from cells that stayed together. The oldest known one, a billion years old, already had [a foot that held it to the ground](https://www.cambridge.org/core/services/aop-cambridge-core/content/view/S0094837300021485) and stood up into the light. Read as a search excerpt.
 
@@ -110,7 +110,7 @@ Eight oceans of 40 minutes, seeds 2201 to 2208, no dissolved food. From minute 2
 
 ## Minerals are not food
 
-Until now one number per tile was both. Plants built with it, and cells lived on it, in full darkness too. It came back out of the ground by itself, so most energy in our ocean came from nowhere. *Minerals are not food* in a new ocean keeps the two apart. Off by default, and only together with plankton and heritable microbes. In `life_trial`: `MINERALS=1`.
+Until now one number per tile was both. Plants built with it, and cells lived on it, in full darkness too. It came back out of the ground by itself, so most energy in our ocean came from nowhere. *Minerals are not food* in a new ocean keeps the two apart. It is ticked from the start, and works only together with plankton and heritable microbes. In `life_trial`: `MINERALS=1`.
 
 **What is real.** Bacteria may channel [up to 50% of what the sea produces](https://academic.oup.com/nsr/article/5/4/481/5053813), as dissolved matter from other life. The part that is easy to eat has [a half-life of hours to days](https://pmc.ncbi.nlm.nih.gov/articles/PMC7400608).
 
@@ -167,3 +167,18 @@ First cells have random genes, and most cannot live where minerals are no food. 
 | Families at minute 40, mean | 6 | 4 | none set | |
 
 It is still quieter than an ocean where minerals feed cells, which [had 59 animals at minute 15](#minerals-are-not-food) on other seeds. One ocean fell to three animals at minute 30 and came back.
+
+## On by default
+
+The owner chose living food, minerals, life that starts with cells and cells that cling to rock as the default for new oceans. All trials above ran on the volcano, so the other maps were tried too. 40 minutes, no newcomers after 20, seeds 2901 to 2904. [Rows](../../experiments/food/new-defaults.csv).
+
+| Animals at minute 40 | 2901 | 2902 | 2903 | 2904 |
+|---|---:|---:|---:|---:|
+| Terraces | 84 | 107 | 40 | 38 |
+| Chimneys | 187 | 13 | 43 | 66 |
+| Chambers | 15 | 0 | 0 | 0 |
+| Chambers, all four off | 97 | 25 | 230 | 196 |
+
+At least 7 of the 8 open seas were expected to keep animals, and all 8 did. The chambers lost theirs in 3 of 4, so choosing that map unticks the four rules. Why was not tested. Each chamber is small and closed, so its few animals may have nowhere to go when food runs short.
+
+**A trial stopped on the way.** Terraces 2903 failed the matter check at minute 18, by 0.0000001 of 928. What an animal strains from thick plankton was booked after rounding. It is now booked exactly, and the same seed runs through. The row above is from that run.

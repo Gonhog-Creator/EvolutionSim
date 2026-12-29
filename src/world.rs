@@ -488,7 +488,7 @@ impl WorldGrid {
                 weight += part;
             }
         }
-        (weight > 1e-3).then(|| sum / weight)
+        (weight > 1e-3).then_some(sum / weight)
     }
 
     /// Loose edible matter of a tile, where dissolved food is split.

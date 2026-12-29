@@ -1234,8 +1234,9 @@ pub fn forage_system(
                     // A gut holds as much plankton as it held dissolved food.
                     if food_here {
                         let share = strained * eat_effort;
-                        let eaten = grid.plankton.as_mut().unwrap().strain(here, share, sip);
-                        meter.add(Plankton, "grazing", -f64::from(eaten));
+                        let plankton = grid.plankton.as_mut().unwrap();
+                        let (eaten, booked) = plankton.strain(here, share, sip);
+                        meter.add(Plankton, "grazing", -booked);
                         let kept = budget.bite(efficiency, true)[1];
                         let (base, gained) =
                             (eaten * TILE_FORAGE_RATE, eaten * TILE_FORAGE_RATE * kept);
