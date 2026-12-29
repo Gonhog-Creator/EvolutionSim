@@ -1,0 +1,225 @@
+rules,seed,minute,animals,families
+"old heat, temperature matters",3601,5,19,14
+"old heat, temperature matters",3601,10,18,14
+"old heat, temperature matters",3601,15,22,10
+"old heat, temperature matters",3601,20,52,4
+"old heat, temperature matters",3602,5,10,10
+"old heat, temperature matters",3602,10,8,8
+"old heat, temperature matters",3602,15,13,12
+"old heat, temperature matters",3602,20,13,11
+"old heat, temperature matters",3603,5,15,13
+"old heat, temperature matters",3603,10,10,8
+"old heat, temperature matters",3603,15,32,22
+"old heat, temperature matters",3603,20,29,13
+"old heat, temperature matters",3604,5,12,10
+"old heat, temperature matters",3604,10,17,13
+"old heat, temperature matters",3604,15,27,19
+"old heat, temperature matters",3604,20,29,11
+"old heat, temperature matters",3605,5,12,9
+"old heat, temperature matters",3605,10,24,16
+"old heat, temperature matters",3605,15,31,10
+"old heat, temperature matters",3605,20,40,4
+"old heat, temperature matters",3606,5,16,15
+"old heat, temperature matters",3606,10,9,8
+"old heat, temperature matters",3606,15,10,6
+"old heat, temperature matters",3606,20,5,4
+"old heat, temperature matters",3607,5,13,10
+"old heat, temperature matters",3607,10,15,11
+"old heat, temperature matters",3607,15,10,7
+"old heat, temperature matters",3607,20,18,7
+"old heat, temperature matters",3608,5,13,10
+"old heat, temperature matters",3608,10,6,6
+"old heat, temperature matters",3608,15,13,8
+"old heat, temperature matters",3608,20,14,10
+"new heat, temperature matters",3601,5,16,12
+"new heat, temperature matters",3601,10,29,18
+"new heat, temperature matters",3601,15,47,19
+"new heat, temperature matters",3601,20,35,9
+"new heat, temperature matters",3601,25,51,4
+"new heat, temperature matters",3601,30,66,3
+"new heat, temperature matters",3601,35,33,4
+"new heat, temperature matters",3601,40,23,8
+"new heat, temperature matters",3601,45,15,5
+"new heat, temperature matters",3601,50,21,5
+"new heat, temperature matters",3601,55,28,10
+"new heat, temperature matters",3601,60,21,6
+"new heat, temperature matters",3602,5,6,6
+"new heat, temperature matters",3602,10,8,7
+"new heat, temperature matters",3602,15,14,13
+"new heat, temperature matters",3602,20,3,3
+"new heat, temperature matters",3602,25,14,3
+"new heat, temperature matters",3602,30,38,3
+"new heat, temperature matters",3602,35,62,5
+"new heat, temperature matters",3602,40,31,3
+"new heat, temperature matters",3602,45,17,2
+"new heat, temperature matters",3602,50,13,2
+"new heat, temperature matters",3602,55,21,3
+"new heat, temperature matters",3602,60,30,1
+"new heat, temperature matters",3603,5,10,9
+"new heat, temperature matters",3603,10,27,12
+"new heat, temperature matters",3603,15,44,16
+"new heat, temperature matters",3603,20,26,13
+"new heat, temperature matters",3603,25,20,17
+"new heat, temperature matters",3603,30,14,11
+"new heat, temperature matters",3603,35,17,12
+"new heat, temperature matters",3603,40,10,8
+"new heat, temperature matters",3603,45,17,8
+"new heat, temperature matters",3603,50,26,11
+"new heat, temperature matters",3603,55,15,5
+"new heat, temperature matters",3603,60,27,3
+"new heat, temperature matters",3604,5,12,12
+"new heat, temperature matters",3604,10,8,7
+"new heat, temperature matters",3604,15,12,10
+"new heat, temperature matters",3604,20,33,6
+"new heat, temperature matters",3604,25,11,4
+"new heat, temperature matters",3604,30,12,9
+"new heat, temperature matters",3604,35,20,5
+"new heat, temperature matters",3604,40,16,3
+"new heat, temperature matters",3604,45,4,1
+"new heat, temperature matters",3604,50,5,3
+"new heat, temperature matters",3604,55,16,4
+"new heat, temperature matters",3604,60,26,2
+"new heat, temperature matters",3605,5,8,7
+"new heat, temperature matters",3605,10,12,8
+"new heat, temperature matters",3605,15,10,8
+"new heat, temperature matters",3605,20,17,6
+"new heat, temperature matters",3605,25,39,7
+"new heat, temperature matters",3605,30,50,5
+"new heat, temperature matters",3605,35,21,4
+"new heat, temperature matters",3605,40,12,4
+"new heat, temperature matters",3605,45,10,5
+"new heat, temperature matters",3605,50,21,3
+"new heat, temperature matters",3605,55,18,5
+"new heat, temperature matters",3605,60,34,6
+"new heat, temperature matters",3606,5,9,9
+"new heat, temperature matters",3606,10,20,18
+"new heat, temperature matters",3606,15,16,16
+"new heat, temperature matters",3606,20,16,14
+"new heat, temperature matters",3606,25,21,18
+"new heat, temperature matters",3606,30,31,17
+"new heat, temperature matters",3606,35,56,21
+"new heat, temperature matters",3606,40,39,26
+"new heat, temperature matters",3606,45,30,18
+"new heat, temperature matters",3606,50,35,16
+"new heat, temperature matters",3606,55,40,11
+"new heat, temperature matters",3606,60,53,16
+"new heat, temperature matters",3607,5,14,13
+"new heat, temperature matters",3607,10,12,9
+"new heat, temperature matters",3607,15,45,11
+"new heat, temperature matters",3607,20,52,12
+"new heat, temperature matters",3607,25,34,13
+"new heat, temperature matters",3607,30,6,4
+"new heat, temperature matters",3607,35,7,6
+"new heat, temperature matters",3607,40,8,8
+"new heat, temperature matters",3607,45,8,6
+"new heat, temperature matters",3607,50,12,8
+"new heat, temperature matters",3607,55,17,9
+"new heat, temperature matters",3607,60,11,6
+"new heat, temperature matters",3608,5,10,9
+"new heat, temperature matters",3608,10,26,17
+"new heat, temperature matters",3608,15,28,16
+"new heat, temperature matters",3608,20,31,11
+"new heat, temperature matters",3608,25,31,8
+"new heat, temperature matters",3608,30,22,10
+"new heat, temperature matters",3608,35,21,10
+"new heat, temperature matters",3608,40,25,12
+"new heat, temperature matters",3608,45,27,13
+"new heat, temperature matters",3608,50,19,11
+"new heat, temperature matters",3608,55,22,10
+"new heat, temperature matters",3608,60,28,10
+"new heat, default",3601,5,85,20
+"new heat, default",3601,10,116,13
+"new heat, default",3601,15,103,6
+"new heat, default",3601,20,100,4
+"new heat, default",3601,25,67,3
+"new heat, default",3601,30,72,3
+"new heat, default",3601,35,95,2
+"new heat, default",3601,40,90,1
+"new heat, default",3601,45,84,1
+"new heat, default",3601,50,78,1
+"new heat, default",3601,55,86,2
+"new heat, default",3601,60,79,1
+"new heat, default",3602,5,52,20
+"new heat, default",3602,10,73,14
+"new heat, default",3602,15,117,9
+"new heat, default",3602,20,181,5
+"new heat, default",3602,25,95,4
+"new heat, default",3602,30,70,4
+"new heat, default",3602,35,69,3
+"new heat, default",3602,40,83,3
+"new heat, default",3602,45,87,3
+"new heat, default",3602,50,96,3
+"new heat, default",3602,55,116,2
+"new heat, default",3602,60,107,2
+"new heat, default",3603,5,65,24
+"new heat, default",3603,10,81,15
+"new heat, default",3603,15,96,14
+"new heat, default",3603,20,47,9
+"new heat, default",3603,25,44,5
+"new heat, default",3603,30,64,8
+"new heat, default",3603,35,69,9
+"new heat, default",3603,40,78,8
+"new heat, default",3603,45,67,6
+"new heat, default",3603,50,67,5
+"new heat, default",3603,55,90,7
+"new heat, default",3603,60,98,2
+"new heat, default",3604,5,42,12
+"new heat, default",3604,10,100,9
+"new heat, default",3604,15,36,3
+"new heat, default",3604,20,31,2
+"new heat, default",3604,25,57,3
+"new heat, default",3604,30,85,4
+"new heat, default",3604,35,100,1
+"new heat, default",3604,40,77,3
+"new heat, default",3604,45,43,1
+"new heat, default",3604,50,47,1
+"new heat, default",3604,55,60,3
+"new heat, default",3604,60,81,3
+"new heat, default",3605,5,51,20
+"new heat, default",3605,10,100,16
+"new heat, default",3605,15,130,9
+"new heat, default",3605,20,87,6
+"new heat, default",3605,25,59,3
+"new heat, default",3605,30,69,5
+"new heat, default",3605,35,122,4
+"new heat, default",3605,40,122,3
+"new heat, default",3605,45,87,4
+"new heat, default",3605,50,97,2
+"new heat, default",3605,55,129,4
+"new heat, default",3605,60,122,2
+"new heat, default",3606,5,39,17
+"new heat, default",3606,10,46,10
+"new heat, default",3606,15,43,5
+"new heat, default",3606,20,25,5
+"new heat, default",3606,25,18,4
+"new heat, default",3606,30,34,7
+"new heat, default",3606,35,45,4
+"new heat, default",3606,40,23,2
+"new heat, default",3606,45,17,2
+"new heat, default",3606,50,29,5
+"new heat, default",3606,55,28,3
+"new heat, default",3606,60,30,4
+"new heat, default",3607,5,58,24
+"new heat, default",3607,10,162,14
+"new heat, default",3607,15,57,6
+"new heat, default",3607,20,22,7
+"new heat, default",3607,25,49,3
+"new heat, default",3607,30,78,4
+"new heat, default",3607,35,87,5
+"new heat, default",3607,40,100,6
+"new heat, default",3607,45,92,5
+"new heat, default",3607,50,98,4
+"new heat, default",3607,55,126,2
+"new heat, default",3607,60,144,2
+"new heat, default",3608,5,53,21
+"new heat, default",3608,10,51,17
+"new heat, default",3608,15,92,6
+"new heat, default",3608,20,160,2
+"new heat, default",3608,25,133,2
+"new heat, default",3608,30,107,2
+"new heat, default",3608,35,110,2
+"new heat, default",3608,40,110,2
+"new heat, default",3608,45,114,1
+"new heat, default",3608,50,120,2
+"new heat, default",3608,55,128,1
+"new heat, default",3608,60,114,3

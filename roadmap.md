@@ -85,7 +85,7 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 **29 December 2026, why one family takes over (FOOD-10).**
 
 - **Found.** [Mostly luck](docs/research/families.md). Oceans hold about 80 animals. With all families equally good, the largest would still hold 60% after an hour. It holds 86%, so some are better too. The expectation of luck alone in 6 of 8 oceans was missed, 5.
-- **Fault found.** Under the default rules, water of the wrong temperature saves upkeep and costs nothing. Animals pay 17% of theirs. *Temperature matters* mends that, but halves the animals and one family still wins. No rule was changed.
+- **Fault found.** Under the default rules, water of the wrong temperature saves upkeep and costs nothing. Animals pay 17% of theirs. *Temperature matters* mends that, but halves the animals and one family still wins. Rock that conducts heat does not make up for it, 22 animals against 85 on new seeds. No rule was changed.
 - **Tool.** `scripts/family_luck.py` tells luck from advantage. `life_trial` prints mothers, birth times and genes.
 - **Speed.** Nothing in the game changed.
 - **Next.** Upkeep without the discount in oceans that stay lively. Showing the branches of a large family. The dip after minute 12.
