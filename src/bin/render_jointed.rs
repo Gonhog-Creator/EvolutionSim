@@ -38,6 +38,13 @@ fn populate(mut commands: Commands) {
             }
         }
     }
+    // FORMS=1 shows first animals shaped by mutation alone.
+    if std::env::var_os("FORMS").is_some() {
+        for genome in &mut genomes {
+            *genome = Genome::from_rng(&mut rng);
+            genome.drift(&mut rng, evolution_sim::genome::FORMING);
+        }
+    }
     // BLOBS=1 shows bodies without muscle, as first animals may have them.
     let blobs = std::env::var_os("BLOBS").is_some();
     if blobs {

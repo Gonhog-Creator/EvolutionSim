@@ -204,6 +204,9 @@ pub struct LivingMicrobes {
     /// as cells do. No ocean in the menu uses this yet.
     #[serde(default)]
     pub swallow: bool,
+    /// First animals have many forms, made by mutation without selection.
+    #[serde(default)]
+    pub forms: bool,
     next_id: u64,
     seed: u64,
     pub arrivals: u64,
@@ -660,6 +663,17 @@ impl BodyGenes {
         Self(Genome::from_rng(&mut rng), PlantGenome::from_rng(&mut rng))
     }
 
+    /// The same, where first animals have many forms. The dice for that are its
+    /// own, so they change nothing else.
+    fn first_of(luck: u64, forms: bool) -> Self {
+        let mut first = Self::first(luck);
+        if forms {
+            let mut rng = ChaCha8Rng::seed_from_u64(luck ^ 0x666f_726d_73);
+            first.0.drift(&mut rng, crate::genome::FORMING);
+        }
+        first
+    }
+
     fn mutated(&self, rng: &mut ChaCha8Rng, jointed: bool) -> Self {
         // As rare as a change in the genes that a cell does use.
         let params = MutationParams {
@@ -859,7 +873,7 @@ pub(crate) fn attach_cells(
         };
         commands.entity(entity).insert(cell_bundle(
             cell,
-            BodyGenes::first(Luck::new(rule.seed, id, 0, BODY).0),
+            BodyGenes::first_of(Luck::new(rule.seed, id, 0, BODY).0, rule.forms),
             pos.0,
             vel.0,
             energy.current,

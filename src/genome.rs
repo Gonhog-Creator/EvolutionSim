@@ -72,6 +72,9 @@ const LINK_LAG: usize = 4;
 /// Chance per birth that one link is copied, and that one is lost. The rate is
 /// an assumption. Equal chances leave the direction to selection.
 const LINK_CHANGE: f32 = 0.03;
+/// Generations of drift before the first animals. Chosen so that a gene has
+/// forgotten where it began and links were copied and lost about nine times.
+pub const FORMING: u32 = 300;
 
 /// One link of the decoded body. Lengths are in links of a middling animal.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -887,6 +890,15 @@ impl Genome {
         }
     }
 
+    /// Many generations of mutation without any selection, for a first animal
+    /// whose shape nobody chose. What mutation alone can make sets how many
+    /// links there are and whether they carry fins or limbs.
+    pub fn drift(&mut self, rng: &mut impl RngExt, generations: u32) {
+        for _ in 0..generations {
+            self.mutate_links(rng, MutationParams::default());
+        }
+    }
+
     /// Change single genes, and now and then copy or lose a whole link. A copy
     /// starts out identical, beside the original, and drifts from there.
     /// Kept out of `mutate` so that worlds without joints draw the same random
@@ -1224,6 +1236,78 @@ mod tests {
     use super::*;
     use rand::SeedableRng;
     use rand::rngs::StdRng;
+
+    /// First animals after drift: their forms are many, and the same luck gives
+    /// the same form.
+    #[test]
+    fn drift_makes_many_forms() {
+        let form = |seed: u64| {
+            let mut rng = StdRng::seed_from_u64(seed);
+            let mut genome = Genome::from_rng(&mut rng);
+            genome.drift(&mut rng, FORMING);
+            genome
+        };
+        assert_eq!(form(3).to_bytes(), form(3).to_bytes());
+        let all: Vec<_> = (0..500).map(|s| form(s).body_links()).collect();
+        let share = |f: &dyn Fn(&Vec<Link>) -> bool| {
+            all.iter().filter(|b| f(b)).count() as f32 / all.len() as f32
+        };
+        let links = |n: std::ops::RangeInclusive<usize>| share(&|b| n.contains(&b.len()));
+        let (limbs, fins) = (
+            share(&|b| b.iter().any(|l| l.limb.is_some())),
+            share(&|b| b.iter().any(|l| l.fin > 0.0)),
+        );
+        println!(
+            "links 1: {:.2}, 2: {:.2}, 3: {:.2}, 4-6: {:.2}, 7-12: {:.2}, more: {:.2}; limbs {limbs:.2}, fins {fins:.2}",
+            links(1..=1),
+            links(2..=2),
+            links(3..=3),
+            links(4..=6),
+            links(7..=12),
+            links(13..=24)
+        );
+        assert!(links(3..=3) < 0.3 && links(1..=2) > 0.1 && links(7..=24) > 0.1);
+        assert!((0.2..0.95).contains(&limbs) && (0.2..0.98).contains(&fins));
+    }
+
+    /// What the number of generations does to first animals.
+    #[test]
+    #[ignore = "measurement"]
+    fn drift_survey() {
+        println!("generations,1,2,3,4-6,7-12,13-23,24,mean,limbs,fins,at an end");
+        for generations in [0, 30, 100, 300, 1000] {
+            let (mut counts, mut sum) = ([0u32; 7], 0);
+            let (mut limbs, mut fins, mut ends, mut genes) = (0, 0, 0, 0);
+            for seed in 0..2000 {
+                let mut rng = StdRng::seed_from_u64(seed);
+                let mut genome = Genome::from_rng(&mut rng);
+                genome.drift(&mut rng, generations);
+                let body = genome.body_links();
+                let n = body.len();
+                let class = [1, 2, 3, 6, 12, 23, 24].iter().position(|m| n <= *m);
+                counts[class.unwrap()] += 1;
+                sum += n;
+                limbs += u32::from(body.iter().any(|l| l.limb.is_some()));
+                fins += u32::from(body.iter().any(|l| l.fin > 0.0));
+                for gene in &genome.links {
+                    // Length, width, stiffness, muscle and fin stop at the ends.
+                    for i in [0, 1, 2, 3, 5] {
+                        genes += 1;
+                        ends += u32::from(gene[i] == 0 || gene[i] == 255);
+                    }
+                }
+            }
+            let share = |n: u32| f64::from(n) / 2000.0;
+            println!(
+                "{generations},{:.3?},{:.1},{:.2},{:.2},{:.3}",
+                counts.map(share),
+                sum as f64 / 2000.0,
+                share(limbs),
+                share(fins),
+                f64::from(ends) / f64::from(genes.max(1))
+            );
+        }
+    }
 
     /// Copying and losing links happens equally often, stays in bounds, and a
     /// copy is identical at first.

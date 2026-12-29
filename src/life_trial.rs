@@ -135,7 +135,7 @@ fn life_trial() {
                         max: energy.max,
                         birth_cost: energy.max * body.0.maternal_investment * 1.25,
                         start: energy.current,
-                        genome: (swim || line.parent == 0).then(|| genome.0.clone()),
+                        genome: Some(genome.0.clone()),
                         cell: (line.parent == 0).then(|| origin(line.root)).flatten(),
                         brain: swim.then(|| brain.clone()),
                         eyes: body.0.eye_count.min(2),
@@ -380,6 +380,23 @@ fn life_trial() {
             l.strength,
             l.born as f64 / 3600.0,
             l.children
+        );
+    }
+    // The form of every animal that lived, and its young.
+    for (id, l) in &lives {
+        let Some(body) = l.genome.as_ref().map(|g| g.body_links()) else {
+            continue;
+        };
+        println!(
+            "form,{seed},{id},{},{},{},{},{:.2},{:.0},{},{}",
+            l.root,
+            l.generation,
+            body.len(),
+            body.iter().filter(|b| b.limb.is_some()).count(),
+            l.born as f64 / 3600.0,
+            l.age,
+            l.children,
+            u8::from(l.alive)
         );
     }
     println!("kin,seed,id,root,parent,born,seconds,alive");
