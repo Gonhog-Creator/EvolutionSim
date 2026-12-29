@@ -131,6 +131,9 @@ const NEAT_SPECIATION_INTERVAL: f32 = 30.0;
 const MICROBE_MAX_POPULATION: usize = 500;
 const INITIAL_PHOTOTROPH_COUNT: usize = 60;
 const INITIAL_CHEMOTROPH_COUNT: usize = 60;
+/// Times as many first cells where minerals are no food. Their genes are random,
+/// and most cannot live there, so a sea needs many for some to fit it.
+const SETTLED_CELLS: usize = 4;
 /// Fraction of tile nutrients a microbe absorbs per second.
 const MICROBE_ABSORB_RATE: f32 = 0.03;
 /// Energy at which a microbe will split into two.
@@ -601,14 +604,16 @@ pub(crate) fn spawn_initial_microbes(
     }
     vent_tiles.extend(vent_fallback_tiles);
 
+    let settled = grid.plankton.as_ref().is_some_and(|p| p.splits);
+    let many = if settled { SETTLED_CELLS } else { 1 };
     let spawn_tiles = phototroph_tiles
         .into_iter()
-        .take(INITIAL_PHOTOTROPH_COUNT)
+        .take(INITIAL_PHOTOTROPH_COUNT * many)
         .map(|tile| (tile, MicrobeType::Photosynthetic))
         .chain(
             vent_tiles
                 .into_iter()
-                .take(INITIAL_CHEMOTROPH_COUNT)
+                .take(INITIAL_CHEMOTROPH_COUNT * many)
                 .map(|tile| (tile, MicrobeType::Nutrient)),
         );
     for ((tx, ty), microbe_type) in spawn_tiles {
@@ -8335,6 +8340,22 @@ pub(crate) mod tests {
             .init_resource::<AnalyticsData>()
             .add_systems(Update, spawn_initial_microbes);
         app
+    }
+
+    #[test]
+    fn a_settled_sea_starts_with_more_cells() {
+        for splits in [false, true] {
+            let mut app = seeding_app(false);
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let mut plankton = crate::plankton::Plankton::barren(grid.width * grid.height);
+            plankton.splits = splits;
+            grid.plankton = Some(plankton);
+            app.update();
+            let mut cells = app.world_mut().query::<&Microbe>();
+            let many = if splits { SETTLED_CELLS } else { 1 };
+            let usual = INITIAL_PHOTOTROPH_COUNT + INITIAL_CHEMOTROPH_COUNT;
+            assert_eq!(cells.iter(app.world()).count(), usual * many);
+        }
     }
 
     #[test]

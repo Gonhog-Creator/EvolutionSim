@@ -82,6 +82,14 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**28 December 2026, a livelier start (FOOD-5).**
+
+- **Why.** Where minerals are no food, oceans were almost empty for ten minutes. First cells have random genes and most of 120 died.
+- **Rule.** Such an ocean [starts with 480 cells](docs/research/food-chain.md#a-start-with-something-to-watch). Others are unchanged.
+- **Result.** More animals early on in 8 of 8 oceans, 13 against 1.5 at minute 5. All alive after 40 minutes.
+- **Speed.** 1.18 ms a tick against 1.07, for more animals.
+- **Next.** The owner decides whether the four trial rules become the default. Then parts of a cell that are only used where their food is, so that life can turn to light.
+
 **28 December 2026, faults from the audit of e9f4def.** Its four points were still open in today's code.
 
 - **Brains** could pass the limit of eight recurrent connections, by switching a dormant one on again, and by splitting one into two, which the audit had not seen. Now a dormant one waits for room, and a split keeps one recurrent half, so the delay stays one tick too.

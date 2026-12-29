@@ -149,3 +149,21 @@ So energy enters by light and vent gas alone, besides what an ocean starts with 
 | Taken up by cells as edible matter | 38% | up to 50% |
 
 **Cost.** None. A tick takes 1.16 ms against 1.57, as there are fewer cells.
+
+### A start with something to watch
+
+First cells have random genes, and most cannot live where minerals are no food. With 120 of them, about half were gone after eight minutes and animals came late. A sea long full of small life has far more to choose from, so such an ocean now starts with 480 cells. It needs no further rule.
+
+**Test.** Eight oceans of 40 minutes, seeds 2801 to 2808, all four trial rules on. Expectations written down first. [Rows](../../experiments/food/lively-start.csv).
+
+| | 480 cells | 120 cells | Expected | Met |
+|---|---:|---:|---|---|
+| More animals over minutes 5, 10 and 15 | 8 of 8 | | 7 of 8 | Yes |
+| Oceans without animals at one of these | 0 | 2 | 0 | Yes |
+| Oceans with animals at minute 40 | 8 | 8 | 8 | Yes |
+| Animals at minute 5, mean | 13 | 1.5 | none set | |
+| Animals at minute 15, mean | 22 | 9 | none set | |
+| Animals at minute 40, mean | 63 | 53 | none set | |
+| Families at minute 40, mean | 6 | 4 | none set | |
+
+It is still quieter than an ocean where minerals feed cells, which [had 59 animals at minute 15](#minerals-are-not-food) on other seeds. One ocean fell to three animals at minute 30 and came back.
