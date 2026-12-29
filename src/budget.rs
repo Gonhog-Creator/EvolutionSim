@@ -126,11 +126,28 @@ pub struct OldRules {
     pub air: bool,
     /// Cells do not feel the temperature that animals feel.
     pub cells: bool,
+    /// Newborns get the genes and brain of any animal of the ocean, but stay in
+    /// the family and at the place of their mother.
+    pub foster: bool,
 }
 
 impl Budget<'_> {
     pub fn real(&self) -> bool {
         self.0.as_ref().is_some_and(|r| r.on)
+    }
+
+    /// For experiments: whose genes the child of this mother gets, among all
+    /// animals alive. The dice are its own.
+    #[cfg(test)]
+    pub fn foster<T: Copy>(&self, mother: u64, births: u64, mut all: Vec<(u64, T)>) -> Option<T> {
+        use rand::{RngExt, SeedableRng};
+        if !self.1.as_ref().is_some_and(|old| old.foster) || all.is_empty() {
+            return None;
+        }
+        all.sort_by_key(|a| a.0);
+        let seed = mother.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ births;
+        let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(seed);
+        Some(all[rng.random_range(0..all.len())].1)
     }
 
     /// Whether animals pay for power that oxygen cannot carry.

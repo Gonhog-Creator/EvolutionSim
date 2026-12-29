@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, water and visuals | `agent/first-forms` | FORM-1, first animals with many different bodies. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
-| Claude, evolution and food web | `agent/clump-mass` | BODY-6, clumps that pay for what they weigh, part of the clump trial. Also in `genome.rs` and `squeeze.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/families` | FAMILY-3, why one family wins, then the smell of carcasses. Also in `genome.rs` and `squeeze.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Codex | none active | | |
 
 ## What the owner wants
@@ -111,6 +111,8 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**29 December 2026, families win by what they inherit (FAMILY-3).** When every newborn gets the genes and brain of a random living animal but keeps its family and place, the largest family holds 28% instead of 85%, no more than luck gives. 17 families last instead of 5, with as many animals. So neither the place nor separate waters is the answer. Seeds 4101 to 4108. **Next:** whether the body or the brain wins, and carcasses that can be smelled, which only eyes find today. [Notes](docs/research/families.md#genes-not-places).
 
 **29 December 2026, there is only one way of life (FAMILY-2).** In the same 32 oceans cells and plankton were 90 to 93% of all food eaten, 86 to 90% of animal time was spent in the sunlit top, and animals that cannot eat small life left 0.10 to 0.28 young against about 1. Three quarters of all carcass flesh rots uneaten. Animals do not swim to food, so only sieving pays. **Next:** repeat the steering test of JOINT-5 under present rules, to see what going to food would earn. [Notes](docs/research/families.md#one-way-of-life).
 

@@ -75,6 +75,24 @@ The rules are chosen with the variables of `testing::generated_ocean`: `FIRST_SE
 - **No trait explains it so far.** In 24 seas where one family held 60% or more, its mean size, metabolism, preferred warmth, length and limbs were compared with those of its rivals. None leaned the same way in all four groups. Winners began early, on average between minute 2 and 9, but early families also had more time to grow, so this comparison says little.
 - **Winners hunt little.** At most 11% of a winner's food was hunted.
 
+## Genes, not places
+
+29 December 2026. Relatives are born near each other, so a family could win through its place. In a control run (`FOSTER=1` in life trials) every newborn gets the genes and brain of a random living animal, with new mutations, but keeps its mother's family and place. Seeds 4101 to 4108, today's animals, founders go on, 40 minutes. [Rows](../../experiments/food/fostered.csv).
+
+| Mean of 8 seas | Own genes | Fostered |
+|---|---|---|
+| Families left | 4.6 | 17.4 |
+| By luck alone | 8.3 | 16.0 |
+| Share of the largest family | 85% | 28% |
+| By luck alone | 51% | 32% |
+| Seas above the middle 95% of luck | 6 of 8 | 0 of 8 |
+| Animals alive | 598 | 616 |
+
+- **Written down before the run.** Less than half of the 34 points above luck left means genes, more means places. Nothing is left.
+- **So families win by what they inherit.** Separate waters would not change that by themselves.
+- **Winners take, they do not add.** Without inheritance there are as many animals.
+- **Not settled.** Genes and brains were swapped together, so either may matter. Fostered newborns also have no second parent.
+
 ## One way of life
 
 The same 32 oceans, from what they printed. Nothing new was run.

@@ -68,6 +68,7 @@ fn life_trial() {
     let old = |name: &str| std::env::var(name).as_deref() == Ok("old");
     app.insert_resource(crate::budget::OldRules {
         air: old("AIR"),
+        foster: std::env::var("FOSTER").as_deref() == Ok("1"),
         // CELLS=old leaves cells without a sense of temperature.
         cells: old("CELLS"),
     });
