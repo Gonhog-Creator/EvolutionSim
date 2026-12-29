@@ -375,12 +375,17 @@ fn follow_mat(
     }
 }
 
+type Place = &'static components::Position;
+type Dead = (Place, &'static components::FoodBud);
+
 fn close_up(
     settings: Res<config::Settings>,
     mut selected: ResMut<creature_inspect::SelectedCreature>,
     animals: Query<(Entity, &components::Position), With<components::Creature>>,
-    dead: Query<(&components::Position, &components::FoodBud), With<carcass::Carcass>>,
-    cells: Query<&components::Position, With<microbes::Cell>>,
+    (dead, cells): (
+        Query<Dead, With<carcass::Carcass>>,
+        Query<Place, With<microbes::Cell>>,
+    ),
     plants: Query<(
         &components::Position,
         &components::PlantSpecies,
