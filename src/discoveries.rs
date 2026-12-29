@@ -162,8 +162,10 @@ impl Discoveries {
                 };
                 let (id, best) = living.max_by(|a, b| near(a.1).total_cmp(&near(b.1)))?;
                 let text = format!(
-                    "Closest is family #{id}: {} living, generation {}",
-                    best.living, best.depth
+                    "Closest is the {} family: {} living, generation {}",
+                    crate::lineage::name(*id),
+                    best.living,
+                    best.depth
                 );
                 Some((near(best), text))
             }
@@ -175,7 +177,11 @@ impl Discoveries {
                     return Some((0., "No lasting family yet".into()));
                 };
                 let share = best.hunted();
-                let text = format!("Best is family #{id} with {:.0}%", share * 100.);
+                let text = format!(
+                    "Best is the {} family with {:.0}%",
+                    crate::lineage::name(*id),
+                    share * 100.
+                );
                 Some(((share / HUNTED).min(1.) as f32, text))
             }
         }
@@ -275,7 +281,12 @@ mod tests {
         let now = shown(&d, &all);
         assert_eq!(now.len(), 2);
         assert_eq!(now[0].0, 0.5);
-        assert!(now[0].1.contains(&format!("#{best}:")), "{now:?}");
+        assert!(
+            now[0]
+                .1
+                .contains(&format!("{} family:", crate::lineage::name(best))),
+            "{now:?}"
+        );
         assert_eq!(now[1].1, "No lasting family yet");
         let root = family(&mut all, MANY, DEEP);
         all.meal(root, 10.0, 0.0, 1.0);

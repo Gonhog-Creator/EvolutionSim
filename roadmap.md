@@ -82,6 +82,15 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**29 December 2026, families with names and an obituary (PLAY-5).**
+
+- **Why.** Nobody grows fond of *#58*. [Players tell stories](docs/research/players.md) about lines they can name.
+- **Rule.** `lineage::name` makes a name from the number of a family. It is stored nowhere and does not touch the randomness of the simulation. The number still shows on pointing at the name. Cell families keep numbers.
+- **Remembered.** A family that had 20 living members, or that was pinned, gets an obituary when it dies out: how long it lasted, how many it had, what it lived on. It names the largest living family from the same line of cells, if there is one. The 12 with the most members stay under *Families*.
+- **State.** `Families::lost` is saved with the families, at most 12 of them.
+- **Speed.** Nothing between deaths. The end of a large family copies one small record.
+- **Not tested by hand.**
+
 **29 December 2026, water settles before life begins (FOOD-8).**
 
 - **Why.** New oceans were nearly empty for a quarter of an hour. Plankton started as thick in the dark as in the light, so the first animals found little to eat.

@@ -121,8 +121,10 @@ pub fn inspector_panel_system(
                     {
                         if line.id != 0 {
                             ui.strong(format!(
-                                "Individual #{} · Family #{} · Gen {}",
-                                line.id, line.root, line.generation
+                                "{} family · Generation {} · #{}",
+                                crate::lineage::name(line.root),
+                                line.generation,
+                                line.id
                             ));
                             if line.parent != 0 {
                                 ui.label(if line.mate == 0 {

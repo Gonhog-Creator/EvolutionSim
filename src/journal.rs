@@ -290,7 +290,10 @@ impl Journal {
         {
             self.entry(
                 t,
-                format!("Pinned family #{id} lost its last living member."),
+                format!(
+                    "Pinned family {} lost its last living member.",
+                    crate::lineage::name(id)
+                ),
                 Some(id),
                 false,
             );

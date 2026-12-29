@@ -160,6 +160,13 @@ fn portrait(ui: &mut egui::Ui, title: &str, genome: &Genome, jointed: bool) {
     });
 }
 
+/// The founder of a family that has died out.
+pub fn founder(ui: &mut egui::Ui, family: &Family) {
+    if let Some(first) = family.first.as_deref().and_then(Genome::from_bytes) {
+        portrait(ui, "Founder", &first, !first.links.is_empty());
+    }
+}
+
 pub fn draw(ui: &mut egui::Ui, root: u64, family: &Family, members: &Members) {
     let Some(first) = family.first.as_deref().and_then(Genome::from_bytes) else {
         return;

@@ -546,7 +546,7 @@ fn journal_entry(
         if let Some(id) = event.root
             && families.active.get(&id).is_none_or(|f| f.living == 0)
         {
-            ui.weak(format!("Family #{id} · extinct"));
+            ui.weak(format!("{} family · extinct", crate::lineage::name(id)));
         }
         if let Some(id) = event.root
             && families.active.get(&id).is_some_and(|f| f.living > 0)
@@ -557,7 +557,7 @@ fn journal_entry(
                 "Pin"
             };
             if ui
-                .small_button(format!("{verb} #{id}"))
+                .small_button(format!("{verb} {}", crate::lineage::name(id)))
                 .on_hover_text("Use Families to follow a living member.")
                 .clicked()
             {
@@ -700,7 +700,8 @@ fn draw_journal(
                 if let Some((id, initial)) = start.pin {
                     let alive = families.active.get(&id).map_or(0, |f| f.living);
                     ui.label(format!(
-                        "Family #{id} at bookmark   ·   {initial} then, {alive} alive now"
+                        "{} family at bookmark   ·   {initial} then, {alive} alive now",
+                        crate::lineage::name(id)
                     ));
                 }
                 let photo = now.photo.saturating_sub(start.photo);
@@ -805,7 +806,12 @@ fn draw_families(
     let mut toggle = None;
     for (place, (&id, family)) in rows.into_iter().enumerate() {
         ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("#{}  ·  {} alive", id, family.living));
+            ui.strong(format!(
+                "{}  ·  {} alive",
+                crate::lineage::name(id),
+                family.living
+            ))
+            .on_hover_text(format!("Family #{id}"));
             if ui
                 .button(if f.pinned == Some(id) { "Unpin" } else { "Pin" })
                 .clicked()
@@ -868,6 +874,32 @@ fn draw_families(
             ui.label(format!("Extinct at {end:.0}s"));
         }
         ui.separator();
+    }
+    if !f.lost.is_empty() {
+        ui.strong("Remembered")
+            .on_hover_text("Families that died out after having 20 living members or being pinned. The 12 with the most members stay.");
+        for (id, family) in f.lost.iter().rev() {
+            ui.label(family.obituary(*id));
+            if let Some((kin, relative)) = f.kin(*id, family) {
+                ui.horizontal_wrapped(|ui| {
+                    let kin_name = crate::lineage::name(kin);
+                    ui.label(format!(
+                        "Its line of cells lives on in the {kin_name} family, {} alive.",
+                        relative.living
+                    ));
+                    if f.pinned != Some(kin) && ui.small_button(format!("Pin {kin_name}")).clicked()
+                    {
+                        toggle = Some(kin);
+                    }
+                });
+            }
+            if family.first.is_some() {
+                egui::CollapsingHeader::new("Its founder")
+                    .id_salt(("lost_founder", id))
+                    .show(ui, |ui| crate::ui::ancestry::founder(ui, family));
+            }
+            ui.separator();
+        }
     }
     if let Some(id) = toggle {
         analytics.families.toggle(id);

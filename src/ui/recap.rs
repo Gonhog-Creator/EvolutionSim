@@ -3,7 +3,7 @@
 use crate::{
     analytics::AnalyticsData,
     creature_inspect::{FollowSelected, SelectedCreature, SelectedFood},
-    lineage::{Families, Lineage},
+    lineage::{Families, Lineage, name},
     state::AppState,
     world::DAY_LENGTH,
 };
@@ -115,12 +115,28 @@ fn story(left: &Left, analytics: &AnalyticsData) -> Option<(String, Vec<Line>)> 
     let families = &analytics.families;
     if let Some((id, before)) = left.family {
         match families.active.get(&id).map_or(0, |f| f.living) {
-            0 => say(
-                format!("Family #{id} died out. It had {before} living."),
-                None,
-            ),
+            0 => match families.lost.iter().find(|f| f.0 == id) {
+                Some((_, family)) => {
+                    say(family.obituary(id), None);
+                    if let Some((kin, family)) = families.kin(id, family) {
+                        let text = format!(
+                            "Its line of cells lives on in the {} family, {} living.",
+                            name(kin),
+                            family.living
+                        );
+                        say(text, Some(kin));
+                    }
+                }
+                None => say(
+                    format!("The {} family died out. It had {before} living.", name(id)),
+                    None,
+                ),
+            },
             living => say(
-                format!("Family #{id} went from {before} to {living} living."),
+                format!(
+                    "The {} family went from {before} to {living} living.",
+                    name(id)
+                ),
                 Some(id),
             ),
         }
@@ -130,7 +146,10 @@ fn story(left: &Left, analytics: &AnalyticsData) -> Option<(String, Vec<Line>)> 
     {
         let new = if id > left.newest { ", a new one," } else { "" };
         say(
-            format!("Family #{id}{new} is the largest now with {living} living."),
+            format!(
+                "The {} family{new} is the largest now with {living} living.",
+                name(id)
+            ),
             Some(id),
         );
     }
@@ -278,10 +297,10 @@ mod tests {
         assert_eq!(
             text,
             [
-                &format!("Family #{} went from 1 to 2 living.", mine.root),
+                &format!("The {} family went from 1 to 2 living.", name(mine.root)),
                 &format!(
-                    "Family #{}, a new one, is the largest now with 6 living.",
-                    new.root
+                    "The {} family, a new one, is the largest now with 6 living.",
+                    name(new.root)
                 ),
                 "Creatures: 3 then, 10 now.",
                 "Achieved: A cell swallowed another.",
@@ -305,7 +324,7 @@ mod tests {
         let (_, lines) = story(&left, &a).unwrap();
         assert_eq!(
             lines[0].text,
-            format!("Family #{} died out. It had 1 living.", mine.root)
+            format!("The {} family died out. It had 1 living.", name(mine.root))
         );
         assert_eq!(lines[0].family, None);
     }

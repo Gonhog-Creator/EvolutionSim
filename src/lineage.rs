@@ -14,6 +14,38 @@ pub struct Lineage {
     pub generation: u32,
 }
 
+/// A family that once had this many living members is remembered when it ends.
+const MEMORABLE: u64 = 20;
+/// Families remembered at most. The one with the fewest members ever goes first.
+const REMEMBERED: usize = 12;
+
+/// The name of a family. It follows from its number alone, so nothing is stored,
+/// and 12000 numbers in a row have different names.
+pub fn name(id: u64) -> String {
+    const FIRST: [&str; 30] = [
+        "Al", "Bel", "Cor", "Dal", "El", "Fen", "Gal", "Hal", "Il", "Jor", "Kel", "Lor", "Mar",
+        "Nel", "Ost", "Pel", "Quil", "Ral", "Sel", "Tal", "Ul", "Vel", "Wen", "Yar", "Zel", "Bren",
+        "Cal", "Dor", "Mir", "Tor",
+    ];
+    const MIDDLE: [&str; 25] = [
+        "ad", "al", "am", "an", "ar", "as", "av", "ed", "el", "em", "en", "er", "es", "ev", "id",
+        "il", "im", "in", "ir", "is", "od", "ol", "om", "on", "or",
+    ];
+    const LAST: [&str; 16] = [
+        "a", "e", "o", "is", "us", "ea", "ia", "on", "en", "ix", "ara", "ine", "ora", "une", "eth",
+        "os",
+    ];
+    const ALL: u64 = (FIRST.len() * MIDDLE.len() * LAST.len()) as u64;
+    // A prime step, so that neighbours do not sound alike.
+    let n = (id % ALL * 7919 % ALL) as usize;
+    let (first, n) = (FIRST[n % FIRST.len()], n / FIRST.len());
+    let (middle, last) = (MIDDLE[n % MIDDLE.len()], LAST[n / MIDDLE.len()]);
+    match id / ALL {
+        0 => format!("{first}{middle}{last}"),
+        again => format!("{first}{middle}{last} {}", again + 1),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Family {
     pub origin: Option<(MicrobeType, Biome)>,
@@ -57,6 +89,25 @@ impl Family {
         let hunted = share(self.prey).min(100 - dead);
         Some([100 - dead - hunted, dead, hunted])
     }
+
+    /// A few words about a family that has died out.
+    pub fn obituary(&self, id: u64) -> String {
+        let ended = self.ended.unwrap_or(self.started);
+        let days = (ended - self.started).max(0.) / crate::world::DAY_LENGTH;
+        let living = match self.diet() {
+            Some([grazed, dead, hunted]) if grazed >= dead.max(hunted) => ", living by grazing",
+            Some([_, dead, hunted]) if dead >= hunted => ", living off the dead",
+            Some(_) => ", living by hunting",
+            None => "",
+        };
+        format!(
+            "The {} family died out after {days:.1} days. It had {} members, {} at its height, and reached generation {}{living}.",
+            name(id),
+            self.total,
+            self.peak,
+            self.depth
+        )
+    }
 }
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +121,9 @@ pub struct Families {
     pub descendants: u64,
     pub extinct: u64,
     pub deepest: u32,
+    /// Families worth remembering that have died out, the latest last.
+    #[serde(default)]
+    pub lost: Vec<(u64, Family)>,
 }
 impl Families {
     fn start(&mut self, origin: Option<(MicrobeType, Biome)>, started: f32) -> Lineage {
@@ -143,11 +197,27 @@ impl Families {
             if f.living == 0 {
                 self.extinct += 1;
                 f.ended = Some(time);
+                if f.peak >= MEMORABLE || self.pinned == Some(line.root) {
+                    self.lost.push((line.root, f.clone()));
+                    if self.lost.len() > REMEMBERED {
+                        let least = (0..REMEMBERED).min_by_key(|i| self.lost[*i].1.total);
+                        self.lost.remove(least.unwrap_or(0));
+                    }
+                }
                 if self.pinned != Some(line.root) {
                     self.active.remove(&line.root);
                 }
             }
         }
+    }
+    /// The largest living family that grew from the same line of cells.
+    pub fn kin(&self, id: u64, family: &Family) -> Option<(u64, &Family)> {
+        let line = family.cell?.0;
+        let living = self.active.iter().filter(|f| *f.0 != id && f.1.living > 0);
+        living
+            .filter(|f| f.1.cell.is_some_and(|c| c.0 == line))
+            .max_by_key(|f| f.1.living)
+            .map(|(id, f)| (*id, f))
     }
     pub fn toggle(&mut self, id: u64) {
         let old = self.pinned.take();
@@ -160,6 +230,45 @@ impl Families {
             self.pinned = Some(id);
         }
     }
+}
+#[test]
+fn names_differ_and_stay() {
+    let all: std::collections::HashSet<_> = (0..24_000).map(name).collect();
+    assert_eq!(all.len(), 24_000);
+    assert_eq!(name(58), name(58));
+}
+#[test]
+fn large_and_pinned_families_are_remembered_with_their_kin() {
+    let mut f = Families::default();
+    let small = f.imported();
+    f.death(small, 1.);
+    assert!(f.lost.is_empty());
+    let founder = f.founder(MicrobeType::Nutrient, Biome::OpenOcean, 120.);
+    let cousin = f.founder(MicrobeType::Nutrient, Biome::OpenOcean, 130.);
+    for line in [founder, cousin] {
+        f.active.get_mut(&line.root).unwrap().cell = Some((7, 1));
+    }
+    let mut all = vec![founder];
+    all.extend((1..MEMORABLE).map(|_| f.child(founder, 0)));
+    f.meal(founder.root, 4., 1., 0.);
+    all.iter().for_each(|line| f.death(*line, 420.));
+    let f: Families = ron::from_str(&ron::to_string(&f).unwrap()).unwrap();
+    let (id, family) = &f.lost[0];
+    assert_eq!((f.lost.len(), *id), (1, founder.root));
+    assert_eq!(f.kin(*id, family).unwrap().0, cousin.root);
+    let told = family.obituary(*id);
+    let rest = "died out after 2.5 days. It had 20 members, 20 at its height, and reached generation 1, living by grazing.";
+    assert_eq!(told, format!("The {} family {rest}", name(founder.root)));
+
+    // The list stays short, and the smallest family goes first.
+    let mut f = f;
+    for _ in 0..REMEMBERED + 3 {
+        let pinned = f.imported();
+        f.toggle(pinned.root);
+        f.death(pinned, 500.);
+    }
+    assert_eq!(f.lost.len(), REMEMBERED);
+    assert_eq!(f.lost[0].0, founder.root);
 }
 #[test]
 fn pin_survives_extinction_and_reload() {

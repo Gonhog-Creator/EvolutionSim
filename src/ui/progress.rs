@@ -23,6 +23,8 @@ struct Seen {
     goals: Vec<String>,
     affordable: bool,
     crashes: u64,
+    /// Remembered families that have died out.
+    lost: Vec<u64>,
 }
 
 pub(super) fn install(app: &mut App) {
@@ -55,11 +57,18 @@ fn news(seen: &mut Seen, analytics: &AnalyticsData, cheapest: Option<u64>) -> Ve
     if crashes > seen.crashes {
         say.push("No creatures remain. New ones can still arise from microbes.".into());
     }
+    let families = &analytics.families;
+    for (id, family) in &families.lost {
+        if !seen.lost.contains(id) {
+            say.push(family.obituary(*id));
+        }
+    }
     *seen = Seen {
         at: Some(now),
         goals,
         affordable,
         crashes,
+        lost: families.lost.iter().map(|f| f.0).collect(),
     };
     if quiet { Vec::new() } else { say }
 }
@@ -137,6 +146,13 @@ mod tests {
         at(&mut a, 4.);
         let said = news(&mut seen, &a, Some(100));
         assert_eq!(said, ["+3 points   A cell swallowed another"]);
+        // The end of a pinned family.
+        let pinned = a.families.imported();
+        a.families.toggle(pinned.root);
+        a.families.death(pinned, 4.);
+        at(&mut a, 5.);
+        let said = news(&mut seen, &a, Some(100));
+        assert!(said.len() == 1 && said[0].contains("died out"), "{said:?}");
         // The same ocean earlier or much later is another save.
         for (step, seconds) in [
             (crate::journal::CellStep::Gas, 1.),
