@@ -6,13 +6,41 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/many-families` | FOOD-10, why one family takes over: measured, no rule changed. Next the upkeep discount and the dip after minute 12. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/first-look` | PLAY-10, what a player sees from afar | `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, evolution and food web | `agent/honest-upkeep` | FOOD-11, animals that live at full upkeep. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, water and visuals | `agent/heat-and-ground`, `agent/live-tank` | HEAT-1, heat through rock, and bodies that rest on the drawn ground. Then the documentary look, layers and graphs | `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
+
+## What the owner wants
+
+Collected on 29 December 2026 from the owner's messages. Decided points stand until the owner changes them. Agents add here only what the owner said.
+
+**The game.** A world you start, leave running and come back to, as interesting to watch as a live fish tank. You should see quickly how it is doing and find the unusual things in it.
+
+**Decided**
+
+- **Laws of nature, not outcomes.** Design the rules and let evolution find the results. Body shapes, limbs and the number of segments are never written into the code, or snakes could not arise.
+- **Real physics and chemistry.** Use measured values and compare with real life, from single cells to the Cambrian. The ecosystem sets the limits, not hard caps. A cap may protect speed only.
+- **Real ancestry.** Cells become colonies, and colonies become plants and animals that inherit their genes. *Life starts with cells* stays on.
+- **No plants before life begins.** Life on light needs the right conditions first. That can guide the player, as checkpoints the simulation reaches by itself.
+- **Bodies are food.** A dead animal is eaten and decays limb by limb, and feeds ground and water.
+- **More animals.** The top speed may drop from 10x to 5x for that. No number is set.
+- **Look.** A deep sea documentary, with the interface to match.
+- **Screens.** Clearer brain and creature views, graphs of the ocean that are easy to find, and one layer at a time as in *Oxygen Not Included*. The camera stays on the map.
+- **Old saves need not load** until the game is polished.
+- **Speed matters in every update,** and reasons and progress go in this file.
+
+**Wished for, not yet planned in detail**
+
+- Behavior that comes from brains, niches and living together: animal with animal, animal with plant, and animals that eat only one species.
+- Magma that heats rock by real diffusion, with some heat leaving into the air. Built on `agent/heat-and-ground`, waiting for a yes.
+
+**Open.** The number of animals, the order of the larger plan, prices of points, and *Temperature matters* as the default.
 
 ## Resume desktop development
 
-**Active task ECO-10C - Explain why original families fail to replace aging adults.** The quiet-minute founding trial is closed and stays off by default. Work locally on `codex/living-ocean-foundations`. Commit reviewed changes locally. Leave pushing to the owner. This section takes priority over the September backlog below.
+**Active task FOOD-11 - Let animals live at full upkeep.** Under the default rules, water of the wrong temperature is a discount, and animals pay about 15% of their upkeep. *Temperature matters* takes it away and leaves a quarter of the animals. [What is known](docs/research/families.md#a-fault-found-on-the-way). Work on `agent/honest-upkeep`. The older task ECO-10C, why original families fail, is set aside. The owner decides on merges and pushes.
+
+**To audit the current state,** read [families](docs/research/families.md), [the food chain](docs/research/food-chain.md) and the newest entries under [progress](#progress-and-reasoning). Numbers of animals mean nothing without `DISSOLVED=0`, which every new ocean has.
 
 **Small-context start.** Read [project rules](AGENTS.md), this section and [the current experiment](docs/ecology.md#microbial-founding-investigation). Check the relevant part of [the living ocean plan](docs/ocean.md) before changing rules. Skip the historical inventory and full logs until needed.
 
