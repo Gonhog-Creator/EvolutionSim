@@ -13,6 +13,7 @@
 //! PREVIEW_CROWD=500 keeps that many animals alive and prints frame times without vsync.
 //! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers, journal or families the right panel.
 //! PREVIEW_PANEL=away tells what happened in the second half of the run.
+//! PREVIEW_PANEL=toggle pauses, opens both panels, closes them, and saves a picture of each step.
 //! PREVIEW_FALL=30 lets a food fall sink into the middle of the view that many seconds before the end.
 //! PREVIEW_WALL=edge outlines the thinnest wall of a shut water, and PREVIEW_WALL=open breaks it.
 //! PREVIEW_BLOOM=1 puts made-up plankton into the water, to judge its colours.
@@ -122,7 +123,10 @@ fn main() {
                 in_state(AppState::InGame).and(|| std::env::var_os("PREVIEW_WALL").is_some()),
             ),
         )
-        .add_systems(Update, (away, food_fall).run_if(in_state(AppState::InGame)))
+        .add_systems(
+            Update,
+            (away, food_fall, toggle.after(run)).run_if(in_state(AppState::InGame)),
+        )
         .add_systems(Update, (keep_crowd, time_frames).run_if(|| crowd() > 0))
         .run();
 }
@@ -301,6 +305,36 @@ fn away(
         recap.come_back(&analytics);
         *step = 2;
     }
+}
+
+/// Open and close the panels in a still ocean, to see what they leave behind.
+fn toggle(
+    (stats, until): (Res<SimStats>, Res<Until>),
+    mut paused: ResMut<Paused>,
+    mut layout: ResMut<ui::layout::UiLayout>,
+    mut commands: Commands,
+    mut frame: Local<u32>,
+) {
+    if std::env::var("PREVIEW_PANEL").as_deref() != Ok("toggle") || stats.elapsed < until.0 - 2.0 {
+        return;
+    }
+    paused.0 = *frame < 330;
+    *frame += 1;
+    let open = (60..180).contains(&*frame);
+    (layout.left_panel_open, layout.right_panel_open) = (open, open);
+    let name = match *frame {
+        50 => "before",
+        170 => "open",
+        182 => "closed",
+        320 => "later",
+        _ => return,
+    };
+    let out = std::env::args().nth(2).unwrap_or_default();
+    commands
+        .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
+        .observe(bevy::render::view::screenshot::save_to_disk(format!(
+            "{out}.{name}.png"
+        )));
 }
 
 /// Hold the camera on the cell with the most others that hold on to rock near it.

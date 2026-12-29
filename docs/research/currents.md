@@ -38,6 +38,45 @@ The solver takes about 0.2 ms every sixth tick on a 120 by 120 basin, and about 
 SEED=42 cargo test --locked --release --lib basin_report -- --ignored --nocapture
 ```
 
+## Heat through rock
+
+Added 29 December 2026 for HEAT-1, on wherever currents are on. Code: [heat.rs](../../src/heat.rs).
+
+| Part | Rule |
+|---|---|
+| Rock | Conducts 1.9 (basalt) to 5.5 (salt) W/(m °C) and holds 2.5 MJ per m³ and °C. Typical handbook values, not looked up again for this. |
+| Magma | Always 1100 °C, about where basalt melts. It stands for heat from below and never runs out. |
+| Rock and water | Water is stirred, so only half a tile of rock slows the heat. |
+| Surface | Loses 40 W for each m² and °C to air of 12 °C. This follows the day, which runs 720 times as fast as a real one. The 40 W and the 12 °C are assumptions. |
+| Rock and air | Nothing. |
+
+Water and rock run at real speed, because currents do. Heat then takes about an hour through three tiles, so rock starts settled.
+
+Four hours of the default sea, seed 42, water and heat only, before the choice of air:
+
+| Air | Share lost at the surface each second | Sea after 1 h | After 4 h | Coldest to warmest (5 to 95%) |
+|---:|---:|---:|---:|---|
+| 20 °C | 0.01 | 18.9 | 26.1 | 20 to 32 |
+| 20 °C | 0.126 | 18.6 | 23.6 | 20 to 28 |
+| 12 °C | 0.03 | 15.6 | 17.0 | 12 to 22 |
+| **12 °C** | **0.126** | 15.2 | 16.0 | 12 to 20 |
+| 8 °C | 0.126 | 12.6 | 12.0 | 8 to 16 |
+
+The old rule kept 15.3 °C. Its fastest hundredth of rising water slowed from 2.1 to 1.9 world units a second within half an hour. The chosen one gives 4.8 after one hour and 5.2 after four.
+
+**Life.** Six new oceans of 20 minutes, seeds 5401 to 5406, all rules of a new ocean. Mean animals over minutes 11 to 20:
+
+| | Old heat | Heat through rock |
+|---|---:|---:|
+| Default rules | 124 | 126 |
+| Temperature matters (`WARMTH=1`) | 1.2 | 68 |
+
+No bar was set beforehand. In the second row all six seeds rose.
+
+```sh
+SEED=42 MINUTES=30 cargo test --locked --release --lib heat_report -- --ignored --nocapture
+```
+
 ## Tides
 
 Added 26 December 2026 for FLOW-2. Tick "Tides" under "Heat-driven currents" on the New ocean screen. Off by default.

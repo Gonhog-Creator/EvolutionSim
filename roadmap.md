@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/honest-upkeep` | FOOD-11, animals that live at full upkeep. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/heat-and-ground`, `agent/live-tank` | HEAT-1, heat through rock, and bodies that rest on the drawn ground. Then the documentary look, layers and graphs | `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/heat-and-ground` | HEAT-1, heat through rock. Then contact with the drawn seabed and samples of a new look | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## What the owner wants
@@ -109,6 +109,16 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**29 December 2026, magma heats the rock and the rock heats the sea (HEAT-1).**
+
+- **Why.** The owner saw that vents hardly stir the water. The heat step skipped rock, so magma warmed nothing, and rock around the sea held the water at the temperature it started with.
+- **Rule.** `heat.rs`, in oceans with currents. Magma stays at 1100 °C, each kind of rock conducts at its real pace, and what one tile loses its neighbour gains. The open surface gives heat to air of 12 °C. [Numbers and sources](docs/research/currents.md#heat-through-rock).
+- **Start.** Heat needs about an hour through three tiles of rock, so a new ocean starts with rock already settled between magma and water.
+- **Air.** Air of 20 °C, or a surface as slow as for gases, let the sea warm to 24 to 26 °C in four hours. With 12 °C and the pace of the day it stays at 15 to 16 °C.
+- **Result.** The fastest hundredth of the rising water goes from 1.9 to about 5 world units a second. No measured difference in animal numbers under the default rules.
+- **Where temperature matters** (`WARMTH=1`) an ocean keeps 68 animals instead of 1, in six of six seeds. So the old heat step was a large part of why that rule emptied oceans.
+- **Speed.** About 0.02 ms a tick more.
 
 **29 December 2026, why one family takes over (FOOD-10).**
 

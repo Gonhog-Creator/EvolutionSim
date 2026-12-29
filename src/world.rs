@@ -880,7 +880,26 @@ impl WorldGrid {
             for (x, n) in next.iter_mut().enumerate() {
                 let i = y * w + x;
 
+                // Heat that comes in through rock and through the open surface.
+                let taken = if flow.is_some() {
+                    let own = &tiles[i];
+                    let from = |j: usize| {
+                        crate::heat::crossing(own.kind, tiles[j].kind)
+                            * (tiles[j].temperature - own.temperature)
+                    };
+                    let sides = if x > 0 { from(i - 1) } else { 0.0 }
+                        + if x + 1 < w { from(i + 1) } else { 0.0 };
+                    let ends = if y > 0 { from(i - w) } else { 0.0 }
+                        + if y + 1 < h { from(i + w) } else { 0.0 };
+                    sides + ends
+                } else {
+                    0.0
+                };
                 if tiles[i].terrain_flags & flags::OBSTACLE != 0 {
+                    if flow.is_some() {
+                        n.temperature = crate::heat::held(n.kind)
+                            .unwrap_or(n.temperature + dt * crate::heat::in_rock(taken));
+                    }
                     continue;
                 }
 
@@ -895,8 +914,14 @@ impl WorldGrid {
                     } else {
                         &tiles[j]
                     };
+                    // With currents, heat crosses rock and the surface above.
+                    let warmth = if flow.is_some() && !tiles[j].kind.is_water() {
+                        &tiles[i]
+                    } else {
+                        &tiles[j]
+                    };
                     (
-                        tiles[j].temperature,
+                        warmth.temperature,
                         held.oxygen,
                         held.co2,
                         held.h2s,
@@ -970,7 +995,8 @@ impl WorldGrid {
                     ]
                 };
 
-                let mut new_temp = tt + dt * (d_temp * lap_t + tiles[i].heat_source - adv_t);
+                let mut new_temp =
+                    tt + dt * (d_temp * lap_t + taken + tiles[i].heat_source - adv_t);
                 let sat = do_saturation(new_temp).max(0.001);
                 let new_o2 = (to + dt * (D_O2 * lap_o - adv_o)).clamp(0.0, sat * 1.2);
                 let new_co2 = (tc + dt * (D_CO2 * lap_c - adv_c)).clamp(0.0, 5.0);
@@ -1043,6 +1069,10 @@ impl WorldGrid {
 
                 {
                     n.temperature = new_temp;
+                    if flow.is_some() && !n.kind.is_water() {
+                        n.temperature = crate::heat::held(n.kind)
+                            .unwrap_or(tt + dt * crate::heat::in_rock(taken));
+                    }
                     n.oxygen = new_o2;
                     n.co2 = new_co2;
                     n.h2s = new_h2s;

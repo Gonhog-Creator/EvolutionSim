@@ -328,6 +328,9 @@ const STRIDE: f32 = 5.0;
 /// plankton gathers where there is light or gas. Without this it starts as thick
 /// in the dark as in the light, and the first animals find little to eat.
 pub(crate) fn settle(grid: &mut WorldGrid, currents: &mut Currents, real: bool, seconds: f32) {
+    if currents.enabled {
+        crate::heat::settle_rock(grid);
+    }
     settle_by(grid, currents, real, seconds, STRIDE);
 }
 
