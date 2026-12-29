@@ -173,4 +173,4 @@ A counted run was planned and not made, since this answers its question. In the 
 
 ## Weight, not length
 
-The runs above priced clumps as if their length were a weight, which made small ones far too dear. They also contain a fault that let limbs push a body along walls for free. Both are mended ([BODY-6 and SWIM-FIX](../../roadmap.md)). With weight, the same eight oceans hold 622 clumps instead of 262. Muscle given to founders still brings no clear gain, 0.81 against 0.78 young for each animal born, so the conclusion above stands.
+The runs above priced clumps as if their length were a weight, which made small ones far too dear. They also contain a fault that let limbs push a body along walls for free. Both are mended ([BODY-6 and SWIM-FIX](../../roadmap.md)). With weight, the same eight oceans hold 622 clumps instead of 262 after 40 minutes. On eight new oceans the gain did not last: an hour after the last founder, clumps lived in 6 of 8 oceans instead of 4, and half of them in a single one. Muscle given to founders still brings no clear gain, 0.81 against 0.78 young for each animal born, so the conclusion above stands.

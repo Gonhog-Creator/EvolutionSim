@@ -125,7 +125,13 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Fault.** The size gene sets how wide a body is, but upkeep, tissue and reserve treated it as a weight. So an animal of size 0.5 paid 0.59 of the upkeep of size 1, where Kleiber's law gives 0.21, and 0.59 of its tissue, where volume gives 0.13. The agent for water and visuals found this.
 - **Eating had the same fault.** Mouths never got smaller than 5 units, and the gut ignored size. Cheaper bodies alone would have let tiny animals eat like large ones for almost nothing.
 - **Rule.** Animals that began as clumps now pay upkeep as length to the 2.25, tissue and reserve as length to the 3, and take in food in step with upkeep. It is part of *Animals start as clumps of cells*, without a switch of its own. All other animals pay as before, and two oceans of 8 minutes with them are identical.
-- **Result.** Seeds 3711 to 3718, 40 minutes, no new founders after 15: 622 clumps alive instead of 262, and the emptiest ocean holds 32 instead of 2. [All rows](experiments/food/clump-weight.csv). These seeds were used to choose the rule. A run on new ones is still to come.
+- **Result.** Seeds 3711 to 3718, 40 minutes, no new founders after 15: 622 clumps alive instead of 262, and the emptiest ocean holds 32 instead of 2. [All rows](experiments/food/clump-weight.csv). These seeds were used to choose the rule.
+- **On new oceans, one of four goals was met.** Seeds 4001 to 4008, 120 minutes, no new founders after 60, goals written down before. [All rows](experiments/food/clump-weight-new-seeds.csv).
+  - Clumps alive at the end in all 8 oceans: **missed**, 6 of 8. Without the rule 4 of 8.
+  - At least 1.5 times as many animals: met, 382 against 190. But 195 of them live in one ocean, and without that ocean there is no gain (187 against 190).
+  - More animals in at least 6 of 8 oceans: **missed**, 5 of 8.
+  - Muscle in use in at least 4 of 8 oceans: **missed**, in none.
+- **What it means.** While founders still came, at 60 minutes, every ocean held more clumps with the rule, 710 against 383. Once they stopped, both kinds lost about half in an hour. So the rule makes clumps cheaper, and does not make them able to last. It stays because it is right by geometry and Kleiber's law, not because it solved this. No ocean came near the cap of 500.
 - **Muscle** is no advantage yet. Founders given some left 0.81 young for each animal born, plain ones 0.78, and nobody was killed.
 - **Assumed.** Food intake grows like upkeep. Brains and eyes cost the same at any size, which weighs more on small animals. Lifetimes do not depend on size either, though small animals live shorter in reality.
 
