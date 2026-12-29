@@ -116,7 +116,10 @@ pub fn onboarding_system(
             );
             ui.add_space(10.0);
             for (title, desc) in [
-                ("Camera", "Drag to pan, scroll to zoom. WASD also pans."),
+                (
+                    "Camera",
+                    "Drag to pan, scroll to zoom. WASD also pans. H goes to where most life is.",
+                ),
                 ("Speed", "Tab cycles 1× / 3× / 10×. Shift+Tab reverses."),
                 (
                     "Inspect",

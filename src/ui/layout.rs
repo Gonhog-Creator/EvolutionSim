@@ -167,7 +167,7 @@ pub fn layout_shell_system(
             if icons::button(ui, Icon::Help, "Help   F1", "Help", false).clicked() {
                 help.help_open = true;
             }
-            ui.weak("WASD pan    Scroll zoom    F follow");
+            ui.weak("WASD pan    Scroll zoom    F follow    H find life");
         });
     });
 }

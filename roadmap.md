@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/new-defaults` | FOOD-6, four rules on by default, also in `menu.rs`. Then families that die out. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/living-mats`, `agent/goals-seen`, `agent/then-and-now`, `agent/while-away` | LOOK, mats of cells on rock. PLAY-1, points and goals the player can see | `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/newer-rust`, `agent/opening-view` | CI style rules. PLAY-4, an ocean opens where life is | `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -81,6 +81,14 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**28 December 2026, an ocean opens where life is (PLAY-4).**
+
+- **Why.** With the new defaults an ocean starts with cells and no plants. The camera stood in the middle of the map, too far out to see a cell, so the ocean looked empty.
+- **Rule.** `ui/find_life.rs` counts life in squares of 100 units and opens at scale 0.5 on the view that holds the most. An animal counts as three cells. The key H goes there at any time and stops following an animal.
+- **Speed.** It counts once when an ocean opens and once a key press, never in between. It moves only the camera.
+- **Seen.** In seed 42 on the first map the game opens on the top of the volcano, with cells and the first mats.
+- **Not tested by hand.** H was not pressed in a running game. A saved ocean opens the same way, as saves hold no camera.
 
 **28 December 2026, four rules on by default (FOOD-6).**
 

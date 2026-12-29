@@ -39,6 +39,11 @@ impl Default for Keymap {
                     key_label: "Scroll / + / −",
                 },
                 Binding {
+                    action: "Go to where most life is",
+                    key: KeyCode::KeyH,
+                    key_label: "H",
+                },
+                Binding {
                     action: "Watch mode",
                     key: KeyCode::F2,
                     key_label: "F2",

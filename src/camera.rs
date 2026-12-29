@@ -27,7 +27,7 @@ pub struct CameraDragState {
 
 /// Part of the window that no panel covers, from 0 to 1 across and down.
 #[derive(Resource, Clone, Copy, PartialEq, Debug)]
-struct ClearView(Rect);
+pub(crate) struct ClearView(pub(crate) Rect);
 
 impl Default for ClearView {
     fn default() -> Self {
@@ -246,6 +246,12 @@ fn on_map(at: Vec2, world: Vec2, window: Vec2, clear: Rect, scale: f32) -> Vec2 
     let (low, high) = (-world * 0.5 - near, world * 0.5 - far);
     let middle = (low + high) * 0.5;
     at.clamp(low.min(middle), high.max(middle))
+}
+
+/// Where the camera stands to have a point in the middle of the clear part.
+pub(crate) fn look_at(point: Vec2, window: Vec2, clear: Rect, scale: f32) -> Vec2 {
+    let middle = clear.center();
+    point - Vec2::new(middle.x - 0.5, 0.5 - middle.y) * window * scale
 }
 
 fn keep_camera_on_map(
