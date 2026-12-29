@@ -12,6 +12,7 @@
 //! PREVIEW_CARCASS=0.5 follows the dead body with nearest that share of its flesh left.
 //! PREVIEW_CROWD=500 keeps that many animals alive and prints frame times without vsync.
 //! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers, journal or families the right panel.
+//! PREVIEW_PANEL=away tells what happened in the second half of the run.
 //! PREVIEW_WALL=edge outlines the thinnest wall of a shut water, and PREVIEW_WALL=open breaks it.
 //! PREVIEW_BLOOM=1 puts made-up plankton into the water, to judge its colours.
 //! PREVIEW_ROOTS=1 starts without plants, which then grow out of colonies.
@@ -116,6 +117,7 @@ fn main() {
                 in_state(AppState::InGame).and(|| std::env::var_os("PREVIEW_WALL").is_some()),
             ),
         )
+        .add_systems(Update, away.run_if(in_state(AppState::InGame)))
         .add_systems(Update, (keep_crowd, time_frames).run_if(|| crowd() > 0))
         .run();
 }
@@ -238,6 +240,26 @@ struct Until(f32);
 fn ready(until: Res<Until>, stats: Res<SimStats>, timed: Res<Timed>) -> bool {
     // A slow run must still report, or only the fast ones would be seen.
     stats.elapsed >= until.0 && (timed.0 || crowd() == 0)
+}
+
+/// Leave the ocean halfway and come back just before the picture.
+fn away(
+    until: Res<Until>,
+    stats: Res<SimStats>,
+    analytics: Res<analytics::AnalyticsData>,
+    mut recap: ResMut<ui::recap::Recap>,
+    mut step: Local<u8>,
+) {
+    if std::env::var("PREVIEW_PANEL").as_deref() != Ok("away") {
+        return;
+    }
+    if *step == 0 && stats.elapsed >= until.0 * 0.5 {
+        recap.leave(&analytics);
+        *step = 1;
+    } else if *step == 1 && stats.elapsed >= until.0 - 5.0 {
+        recap.come_back(&analytics);
+        *step = 2;
+    }
 }
 
 /// Hold the camera on the cell with the most others that hold on to rock near it.

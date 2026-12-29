@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/minerals`, `agent/audit-fixes` | FOOD-4, minerals and edible matter apart. The brain and Swimmer Lab faults from the audit. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/living-mats`, `agent/goals-seen`, `agent/then-and-now` | LOOK, mats of cells on rock. PLAY-1, points and goals the player can see | `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/living-mats`, `agent/goals-seen`, `agent/then-and-now`, `agent/while-away` | LOOK, mats of cells on rock. PLAY-1, points and goals the player can see | `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -82,6 +82,17 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**28 December 2026, while you were away (PLAY-3).**
+
+- **Why.** An ocean is made to be left running, but a returning player had to work out alone what had changed. [A study of 66 idle games](docs/research/players.md) names that effort.
+- **Rule.** After ten real seconds without input `ui/recap.rs` remembers the ocean. If the next input comes after two minutes or more and at least one day went by, a window tells the story: the pinned or largest family then and now, a new largest family, creatures, up to three achievements, points. *See it* follows the youngest generation of a family.
+- **Limits.** Nothing is saved, so closing the game forgets the absence. Loading an earlier save tells nothing.
+- **Not tested by hand.** The window was judged in a picture. Leaving and returning with a real mouse was not tried.
+
+```sh
+PREVIEW_FIRST_SEA=1 PREVIEW_JOINTED=1 PREVIEW_ENERGY=1 PREVIEW_MICROBES=1 PREVIEW_COLONIES=1 PREVIEW_CURRENTS=1 PREVIEW_PANEL=away cargo run --locked --release --bin render_game -- 1200 away.png
+```
+
 **28 December 2026, a family then and now (PLAY-2).**
 
 - **Why.** Players of similar games [often see no evolution at all](docs/research/players.md). Ours happens, but only charts of all animals together showed it.
@@ -90,7 +101,6 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **State.** `Family::first` holds the founder's genes, 128 bytes and 14 more for each body link, and is saved with the family. The interface records it outside the simulation steps. Families from older saves show no comparison.
 - **Seen.** Pictures of two runs of seed 42: no clear change after 8 generations, and preferred warmth from 19 to 40 °C after 13, in a family of 116.
 - **Not tested by hand.**
-- **Next (PLAY-3).** A recap for a player who was away.
 
 **28 December 2026, points and goals the player can see (PLAY-1).**
 
