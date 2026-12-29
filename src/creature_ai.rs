@@ -53,8 +53,8 @@ impl SensorArray {
 /// Dissolved food ahead of the mouth against behind it, and on its left
 /// against its right. Only animals with a jointed body smell in stereo. The
 /// slots were reserved for eye motion and are zero in every other animal.
-const SCENT_AHEAD: usize = 19;
-const SCENT_LEFT: usize = 24;
+pub(crate) const SCENT_AHEAD: usize = 19;
+pub(crate) const SCENT_LEFT: usize = 24;
 /// Difference between two places, as a share of their mean, that gives half
 /// of the strongest response. An assumption: it only has to be small, because
 /// noses compare concentrations by ratio and adapt to the level around them.
