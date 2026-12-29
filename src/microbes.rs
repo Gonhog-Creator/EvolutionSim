@@ -36,14 +36,15 @@ use crate::{
         Pool::{self, Microbial, Nutrient},
     },
     sim::pulse_rank,
-    state::SimStats,
+    state::{SimStats, SystemTimings},
     world::{LightGrid, Tile, WorldGrid},
 };
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::sync::LazyLock;
 
 /// Shared with the simple microbes: living cells stop dividing at this count.
 pub const CELL_CAP: usize = 500;
@@ -90,6 +91,8 @@ const SHARE_RATE: f32 = 0.2;
 const TAKE_HOLD: f32 = 0.2;
 /// How near rock has to be to touch it: the radius of a cell as drawn.
 const TOUCH: f32 = 1.5;
+/// Width of a cell of `MIDDLE` energy as drawn.
+const LOOKS: f32 = 2.0 * TOUCH;
 /// World units between a daughter and its mother.
 const SPACING: f32 = 3.0;
 /// Share of a swallowed cell that becomes the eater. Plankton models have used
@@ -112,6 +115,10 @@ const MIDDLE: f32 = 30.0;
 /// over it. 400 times the volume is 7 times the width. Real cells differ more.
 pub(crate) const SMALLEST: f32 = 5.0;
 const SPAN: f32 = 400.0;
+/// Energy at which a cell splits, for each value of the gene. Every cell asks
+/// every tick.
+static SPLIT_SIZES: LazyLock<[f32; 256]> =
+    LazyLock::new(|| std::array::from_fn(|gene| SMALLEST * SPAN.powf(gene as f32 / 255.0)));
 /// How upkeep, digestion and motor power grow with volume. What plankton eat
 /// for their volume falls as volume to the -0.23 (Hansen et al. 1997).
 const POWER: f32 = 0.77;
@@ -756,7 +763,7 @@ pub(crate) fn cell_bundle(
         Sprite {
             image,
             color: cell.genes.color(),
-            custom_size: Some(Vec2::splat(3.0)),
+            custom_size: Some(Vec2::splat(LOOKS)),
             ..default()
         },
         Transform::from_translation(pos.extend(0.5)),
@@ -908,9 +915,14 @@ pub(crate) fn living_microbe_system(
     mut crowd: Local<HashMap<(usize, usize), u32>>,
     mut ready: Local<Vec<(u64, Entity)>>,
     mut bodies: Local<HashMap<u64, Body>>,
-    (mut asleep, budget): (Query<&mut BodyGenes>, crate::budget::Budget),
+    (mut asleep, budget, mut timings): (
+        Query<&mut BodyGenes>,
+        crate::budget::Budget,
+        Option<ResMut<SystemTimings>>,
+    ),
     jointed: Option<Res<crate::jointed::JointedWorld>>,
 ) {
+    let began = std::time::Instant::now();
     let jointed = jointed.is_some_and(|j| j.0);
     let feels = budget.cell_warmth();
     let Some(mut rule) = rule.filter(|r| r.enabled) else {
@@ -942,12 +954,18 @@ pub(crate) fn living_microbe_system(
     }
     ready.clear();
     let mut living = 0;
-    for (entity, mut cell, mut pos, mut vel, mut energy, _, _) in &mut cells {
+    for (entity, mut cell, mut pos, mut vel, mut energy, _, mut sprite) in &mut cells {
         let mut build = rule.expressed(&cell);
         let bulk = Bulk::new(energy.current, rule.sizes);
         if rule.sizes {
-            build.divide = SMALLEST * SPAN.powf(f32::from(cell.genes.divide) / 255.0);
+            build.divide = SPLIT_SIZES[usize::from(cell.genes.divide)];
             energy.max = MAX_ENERGY.max(build.divide * 1.1);
+            let width = LOOKS * bulk.wide;
+            let drawn = sprite.custom_size.map_or(0.0, |s| s.x);
+            // Redrawn only when the eye could tell.
+            if (width - drawn).abs() > 0.05 * width {
+                sprite.custom_size = Some(Vec2::splat(width));
+            }
         }
         let mut luck = Luck::new(rule.seed, cell.id, cell.age, STEP);
         cell.age += 1;
@@ -961,7 +979,7 @@ pub(crate) fn living_microbe_system(
         // Everything a cell does slows in water it is not made for, and its
         // upkeep follows the warmth, as in animals.
         let mut upkeep = UPKEEP * bulk.power;
-        if let Some(genes) = asleep.get(entity).ok().filter(|_| feels) {
+        if feels && let Ok(genes) = asleep.get(entity) {
             let liking = genes.0.thermal_pref();
             let vigor = crate::budget::vigor(tile.temperature, liking);
             upkeep *= crate::budget::warmth(tile.temperature, liking);
@@ -1201,6 +1219,9 @@ pub(crate) fn living_microbe_system(
         rule.divisions += 1;
         stats.biogenesis += 1;
     }
+    if let Some(timings) = &mut timings {
+        timings.record("cells", began.elapsed());
+    }
 }
 
 /// One cell as others meet it.
@@ -1212,6 +1233,9 @@ pub(crate) struct Meeting {
     pos: Vec2,
     energy: f32,
     colony: u64,
+    genes: Genes,
+    mouth: f32,
+    busy: bool,
     eaten: bool,
 }
 
@@ -1241,7 +1265,9 @@ pub(crate) fn engulf_system(
     mut line: Local<Vec<Meeting>>,
     mut whole: Local<HashMap<u64, f32>>,
     mut hungry: Local<Vec<usize>>,
+    mut timings: Option<ResMut<SystemTimings>>,
 ) {
+    let began = std::time::Instant::now();
     let Some(mut rule) = rule.filter(|r| r.engulfing) else {
         return;
     };
@@ -1262,17 +1288,16 @@ pub(crate) fn engulf_system(
             pos: pos.0,
             energy: energy.current,
             colony: cell.colony,
+            genes: cell.genes,
+            mouth: rule.expressed(&cell).mouth,
+            busy: cell.busy > 0.0,
             eaten: false,
         });
     }
     // Sorted from left to right, so that a cell only looks at its neighbors.
     line.sort_unstable_by(|a, b| a.x.total_cmp(&b.x).then(a.id.cmp(&b.id)));
     hungry.clear();
-    hungry.extend((0..line.len()).filter(|&i| {
-        cells
-            .get(line[i].entity)
-            .is_ok_and(|(_, cell, ..)| cell.busy == 0.0 && rule.expressed(cell).mouth > 0.0)
-    }));
+    hungry.extend((0..line.len()).filter(|&i| !line[i].busy && line[i].mouth > 0.0));
     // The biggest go first, and may take a smaller one that is hungry too.
     hungry.sort_unstable_by(|&a, &b| {
         let (a, b) = (&line[a], &line[b]);
@@ -1283,10 +1308,7 @@ pub(crate) fn engulf_system(
         if eater.eaten {
             continue;
         }
-        let Ok((_, cell, ..)) = cells.get(eater.entity) else {
-            continue;
-        };
-        let (genes, mouth) = (cell.genes, rule.expressed(cell).mouth);
+        let (genes, mouth) = (eater.genes, eater.mouth);
         #[cfg(test)]
         if rule.toothless {
             continue;
@@ -1309,9 +1331,7 @@ pub(crate) fn engulf_system(
                     && (c.colony == 0 || c.colony != eater.colony)
                     && size(c) < eater.energy
                     && c.pos.distance_squared(eater.pos) <= touch(c).powi(2)
-                    && cells
-                        .get(c.entity)
-                        .is_ok_and(|(_, other, ..)| genes.distance(&other.genes) > SELF)
+                    && genes.distance(&c.genes) > SELF
             })
             .min_by(|(_, a), (_, b)| {
                 let away = |c: &Meeting| c.pos.distance_squared(eater.pos);
@@ -1365,6 +1385,9 @@ pub(crate) fn engulf_system(
             tile.nutrients = raw.min(1.0);
             meter.credit(Nutrient, cause, before, raw, tile.nutrients);
         }
+    }
+    if let Some(timings) = &mut timings {
+        timings.record("cells eating", began.elapsed());
     }
 }
 
@@ -1463,6 +1486,19 @@ pub(crate) mod tests {
             .collect();
         all.sort_by_key(|(cell, ..)| cell.id);
         all
+    }
+
+    #[test]
+    fn a_cell_looks_as_big_as_it_is() {
+        for (sizes, expected) in [(false, 3.0), (true, 1.5)] {
+            let mut app = chamber(20, 1);
+            app.world_mut().resource_mut::<LivingMicrobes>().sizes = sizes;
+            // An eighth of the middle volume is half as wide.
+            let cell = put(&mut app, 1, Vec2::ZERO, MIDDLE / 8.0, genes(0, 0, 0, 0));
+            app.update();
+            let drawn = app.world().get::<Sprite>(cell).unwrap().custom_size;
+            assert!((drawn.unwrap().x - expected).abs() < 0.08);
+        }
     }
 
     #[test]

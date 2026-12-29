@@ -5,12 +5,12 @@
 //! lives on tile faces, so what leaves one tile always enters its neighbour.
 //! Rock, air, magma and the edge of the world are closed. No random numbers.
 use bevy::asset::RenderAssetUsages;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 use crate::components::{
     Corpse, Creature, FoodBud, Microbe, Position, Spore, SporeDispersal, StemSegment,
@@ -655,7 +655,7 @@ pub(crate) fn drift_system(
         ),
         (Afloat, Without<StemSegment>),
     >,
-    mut colonies: Local<BTreeMap<u64, (Vec2, f32, [bool; 2])>>,
+    mut colonies: Local<HashMap<u64, (Vec2, f32, [bool; 2])>>,
     timings: Option<ResMut<SystemTimings>>,
 ) {
     let begun = std::time::Instant::now();
@@ -1003,6 +1003,7 @@ pub(crate) fn draw_streamlines(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     const DT: f32 = 1.0 / 60.0;
 

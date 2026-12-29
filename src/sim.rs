@@ -2240,6 +2240,7 @@ pub fn microbe_system(
         false
     };
 
+    let total_creatures = biome_counts.values().sum::<usize>();
     let by_colony = env.living.as_ref().is_some_and(|l| l.colonies);
     let rooting = env.living.as_ref().is_some_and(|l| l.rooting);
     for (entity, microbe_type, mut pos, mut vel, mut energy, cell, _) in query.iter_mut() {
@@ -2330,7 +2331,6 @@ pub fn microbe_system(
 
         // Abiogenesis: well-fed microbes can evolve into creatures when local biome population is low.
         let biome_pop = biome_counts.get(&tile_biome).copied().unwrap_or(0);
-        let total_creatures = biome_counts.values().sum::<usize>();
         // Supplemental candidate: charged, nutrient-rich, isolated microbes
         // in a biome already too crowded for ordinary founding.
         if pulse

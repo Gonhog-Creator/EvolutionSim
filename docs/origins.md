@@ -176,7 +176,7 @@ Eight chambers of an hour with predators, seeds 1 to 8. A look, with no bar set 
 
 ### Cells of many sizes
 
-An optional rule, `sizes`, off everywhere and in no menu. The gene for the size at which a cell splits then spans 5 to 2,000 energy, 400 times the volume, where it spanned 20 to 55. Size changes what a cell can do, with a cell of 30 energy as the unit:
+An optional rule, `sizes`, off by default. In a new ocean *Cells of many sizes* turns it on, and [no more animals](research/food-chain.md#the-first-days) follow. Cells are then drawn as wide as they are. The gene for the size at which a cell splits then spans 5 to 2,000 energy, 400 times the volume, where it spanned 20 to 55. Size changes what a cell can do, with a cell of 30 energy as the unit:
 
 | | Grows with volume to the power | Basis |
 |---|---:|---|

@@ -84,6 +84,8 @@ fn crowd_trial() {
     let (seed, seconds) = (number("SEED", 42), number("SECONDS", 20));
     let crowd = number("CROWD", 500) as usize;
     let mut app = crate::testing::generated_ocean(seed);
+    // The game keeps no books, so their cost is left out.
+    app.world_mut().remove_resource::<crate::ledger::Ledger>();
     app.world_mut()
         .resource_mut::<Settings>()
         .simulation
