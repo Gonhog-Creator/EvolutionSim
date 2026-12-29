@@ -120,6 +120,7 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Why no muscle.** Our bodies can only bend, which helps from about 15 mm. Clumps stay at 4 to 10 mm, because larger ones leave fewer young.
 - **Next.** Measure on the bench whether a single link that squeezes, as small jellyfish do, beats cilia below 15 mm. Rules change only once the owner has said how long a start among blobs may last.
 - **Speed.** Oceans without the option are identical to before. With it about 0.3 ms a step more, measured with eight at once.
+- **Not ready to play.** In pictures a newborn clump is smaller than the cells it grew from, because cells are drawn far larger than life. The Inspector still shows it as a cut-off fish and calls its cilia muscles.
 - **Not tested by hand.** The checkbox was not clicked.
 
 **29 December 2026, cells that look like their genes (CELL-LOOK).**
