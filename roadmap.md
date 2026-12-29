@@ -27,18 +27,20 @@ Collected on 29 December 2026 from the owner's messages. Decided points stand un
 - **Look.** A deep sea documentary, with the interface to match.
 - **Screens.** Clearer brain and creature views, graphs of the ocean that are easy to find, and one layer at a time as in *Oxygen Not Included*. The camera stays on the map.
 - **Old saves need not load** until the game is polished.
+- **Magma heats rock** by real diffusion, and some heat leaves into the air.
+- **Always merge and push** finished work, both agents. Faults and unwanted parts are dealt with afterwards.
 - **Speed matters in every update,** and reasons and progress go in this file.
 
 **Wished for, not yet planned in detail**
 
+- First animals that are not pigeonholed into long bodies with fins. [Research and proposal](docs/research/first-bodies.md).
 - Behavior that comes from brains, niches and living together: animal with animal, animal with plant, and animals that eat only one species.
-- Magma that heats rock by real diffusion, with some heat leaving into the air. Built on `agent/heat-and-ground`, waiting for a yes.
 
-**Open.** The number of animals, the order of the larger plan, prices of points, and *Temperature matters* as the default.
+**Open.** The number of animals, the order of the larger plan, and prices of points.
 
 ## Resume desktop development
 
-**Active task FOOD-11 - Let animals live at full upkeep.** Under the default rules, water of the wrong temperature is a discount, and animals pay about 15% of their upkeep. *Temperature matters* takes it away and leaves a quarter of the animals. [What is known](docs/research/families.md#a-fault-found-on-the-way). Work on `agent/honest-upkeep`. The older task ECO-10C, why original families fail, is set aside. The owner decides on merges and pushes.
+**Active task - Many more animals at a top speed of 5x.** Animals now [pay their full upkeep](docs/research/food-chain.md#as-fertile-as-a-coast) in a sea as fertile as a real coast (FOOD-11). About 70 of them live in the volcano sea, and one family holds 87% after an hour. Larger or separate waters would slow that. The older task ECO-10C, why original families fail, is set aside. Finished work is merged and pushed.
 
 **To audit the current state,** read [families](docs/research/families.md), [the food chain](docs/research/food-chain.md) and the newest entries under [progress](#progress-and-reasoning). Numbers of animals mean nothing without `DISSOLVED=0`, which every new ocean has.
 
@@ -133,6 +135,17 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Speed.** About 0.02 ms a tick more.
 
 **29 December 2026, five times closer (PLAY-11).** Young animals are about 6 world units long, 40 pixels at the old limit. The camera now goes to scale 0.03. The skins hold up in a picture at that scale; the wheel was not tried by hand.
+
+**29 December 2026, animals pay their full upkeep (FOOD-11).**
+
+- **Why.** Water of the wrong temperature was a discount, so evolution rewarded being badly adapted.
+- **Found.** Upkeep fits a real fish. The sea was poor: it made 85 to 116 g of carbon per m² and year, where real coasts average 252.
+- **Rule.** Plankton grows three times as strongly, [set by that figure and not by the number of animals](docs/research/food-chain.md#as-fertile-as-a-coast). *Temperature matters* is on in new oceans, except the chambers.
+- **Result.** All six expectations met on new seeds. Animals live 4 °C from what they prefer, not 17, and are nearly as many: 71 against 81 late, 75 against 76 early.
+- **Speed.** 0.75 to 0.78 ms a tick against 0.65 to 0.69, from more cells and carcasses.
+- **State.** Nothing new. Older oceans keep their temperature rule, but their plankton grows faster too.
+- **Not tested by hand.** The menu runs in a test, not under a mouse.
+- **Next.** Many more animals at 5x. One family still holds 87%.
 
 **29 December 2026, why one family takes over (FOOD-10).**
 

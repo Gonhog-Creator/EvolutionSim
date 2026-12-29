@@ -182,9 +182,10 @@ const HUNTED: f32 = 0.03;
 /// the cells we draw should get a share before it is gone.
 const ROTS: f32 = 1.0 / (3.0 * crate::world::DAY_LENGTH);
 
-/// Growth in full light over the upkeep, for algae. An assumption: reviews put
-/// the upkeep at a small part of the fastest growth.
-const VIGOR: f32 = 10.0;
+/// Growth in full light over the upkeep, for algae. Chosen so that the sea makes
+/// about as much as real coasts do, a median of 185 and a mean of 252 g of carbon
+/// per m² and year (Cloern et al. 2014). See `docs/research/food-chain.md`.
+const VIGOR: f32 = 30.0;
 /// Share of the light at the surface that just pays the upkeep. The common
 /// limit of the sunlit sea is 1%, and estimates run from 0.1 to 1%.
 const LEAST_LIGHT: f32 = 0.01;

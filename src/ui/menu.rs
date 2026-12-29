@@ -352,7 +352,7 @@ impl Default for Survey {
             jointed: true,
             opening: None,
             real_energy: true,
-            warmth: false,
+            warmth: true,
             plankton: true,
             minerals: true,
             currents: true,
@@ -376,6 +376,7 @@ impl Survey {
     fn suit_map(&mut self) {
         let open = self.map != Map::Chambers;
         self.plankton = open;
+        self.warmth = open;
         self.minerals = open;
         self.rooting = open;
         self.clinging = open;
@@ -541,9 +542,9 @@ fn draw_survey(
                     .on_hover_text("Bodies are built from food, and a corpse holds what the animal was made of. Eating never yields more than was eaten. Cannot be changed after the ocean is created.");
                 ui.add_enabled(
                     survey.real_energy,
-                    egui::Checkbox::new(&mut survey.warmth, "Temperature matters (trial)"),
+                    egui::Checkbox::new(&mut survey.warmth, "Temperature matters"),
                 )
-                .on_hover_text("Bodies and cells slow down in water they are not made for, and warm water costs more. Expect far fewer animals.");
+                .on_hover_text("Bodies and cells slow down in water they are not made for, and warm water costs more. Without it, animals live cheaply in water that is wrong for them.");
                 ui.add_enabled(
                     survey.real_energy,
                     egui::Checkbox::new(&mut survey.plankton, "Animals need living food"),
@@ -950,9 +951,10 @@ fn a_new_ocean_gets_the_rules_that_the_screen_shows() {
         (
             [sim.plankton, sim.minerals, living.rooting, living.clinging],
             energy.barred,
+            energy.warmth,
         )
     };
-    assert_eq!(create(Survey::default()), ([true; 4], 1.0));
+    assert_eq!(create(Survey::default()), ([true; 4], 1.0, true));
     // Each of the four can still be left out, with what cannot do without it.
     let without = |change: fn(&mut Survey)| {
         let mut survey = Survey::default();
@@ -960,19 +962,19 @@ fn a_new_ocean_gets_the_rules_that_the_screen_shows() {
         create(survey)
     };
     let no_plankton = without(|s| s.plankton = false);
-    assert_eq!(no_plankton, ([false, false, true, true], 0.0));
+    assert_eq!(no_plankton, ([false, false, true, true], 0.0, true));
     let chambers = without(|s| {
         s.map = Map::Chambers;
         s.suit_map();
     });
-    assert_eq!(chambers, ([false; 4], 0.0));
+    assert_eq!(chambers, ([false; 4], 0.0, false));
     let back = without(|s| {
         s.map = Map::Chambers;
         s.suit_map();
         s.map = Map::FirstSea(Shape::Terraces);
         s.suit_map();
     });
-    assert_eq!(back, ([true; 4], 1.0));
+    assert_eq!(back, ([true; 4], 1.0, true));
     let no_cells = without(|s| s.microbes = false);
-    assert_eq!(no_cells, ([true, false, false, false], 1.0));
+    assert_eq!(no_cells, ([true, false, false, false], 1.0, true));
 }
