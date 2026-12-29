@@ -11,11 +11,11 @@ use crate::lab::Swimmer;
 /// Meters from tail to head at size 1.
 const BODY_LENGTH: f64 = 0.04;
 /// Kinematic viscosity of water at 20 °C, in square meters per second.
-const VISCOSITY: f64 = 1.0e-6;
+pub(crate) const VISCOSITY: f64 = 1.0e-6;
 /// Body diameter in links, for a relative width of 1.
-const DIAMETER: f64 = 0.3;
+pub(crate) const DIAMETER: f64 = 0.3;
 /// Water density that floats a link of unit mass.
-const DENSITY: f64 = 4.0 / (PI * DIAMETER * DIAMETER);
+pub(crate) const DENSITY: f64 = 4.0 / (PI * DIAMETER * DIAMETER);
 /// Pressure drag of a cylinder moving sideways (Taylor 1952).
 const CROSSFLOW: f64 = 1.1;
 /// Laminar friction on a plate: 1.328 / sqrt(Re) (Blasius).

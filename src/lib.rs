@@ -46,6 +46,7 @@ pub mod save;
 pub mod sim;
 pub mod skin;
 pub mod spatial;
+pub mod squeeze;
 pub mod state;
 #[cfg(test)]
 mod steer_trial;

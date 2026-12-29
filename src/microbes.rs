@@ -197,6 +197,9 @@ pub struct LivingMicrobes {
     /// First animals are round clumps that move by cilia, without muscle or fins.
     #[serde(default)]
     pub blobs: bool,
+    /// Muscle also squeezes water out behind animals that began that way.
+    #[serde(default)]
+    pub squeeze: bool,
     next_id: u64,
     seed: u64,
     pub arrivals: u64,

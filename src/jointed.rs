@@ -151,6 +151,11 @@ pub struct JointedBody {
     price: f64,
     /// Muscle power of the last seconds, which the breath has to carry.
     pub effort: f32,
+    /// Whether this ocean lets muscle squeeze the hindmost link. Set by the
+    /// swim system, from the rule.
+    pub(crate) squeezes: bool,
+    /// Share of the water inside that link that is pushed out.
+    pub squeezed: f64,
 }
 
 /// Saved state. The skeleton is decoded again from the genome.
@@ -172,6 +177,8 @@ pub struct Pose {
     /// Muscle power of the last seconds.
     #[serde(default)]
     effort: f32,
+    #[serde(default)]
+    squeezed: f64,
 }
 
 /// Read a list of numbers. Saves from when every body had three links hold a
@@ -229,6 +236,8 @@ impl JointedBody {
             firm,
             phase: 0.0,
             effort: 0.0,
+            squeezes: false,
+            squeezed: 0.0,
             unit: width * LINK * shrink as f32,
         }
     }
@@ -282,6 +291,7 @@ impl JointedBody {
             limbs: pairs(&now.limbs),
             swing: pairs(&now.swing),
             effort: self.effort,
+            squeezed: self.squeezed,
         }
     }
 
@@ -292,7 +302,7 @@ impl JointedBody {
             .iter()
             .chain(&pose.omega)
             .chain(&pose.velocity)
-            .chain([&pose.phase, &pose.work])
+            .chain([&pose.phase, &pose.work, &pose.squeezed])
             .chain(
                 pose.limbs
                     .iter()
@@ -313,6 +323,7 @@ impl JointedBody {
         jointed.body.now.omega[..count].copy_from_slice(&pose.omega);
         jointed.body.now.speed = pose.velocity;
         jointed.effort = pose.effort;
+        jointed.squeezed = pose.squeezed;
         let now = &mut jointed.body.now;
         for (own, saved) in [(&mut now.limbs, &pose.limbs), (&mut now.swing, &pose.swing)] {
             for (pair, &(l, r)) in own.iter_mut().zip(saved) {
@@ -462,6 +473,46 @@ impl JointedBody {
         self.gait.cilia.map_or(1.0, |share| share as f32)
     }
 
+    /// Squeeze the hindmost link for one step of `DT`, on the half of the
+    /// rhythm that pulls. The side that pulls harder turns the jet. `beat` is
+    /// the speed that cilia give, in links a second. Returns
+    /// push and torque, and the unpriced energy.
+    fn squeeze(&mut self, left: f64, right: f64, beat: f64) -> ([f64; 2], f64) {
+        let link = Link {
+            stiffness: self.gait.links[0].stiffness * self.firm,
+            ..self.gait.links[0]
+        };
+        let pull = 0.5 * (left + right);
+        let effort = link.strength * self.firm * pull * self.phase.sin().max(0.0);
+        let metres = f64::from(self.unit) / 20.0 * f64::from(crate::currents::TILE_METRES);
+        let nu = crate::stroke::VISCOSITY / (metres * metres);
+        let done = crate::squeeze::squeeze(&mut self.squeezed, &link, effort, nu, DT);
+        self.body.work += done.work;
+        let (sin, cos) = self.body.now.angles[0].sin_cos();
+        let [x, y] = self.body.now.speed;
+        let widest = self.gait.links.iter().map(|l| l.width).fold(0.0, f64::max);
+        // Measured speeds of cilia hold this drag already, so only what goes
+        // faster than they beat pays it.
+        let blunt = |v| crate::squeeze::blunt_drag(self.body.length(), widest, v);
+        let speed = x * cos + y * sin;
+        let drag = if speed.abs() > beat.abs() {
+            blunt(speed) - blunt(beat.copysign(speed))
+        } else {
+            0.0
+        };
+        let aside = if pull > 0.0 {
+            0.5 * (right - left) / pull
+        } else {
+            0.0
+        };
+        // Half of the half width: where the push of one side lies.
+        let arm = 0.25 * crate::stroke::DIAMETER * link.width;
+        (
+            [done.push + drag, aside * arm * done.push],
+            WORK_COST * done.work + TENSION_COST * done.held,
+        )
+    }
+
     /// Run muscles and cilia for one tick. Returns the energy spent.
     fn stroke(&mut self, left: f64, right: f64) -> f64 {
         let (mut cost, mut cilia) = (0.0, 0.0);
@@ -475,12 +526,21 @@ impl JointedBody {
         });
         let turn = TAU * self.gait.frequency * DT;
         for _ in 0..SUBSTEPS {
+            let jet = if self.squeezes && self.gait.cilia.is_some() {
+                let (jet, spent) =
+                    self.squeeze(left, right, beat.map_or(0.0, |[l, r]| 0.5 * (l + r)));
+                cost += spent;
+                jet
+            } else {
+                [0.0; 2]
+            };
             let effort = [0.0, 0.5].map(|part| {
                 let muscles = self
                     .gait
                     .effort(self.phase + part * turn, left, right, self.firm);
                 Effort {
                     cilia: beat,
+                    jet,
                     ..muscles
                 }
             });
@@ -508,6 +568,10 @@ impl SwimTrial {
     pub fn run(genome: &Genome) -> Self {
         let measure = |left: f64, right: f64| {
             let mut body = JointedBody::new(genome, 0.0);
+            #[cfg(test)]
+            {
+                body.squeezes = std::env::var("SQUEEZE").as_deref() == Ok("1");
+            }
             for _ in 0..300 {
                 body.stroke(left, right);
             }
@@ -578,6 +642,7 @@ pub(crate) fn swim_system(
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
     budget: crate::budget::Budget,
+    living: Option<Res<crate::microbes::LivingMicrobes>>,
     mut animals: Query<
         (
             &mut Position,
@@ -602,10 +667,12 @@ pub(crate) fn swim_system(
     );
     let grid = &*grid;
     let warmth = budget.warmth();
+    let squeezes = living.is_some_and(|l| l.squeeze);
     // Each animal writes only its own state.
     animals
         .par_iter_mut()
         .for_each(|(mut pos, mut vel, mut energy, ph, outputs, mut jointed)| {
+            jointed.squeezes = squeezes;
             let lift = ph.0.buoyancy * crate::sim::BUOYANCY_FORCE * dt;
             let vigor = if warmth {
                 let (x, y) = grid.world_to_tile(pos.0, w, h);
@@ -894,49 +961,78 @@ mod tests {
     }
 
     /// What the first muscle does to speed and cost, against the same body
-    /// without any, for bodies between a clump and a worm.
+    /// without any, for bodies between a clump and a worm. SQUEEZE=1 lets it
+    /// squeeze as well as bend.
     #[test]
     #[ignore = "prints a table"]
     fn first_muscle_trial() {
-        println!("size,links,length,mm,cilia mm/s,cost,then mm/s and cost at each strength");
+        println!("links,length,mm,cilia mm/s,cost,then mm/s and cost at each strength");
         let mm = f64::from(crate::currents::TILE_METRES) * 50.0;
-        for (size, count, length) in [0u8, 80, 160].into_iter().flat_map(|size| {
-            [
-                (2, 57),
-                (2, 130),
-                (3, 57),
-                (3, 90),
-                (3, 130),
-                (3, 200),
-                (5, 130),
-            ]
-            .map(|(count, length)| (size, count, length))
-        }) {
-            let trial = |strength: u8, lag: u8| {
-                let mut genome = genome();
-                genome.round_up(40.0, 100);
-                genome.bytes[2] = size;
-                genome.bytes[64 + 11] = 60;
-                let link = &mut genome.links[0];
-                (link[0], link[3], link[4]) = (length, strength, lag);
-                genome.links = vec![genome.links[0]; count];
-                let body = JointedBody::new(&genome, 0.0);
-                let trial = SwimTrial::run(&genome);
-                let speed = trial.speed * f64::from(body.unit) * mm;
-                (f64::from(body.length()) * mm, speed, trial.cost)
-            };
-            let (long, speed, cost) = trial(0, 0);
-            print!("{size},{count},{length},{long:.1},{speed:.2},{cost:.4}");
-            for strength in [6, 19, 51, 128] {
-                // The delay that suits this body best.
-                let best = (0..8)
-                    .map(|k| trial(strength, k * 32))
-                    .max_by(|a, b| a.1.total_cmp(&b.1))
-                    .unwrap();
-                print!(" | {:.2} {:.4}", best.1, best.2);
+        let bodies = [(1, 57), (2, 57), (3, 57), (3, 130), (5, 130)];
+        for rate in [0u8, 60, 160] {
+            println!("rhythm {rate}");
+            for (size, (count, length)) in [0u8, 26, 50, 80, 160]
+                .into_iter()
+                .flat_map(|size| bodies.map(|body| (size, body)))
+            {
+                let trial = |strength: u8, lag: u8| {
+                    let mut genome = genome();
+                    genome.round_up(40.0, 100);
+                    genome.bytes[2] = size;
+                    genome.bytes[64 + 11] = rate;
+                    let link = &mut genome.links[0];
+                    (link[0], link[3], link[4]) = (length, strength, lag);
+                    genome.links = vec![genome.links[0]; count];
+                    let body = JointedBody::new(&genome, 0.0);
+                    let trial = SwimTrial::run(&genome);
+                    let speed = trial.speed * f64::from(body.unit) * mm;
+                    (f64::from(body.length()) * mm, speed, trial.cost, trial.turn)
+                };
+                let (long, speed, cost, _) = trial(0, 0);
+                print!("{count},{length},{long:.1},{speed:.2},{cost:.4}");
+                for strength in [3, 6, 19, 51, 128] {
+                    // The delay that suits this body best.
+                    let best = (0..if count == 1 { 1 } else { 8 })
+                        .map(|k| trial(strength, k * 32))
+                        .max_by(|a, b| a.1.total_cmp(&b.1))
+                        .unwrap();
+                    print!(" | {:.2} {:.4} {:.2}", best.1, best.2, best.3);
+                }
+                println!();
             }
-            println!();
         }
+    }
+
+    /// The first trace of muscle in a clump is no handicap, and more of it takes
+    /// a clump of 6 to 8 mm to the 5 to 8 mm/s of young jellyfish.
+    #[test]
+    fn a_clump_that_squeezes_swims_like_a_small_jellyfish() {
+        let swim = |strength: u8, squeezes: bool| {
+            let mut genome = genome();
+            genome.round_up(85.0, 100);
+            genome.bytes[64 + 11] = 160;
+            genome.links[0][3] = strength;
+            let mut body = JointedBody::new(&genome, 0.0);
+            body.squeezes = squeezes;
+            for _ in 0..600 {
+                body.stroke(1.0, 1.0);
+            }
+            let start = body.body.now.at[0];
+            for _ in 0..600 {
+                body.stroke(1.0, 1.0);
+            }
+            let mm = f64::from(body.unit * crate::currents::TILE_METRES) * 50.0;
+            assert!((6.0..8.0).contains(
+                &(f64::from(body.length()) * f64::from(crate::currents::TILE_METRES) * 50.0)
+            ));
+            (body.body.now.at[0] - start) / 10.0 * mm
+        };
+        let cilia = swim(0, true);
+        assert!((cilia - swim(0, false)).abs() < 1e-9);
+        assert_eq!(swim(51, false), swim(0, false));
+        assert!(swim(2, true) > 0.999 * cilia);
+        let strong = swim(51, true);
+        assert!((4.0..9.0).contains(&strong), "{strong}");
     }
 
     fn run(jointed: &mut JointedBody, muscles: [f32; 2], ticks: usize) -> (Vec2, f64) {
