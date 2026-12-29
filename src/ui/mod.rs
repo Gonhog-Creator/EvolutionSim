@@ -5,6 +5,7 @@
 //! panels will replace the legacy Bevy UI code.
 
 pub mod ancestry;
+pub mod falls;
 pub mod find_life;
 pub mod hotkeys;
 pub mod icons;

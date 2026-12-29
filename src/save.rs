@@ -4096,6 +4096,10 @@ mod tests {
         body.body.now.angles[..5].copy_from_slice(&[0.1, 0.9, -1.0 / 3.0, 0.4, 0.2]);
         let mut carcass = Carcass::new(&body, 20.0, 0.7);
         carcass.flesh[1] /= 3.0;
+        // A food fall, larger than its genes say, and partly rotten.
+        body.enlarge(4.0);
+        (carcass.larger, carcass.rotted) = (4.0, 1.5);
+        let span = body.span();
         world.spawn((
             carcass.food(9.0),
             carcass,
@@ -4122,6 +4126,8 @@ mod tests {
                 .map(CarcassRecord::new)
                 .collect();
             assert_eq!(again, disk.carcasses, "{name}");
+            let body = world.query::<&JointedBody>().single(&world).unwrap();
+            assert_eq!(body.span(), span, "{name}");
             let food = world.query::<&FoodBud>().iter(&world).count();
             assert_eq!(food, disk.food_buds.len() + 1, "{name}");
         }

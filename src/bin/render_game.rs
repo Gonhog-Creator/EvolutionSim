@@ -13,6 +13,7 @@
 //! PREVIEW_CROWD=500 keeps that many animals alive and prints frame times without vsync.
 //! PREVIEW_PANEL=pause opens the pause menu, and PREVIEW_PANEL=layers, journal or families the right panel.
 //! PREVIEW_PANEL=away tells what happened in the second half of the run.
+//! PREVIEW_FALL=30 lets a food fall sink into the middle of the view that many seconds before the end.
 //! PREVIEW_WALL=edge outlines the thinnest wall of a shut water, and PREVIEW_WALL=open breaks it.
 //! PREVIEW_BLOOM=1 puts made-up plankton into the water, to judge its colours.
 //! PREVIEW_ROOTS=1 starts without plants, which then grow out of colonies.
@@ -119,7 +120,7 @@ fn main() {
                 in_state(AppState::InGame).and(|| std::env::var_os("PREVIEW_WALL").is_some()),
             ),
         )
-        .add_systems(Update, away.run_if(in_state(AppState::InGame)))
+        .add_systems(Update, (away, food_fall).run_if(in_state(AppState::InGame)))
         .add_systems(Update, (keep_crowd, time_frames).run_if(|| crowd() > 0))
         .run();
 }
@@ -242,6 +243,43 @@ struct Until(f32);
 fn ready(until: Res<Until>, stats: Res<SimStats>, timed: Res<Timed>) -> bool {
     // A slow run must still report, or only the fast ones would be seen.
     stats.elapsed >= until.0 && (timed.0 || crowd() == 0)
+}
+
+/// Pay for a food fall where the camera looks, or as near above as it fits.
+fn food_fall(
+    until: Res<Until>,
+    stats: Res<SimStats>,
+    settings: Res<config::Settings>,
+    grid: Res<world::WorldGrid>,
+    mut analytics: ResMut<analytics::AnalyticsData>,
+    mut falling: ResMut<falls::Falling>,
+    camera: Single<&Transform, With<Camera2d>>,
+    mut done: Local<bool>,
+) {
+    let Some(before) = std::env::var("PREVIEW_FALL")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    else {
+        return;
+    };
+    if *done || stats.elapsed < until.0 - before {
+        return;
+    }
+    *done = true;
+    let sim = &settings.simulation;
+    let (_, body) = falls::body(sim.seed, 0);
+    let size = (sim.world_width, sim.world_height);
+    let middle = camera.translation.truncate();
+    let spots = (0..60)
+        .flat_map(|i| [-1.0, 1.0].map(|side| middle + Vec2::new(side * i as f32 * 10.0, 80.0)));
+    if let Some(at) = spots
+        .into_iter()
+        .find(|p| falls::fits(&body, *p, &grid, size))
+    {
+        analytics.discoveries.steady += 1000.0;
+        let price = analytics.discoveries.fall_price();
+        falling.0.push((at, price));
+    }
 }
 
 /// Leave the ocean halfway and come back just before the picture.

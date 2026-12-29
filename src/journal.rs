@@ -202,6 +202,11 @@ impl Journal {
         let text = format!("A wall broke. The {} is open to the sea.", behind.name());
         self.pending.push((text, None, true));
     }
+    /// The player let a large dead animal sink.
+    pub(crate) fn food_fell(&mut self, place: Biome) {
+        let text = format!("A large dead animal sank into the {}.", place.name());
+        self.pending.push((text, None, false));
+    }
     pub(crate) fn cell_born(&mut self, generation: u32, family: u64) {
         if generation > self.cell_generation {
             self.cell_generation = generation;

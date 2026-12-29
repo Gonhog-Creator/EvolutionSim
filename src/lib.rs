@@ -16,6 +16,7 @@ pub mod creature_inspect;
 mod crowd_trial;
 pub mod currents;
 pub mod discoveries;
+pub mod falls;
 pub mod first_sea;
 pub mod genome;
 pub mod hunting;

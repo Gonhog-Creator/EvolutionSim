@@ -42,6 +42,11 @@ pub struct Carcass {
     whole: Vec<f32>,
     /// Drawn size of a young animal, relative to an adult.
     scale: f32,
+    /// Length compared with a body of the same genes that lived here. Above 1
+    /// only for food falls.
+    pub larger: f32,
+    /// Energy that has rotted into the water so far.
+    pub rotted: f32,
 }
 
 impl Carcass {
@@ -57,7 +62,23 @@ impl Carcass {
             flesh: whole.clone(),
             whole,
             scale,
+            larger: 1.0,
+            rotted: 0.0,
         }
+    }
+
+    /// A body that `JointedBody::enlarge` has made this many times as long.
+    pub fn enlarged(body: &JointedBody, energy: f32, larger: f32) -> Self {
+        Self {
+            larger,
+            ..Self::new(body, energy, 1.0)
+        }
+    }
+
+    /// Share of the flesh that something ate, once this much is left.
+    pub fn eaten(&self) -> f32 {
+        let whole: f32 = self.whole.iter().sum();
+        ((whole - self.left() - self.rotted) / whole).clamp(0.0, 1.0)
     }
 
     pub fn left(&self) -> f32 {
@@ -107,7 +128,10 @@ pub(crate) fn carcass_system(
     time: Res<Time>,
     settings: Res<Settings>,
     mut grid: ResMut<WorldGrid>,
-    mut timings: Option<ResMut<SystemTimings>>,
+    (mut timings, mut gone): (
+        Option<ResMut<SystemTimings>>,
+        Option<ResMut<crate::falls::Gone>>,
+    ),
     mut carcasses: Query<(
         Entity,
         &mut Position,
@@ -142,7 +166,8 @@ pub(crate) fn carcass_system(
 
         let (x, y) = grid.world_to_tile(pos.0, w, h);
         let warmth = grid.tile(x, y).temperature.clamp(0.0, 35.0);
-        let rate = Q10.powf((warmth - 20.0) / 10.0) / LASTS;
+        // Decay works from the outside, and a larger body has less of it.
+        let rate = Q10.powf((warmth - 20.0) / 10.0) / (LASTS * carcass.larger);
         let rotten = 1.0 - (-rate * dt).exp();
 
         let before = bud.remaining;
@@ -160,6 +185,7 @@ pub(crate) fn carcass_system(
                 carcass.flesh[i] * rotten
             };
             carcass.flesh[i] -= lost;
+            carcass.rotted += lost;
             if let Some((x, y)) = wet
                 && !grid.leave_edible(&mut meter, (x, y), "carcass seepage", lost)
             {
@@ -173,6 +199,11 @@ pub(crate) fn carcass_system(
         bud.remaining = carcass.left();
         meter.change(Meat, "decay", before, bud.remaining);
         if bud.remaining <= 0.0 {
+            if carcass.larger > 1.0
+                && let Some(gone) = &mut gone
+            {
+                gone.0.push(carcass.eaten());
+            }
             commands.entity(entity).try_despawn();
         }
     }
@@ -193,6 +224,14 @@ pub(crate) struct CarcassRecord {
     base_size: f32,
     scale: f32,
     pose: Pose,
+    #[serde(default = "one")]
+    larger: f32,
+    #[serde(default)]
+    rotted: f32,
+}
+
+fn one() -> f32 {
+    1.0
 }
 
 pub(crate) type Remains = (
@@ -221,25 +260,37 @@ impl CarcassRecord {
             base_size: bud.base_size,
             scale: carcass.scale,
             pose: body.pose(),
+            larger: carcass.larger,
+            rotted: carcass.rotted,
         }
     }
 
     /// The entity to spawn. A damaged record is dropped.
     pub fn bundle(&self) -> Option<impl Bundle + use<>> {
         let genome = Genome::from_bytes(&self.genome)?;
-        let body = JointedBody::from_save(&genome, &self.pose)?;
+        let mut body = JointedBody::from_save(&genome, &self.pose)?;
+        if self.larger != 1.0 {
+            body.enlarge(self.larger);
+        }
         let count = body.gait.links.len();
         if self.flesh.len() != count || self.whole.len() != count {
             return None;
         }
         let energies = self.flesh.iter().chain(&self.whole);
-        if !energies.chain(&self.at).all(|v| v.is_finite()) {
+        if !energies
+            .chain(&self.at)
+            .chain([&self.larger, &self.rotted])
+            .all(|v| v.is_finite())
+            || self.larger <= 0.0
+        {
             return None;
         }
         let carcass = Carcass {
             flesh: self.flesh.clone(),
             whole: self.whole.clone(),
             scale: self.scale,
+            larger: self.larger,
+            rotted: self.rotted,
         };
         let at = Vec2::from_array(self.at);
         Some((

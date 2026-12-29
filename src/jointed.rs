@@ -215,6 +215,13 @@ impl JointedBody {
         }
     }
 
+    /// The same shape, this many times as long. Water holds a larger body back
+    /// less for its weight.
+    pub fn enlarge(&mut self, times: f32) {
+        self.unit *= times;
+        self.water = Water::around(f64::from(self.unit / (LINK * REFERENCE)));
+    }
+
     /// Bend into a mid-stroke pose for still previews.
     pub fn swim_in_place(&mut self, ticks: usize) {
         for _ in 0..ticks {

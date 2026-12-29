@@ -30,6 +30,8 @@ pub struct Discoveries {
     /// Points paid for broken walls, and how many there were.
     spent: u64,
     opened: u32,
+    /// Food falls so far.
+    falls: u32,
 }
 
 /// One thing an ocean can achieve.
@@ -191,6 +193,25 @@ impl Discoveries {
     /// half as dear again as the first, because each new water brings new firsts.
     pub fn price(&self, thickness: u32) -> u64 {
         u64::from((8 + 2 * thickness) * (2 + self.opened) / 2)
+    }
+
+    /// Points for the next food fall. Each costs half as much again as the first.
+    pub fn fall_price(&self) -> u64 {
+        5 * u64::from(2 + self.falls)
+    }
+
+    pub fn falls(&self) -> u32 {
+        self.falls
+    }
+
+    /// Pay for a food fall. False, and nothing paid, if the points do not reach.
+    pub(crate) fn pay_fall(&mut self, journal: &Journal, price: u64) -> bool {
+        let enough = self.left(journal) >= price;
+        if enough {
+            self.spent += price;
+            self.falls += 1;
+        }
+        enough
     }
 
     /// Points that can be spent.

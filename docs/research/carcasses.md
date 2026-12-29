@@ -57,3 +57,28 @@ No harm found, and no proven benefit. Currents were off.
 
 - **Cladoceran and copepod carcasses in lakes, 2009.** *Aquatic Microbial Ecology* 57, 89-100. [Abstract](https://int-res.com/abstracts/ame/v57/n1/p89-100). Read: a search excerpt only. Q10 of 2.4, and bacteria peaking within 1.5 days at 20 °C.
 - **Elliott and Tang, Chesapeake Bay copepods.** [ScienceDaily, 2011](https://www.sciencedaily.com/releases/2011/04/110413101918.htm). Read: a search excerpt only. Carcasses get less dense as they decompose and can become neutrally buoyant.
+
+## Food falls
+
+A player can pay discovery points to let one large dead animal sink. In the real deep sea, [a whale shark and three rays](https://pmc.ncbi.nlm.nih.gov/articles/PMC4013046) lay on the floor off Angola with up to 50 scavenging fish at each, and may have fed them for weeks to months.
+
+- **Size.** Six times as long as an animal of the same genes, so about 24 cm where ours have 4. The first sea is about 9 m wide, too small for a whale.
+- **Shape.** Random genes like those of a founder, drawn from the seed and the number of the fall. No body is designed by hand.
+- **Flesh.** Grows with length squared, because the ocean is one body deep: `20 × size^0.75 × 36`.
+- **Rot.** Six times slower, in proportion to length. This is an assumption: rot works from the outside. [One comparison](https://www.ojp.gov/ncjrs/virtual-library/abstracts/debugging-decomposition-data-comparative-taphonomic-studies-and) found no effect of size for bodies under water.
+- **Price.** 10 points, then 15, 20 and so on.
+
+**Measured.** Eight oceans with the rules that new oceans have, seeds 5001 to 5008, each with and without one fall after minute 5. The bar, written before the run, was more animals three minutes later in 6 of 8.
+
+| | With a fall | Without |
+|---|---|---|
+| Animals at minute 8 | 31.9 | 28.0 |
+| Animals at minute 13 | 49.6 | 37.3 |
+| Oceans with more animals at minute 8 | 6 | 2 |
+| Oceans with more births, minutes 5 to 10 | 6 | 0, and 2 the same |
+
+The bar was just met. Eight oceans are few, and two copies of an ocean drift apart by chance after any change. Three falls were gone by minute 13, with 46, 66 and 87% eaten. The others were still there. Rows are in [food-fall.csv](../../experiments/food/food-fall.csv).
+
+```sh
+FIRST_SEA=1 CURRENTS=1 TIDES=1 JOINTED=1 ENERGY=1 MICROBES=1 COLONIES=1 ENGULF=1 PLANKTON=1 MINERALS=1 ROOTS=1 CLING=1 DISSOLVED=0 MINUTES=13 SEED=5001 FALL=5 cargo test --locked --lib fall_trial -- --ignored --nocapture
+```

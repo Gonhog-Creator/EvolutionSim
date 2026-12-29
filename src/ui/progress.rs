@@ -76,7 +76,7 @@ fn news(seen: &mut Seen, analytics: &AnalyticsData, cheapest: Option<u64>) -> Ve
 fn announce(
     time: Res<Time<Real>>,
     (analytics, grid, tool): (Res<AnalyticsData>, Res<WorldGrid>, Res<WallTool>),
-    mut opened: ResMut<Opened>,
+    (mut opened, mut gone): (ResMut<Opened>, ResMut<crate::falls::Gone>),
     mut toasts: ResMut<Toasts>,
     (mut seen, mut wait): (Local<Seen>, Local<f32>),
 ) {
@@ -94,6 +94,13 @@ fn announce(
     let now = seen.at.unwrap_or(0.);
     if before.is_some_and(|at| !(0.0..LEAP).contains(&(now - at))) {
         opened.0.clear();
+    }
+    for eaten in gone.0.drain(..) {
+        let (eaten, rest) = (eaten * 100., 100. - eaten * 100.);
+        toasts.info(
+            clock,
+            format!("Nothing is left of the food fall. Animals ate {eaten:.0}% of it, and {rest:.0}% rotted into food for the water."),
+        );
     }
     opened.0.retain(|water| {
         let due = now - water.at >= DAY_LENGTH;

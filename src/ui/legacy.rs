@@ -81,6 +81,7 @@ impl Plugin for UiPlugin {
         super::progress::install(app);
         super::recap::install(app);
         super::find_life::install(app);
+        super::falls::install(app);
         super::ancestry::install(app);
         app.init_resource::<AppStartTime>()
             .init_resource::<crate::state::DebugZones>()

@@ -46,6 +46,7 @@ pub struct ChartsPanelParams<'w> {
     pub tile_creator: ResMut<'w, crate::ui::legacy::DebugTileCreator>,
     pub sim_log: Res<'w, crate::state::SimLog>,
     pub walls: Option<ResMut<'w, crate::ui::walls::WallTool>>,
+    pub falls: Option<ResMut<'w, crate::ui::falls::FallTool>>,
 }
 
 /// Currently selected chart tab.
@@ -574,6 +575,7 @@ fn draw_discoveries(
     journal: &crate::journal::Journal,
     families: &crate::lineage::Families,
     tool: Option<&mut crate::ui::walls::WallTool>,
+    fall: Option<&mut crate::ui::falls::FallTool>,
 ) {
     let colors = crate::ui::theme::ThemeColors::load();
     ui.horizontal_wrapped(|ui| {
@@ -592,9 +594,20 @@ fn draw_discoveries(
                 tool.on = !tool.on;
             }
         }
+        if let Some(tool) = fall.filter(|t| t.possible) {
+            let price = format!("Food fall · {} points", found.fall_price());
+            let label = if tool.on { "Stop" } else { price.as_str() };
+            if ui
+                .button(label)
+                .on_hover_text("Let a large dead animal sink where you click. It feeds whoever finds it, and what nobody eats rots into the water. Each one costs more than the last.")
+                .clicked()
+            {
+                tool.on = !tool.on;
+            }
+        }
     })
     .response
-    .on_hover_text("Earned by what evolution leads to. Births, mutations and waiting pay nothing by themselves. They open waters that rock keeps shut.");
+    .on_hover_text("Earned by what evolution leads to. Births, mutations and waiting pay nothing by themselves. They open waters that rock keeps shut, and pay for food falls.");
     let lasting = crate::discoveries::lasting_families(families);
     ui.label(match lasting {
         0 => "No lasting family yet".to_string(),
@@ -640,6 +653,7 @@ fn draw_journal(
     ui: &mut egui::Ui,
     analytics: &mut AnalyticsData,
     tool: Option<&mut crate::ui::walls::WallTool>,
+    fall: Option<&mut crate::ui::falls::FallTool>,
 ) {
     let colors = crate::ui::theme::ThemeColors::load();
     let journal = &mut analytics.journal;
@@ -648,7 +662,7 @@ fn draw_journal(
     let Some(now) = journal.latest else {
         ui.label("Press Play to begin recording this ocean.");
         ui.separator();
-        draw_discoveries(ui, &analytics.discoveries, journal, families, tool);
+        draw_discoveries(ui, &analytics.discoveries, journal, families, tool, fall);
         return;
     };
     ui.horizontal_wrapped(|ui| {
@@ -673,7 +687,7 @@ fn draw_journal(
     egui::ScrollArea::vertical()
         .id_salt("ocean_journal")
         .show(ui, |ui| {
-            draw_discoveries(ui, &analytics.discoveries, journal, families, tool);
+            draw_discoveries(ui, &analytics.discoveries, journal, families, tool, fall);
             ui.separator();
             if let Some(start) = journal.bookmark {
                 ui.colored_label(
@@ -952,7 +966,12 @@ fn charts_window_system(
 
             use crate::ui::layout::RightTab;
             match p.layout.right_tab {
-                RightTab::Journal => draw_journal(ui, &mut analytics, p.walls.as_deref_mut()),
+                RightTab::Journal => draw_journal(
+                    ui,
+                    &mut analytics,
+                    p.walls.as_deref_mut(),
+                    p.falls.as_deref_mut(),
+                ),
                 RightTab::Families => {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         draw_families(
@@ -3661,7 +3680,7 @@ fn journal_draws_without_mutating_history() {
         }
         let before = ron::to_string(&data.journal).unwrap();
         let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| draw_journal(ui, &mut data, None));
+            egui::CentralPanel::default().show(ctx, |ui| draw_journal(ui, &mut data, None, None));
         });
         assert!(!output.shapes.is_empty());
         assert_eq!(before, ron::to_string(&data.journal).unwrap());
