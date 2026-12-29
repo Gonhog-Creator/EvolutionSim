@@ -74,3 +74,21 @@ The rules are chosen with the variables of `testing::generated_ocean`: `FIRST_SE
 - **"Better" may be a place and not genes.** Relatives are born near each other, and the shuffling cannot tell a good family from a good spot.
 - **No trait explains it so far.** In 24 seas where one family held 60% or more, its mean size, metabolism, preferred warmth, length and limbs were compared with those of its rivals. None leaned the same way in all four groups. Winners began early, on average between minute 2 and 9, but early families also had more time to grow, so this comparison says little.
 - **Winners hunt little.** At most 11% of a winner's food was hunted.
+
+## One way of life
+
+The same 32 oceans, from what they printed. Nothing new was run.
+
+| Animals that can eat | Young per animal, by group of 8 seas | Living at minute 40, both groups with today's animals |
+|---|---|---|
+| Cells and plankton, with or without other food | 0.67 to 1.08 | 97 to 99% |
+| Flesh, plants or both, but nothing small | 0.10 to 0.28 | 1 to 3% |
+
+Animals born before minute 30.
+
+- **Everyone sieves small life.** Cells and plankton were 90 to 93% of all food eaten, in all four groups. Flesh, hunted or found, was 7 to 8%, and plant buds 1% or less.
+- **In the same place.** Animals spent 86 to 90% of their time in sunlit shallows and kelp forest, and 3% at vents. The winners of nearly every sea lived there too, on the same food.
+- **So families are rivals for one living**, and one can push out all others.
+- **Food for other ways of life lies unused.** Carcasses held 17 to 22% as much energy as animals ate in all. 16 to 20% of that was eaten and 76 to 80% rotted. It would not feed an ocean, but it could feed a second kind of animal.
+
+**A likely common cause, not tested under present rules.** Animals hardly touch food that they would have to swim to: carcasses ([in sight for 41 to 65% of flesh, bitten for 0.3% at most](carcasses.md#why-almost-nobody-eats-them)) and [flakes](marine-snow.md). An earlier test with other rules (JOINT-5) found that a good stroke and good steering are worth little apart and 3.6 times the young together. Next: repeat it in the first sea.
