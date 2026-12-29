@@ -1052,32 +1052,43 @@ mod tests {
     /// A stroke that a wall stops does not push. Animals at the surface once
     /// flapped their limbs from the same pose on every tick, and evolution
     /// found that this carries them along at thirty times their real speed.
+    /// Real strokes may still push off, which takes a body further than water.
     #[test]
     fn a_stroke_that_a_wall_stops_does_not_push() {
-        let mut genome = genome();
-        genome.round_up(75.0, 228);
-        let link = &mut genome.links[0];
-        link[0] = 49;
-        link[6..].copy_from_slice(&[159, 113, 159, 180, 18, 20, 194, 134]);
-        let mut free = JointedBody::new(&genome, 0.0);
-        assert!(free.gait.links[0].limb.is_some());
-        let alone = run(&mut free, [1.0; 2], 1200).0.length() / 20.0;
-        let mut fastest = 0.0f32;
-        for heading in [6.117f64, 6.2, 0.1, 0.17, 3.0, 3.3] {
-            let mut body = JointedBody::new(&genome, heading);
-            // The body lies at the surface, and a limb sticks out of it.
-            let half = body.joints()[..2]
-                .iter()
-                .map(|p| p.y.abs())
-                .fold(0.0, f32::max);
-            let mut pos = Vec2::ZERO;
-            for _ in 0..1200 {
-                let surface = |p: Vec2| p.y > half + 0.001;
-                swim(&mut pos, &mut body, [1.0; 2], 1.0, 0.127, surface);
+        let mut stopped = 0;
+        for (size, cilia) in [(44, 228), (70, 0), (110, 228)] {
+            let mut genome = genome();
+            genome.round_up(75.0, cilia);
+            genome.bytes[2] = size;
+            let link = &mut genome.links[0];
+            link[0] = 49;
+            link[6..].copy_from_slice(&[159, 113, 159, 180, 18, 20, 194, 134]);
+            let mut free = JointedBody::new(&genome, 0.0);
+            assert!(free.gait.links[0].limb.is_some());
+            let alone = run(&mut free, [1.0; 2], 1200).0.length() / 20.0;
+            let cilia = free.beat(1.0, 1.0).map_or(0.0, |b| b[0] as f32 * free.unit);
+            for heading in [6.117f64, 6.2, 0.1, 0.17, 3.0, 3.3] {
+                let mut body = JointedBody::new(&genome, heading);
+                // The body lies at the surface, and a limb sticks out of it.
+                let half = body.joints()[..2]
+                    .iter()
+                    .map(|p| p.y.abs())
+                    .fold(0.0, f32::max);
+                let mut pos = Vec2::ZERO;
+                for _ in 0..1200 {
+                    let (old, before) = (body.body.now.limbs, body.velocity().length());
+                    let surface = |p: Vec2| p.y > half + 0.001;
+                    swim(&mut pos, &mut body, [1.0; 2], 1.0, 0.127, surface);
+                    if body.body.now.limbs == old {
+                        stopped += 1;
+                        assert!(body.velocity().length() <= before.max(cilia) * 1.001 + 1e-6);
+                    }
+                }
+                let along = pos.x.abs() / 20.0;
+                assert!(along < 8.0 * alone, "{along} against {alone}");
             }
-            fastest = fastest.max(pos.x.abs() / 20.0);
         }
-        assert!(fastest < 2.0 * alone, "{fastest} against {alone}");
+        assert!(stopped > 5000, "{stopped}");
     }
 
     fn run(jointed: &mut JointedBody, muscles: [f32; 2], ticks: usize) -> (Vec2, f64) {
