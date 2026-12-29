@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/new-defaults` | FOOD-6, four rules on by default, also in `menu.rs`. Then families that die out. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/early-colonies` | FOOD-8, why the first cells and colonies run out. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/living-mats`, `agent/goals-seen`, `agent/then-and-now`, `agent/while-away` | LOOK, mats of cells on rock. PLAY-1, points and goals the player can see | `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -87,7 +87,8 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Found.** [Young animals do not starve more often](docs/research/food-chain.md#the-first-days). The cells run out, from 480 to 132 in six days, and with them the colonies that animals grow from.
 - **Dropped.** Cells that eat plankton. They ate it faster than it grew, and there were fewer animals.
 - **Helps.** Plants from the start double the animals at minute 12, 39 against 19.
-- **Next.** What keeps the cells from living on light, as most life in the sunlit sea does.
+- **Decided.** The owner keeps *Life starts with cells* on by default. It is closest to life that starts small.
+- **Next (FOOD-8).** Help early colonies survive: find what the first cells die of, and what keeps them from living on light, as most life in the sunlit sea does.
 
 **28 December 2026, four rules on by default (FOOD-6).**
 
