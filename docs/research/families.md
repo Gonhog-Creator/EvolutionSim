@@ -56,3 +56,21 @@ python scripts/family_luck.py run.txt
 ```
 
 The rules are chosen with the variables of `testing::generated_ocean`: `FIRST_SEA JOINTED ENERGY CURRENTS TIDES MICROBES COLONIES ENGULF PLANKTON MINERALS ROOTS CLING`, all 1, `DISSOLVED=0`, and `WARMTH=1` for the second column.
+
+## Later oceans: less of it is luck
+
+29 December 2026, 32 oceans of the first sea with all present rules, 40 minutes each, the same shuffling. Seeds 4101 to 4108 with founders all the time, 4111 to 4118 without new ones after 20 minutes. [All rows](../../experiments/reef/jointed/first-forms-luck.csv). "Many forms" is the trial in [first forms](first-forms.md).
+
+| Mean of 8 seas | Today, founders go on | Today, founders stop | Many forms, go on | Many forms, stop |
+|---|---|---|---|---|
+| Families left | 4.6 | 2.0 | 10.5 | 1.8 |
+| By luck alone | 8.3 | 4.2 | 14.1 | 3.7 |
+| Share of the largest family | 85% | 85% | 57% | 87% |
+| By luck alone | 51% | 56% | 37% | 66% |
+| Seas above the middle 95% of luck | 6 of 8 | 4 of 8 | 1 of 8 | 2 of 8 |
+
+- **More than luck.** The largest family was above that range in 13 of 32 seas and below it in none. Luck alone would give about one.
+- **Luck is still a large part.** Among equals the largest family would hold a third to two thirds as well. A sea with few animals left cannot show an edge, so 19 seas within the range do not mean that no family was better there.
+- **"Better" may be a place and not genes.** Relatives are born near each other, and the shuffling cannot tell a good family from a good spot.
+- **No trait explains it so far.** In 24 seas where one family held 60% or more, its mean size, metabolism, preferred warmth, length and limbs were compared with those of its rivals. None leaned the same way in all four groups. Winners began early, on average between minute 2 and 9, but early families also had more time to grow, so this comparison says little.
+- **Winners hunt little.** At most 11% of a winner's food was hunted.

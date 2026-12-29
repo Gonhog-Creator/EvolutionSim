@@ -62,7 +62,7 @@ def shuffled(order, mother, rng):
 
 
 def main(paths):
-    print("run,minute,animals,families,largest,by_luck,low,high,rank")
+    print("run,minute,animals,families,families_by_luck,largest,by_luck,low,high,rank")
     late = Counter()
     for path in paths:
         kin, ones, minutes = read(path)
@@ -74,17 +74,19 @@ def main(paths):
         times = range(10, minutes + 1, 10)
         alive = {t: [i for i in order if kin[i][1] < t * 60 <= kin[i][2] + 0.5] for t in times}
         rng = random.Random(1)
-        luck = defaultdict(list)
+        luck, many = defaultdict(list), Counter()
         for _ in range(ROUNDS):
             root = shuffled(order, mother, rng)
             for t in times:
-                luck[t].append(share([root[i] for i in alive[t]]))
+                roots = [root[i] for i in alive[t]]
+                luck[t].append(share(roots))
+                many[t] += len(set(roots))
         name = path.replace("\\", "/").split("/")[-1].split(".")[0]
         for t in times:
             seen, null = share([real[i] for i in alive[t]]), sorted(luck[t])
             rank = sum(v < seen for v in null) + sum(v == seen for v in null) / 2
             print(
-                f"{name},{t},{len(alive[t])},{len({real[i] for i in alive[t]})},{seen:.2f},"
+                f"{name},{t},{len(alive[t])},{len({real[i] for i in alive[t]})},{many[t] / ROUNDS:.1f},{seen:.2f},"
                 f"{sum(null) / ROUNDS:.2f},{null[ROUNDS // 40]:.2f},{null[-ROUNDS // 40]:.2f},{rank / ROUNDS:.3f}"
             )
         young = Counter(mother.values())

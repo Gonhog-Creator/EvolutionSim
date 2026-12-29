@@ -112,6 +112,8 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**29 December 2026, why few families last (FAMILY-1), first part.** In 32 oceans the largest family held 57 to 87% of the animals, where luck alone would give 37 to 66%. It was beyond the range of luck in 13 of them. So some families do win by more than luck, which is not yet explained by any trait. For clumps the other agent finds mostly luck. More room alone will not be enough: different ways of life have to pay. [Notes](docs/research/families.md).
+
 **29 December 2026, first animals with many shapes (FORM-1), trial, off by default.**
 
 - **Why.** The owner does not want everything to start as a fish with three segments, and shapes must not be written by hand.
