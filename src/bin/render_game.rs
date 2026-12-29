@@ -15,6 +15,7 @@
 //! PREVIEW_WALL=edge outlines the thinnest wall of a shut water, and PREVIEW_WALL=open breaks it.
 //! PREVIEW_BLOOM=1 puts made-up plankton into the water, to judge its colours.
 //! PREVIEW_ROOTS=1 starts without plants, which then grow out of colonies.
+//! PREVIEW_CLING=1 lets sticky microbes hold on to rock.
 //! PREVIEW_PLANKTON=1 grows real plankton, and animals live on it.
 //! PREVIEW_LAYER=1 shows the plankton layer.
 //! PREVIEW_REVEAL=1 lifts the dark from waters that are still shut.
@@ -97,6 +98,7 @@ fn main() {
             r.colonies = on("PREVIEW_COLONIES");
             r.engulfing = on("PREVIEW_ENGULF");
             r.rooting = on("PREVIEW_ROOTS");
+            r.clinging = on("PREVIEW_CLING");
             r
         })
         .add_systems(

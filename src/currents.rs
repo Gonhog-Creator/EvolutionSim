@@ -705,7 +705,8 @@ pub(crate) fn drift_system(
         .par_iter_mut()
         .for_each(|(mut pos, body, cell, bud, spore)| {
             let rests = spore.is_some_and(|(spore, way)| spore.settled(way));
-            if rests || bud.is_some_and(|b| b.plant.is_some()) {
+            let holds = cell.is_some_and(|c| c.moored);
+            if rests || holds || bud.is_some_and(|b| b.plant.is_some()) {
                 return;
             }
             if let Some(raft) = colony(cell).and_then(|id| colonies.get(&id)) {

@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/first-plants` | FOOD-3, oceans that start with cells only, also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/clinging` | CELL-5, cells that hold on to rock. Then whether speed evolves. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/seep-bubbles` | LOOK, bubbles that rise from seeps and vents | `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -81,6 +81,15 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**28 December 2026, cells that hold on to rock (CELL-5).**
+
+- **Why.** Colonies that could become plants float in open water, see FOOD-3. The first life we have traces of sat on rock.
+- **Rule.** Off by default. [Glue also holds rock](docs/origins.md#cells-that-hold-on-to-rock), and one cell that holds keeps its colony.
+- **Result.** About 45 of 500 cells sit on rock in 8 of 8 oceans. More colonies took root in only 1 of 8, where 5 were expected.
+- **Found.** Cells get over 90% of their energy from dissolved food and hardly any from light. That keeps light users rare, and plants with them.
+- **Speed.** 1 µs a tick.
+- **Next.** Whether speed evolves in animals now that it brings food. Then dissolved food that is split into minerals and edible matter.
 
 **28 December 2026, spores sink until they touch rock (FOOD-3).**
 

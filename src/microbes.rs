@@ -85,6 +85,11 @@ const GLUE_COST: f32 = 0.01;
 const LET_GO: f32 = 0.005;
 /// Share of the gap to its colony's mean energy a cell closes per second.
 const SHARE_RATE: f32 = 0.2;
+/// Chance per second that the stickiest cell takes hold of rock it touches.
+/// Real bacteria are first held loosely, and firmly after minutes.
+const TAKE_HOLD: f32 = 0.2;
+/// How near rock has to be to touch it: the radius of a cell as drawn.
+const TOUCH: f32 = 1.5;
 /// World units between a daughter and its mother.
 const SPACING: f32 = 3.0;
 /// Share of a swallowed cell that becomes the eater. Plankton models have used
@@ -172,6 +177,9 @@ pub struct LivingMicrobes {
     /// Colonies that took root.
     #[serde(default)]
     pub rooted: u64,
+    /// Sticky cells hold on to rock they touch, and to what grows there.
+    #[serde(default)]
+    pub clinging: bool,
     next_id: u64,
     seed: u64,
     pub arrivals: u64,
@@ -575,6 +583,12 @@ pub struct Cell {
     /// Told to do the second job, which it does while it is attached.
     #[serde(default)]
     pub job: bool,
+    /// Holds on to rock.
+    #[serde(default)]
+    pub held: bool,
+    /// Kept in place, by its own hold or by that of its colony.
+    #[serde(default)]
+    pub moored: bool,
 }
 
 impl Cell {
@@ -665,6 +679,7 @@ const BIRTH: u64 = 2;
 const SPLIT: u64 = 3;
 const BODY: u64 = 6;
 const PLANT: u64 = 7;
+const HOLD: u64 = 9;
 pub(crate) const ROOT: u64 = 8;
 
 /// What size does to a cell, each as a multiple of a cell of `MIDDLE` energy.
@@ -792,6 +807,8 @@ pub(crate) fn attach_cells(
             memory: 0.0,
             busy: 0.0,
             job: false,
+            held: false,
+            moored: false,
         };
         commands.entity(entity).insert(cell_bundle(
             cell,
@@ -813,6 +830,8 @@ pub(crate) struct Body {
     kick: Vec2,
     step: Vec2,
     blocked: [bool; 2],
+    /// One of its cells holds on to rock.
+    held: bool,
 }
 
 type CellParts = (
@@ -846,6 +865,9 @@ fn move_bodies(
         // diffuses as one over its radius, so its kick is n^(-1/4).
         let kick = body.kick * count.powf(-0.75);
         body.step = body.push * dt + kick * DRIFT * dt.sqrt();
+        if body.held {
+            (body.push, body.step) = (Vec2::ZERO, Vec2::ZERO);
+        }
     }
     let half = size / 2.0;
     for (_, cell, pos, ..) in cells.iter() {
@@ -907,6 +929,7 @@ pub(crate) fn living_microbe_system(
             let body = bodies.entry(cell.colony).or_default();
             body.count += 1;
             body.energy += energy.current;
+            body.held |= cell.held;
         }
         *crowd
             .entry(grid.world_to_tile(pos.0, width, height))
@@ -1015,6 +1038,22 @@ pub(crate) fn living_microbe_system(
         }
         cell.memory += (income - cell.memory) * (dt / MEMORY).min(1.0);
 
+        if rule.clinging {
+            // The glue that holds cells together holds rock as well.
+            let mut luck = Luck::new(rule.seed, cell.id, cell.age, HOLD);
+            cell.held = grid.touches_rock(pos.0, TOUCH, width, height)
+                && if cell.held {
+                    luck.next() >= LET_GO * (1.0 - build.stick) * dt
+                } else {
+                    luck.next() < TAKE_HOLD * build.stick * dt
+                };
+            // All of a colony is kept or carried, also when one of its cells
+            // has only just taken hold.
+            cell.moored = match bodies.get(&cell.colony) {
+                Some(body) => body.held,
+                None => cell.held,
+            };
+        }
         let swim = Vec2::from_angle(cell.heading) * MOTOR_SPEED * build.motor * bulk.speed;
         let kick =
             Vec2::new(luck.next() - 0.5, luck.next() - 0.5) * 12f32.sqrt() / bulk.wide.sqrt();
@@ -1026,6 +1065,8 @@ pub(crate) fn living_microbe_system(
             if luck.next() < LET_GO * (1.0 - build.stick) * dt {
                 cell.colony = 0;
             }
+        } else if cell.moored {
+            vel.0 = Vec2::ZERO;
         } else {
             vel.0 = swim;
             for step in [Vec2::new(step.x, 0.0), Vec2::new(0.0, step.y)] {
@@ -1084,6 +1125,8 @@ pub(crate) fn living_microbe_system(
             memory: 0.0,
             busy: 0.0,
             job: false,
+            held: false,
+            moored: false,
         };
         let Ok(mut body) = asleep.get_mut(entity) else {
             continue;
@@ -1108,6 +1151,7 @@ pub(crate) fn living_microbe_system(
                 cell.colony = rule.id();
             }
             daughter.colony = cell.colony;
+            daughter.moored = cell.moored;
             daughter.job = rule.jobs && luck.next() * 255.0 < f32::from(cell.genes.jobs);
             let beside =
                 pos.0 + Vec2::from_angle(luck.next() * std::f32::consts::TAU) * SPACING * apart;
@@ -1359,6 +1403,8 @@ pub(crate) mod tests {
             memory: 0.0,
             busy: 0.0,
             job: false,
+            held: false,
+            moored: false,
         };
         app.world_mut()
             .spawn(cell_bundle(
@@ -1381,6 +1427,74 @@ pub(crate) mod tests {
             .collect();
         all.sort_by_key(|(cell, ..)| cell.id);
         all
+    }
+
+    #[test]
+    fn a_sticky_cell_holds_on_to_rock_and_keeps_its_colony_there() {
+        // Seconds held of 60, and how far the farthest cell got.
+        let hold = |stick: u8, clinging: bool, rock: bool| {
+            let mut app = chamber(20, 1);
+            if rock {
+                let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+                grid.tile_mut(10, 10).kind = crate::world::TileKind::Stone;
+            }
+            let mut rule = LivingMicrobes::new(true);
+            (rule.colonies, rule.clinging) = (true, clinging);
+            app.insert_resource(rule);
+            // Just above the stone, and its fellow three units further up.
+            let start = [Vec2::new(10.0, 1.0), Vec2::new(10.0, 4.0)];
+            let cells = [0, 1].map(|i| {
+                let genes = Genes {
+                    stick,
+                    ..genes(0, 60, 200, 0)
+                };
+                let id = put(&mut app, i as u64 + 1, start[i], 30.0, genes);
+                app.world_mut().get_mut::<Cell>(id).unwrap().colony = 7;
+                id
+            });
+            let (mut held, mut far) = (0, 0.0f32);
+            for _ in 0..3600 {
+                app.update();
+                let [a, b] = cells.map(|c| *app.world().get::<Cell>(c).unwrap());
+                assert_eq!(a.moored, b.moored, "a colony stays whole");
+                for (cell, start) in cells.into_iter().zip(start) {
+                    let world = app.world();
+                    held += u32::from(world.get::<Cell>(cell).unwrap().moored);
+                    far = far.max(world.get::<Position>(cell).unwrap().0.distance(start));
+                }
+            }
+            (held / 120, far)
+        };
+        let (held, far) = hold(255, true, true);
+        assert!(held > 30, "{held} {far}");
+        assert_eq!(hold(255, false, true).0, 0, "switched off");
+        assert_eq!(hold(255, true, false).0, 0, "no rock");
+        assert_eq!(hold(0, true, true).0, 0, "no glue");
+    }
+
+    #[test]
+    fn a_cell_falls_off_rock_that_is_gone() {
+        let mut app = chamber(20, 1);
+        (app.world_mut().resource_mut::<LivingMicrobes>()).clinging = true;
+        let sticky = Genes {
+            stick: 255,
+            ..genes(0, 60, 0, 0)
+        };
+        let id = put(&mut app, 1, Vec2::new(10.0, 1.0), 30.0, sticky);
+        let world = app.world_mut();
+        world.get_mut::<Cell>(id).unwrap().held = true;
+        world.resource_mut::<WorldGrid>().tile_mut(10, 10).kind = crate::world::TileKind::Stone;
+        for _ in 0..60 {
+            app.update();
+        }
+        let at = app.world().get::<Position>(id).unwrap().0;
+        assert_eq!(at, Vec2::new(10.0, 1.0));
+        assert!(app.world().get::<Cell>(id).unwrap().moored);
+        (app.world_mut().resource_mut::<WorldGrid>())
+            .tile_mut(10, 10)
+            .kind = crate::world::TileKind::Water;
+        app.update();
+        assert!(!app.world().get::<Cell>(id).unwrap().moored);
     }
 
     #[test]

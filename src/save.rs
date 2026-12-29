@@ -4264,6 +4264,7 @@ mod tests {
         rule.chemistry = true;
         rule.jobs = true;
         rule.sizes = true;
+        rule.clinging = true;
         world.insert_resource(rule);
         world.insert_resource(crate::world::LightGrid::new(120, 120));
         world.init_resource::<Time>();

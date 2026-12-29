@@ -110,6 +110,29 @@ The primary difference has a sign-test p of 0.0005. Attached cells compete for t
 
 Cells in a colony may overlap, because only the distance to the mother is set at birth. In the main ocean, animals still eat attached and single cells alike. That is right for their size: the mouth of a 4 cm animal is far wider than any small colony. The hunter that matters here is another cell.
 
+### Cells that hold on to rock
+
+*Microbes cling to rock* sets `LivingMicrobes::clinging`, off by default. In `life_trial`: `CLING=1`.
+
+**Why.** The oldest widely accepted traces of life are [layers that microbes built on the sea floor, 3.43 billion years old](https://www.nhm.ac.uk/discover/news/2022/november/oldest-evidence-life-earth-could-help-discover-ancient-life-mars.html). Our cells only bounced off rock. The hope was also that colonies held in the light would [become plants more often](research/food-chain.md#oceans-that-start-with-cells).
+
+**Rule.** The glue that joins cells also holds rock. A cell that touches rock takes hold with up to 0.2 chances a second, in proportion to its glue. It lets go as rarely as cells let go of each other. One cell that holds keeps its whole colony, against swimming and current. Real bacteria [hold more firmly after some minutes](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5491521/). The rate of taking hold is our choice, no measured one was found. Sources read as search excerpts.
+
+**Test.** Seeds 2501 to 2508, 40 minutes, oceans that start with cells and plankton, with and without. Expectations written down first. [Rows](../experiments/origins/clinging.csv).
+
+| | Clinging | Without | Expected | Met |
+|---|---:|---:|---|---|
+| Cells kept in place, mean of an ocean | 37 to 55 | 0 | 20 in 8 of 8 | Yes |
+| Oceans where a colony took root | 7 of 8 | 7 of 8 | 7 of 8 | Yes, no gain |
+| Colonies that took root, all oceans | 22 | 30 | More in 5 of 8 | **No, 1 of 8** |
+| Plants at minute 40, all oceans | 237 | 275 | none set | |
+
+A first run let a colony drift for one tick after one of its cells took hold. It gave more in 4 of 8, also a miss. The table holds the repeat without that fault.
+
+**It makes mats and no more plants.** About one in 60 cells on rock lives on light. In these oceans cells take 156,000 units of energy from dissolved food and 9,000 from light. A cell gets up to 12 energy for each unit of dissolved food, minerals included, which [real water keeps apart from edible matter](research/energetics.md). While that lasts, living on light does not pay, wherever a cell sits.
+
+**Cost.** 1 µs a tick.
+
 ### Cells that eat cells
 
 **"Microbes can eat each other" is a third switch.** It adds a seventh gene, a mouth, which takes its share of the budget like the other parts.

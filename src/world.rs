@@ -524,6 +524,16 @@ impl WorldGrid {
         kind.is_solid() || kind == TileKind::Air
     }
 
+    /// Whether rock is within reach on any of the four sides.
+    pub fn touches_rock(&self, pos: Vec2, reach: f32, width: f32, height: f32) -> bool {
+        [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
+            .into_iter()
+            .any(|side| {
+                let (x, y) = self.world_to_tile(pos + side * reach, width, height);
+                self.tile(x, y).kind.is_solid()
+            })
+    }
+
     /// Whether an axis-aligned bounding box overlaps any solid tiles.
     /// Checks the four corners of the box against the tile grid.
     #[allow(dead_code)]
