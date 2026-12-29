@@ -12,7 +12,7 @@ use crate::budget::{Budget, tissue};
 use crate::components::*;
 use crate::config::Settings;
 use crate::creature_ai::NeuralActions;
-use crate::genome::{FoodType, SpeciesId};
+use crate::genome::{BodyPlan, FoodType, SpeciesId};
 use crate::jointed::JointedBody;
 use crate::ledger::{
     Meter,
@@ -35,6 +35,15 @@ const REACH: f32 = 0.7;
 const BITE: f32 = std::f32::consts::PI / 12.0;
 /// How hard the brain has to want a strike.
 const RESOLVE: f32 = 0.3;
+
+/// An animal without a jaw closes its mouth over what touches its rim. As a
+/// share of the width of its head. An assumption.
+const TOUCH: f32 = 0.5;
+
+/// Whether this body can only swallow, and has nothing to bite with.
+pub(crate) fn jawless(plan: &BodyPlan) -> bool {
+    plan.jaw_size <= 0.05
+}
 
 /// Went down whole, so nothing is left to sink.
 #[derive(Component)]
@@ -91,7 +100,7 @@ type Party = (
 /// Let every animal that wants to strike, and is ready to, do so.
 #[allow(clippy::too_many_arguments)]
 pub fn hunting_system(
-    (mut meter, budget): (Meter, Budget),
+    (mut meter, budget, living): (Meter, Budget, Option<Res<crate::microbes::LivingMicrobes>>),
     mut commands: Commands,
     time: Res<Time>,
     settings: Res<Settings>,
@@ -107,6 +116,7 @@ pub fn hunting_system(
     if !budget.real() {
         return;
     }
+    let swallow = living.is_some_and(|l| l.swallow);
     let begun = std::time::Instant::now();
     ready.clear();
     for name in &names {
@@ -133,7 +143,7 @@ pub fn hunting_system(
     };
     for &hunter in ready.iter() {
         let Some((prey, build, target)) =
-            nearest_prey(hunter, longest, &animals, &spatial, &mut nearby)
+            nearest_prey(hunter, (longest, swallow), &animals, &spatial, &mut nearby)
         else {
             continue;
         };
@@ -142,10 +152,12 @@ pub fn hunting_system(
         };
         let (_, body, plan, growth, _, _, mut energy, _, mut state, lock, line, _) = hunter;
         let (place, prey_body, _, prey_growth, _, _, mut reserve, mut health, ..) = victim;
-        state.cooldown_elapsed = 0.0;
-        let before = energy.current;
-        energy.current -= LUNGE * tissue(body.0.size, growth);
-        meter.change(Animal, "attack", before, energy.current);
+        let gentle = swallow && jawless(&plan.0);
+        if !gentle {
+            let before = energy.current;
+            energy.current -= LUNGE * tissue(body.0.size, growth);
+            meter.change(Animal, "attack", before, energy.current);
+        }
 
         let eats_flesh = body.0.food_mask & FoodType::Meat.mask() != 0;
         let [_, kept] = budget.bite(lock.efficiency(FoodType::Meat, !eats_flesh), true);
@@ -155,7 +167,12 @@ pub fn hunting_system(
         let size = prey_body.0.size;
         let flesh = budget.body(size, prey_growth, &health);
         let whole = flesh + reserve.current.max(0.0);
-        let taken = if target.girth <= gape && whole <= room {
+        let fits = target.girth <= gape && whole <= room;
+        if gentle && !fits {
+            continue;
+        }
+        state.cooldown_elapsed = 0.0;
+        let taken = if fits {
             meter.change(Tissue, "swallowed", flesh, 0.0);
             meter.change(Animal, "swallowed", reserve.current, 0.0);
             reserve.current = 0.0;
@@ -196,12 +213,13 @@ pub fn hunting_system(
 /// reaches it. Animals leave their own kind alone unless they starve.
 fn nearest_prey(
     hunter: Entity,
-    longest: f32,
+    (longest, swallow): (f32, bool),
     animals: &Query<Party, With<Creature>>,
     spatial: &SpatialHash,
     nearby: &mut Vec<Entity>,
 ) -> Option<(Entity, Build, Build)> {
-    let (pos, body, _, growth, _, kind, energy, health, .., jointed) = animals.get(hunter).ok()?;
+    let (pos, body, plan, growth, _, kind, energy, health, .., jointed) =
+        animals.get(hunter).ok()?;
     // Something bigger may have been faster this very tick.
     if health.current <= 0.0 {
         return None;
@@ -209,7 +227,12 @@ fn nearest_prey(
     let build = Build::new(body.0.size, growth, jointed);
     let mouth = pos.0 + jointed.map_or(Vec2::ZERO, JointedBody::mouth);
     let starving = energy.current < energy.max * 0.3;
-    let mut reach = REACH * build.length;
+    // Without a jaw it waits for touch, and only for what fits.
+    let (mut reach, gape) = if swallow && jawless(&plan.0) {
+        (TOUCH * build.head, plan.0.mouth_size * build.head)
+    } else {
+        (REACH * build.length, f32::MAX)
+    };
     spatial.query_reach_to_vec(mouth, reach + longest, nearby);
     let mut best = None;
     for &other in nearby.iter() {
@@ -230,9 +253,10 @@ fn nearest_prey(
             || (pos.0.distance(mouth) - 4.0 * body.0.size).max(0.0),
             |j| j.link_distances(mouth - pos.0).fold(f32::MAX, f32::min),
         );
-        if away < reach {
+        let target = Build::new(body.0.size, growth, jointed);
+        if away < reach && target.girth <= gape {
             reach = away;
-            best = Some((other, Build::new(body.0.size, growth, jointed)));
+            best = Some((other, target));
         }
     }
     best.map(|(other, target)| (other, build, target))
@@ -245,6 +269,56 @@ pub(crate) mod tests {
     use crate::genome::{Genome, Link};
     use crate::ledger::{Ledger, audit_chamber};
     use rand::{SeedableRng, rngs::StdRng};
+
+    /// How often animals could eat each other right now: animals, those whose
+    /// brain wants to strike, those with a living one in reach of a lunge, those
+    /// where that one would go down whole, and those where all of it holds.
+    /// Cells in reach come last. Kinship is ignored.
+    pub fn chances(world: &mut World) -> [f64; 6] {
+        let mut cells = world.query_filtered::<&Position, With<crate::microbes::Cell>>();
+        let cells: Vec<Vec2> = cells.iter(world).map(|p| p.0).collect();
+        let mut animals = world.query_filtered::<Party, With<Creature>>();
+        let all: Vec<_> = animals
+            .iter(world)
+            .map(|a| {
+                let me = (a.0.0, a.1.0.size, a.2.0.mouth_size, *a.3, a.4.attack);
+                (me, a.11.cloned())
+            })
+            .collect();
+        let mut sum = [0.0; 6];
+        for (i, (me, jointed)) in all.iter().enumerate() {
+            let build = Build::new(me.1, &me.3, jointed.as_ref());
+            let mouth = me.0 + jointed.as_ref().map_or(Vec2::ZERO, JointedBody::mouth);
+            let reach = REACH * build.length;
+            let wants = me.4 >= RESOLVE;
+            let (mut near, mut fits) = (false, false);
+            for (j, (other, body)) in all.iter().enumerate() {
+                let Some(body) = body.as_ref().filter(|_| i != j) else {
+                    continue;
+                };
+                let away = body
+                    .link_distances(mouth - other.0)
+                    .fold(f32::MAX, f32::min);
+                if away < reach {
+                    near = true;
+                    fits |= Build::new(other.1, &other.3, Some(body)).girth <= me.2 * build.head;
+                }
+            }
+            let food = cells.iter().filter(|c| c.distance(mouth) < reach + 1.5);
+            let count = food.count() as f64;
+            for (sum, add) in sum.iter_mut().zip([
+                1.0,
+                f64::from(u8::from(wants)),
+                f64::from(u8::from(near)),
+                f64::from(u8::from(fits)),
+                f64::from(u8::from(fits && wants)),
+                count,
+            ]) {
+                *sum += add;
+            }
+        }
+        sum
+    }
 
     /// A control ocean: nobody strikes, and nothing else changes.
     pub fn keep_the_peace(app: &mut App) {
@@ -355,6 +429,72 @@ pub(crate) mod tests {
         assert_eq!((family.hunted(), family.carrion), (1.0, 0.0));
         let stats = app.world().resource::<SimStats>();
         assert_eq!((stats.deaths, stats.combat_deaths), (1, 1));
+    }
+
+    /// Without a jaw, only touch and size count, and only under the rule.
+    #[test]
+    fn a_mouth_without_a_jaw_swallows_what_touches_it_and_fits() {
+        // Size of the prey, whether the rule is on, and how far off it lies.
+        for (prey_size, rule, gap, eaten) in [
+            (0.5, true, 0.0, true),
+            (2.5, true, 0.0, false),
+            (0.5, true, 4.0, false),
+            // Without the rule the same strike is a lunge, which reaches it.
+            (0.5, false, 4.0, true),
+        ] {
+            let (mut app, [hunter, prey]) = chamber([2.0, prey_size]);
+            let mut living = crate::microbes::LivingMicrobes::new(true);
+            living.swallow = rule;
+            app.insert_resource(living);
+            app.world_mut()
+                .get_mut::<CreatureBodyPlan>(hunter)
+                .unwrap()
+                .0
+                .jaw_size = 0.0;
+            // The prey lies ahead, with its tail towards the mouth.
+            let ends = [hunter, prey].map(|id| app.world().get::<JointedBody>(id).unwrap());
+            let at = ends[0].mouth() + Vec2::X * (0.5 * ends[1].length() + gap);
+            app.world_mut().get_mut::<Position>(prey).unwrap().0 = at;
+            app.world_mut()
+                .resource_mut::<SpatialHash>()
+                .insert(prey, at);
+            let health = |app: &App| app.world().get::<Health>(prey).map(|h| h.current);
+            let before = health(&app);
+            step(&mut app);
+            let case = format!("{prey_size} {rule} {gap}");
+            assert_eq!(app.world().get_entity(prey).is_err(), eaten, "{case}");
+            // What stays alive has all its flesh, and nothing was spent on it.
+            if !eaten && rule {
+                assert_eq!(health(&app), before, "{case}");
+                assert_eq!(energy(&app, hunter), 30.0, "{case}");
+            }
+        }
+    }
+
+    /// Only the rule lets a brain act through a mouth that has no jaw.
+    #[test]
+    fn a_brain_without_a_jaw_strikes_only_under_the_rule() {
+        for (rule, jaw, expected) in [(false, 0.0, 0.0), (true, 0.0, 0.8), (true, 0.5, 0.5)] {
+            let (mut app, [hunter, _]) = chamber([1.0, 1.0]);
+            let mut living = crate::microbes::LivingMicrobes::new(true);
+            living.swallow = rule;
+            app.insert_resource(living);
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(16));
+            let mut animal = app.world_mut().entity_mut(hunter);
+            let mut plan = animal.get_mut::<CreatureBodyPlan>().unwrap();
+            (plan.0.mouth_size, plan.0.jaw_size) = (0.8, jaw);
+            let mut outputs = crate::creature_ai::NeuralOutputs::default();
+            outputs.values[crate::creature_ai::motor::ATTACK] = 1.0;
+            animal.insert(outputs);
+            use bevy::ecs::system::RunSystemOnce;
+            app.world_mut()
+                .run_system_once(crate::creature_ai::motor_system)
+                .unwrap();
+            let will = app.world().get::<NeuralActions>(hunter).unwrap().attack;
+            assert_eq!(will, expected, "{rule} {jaw}");
+        }
     }
 
     /// Nothing is created or lost between two animals of the same width.

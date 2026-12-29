@@ -197,6 +197,10 @@ pub struct LivingMicrobes {
     /// First animals are round clumps that move by cilia, without muscle or fins.
     #[serde(default)]
     pub blobs: bool,
+    /// Animals without jaws swallow what they touch and what fits their mouth,
+    /// as cells do. No ocean in the menu uses this yet.
+    #[serde(default)]
+    pub swallow: bool,
     next_id: u64,
     seed: u64,
     pub arrivals: u64,

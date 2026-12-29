@@ -4276,6 +4276,7 @@ mod tests {
         rule.clinging = true;
         rule.sinking = true;
         rule.blobs = true;
+        rule.swallow = true;
         world.insert_resource(rule);
         world.insert_resource(crate::world::LightGrid::new(120, 120));
         world.init_resource::<Time>();
