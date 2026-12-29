@@ -7,6 +7,8 @@
 pub mod ancestry;
 pub mod falls;
 pub mod find_life;
+#[cfg(test)]
+mod hands;
 pub mod hotkeys;
 pub mod icons;
 pub mod inspector;

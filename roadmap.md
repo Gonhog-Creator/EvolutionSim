@@ -90,7 +90,7 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Told.** Once nothing is left, a message says how much was eaten and how much rotted.
 - **State.** `Carcass` keeps its size and what has rotted. Tested through both captures and every restore. A fall that is chosen while paused is lost if the ocean is saved before time runs, and costs nothing.
 - **Speed.** No slower in the trial. While a fall lies about, every feeding animal searches a wider circle.
-- **Not tested by hand.** The tool was compiled and seen as a button. Clicking a place was not tried.
+- **Tools.** `ui/hands.rs` gives the real tools keys and clicks in a window that exists only in memory: food fall, B and a wall, H. It found that B did nothing while the food fall tool was in hand, which is mended. Buttons, hints and drawing are not covered, and nobody has tried them by hand.
 
 **29 December 2026, drifting animals and living relatives (PLAY-6).**
 

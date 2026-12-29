@@ -26,17 +26,36 @@ pub(super) fn install(app: &mut App) {
         .add_systems(OnEnter(AppState::InGame), |mut tool: ResMut<FallTool>| {
             *tool = default();
         })
-        .add_systems(Update, aim.run_if(in_state(AppState::InGame)))
+        .add_systems(
+            Update,
+            (one_tool, aim).chain().run_if(in_state(AppState::InGame)),
+        )
         .add_systems(
             EguiPrimaryContextPass,
             tell.run_if(in_state(AppState::InGame)),
         );
 }
 
+/// Whichever tool was picked up last puts the other away.
+fn one_tool(
+    mut fall: ResMut<FallTool>,
+    mut wall: ResMut<super::walls::WallTool>,
+    mut held: Local<bool>,
+) {
+    if fall.on && wall.on {
+        // `held` says whether the fall tool was in hand before.
+        if *held {
+            fall.on = false;
+        } else {
+            wall.on = false;
+        }
+    }
+    *held = fall.on;
+}
+
 #[allow(clippy::too_many_arguments)]
 fn aim(
     (mut tool, mut falling): (ResMut<FallTool>, ResMut<Falling>),
-    mut walls: ResMut<super::walls::WallTool>,
     jointed: Option<Res<JointedWorld>>,
     (grid, settings, analytics): (Res<WorldGrid>, Res<Settings>, Res<AnalyticsData>),
     (mouse, drag): (Res<ButtonInput<MouseButton>>, Res<CameraDragState>),
@@ -56,8 +75,6 @@ fn aim(
         tool.on = false;
         return;
     }
-    // Only one tool at a time.
-    walls.on = false;
     tool.aim = None;
     let busy = contexts
         .ctx_mut()

@@ -247,8 +247,7 @@ fn ready(until: Res<Until>, stats: Res<SimStats>, timed: Res<Timed>) -> bool {
 
 /// Pay for a food fall where the camera looks, or as near above as it fits.
 fn food_fall(
-    until: Res<Until>,
-    stats: Res<SimStats>,
+    (until, stats): (Res<Until>, Res<SimStats>),
     settings: Res<config::Settings>,
     grid: Res<world::WorldGrid>,
     mut analytics: ResMut<analytics::AnalyticsData>,
