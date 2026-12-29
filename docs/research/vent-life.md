@@ -99,6 +99,29 @@ Sulfide now escapes to the air and binds to iron. Same map without oxygen, close
 - **So only the path is missing:** from a cell that lives on gas to a small one that lives on light and water. Three things have to come together, and half of each earns less than none.
 - **Genes passed between cells** would spread an ability and not create the first one, so they are no answer here.
 
+## Parts that are only built where they feed
+
+Tried and dropped. The code stays on the local branch `trial/gene-switches`.
+
+**Why.** A part costs room in the dark too. Real purple bacteria [switch their light machinery with light and oxygen](https://pmc.ncbi.nlm.nih.gov/articles/PMC101986) (search excerpt). A heritable switch let cells build what feeds on light, dissolved food or vent gas only where that is. All cells started without it.
+
+**On paper it helped.** Eight young seas of 40 minutes, seeds 1001 to 1008, income of 393 cells over one day:
+
+| | Without switches | With full switches |
+|---|---:|---:|
+| Seas where a first bit of light pays on average | 0 of 8 | 7 of 8 |
+| Cells for which it pays | 43 | 93 |
+| Cells for which the switches pay | | 311 |
+
+**In the sea it did not.** Eight more seas of three hours, seeds 1101 to 1108, expectations written down first. [Rows](../../experiments/microbes/switches.csv).
+
+| | With switches | Without | Expected | Met |
+|---|---:|---:|---|---|
+| Seas where a tenth of the cells live on light | 0 of 8 | 0 of 8 | 4 of 8, against 0 or 1 | **No** |
+| Seas where the switch gene passes 0.2 | 0 of 8 | | 7 of 8 | **No**, it reached 0.02 to 0.11 |
+
+**Probably too few cells.** A sea holds 50 to 110 of them. A first mutation of the switch is worth under 1% of a cell's income, and in so small a population chance outweighs that. If so, small steps cannot carry any new way of life here, however it is wired. That was not tested by itself. A sea with more and smaller cells, or rare large mutations, would.
+
 **Next:** a path that evolution can walk. How the first ones arise is a choice for the owner.
 
 ## Limits
