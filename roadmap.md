@@ -33,7 +33,7 @@ Collected on 29 December 2026 from the owner's messages. Decided points stand un
 
 **Wished for, not yet planned in detail**
 
-- First animals that are not pigeonholed into long bodies with fins, possibly after a start among cells. To be tested before a direction is chosen. [Research and proposal](docs/research/first-bodies.md), [other games](docs/research/other-games.md).
+- First animals that are not pigeonholed into long bodies with fins, possibly after a start among cells. To be tested before a direction is chosen. [Research and first trial](docs/research/first-bodies.md), [other games](docs/research/other-games.md).
 - Behavior that comes from brains, niches and living together: animal with animal, animal with plant, and animals that eat only one species.
 
 **Open.** The number of animals, the order of the larger plan, and prices of points.
@@ -111,6 +111,16 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**29 December 2026, first animals as clumps of cells, tested (BODY-3).**
+
+- **Why.** The owner does not want first animals pigeonholed into long bodies with fins, and said to test the start with blobs.
+- **Rule.** Option for new oceans, off by default. A first animal is one round link of a few millimetres that swims and feeds with cilia. Muscle, fins, limbs, eyes and more links have to evolve. [Rules, sources and numbers](docs/research/first-bodies.md#tried-first-animals-as-clumps-of-cells).
+- **Result.** Both bars missed on eight held-out seeds. 7 of 8 oceans lived on for an hour without new founders, and muscle was in use in none after two hours. The oceans hold about as many animals as today's, 68 against 62.
+- **Why no muscle.** Our bodies can only bend, which helps from about 15 mm. Clumps stay at 4 to 10 mm, because larger ones leave fewer young.
+- **Next.** Measure on the bench whether a single link that squeezes, as small jellyfish do, beats cilia below 15 mm. Rules change only once the owner has said how long a start among blobs may last.
+- **Speed.** Oceans without the option are identical to before. With it about 0.3 ms a step more, measured with eight at once.
+- **Not tested by hand.** The checkbox was not clicked.
 
 **29 December 2026, cells that look like their genes (CELL-LOOK).**
 

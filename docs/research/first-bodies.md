@@ -65,7 +65,7 @@ Among similar animals, speed hardly depends on length. Across groups it rises to
 
 **One new force is enough.** Cilia push with the surface of a body, and weight grows with its volume. Small bodies then do well with cilia, and growing ones gain from muscle. Nobody has to write down when muscles appear.
 
-## Proposal, not decided
+## Proposal
 
 1. **The first body is the colony it grew from.** One round link, as large as its cells. No fin, rhythm or muscle.
 2. **It moves by cilia,** as strongly as its cells swam. The brain can beat one side harder.
@@ -77,3 +77,50 @@ Among similar animals, speed hardly depends on length. Across groups it rises to
 **Risks.** Slow blobs strain less water, so oceans may start with fewer animals. And it takes time: animals go through about 25 to 35 generations an hour, so oceans may hold only blobs for hours. If muscle never appears, that is a result and no reason for a hidden push. A second start with today's bodies can stay for players who want fish at once.
 
 **A fair test, before it becomes the default.** Eight oceans for two hours. Bars: animals alive in all eight, muscles above zero in at least four, and more length over width in own bodies than in bodies swapped between strangers, as in the [earlier trial](body-plans.md#does-shape-evolve).
+
+## Tried: first animals as clumps of cells
+
+An option for new oceans, off by default (BODY-3): "Animals start as clumps of cells (trial)". A colony that becomes an animal turns into one round link, as large as the energy in its cells can fill. It has a mouth and cilia, and no fin, limb, muscle, rhythm, eye, jaw or gland. All of those can evolve.
+
+- **Cilia** make water slide along the skin at the speed of the rule above, times a gene that starts as the mean motor gene of the cells. The brain beats the left and the right side. A test holds a 4 mm clump to 2.5 mm/s.
+- **The same beat feeds.** In larvae of snails and worms, [one band of cilia drives the current for swimming and feeding](https://sicb.org/?p=32328) (summary only).
+- **Price.** 0.43 of resting upkeep at 4 cm and full beat, more for smaller bodies. It is stretched from a rotifer of 0.2 mm, so it is a guess.
+- **Energy store.** It follows size to the 0.75, as body tissue does. Before, an animal of size 0.3 stored and passed on 72% of what one of size 1 did.
+
+**Result: both bars missed.** Seeds 3901 to 3908, two hours, no new founders in the second hour. [All rows](../../experiments/food/first-bodies.csv).
+
+| | Clumps | Today's bodies | Bar |
+|---|---|---|---|
+| Oceans alive at the end | 7 of 8 | 8 of 8 | 8 of 8 |
+| Oceans where a tenth of the animals swim with muscle | 0 of 8 | 8 of 8 | 4 of 8 |
+| Animals per ocean, first hour and second | 75 and 68 | 82 and 62 | none |
+| Length at the end, mm | 4 to 10 | 69 to 121 | none |
+
+"With muscle" means over 5% of the energy spent on swimming. Both misses were expected beforehand. The number of animals was not: 40 to 70 were expected in the first hour. The comparison with strangers' bodies was not run, since it needed the second bar.
+
+- **Parts do appear.** At the end 82% of the clumps have a muscle gene above zero, 34% a hinge, 53% eyes and 32% limbs. Nearly all are still too small to gain from muscle.
+- **Growing does not pay.** Clumps under size 0.45 leave 0.82 to 0.89 young, those of size 0.6 to 1 leave 0.76, and larger ones 0.62.
+- **Founders hide weakness.** With them, every trial ocean looked healthy. Only stopping them showed which families last.
+
+**Where muscle starts to help** (`first_muscle_trial` in `jointed.rs`). Below about 10 mm it changes speed by less than a tenth and costs almost nothing. From about 15 mm and three links it wins.
+
+| Body | Cilia alone, mm/s | With muscle of strength 40, mm/s |
+|---|---|---|
+| 2 links, 6.5 mm | 1.1 | 1.1 |
+| 3 links, 12.9 mm | 1.3 | 1.3 |
+| 3 links, 16.5 mm | 1.3 | 1.8 |
+| 5 links, 36 mm | 1.3 | 8.4 |
+
+In nature muscle takes over at about 2 to 7 mm. Those animals squeeze or flap, and ours can only bend. So the next step is a single link that can squeeze, as small jellyfish do.
+
+**What was tried before**, on seeds 3701 to 3708, which do not count:
+
+| Version | Change | Outcome |
+|---|---|---|
+| 1 | Cilia either swim or feed | 0.2 to 0.5 young per clump born. New founders kept the oceans going |
+| 2 | The same beat does both | 0.2 to 0.6 |
+| 3 | No eyes, jaws, glands or segments to pay for | 0.4 to 0.6 |
+| 4 | Energy store follows size | 0.4 to 0.7. An hour after founders stopped: 0, 83, 30 and 2 animals |
+| 5 | A clump is as large as its cells can fill. Before, 9 to 14% of all energy was lost | 20, 43, 38 and 3 on the same seeds, and 24, 4, 60 and 9 on four more. Then tested above |
+
+With the option off, two oceans of eight minutes came out identical to those of the version before. A clump ocean takes about 1.7 ms a step with eight at once, against 1.4.
