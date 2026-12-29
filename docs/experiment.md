@@ -16,6 +16,8 @@ Fifteen runs, each beginning with 64 swimmers and lasting 28,800 simulated secon
 
 Recurring founders can both rescue a world and conceal failed inheritance. A protected reservoir gives producers room to recover after grazing. The threshold also changes when founders can form. These trials cannot separate all effects, and three seeds cannot establish a universal optimum. High generation counts alone say little about adaptation. Track whether descendants outperform ancestors in the same habitat, with shuffled controllers and inactive joints as controls.
 
+**The first families go early.** `initial_lost_second` in the results says when the last descendant of the first 64 died. It is empty while one lives. In 11 of 15 runs that came within 13 minutes of the eight hours, and with attempts every 10 seconds always within 11. A tank that looks healthy at the end has mostly been full of strangers since the first minutes.
+
 ## Reproduce
 
 Run from the project root in PowerShell with Rust installed.

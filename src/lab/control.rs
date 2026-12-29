@@ -32,6 +32,8 @@ pub(super) struct Pool {
     mutations: StdRng,
     tracker: InnovationTracker,
     births: u64,
+    /// Whether eyes look for other swimmers, as on a reef.
+    pub reef: bool,
 }
 impl Pool {
     pub(super) fn new(seed: u64, mode: Mode) -> Self {
@@ -42,6 +44,7 @@ impl Pool {
             mutations: StdRng::seed_from_u64(!seed),
             tracker: InnovationTracker::new(),
             births: 0,
+            reef: false,
         }
     }
 }
@@ -206,7 +209,8 @@ impl Controller for Pilot {
                 pool.seed ^ pool.births.wrapping_mul(0x517cc1b727220a95),
                 parent.map(|p| p.pigment),
             ),
-            neighbors: None,
+            // Until the next look around, a newborn on a reef sees nobody.
+            neighbors: pool.reef.then_some([0.; 4]),
             form,
             original: parent.map_or(form, |p| p.original),
             brain,

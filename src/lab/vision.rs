@@ -79,6 +79,7 @@ fn cell(v: f64, side: usize) -> usize {
 }
 impl Reef {
     pub fn observe(&mut self, tank: &mut Ocean) {
+        tank.pool.reef = true;
         let side = tank.side;
         let animals = &mut tank.animals;
         let scene = Scene::default();
@@ -216,6 +217,25 @@ mod tests {
         reef.observe(&mut l.tank);
         assert_eq!(reef.bites, 1);
         assert_eq!(l.tank.animals[0].controller.neighbors, Some([0.; 4]));
+    }
+
+    #[test]
+    fn a_newcomer_on_a_reef_sees_nobody_until_it_looks() {
+        for reef in [false, true] {
+            let mut l = Lab::new(42, 2, 1, Mode::Mixed);
+            l.reef = reef.then(Reef::default);
+            let mut seen = 0;
+            for _ in 0..600 {
+                let known = l.tank.animals.len();
+                // The tank adds its founders after the reef has looked around.
+                l.step();
+                for a in l.tank.animals.iter().skip(known) {
+                    assert_eq!(a.controller.neighbors, reef.then_some([0.; 4]));
+                    seen += 1;
+                }
+            }
+            assert!(seen > 0);
+        }
     }
 
     #[test]

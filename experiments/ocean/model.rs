@@ -172,7 +172,7 @@ pub(crate) struct Counts {
 }
 
 pub(crate) struct Ocean<C: Controller = ()> {
-    pool: C::Pool,
+    pub(crate) pool: C::Pool,
     pub(crate) refuge: f64,
     pub(crate) side: usize,
     pub(crate) patches: Vec<Patch>,
@@ -180,6 +180,9 @@ pub(crate) struct Ocean<C: Controller = ()> {
     newborns: Vec<Grazer<C>>,
     pub(crate) capacity: usize,
     pub(crate) seed_count: u64,
+    /// Second in which the last descendant of the first animals died. Newcomers
+    /// can keep the tank full long after that.
+    pub(crate) initial_lost: Option<usize>,
     pub(crate) counts: Counts,
     origins: Rng,
     mutation: Rng,
@@ -220,6 +223,7 @@ impl<C: Controller> Ocean<C> {
             newborns: Vec::new(),
             capacity: 2 * n,
             seed_count: n as u64,
+            initial_lost: None,
             counts: Counts::default(),
             origins: Rng(seed),
             mutation: Rng(!seed),
@@ -327,6 +331,9 @@ impl<C: Controller> Ocean<C> {
         self.animals.retain(|a| a.reserve > 0.0);
         self.animals.append(&mut self.newborns);
         self.tick += 1;
+        if self.initial_lost.is_none() && !self.animals.iter().any(|a| a.root <= self.seed_count) {
+            self.initial_lost = Some(self.tick / HZ);
+        }
         if founder_interval > 0 && self.tick.is_multiple_of(founder_interval) {
             let i = (self.origins.unit() * self.patches.len() as f64) as usize;
             self.found(i);
@@ -378,7 +385,7 @@ impl<C: Controller> Ocean<C> {
         let live = self.animals.len();
         let mean = strength / live.max(1) as f64;
         format!(
-            "{},{live},{},{},{},{},{descended},{},{:.6},{:.6},{mean:.6},{:.3e}",
+            "{},{live},{},{},{},{},{descended},{},{:.6},{:.6},{mean:.6},{:.3e},{}",
             self.tick / HZ,
             n.founders,
             n.births,
@@ -387,7 +394,8 @@ impl<C: Controller> Ocean<C> {
             n.peak_generation,
             n.consumed,
             n.respired,
-            self.check()
+            self.check(),
+            self.initial_lost.map_or(String::new(), |s| s.to_string())
         )
     }
 }

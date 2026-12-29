@@ -34,7 +34,7 @@ fn main() {
     let mut tank = Ocean::new(seed, n, refuge);
     assert_eq!(tank.animals.len(), n);
     println!(
-        "seconds,live,founders,births,deaths,live_families,live_from_initial,peak_generation,eaten,respired,mean_strength,balance_error"
+        "seconds,live,founders,births,deaths,live_families,live_from_initial,peak_generation,eaten,respired,mean_strength,balance_error,initial_lost_second"
     );
     println!("{}", tank.row());
     let start = Instant::now();
@@ -74,6 +74,23 @@ fn repeated_run_preserves_accounts_and_pedigrees() {
             .iter()
             .all(|a| (1..=first.counts.founders).contains(&a.root))
     );
+}
+
+#[test]
+fn newcomers_do_not_hide_that_the_first_families_are_gone() {
+    let mut tank = Ocean::new(7, 16, 1.);
+    let mut lost = None;
+    for second in 0..4 * DAY / HZ {
+        for _ in 0..HZ {
+            tank.advance(10 * HZ);
+        }
+        if lost.is_none() && tank.animals.iter().all(|a| a.root > 16) {
+            lost = Some(second + 1);
+        }
+    }
+    assert!(!tank.animals.is_empty(), "newcomers keep the tank alive");
+    let (seen, recorded) = (lost.unwrap(), tank.initial_lost.unwrap());
+    assert!(seen.abs_diff(recorded) <= 1, "{seen} against {recorded}");
 }
 
 #[test]
