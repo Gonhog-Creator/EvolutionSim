@@ -68,7 +68,7 @@ A player can pay discovery points to let one large dead animal sink. In the real
 - **Rot.** Six times slower, in proportion to length. This is an assumption: rot works from the outside. [One comparison](https://www.ojp.gov/ncjrs/virtual-library/abstracts/debugging-decomposition-data-comparative-taphonomic-studies-and) found no effect of size for bodies under water.
 - **Price.** 10 points, then 15, 20 and so on.
 
-**Measured.** Eight oceans with the rules that new oceans have, seeds 5001 to 5008, each with and without one fall after minute 5. The bar, written before the run, was more animals three minutes later in 6 of 8.
+**First trial.** Eight oceans with the rules that new oceans had before their water settled first, seeds 5001 to 5008, each with and without one fall after minute 5. The bar, written before the run, was more animals three minutes later in 6 of 8.
 
 | | With a fall | Without |
 |---|---|---|
@@ -77,7 +77,11 @@ A player can pay discovery points to let one large dead animal sink. In the real
 | Oceans with more animals at minute 8 | 6 | 2 |
 | Oceans with more births, minutes 5 to 10 | 6 | 0, and 2 the same |
 
-The bar was just met. Eight oceans are few, and two copies of an ocean drift apart by chance after any change. Three falls were gone by minute 13, with 46, 66 and 87% eaten. The others were still there. Rows are in [food-fall.csv](../../experiments/food/food-fall.csv).
+The bar was just met. Eight oceans are few, and two copies of an ocean drift apart by chance after any change. Three falls were gone by minute 13, with 46, 66 and 87% eaten. The others were still there. 
+
+**Second trial, missed.** New oceans now start with [settled water](food-chain.md) and many more animals. Seeds 5101 to 5108, one fall after minute 12, with the same bar. Three minutes later 5 of 8 oceans had more animals, where 6 were needed: 88.4 against 87.6 on average. Births over five minutes did not rise. At minute 18, which was not the measure chosen beforehand, 6 had more and none fewer, 86.1 against 72.0. So a fall is a feast for the animals near it and at most a small help to the ocean. Its size was not changed to pass.
+
+Rows of both are in [food-fall.csv](../../experiments/food/food-fall.csv).
 
 ```sh
 FIRST_SEA=1 CURRENTS=1 TIDES=1 JOINTED=1 ENERGY=1 MICROBES=1 COLONIES=1 ENGULF=1 PLANKTON=1 MINERALS=1 ROOTS=1 CLING=1 DISSOLVED=0 MINUTES=13 SEED=5001 FALL=5 cargo test --locked --lib fall_trial -- --ignored --nocapture

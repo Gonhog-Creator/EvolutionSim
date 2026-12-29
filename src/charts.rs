@@ -599,7 +599,7 @@ fn draw_discoveries(
             let label = if tool.on { "Stop" } else { price.as_str() };
             if ui
                 .button(label)
-                .on_hover_text("Let a large dead animal sink where you click. It feeds whoever finds it, and what nobody eats rots into the water. Each one costs more than the last.")
+                .on_hover_text("Let a large dead animal sink where you click. A feast for whoever finds it, though one body changes little in a full ocean. What nobody eats rots into the water. Each one costs more than the last.")
                 .clicked()
             {
                 tool.on = !tool.on;

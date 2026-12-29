@@ -314,6 +314,8 @@ const MAPS: [(Map, &str, &str); 4] = [
 ];
 
 pub struct Survey {
+    /// Frames that the notice has been on screen before a new ocean opens.
+    opening: Option<u8>,
     map: Map,
     size: WorldSizePreset,
     jointed: bool,
@@ -347,6 +349,7 @@ impl Default for Survey {
             map: Map::FirstSea(Shape::Volcano),
             size: default(),
             jointed: true,
+            opening: None,
             real_energy: true,
             warmth: false,
             plankton: true,
@@ -462,6 +465,25 @@ fn draw_survey(
     living: &mut crate::microbes::LivingMicrobes,
 ) {
     let c = theme::ThemeColors::load();
+    if let Some(frames) = &mut survey.opening {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(ui.available_height() * 0.42);
+                ui.heading("Letting the water settle");
+                ui.add_space(6.);
+                ui.weak("Currents and plankton run for a while before life begins. This takes a few seconds.");
+            });
+        });
+        ctx.request_repaint();
+        // The window stands still while the water runs, so this has to be on
+        // screen first. A frame may be drawn one or two behind.
+        *frames += 1;
+        if *frames > 3 {
+            survey.opening = None;
+            next.set(AppState::InGame);
+        }
+        return;
+    }
     egui::SidePanel::left("survey-controls")
         .exact_width(280.)
         .resizable(false)
@@ -602,7 +624,11 @@ fn draw_survey(
                     living.sizes = survey.microbes && survey.sizes;
                     living.rooting = living.colonies && survey.rooting;
                     living.clinging = living.colonies && survey.clinging;
-                    next.set(AppState::InGame);
+                    if cfg.plankton {
+                        survey.opening = Some(0);
+                    } else {
+                        next.set(AppState::InGame);
+                    }
                 }
                 if ui.button("Back to home").clicked() {
                     next.set(AppState::Menu);
@@ -861,7 +887,8 @@ fn a_new_ocean_gets_the_rules_that_the_screen_shows() {
         let (mut settings, mut next) = (Settings::default(), NextState::default());
         let (mut energy, mut living) = (default(), default());
         let mut at = egui::Pos2::ZERO;
-        for frame in 0..6 {
+        let mut told = 0;
+        for frame in 0..10 {
             let button = |pressed| egui::Event::PointerButton {
                 pos: at,
                 button: egui::PointerButton::Primary,
@@ -895,14 +922,21 @@ fn a_new_ocean_gets_the_rules_that_the_screen_shows() {
                 );
             });
             for shape in output.shapes {
-                if let egui::Shape::Text(text) = shape.shape
-                    && text.galley.text() == "Create ocean"
-                {
-                    at = text.visual_bounding_rect().center();
+                if let egui::Shape::Text(text) = shape.shape {
+                    match text.galley.text() {
+                        "Create ocean" => at = text.visual_bounding_rect().center(),
+                        "Letting the water settle" => {
+                            // Seen while the game still waits, or it never is.
+                            told += 1;
+                            assert!(told > 3 || matches!(next, NextState::Unchanged));
+                        }
+                        _ => {}
+                    }
                 }
             }
         }
         assert!(matches!(next, NextState::Pending(AppState::InGame)));
+        assert_eq!(told, if settings.simulation.plankton { 4 } else { 0 });
         assert_eq!(settings.simulation.seed, 4242);
         let sim = settings.simulation;
         (

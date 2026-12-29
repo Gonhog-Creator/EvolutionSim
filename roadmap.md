@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/early-colonies` | FOOD-8, water that settles before life, also in `init_world` in `world.rs`. Then life after minute 20. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/family-names`, `agent/drifters`, `agent/food-fall` | PLAY-5, families with names and an obituary | `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/family-names`, `agent/drifters`, `agent/food-fall`, `agent/settling` | PLAY-5, families with names and an obituary | `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -82,11 +82,17 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**29 December 2026, a word while the water settles (PLAY-8).**
+
+- **Why.** *Create ocean* now takes 2 to 7 seconds, in which the window stands still and looks broken.
+- **Rule.** The screen says *Letting the water settle* for four frames before the work begins. A test presses the button and checks that the words come first. Oceans without living food open at once as before.
+- **Not tested by hand.**
+
 **29 December 2026, food falls (PLAY-7).**
 
 - **Why.** Points could only break walls, which is over once all waters are open. Players had no other way to act on the ocean.
 - **Rule.** *Food fall* in the Journal lets [a large dead animal sink](docs/research/carcasses.md#food-falls) where the player clicks. It is a carcass like any other, six times as long, and rots six times slower. The ledger counts it as coming from outside.
-- **Result.** More animals three minutes later in 6 of 8 oceans, which was the bar, and never fewer births. Weak evidence from eight oceans.
+- **Result.** Little effect on a full ocean. In thin oceans it just met the bar, more animals three minutes later in 6 of 8. After the settled start it missed it with 5 of 8, and births did not rise. The hint in the game says so.
 - **Told.** Once nothing is left, a message says how much was eaten and how much rotted.
 - **State.** `Carcass` keeps its size and what has rotted. Tested through both captures and every restore. A fall that is chosen while paused is lost if the ocean is saved before time runs, and costs nothing.
 - **Speed.** No slower in the trial. While a fall lies about, every feeding animal searches a wider circle.
