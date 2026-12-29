@@ -133,5 +133,5 @@ fn biome_center(grid: &WorldGrid, settings: &Settings, biome: Biome) -> Option<V
             }
         }
     }
-    (count > 0).then(|| total / count as f32)
+    (count > 0).then_some(total / count as f32)
 }
