@@ -116,8 +116,8 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Rule.** `heat.rs`, in oceans with currents. Magma stays at 1100 °C, each kind of rock conducts at its real pace, and what one tile loses its neighbour gains. The open surface gives heat to air of 12 °C. [Numbers and sources](docs/research/currents.md#heat-through-rock).
 - **Start.** Heat needs about an hour through three tiles of rock, so a new ocean starts with rock already settled between magma and water.
 - **Air.** Air of 20 °C, or a surface as slow as for gases, let the sea warm to 24 to 26 °C in four hours. With 12 °C and the pace of the day it stays at 15 to 16 °C.
-- **Result.** The fastest hundredth of the rising water goes from 1.9 to about 5 world units a second. No measured difference in animal numbers under the default rules.
-- **Where temperature matters** (`WARMTH=1`) an ocean keeps 68 animals instead of 1, in six of six seeds. So the old heat step was a large part of why that rule emptied oceans.
+- **Result.** The fastest hundredth of the rising water goes from 1.9 to about 5 world units a second. Under the default rules 60 animals became 72, less than seeds differ among themselves.
+- **Where temperature matters** (`WARMTH=1`) 14 animals became 30 on six seeds, and 20 became 24 on eight others. It helps a little at most. An earlier entry said 1 and 68, from a faulty comparison. [Details](docs/research/currents.md#heat-through-rock).
 - **Speed.** About 0.02 ms a tick more.
 
 **29 December 2026, five times closer (PLAY-11).** Young animals are about 6 world units long, 40 pixels at the old limit. The camera now goes to scale 0.03. The skins hold up in a picture at that scale; the wheel was not tried by hand.

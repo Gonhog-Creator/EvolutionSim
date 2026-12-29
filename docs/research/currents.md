@@ -64,14 +64,16 @@ Four hours of the default sea, seed 42, water and heat only, before the choice o
 
 The old rule kept 15.3 °C. Its fastest hundredth of rising water slowed from 2.1 to 1.9 world units a second within half an hour. The chosen one gives 4.8 after one hour and 5.2 after four.
 
-**Life.** Six new oceans of 20 minutes, seeds 5401 to 5406, all rules of a new ocean. Mean animals over minutes 11 to 20:
+**Life.** Six new oceans of 20 minutes, seeds 5401 to 5406, all rules of a new ocean with `DISSOLVED=0`. Mean animals over minutes 11 to 20:
 
-| | Old heat | Heat through rock |
-|---|---:|---:|
-| Default rules | 124 | 126 |
-| Temperature matters (`WARMTH=1`) | 1.2 | 68 |
+| | Old heat | Heat through rock | Seeds that rose |
+|---|---:|---:|---:|
+| Default rules | 60 | 72 | 4 of 6 |
+| Temperature matters (`WARMTH=1`) | 14 | 30 | 5 of 6 |
 
-No bar was set beforehand. In the second row all six seeds rose.
+No bar was set beforehand, and seeds differ by more than the two columns do. [Eight other seeds](families.md) gave 20 and 24 animals where temperature matters, short of the bar set for them. So conducting rock is right for its own sake, and does not make that rule livable.
+
+An earlier version of this table was wrong. Its old side already had part of the new rule, and animals could live on dissolved food, which a new ocean bars.
 
 ```sh
 SEED=42 MINUTES=30 cargo test --locked --release --lib heat_report -- --ignored --nocapture
