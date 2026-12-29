@@ -243,3 +243,25 @@ Why does a new ocean have far fewer animals than one with the old rules? Seeds 3
 - **The chambers stay poor.** With the four rules they end with 15, 8, 1 and 0 animals. So that map still starts with the rules off.
 - **How long.** In a pilot on seeds 3001 to 3008, 5, 10 and 20 minutes of settling gave 56, 54 and 68 animals at minute 12, against 19.
 - **Cost.** The water takes steps five times as long as in the game, which changes the rows of the map by less than 5%, or by 0.001 where there is next to nothing (`settling_report`). *Create ocean* waits 2, 4 or 7 seconds for a cove, a bay or a sea. Nothing is slower afterwards.
+
+## Cells that sink
+
+**Why.** Colonies that live on light hardly ever meet rock. A sea has about eight cells in them during the first half hour, and one of them is beside rock in 7% of the minutes counted. Our cells weighed nothing, while real ones are a little heavier than water.
+
+**The rule.** *Microbes sink* in a new ocean, off unless you tick it. In `life_trial`: `SINK=1`. A single cell sinks 0.18 metres a day, [measured in a small flagellate while it grows](https://bionumbers.hms.harvard.edu/bionumber.aspx?id=105172) (search excerpt). Small cells mostly stay [below one metre a day, and large diatoms can pass ten](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12837670/) (search excerpt). A colony sinks faster, by the square of its radius (Stokes). For large diatoms the measured power is lower, 1.2 to 1.6. A cell can swim against it.
+
+**Test.** 40 minutes with newcomers all the way, as in the game, on water that has settled. Volcano seeds 3401 to 3408, the other maps 3401 to 3404. Expectations written down first. [Rows](../../experiments/food/sinking.csv).
+
+| | Sinking | Weightless | Expected | Met |
+|---|---:|---:|---|---|
+| Volcano: seas with plants at minute 40 | 7 of 8 | 7 of 8 | 7 of 8, no fewer than without | Yes |
+| Volcano: plants at minute 30, mean | 26 | 25 | 1.5 times as many | **No** |
+| Volcano: animals at minute 40, mean | 90 | 65 | At least 49 | Yes |
+| Terraces and chimneys: seas with plants at minute 40 | 7 of 8 | 5 of 8 | 7 of 8, no fewer than without | Yes |
+| Terraces: plants at minute 30, mean | 34 | 17 | none set | |
+| Chimneys: plants at minute 30, mean | 120 | 21 | none set | |
+
+- **On the volcano it does nothing for plants.** Pilots at 0.1 and 0.33 metres a day had them in 7 and 8 of 8 seas against 5, and about twice as many. On new seeds that was gone, so it was mostly chance.
+- **On the chimneys** there were more in 4 of 4 seas. Four are few, and nobody set a bar for it.
+- **So it stays off**, as a trial. It harms nothing, and it is how real cells behave.
+- **A slip.** The pilots were meant to run at 1 and 3 metres a day. A tile is 5.6 cm wide, not 56, which a test brought to light.

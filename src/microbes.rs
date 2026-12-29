@@ -93,6 +93,10 @@ const TAKE_HOLD: f32 = 0.2;
 const TOUCH: f32 = 1.5;
 /// Width of a cell of `MIDDLE` energy as drawn.
 const LOOKS: f32 = 2.0 * TOUCH;
+/// World units a second at which a lone cell of `MIDDLE` energy sinks: 0.18 metres
+/// in a day of the game, as measured in a small flagellate while it grows
+/// (Monochrysis lutheri, BioNumbers 105172). Large diatoms sink over 10.
+const SINKING: f32 = 0.18 * 20.0 / crate::currents::TILE_METRES / crate::world::DAY_LENGTH;
 /// World units between a daughter and its mother.
 const SPACING: f32 = 3.0;
 /// Share of a swallowed cell that becomes the eater. Plankton models have used
@@ -187,6 +191,9 @@ pub struct LivingMicrobes {
     /// Sticky cells hold on to rock they touch, and to what grows there.
     #[serde(default)]
     pub clinging: bool,
+    /// Cells are a little heavier than water.
+    #[serde(default)]
+    pub sinking: bool,
     next_id: u64,
     seed: u64,
     pub arrivals: u64,
@@ -851,6 +858,12 @@ type CellParts = (
     &'static mut Sprite,
 );
 
+/// Speed at which a lump of cells sinks, given its volume in cells of `MIDDLE`
+/// energy. Weight over drag grows with the square of the radius (Stokes).
+fn sinks(volume: f32) -> f32 {
+    SINKING * volume.max(1e-3).powf(2.0 / 3.0)
+}
+
 /// Carry each colony along rigidly. Pushes add up as vectors, so members that
 /// disagree cancel. Drag grows with radius, and the radius of a flat patch
 /// with the square root of its cell count. A lone cell's rules are the case of
@@ -861,6 +874,7 @@ fn move_bodies(
     grid: &WorldGrid,
     size: Vec2,
     dt: f32,
+    (sinking, sizes): (bool, bool),
 ) {
     if bodies.is_empty() {
         return;
@@ -872,6 +886,10 @@ fn move_bodies(
         // diffuses as one over its radius, so its kick is n^(-1/4).
         let kick = body.kick * count.powf(-0.75);
         body.step = body.push * dt + kick * DRIFT * dt.sqrt();
+        if sinking {
+            let volume = if sizes { body.energy / MIDDLE } else { count };
+            body.step.y -= sinks(volume) * dt;
+        }
         if body.held {
             (body.push, body.step) = (Vec2::ZERO, Vec2::ZERO);
         }
@@ -1104,7 +1122,11 @@ pub(crate) fn living_microbe_system(
         let swim = Vec2::from_angle(cell.heading) * MOTOR_SPEED * build.motor * bulk.speed;
         let kick =
             Vec2::new(luck.next() - 0.5, luck.next() - 0.5) * 12f32.sqrt() / bulk.wide.sqrt();
-        let step = swim * dt + kick * DRIFT * dt.sqrt();
+        let mut step = swim * dt + kick * DRIFT * dt.sqrt();
+        if rule.sinking {
+            let volume = if rule.sizes { start / MIDDLE } else { 1.0 };
+            step.y -= sinks(volume) * dt;
+        }
         // A body of cells moves after all of them have pushed.
         if let Some(body) = bodies.get_mut(&cell.colony) {
             body.push += swim;
@@ -1131,7 +1153,15 @@ pub(crate) fn living_microbe_system(
         }
     }
 
-    move_bodies(&mut cells, &mut bodies, &grid, Vec2::new(width, height), dt);
+    let weight = (rule.sinking, rule.sizes);
+    move_bodies(
+        &mut cells,
+        &mut bodies,
+        &grid,
+        Vec2::new(width, height),
+        dt,
+        weight,
+    );
 
     // When few places are free, lots decide who divides, not entity order.
     let cap = if rule.sizes { SMALL_CELL_CAP } else { CELL_CAP };
@@ -1499,6 +1529,52 @@ pub(crate) mod tests {
             let drawn = app.world().get::<Sprite>(cell).unwrap().custom_size;
             assert!((drawn.unwrap().x - expected).abs() < 0.08);
         }
+    }
+
+    #[test]
+    fn cells_sink_onto_rock_and_together_they_sink_faster() {
+        // How deep the first cell comes in 40 seconds, less what chance does to
+        // the same cells without weight.
+        let falls = |fellows: u64, rock: bool| {
+            let depth = |sinking| {
+                let mut app = chamber(20, 1);
+                if rock {
+                    let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+                    for x in 0..20 {
+                        grid.tile_mut(x, 13).kind = crate::world::TileKind::Stone;
+                    }
+                }
+                let mut rule = LivingMicrobes::new(true);
+                (rule.colonies, rule.sinking) = (true, sinking);
+                app.insert_resource(rule);
+                // Just above the floor of stone, if there is one.
+                for id in 1..=fellows {
+                    let at = Vec2::new(10.0 + id as f32 * 0.1, -56.0);
+                    let glued = Genes {
+                        stick: 255,
+                        ..genes(0, 0, 0, 0)
+                    };
+                    let cell = put(&mut app, id, at, 20.0, glued);
+                    if fellows > 1 {
+                        let mut cell = app.world_mut().entity_mut(cell);
+                        cell.get_mut::<Cell>().unwrap().colony = 7;
+                    }
+                }
+                for _ in 0..2400 {
+                    app.update();
+                }
+                cells(&mut app)[0].1.y
+            };
+            depth(false) - depth(true)
+        };
+        let one = falls(1, false);
+        assert!((one - 40.0 * SINKING).abs() < 0.01 * one, "{one}");
+        let eight = falls(8, false);
+        // Four times as fast, until an accident takes one of them.
+        assert!(eight > 3.0 * one && eight < 4.01 * one, "{eight} {one}");
+        // A floor stops them. The rest is chance.
+        let stopped = falls(8, true);
+        assert!(stopped < 20.0, "{stopped}");
     }
 
     #[test]

@@ -23,7 +23,7 @@ use crate::world::{ALPHA_THERMAL, CONVECT_DAMPING, DAY_LENGTH, G, TileKind, Worl
 
 /// Real size of a tile. A size 1 animal is 14.4 of a tile's 20 world units long
 /// and stands for 4 cm, so currents and swimmers share one scale.
-const TILE_METRES: f32 = 0.04 * 20.0 / 14.4;
+pub(crate) const TILE_METRES: f32 = 0.04 * 20.0 / 14.4;
 /// Ticks between solves. Whatever drifts uses the latest flow every tick.
 const EVERY: u32 = 6;
 /// Ticks between two rounds of carrying heat and gases along. At the highest speed

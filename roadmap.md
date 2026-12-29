@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/early-colonies` | FOOD-8, water that settles before life, also in `init_world` in `world.rs`. Then life after minute 20. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/sinking-cells` | FOOD-9, cells that sink, a trial. Then the dip after minute 12 and one family taking over. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/family-names`, `agent/drifters`, `agent/food-fall`, `agent/settling`, `agent/clear-messages` | PLAY-5, families with names and an obituary | `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -81,6 +81,13 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**29 December 2026, cells can sink (FOOD-9).**
+
+- **Why.** Colonies that could become plants float in open water and seldom meet rock.
+- **Rule.** Off by default. [Cells sink at a measured speed, colonies faster](docs/research/food-chain.md#cells-that-sink).
+- **Result.** 26 plants against 25 on the volcano at minute 30, where 1.5 times as many were expected. **Not met.** On the chimneys 120 against 21, in four seas. The other three expectations were met.
+- **Next.** The dip after minute 12, and one family taking over: 80 to 100% of the animals after an hour in 8 of 8 seas.
 
 **29 December 2026, messages beside the panel (UI).**
 

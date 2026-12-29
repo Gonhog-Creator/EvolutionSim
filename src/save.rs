@@ -4272,6 +4272,7 @@ mod tests {
         rule.jobs = true;
         rule.sizes = true;
         rule.clinging = true;
+        rule.sinking = true;
         world.insert_resource(rule);
         world.insert_resource(crate::world::LightGrid::new(120, 120));
         world.init_resource::<Time>();

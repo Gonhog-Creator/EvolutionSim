@@ -176,6 +176,7 @@ pub fn generated_ocean(seed: u64) -> App {
             living.sizes = on("SIZES");
             living.rooting = on("ROOTS");
             living.clinging = on("CLING");
+            living.sinking = on("SINK");
             living
         })
         .insert_resource(FoodTextures {
