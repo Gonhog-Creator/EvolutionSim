@@ -285,12 +285,16 @@ impl WorldSizePreset {
             Self::Medium => 120,
             Self::Large => 160,
         };
+        let height = match map {
+            Map::FirstSea(Shape::Hollow) => Shape::HOLLOW,
+            _ => height,
+        };
         (map.width(height), height)
     }
 }
 
 /// The places a new ocean can be, with what to expect there.
-const MAPS: [(Map, &str, &str); 4] = [
+const MAPS: [(Map, &str, &str); 5] = [
     (
         Map::FirstSea(Shape::Volcano),
         "First sea: Volcano",
@@ -305,6 +309,11 @@ const MAPS: [(Map, &str, &str); 4] = [
         Map::FirstSea(Shape::Chimneys),
         "First sea: Chimneys",
         "One large open sea with thin vent towers. The tallest reaches sunlight.",
+    ),
+    (
+        Map::FirstSea(Shape::Hollow),
+        "Vent hollow (trial)",
+        "A small, crowded bowl of sea around one hot chimney, with no other waters. It has a size of its own.",
     ),
     (
         Map::Chambers,

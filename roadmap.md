@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, water and visuals | `agent/swallow` | BODY-4, clumps that swallow, tried and dropped. Next a small crowded sea among cells. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/small-sea` | SEA-1, a small crowded sea around one vent. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Claude, evolution and food web | `agent/squeeze` | BODY-5, muscle that squeezes, a trial, off by default. Also in `genome.rs` and `squeeze.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Codex | none active | | |
 
@@ -132,13 +132,22 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Next.** An ocean where moving pays, such as a small crowded sea, before any further change to bodies.
 - **Not tested by hand.** The checkbox was not clicked. The squeeze is not drawn yet.
 
-**29 December 2026, clumps that swallow smaller ones (BODY-4), tried and not merged.**
+**29 December 2026, a small crowded sea around one vent (SEA-1, trial).**
+
+- **Why.** Muscle, swallowing and growth all failed to pay in the large sea, where animals hardly ever meet. The owner also likes a start close to a vent, among small things.
+- **What.** One bowl of 50 by 38 tiles, a tenth of the usual area, open to the light, with a hot chimney in the middle and no other waters. Choose "Vent hollow (trial)" for a new ocean. All other rules are as elsewhere.
+- **Crowding.** After 20 minutes 36 to 51 clumps and 150 to 240 cells, against 40 to 90 clumps and about 450 cells in ten times the space (seeds 3701 to 3704).
+- **Swallowing** (`SWALLOW=1`) made 42 of 4,598 deaths kills, against 1 of 4,941 without. More than in the large sea, and still under 1%.
+- **Muscle** given to half the founders brought no clear gain: 1.18 against 1.17 young for each founder, and 1.17 against 1.06 with swallowing. Seeds 3721 to 3728, 40 minutes each.
+- **Likely cause, not tested.** Size is a length in this game, but upkeep and flesh grow with it to the 0.75, as if it were a mass. At half size an animal pays 0.59 of full upkeep, where its flesh would call for 0.21. So small animals are dear and few, and among few, luck outweighs selection.
+
+**29 December 2026, clumps that swallow smaller ones (BODY-4), tried, off by default.**
 
 - **Idea.** Clumps do not gain from growing, and nobody hunts them. If a clump swallowed what it touches and what fits its mouth, as cells do, size would protect and feed it.
 - **First version.** The brain's wish to attack counted through the mouth. In four oceans, about 45 minutes each, 2 of about 2,100 deaths were kills. The brains never asked for a strike at the moment something that fitted lay at the mouth. The run was planned for 75 minutes and stopped early, since the rule hardly ever acted.
 - **Second version.** Anything that fits goes down while the mouth is open to eat. In the same oceans, 15 minutes each, 4 of 1,118 deaths were kills.
 - **Why.** Prey is rare. A clump touches another animal 1% of the time, nearly always its own family, which animals spare unless they starve. Some 40 to 90 small animals share an ocean of 160 by 120 tiles.
-- **So** hunting cannot push clumps to grow in an ocean this empty. It may in a small crowded one, which is untested. Seeds 3701 to 3704. The code is on `agent/swallow`, with a count of where chances are lost.
+- **So** hunting cannot push clumps to grow in an ocean this empty. It may in a small crowded one, which is untested. Seeds 3701 to 3704. `SWALLOW=1` turns it on in life trials, and `meets` rows count where chances are lost. No ocean in the menu uses it.
 
 **29 December 2026, cells that look like their genes (CELL-LOOK).**
 
