@@ -652,7 +652,6 @@ pub struct NeuralActions {
 #[allow(clippy::type_complexity)]
 pub fn motor_system(
     time: Res<Time>,
-    living: Option<Res<crate::microbes::LivingMicrobes>>,
     mut timings: ResMut<SystemTimings>,
     mut query: Query<
         (
@@ -671,7 +670,6 @@ pub fn motor_system(
 ) {
     let _start = std::time::Instant::now();
     let dt = time.delta_secs();
-    let swallow = living.is_some_and(|l| l.swallow);
 
     for (
         outputs,
@@ -691,12 +689,7 @@ pub fn motor_system(
         let jaw = body_plan.0.jaw_size;
         let gland = body_plan.0.gland_size;
         actions.eat = outputs.values[motor::EAT].max(0.0) * mouth;
-        actions.attack = outputs.values[motor::ATTACK].max(0.0)
-            * if swallow && crate::hunting::jawless(&body_plan.0) {
-                mouth
-            } else {
-                jaw
-            };
+        actions.attack = outputs.values[motor::ATTACK].max(0.0) * jaw;
         actions.emit_signal = outputs.values[motor::EMIT].max(0.0) * gland;
 
         // `swim_system` drives jointed muscles. No target speed or remembered
