@@ -82,6 +82,14 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**28 December 2026, faults from the audit of e9f4def.** Its four points were still open in today's code.
+
+- **Brains** could pass the limit of eight recurrent connections, by switching a dormant one on again, and by splitting one into two, which the audit had not seen. Now a dormant one waits for room, and a split keeps one recurrent half, so the delay stays one tick too.
+- **Swimmer Lab.** Newborns on a reef saw a swimmer at full contrast until the next look around. They now see nobody.
+- **Standalone ocean.** A new last column says when the [first families were gone](docs/experiment.md). All 15 baseline rows are otherwise the same but for rounding in the balance check, which the old code shows too on this compiler.
+- **Automatic checks** now run the library tests on pull requests into this branch.
+- **Not affected.** No golden snapshot changed. The extra time is one short look at the list of animals a tick, in the standalone ocean only.
+
 **28 December 2026, cells that hold on to rock (CELL-5).**
 
 - **Why.** Colonies that could become plants float in open water, see FOOD-3. The first life we have traces of sat on rock.
