@@ -1188,9 +1188,14 @@ pub fn forage_system(
         let plankton = grid.plankton.as_ref().map_or(0.0, |p| p.amount(here));
         let food_here = plankton * strained > 0.0;
         let edible = grid.edible(tx, ty);
-        let snow = grid.plankton.as_ref().is_some_and(|p| p.snow.is_some());
+        let side = world_width / grid.width as f32;
+        let mouth = Vec2::new(
+            (pos.0.x + world_width * 0.5) / side,
+            (world_height * 0.5 - pos.0.y) / side,
+        );
+        let snow = crate::snow::dish(&grid, here, mouth, eat_radius / side);
 
-        if edible > 0.01 && dissolved > 0.0 || food_here || snow {
+        if edible > 0.01 && dissolved > 0.0 || food_here || snow.is_some() {
             let nutrient_type = FoodType::Nutrient;
 
             let nutrient_outside_mask = phenotype.0.food_mask & nutrient_type.mask() == 0;
@@ -1245,16 +1250,10 @@ pub fn forage_system(
                     }
                     // Flakes come first, and share one gut with plankton.
                     let mut sip = sip;
-                    if snow {
-                        let side = world_width / grid.width as f32;
-                        let mouth = Vec2::new(
-                            (pos.0.x + world_width * 0.5) / side,
-                            (world_height * 0.5 - pos.0.y) / side,
-                        );
-                        let how = (eat_radius / side, strained * eat_effort);
-                        let most = sip * eat_effort;
-                        let eaten =
-                            crate::snow::eat(&mut grid, &mut meter, (here, mouth), how, most);
+                    if let Some(dish) = snow {
+                        let limit = (strained * eat_effort, sip * eat_effort);
+                        let who = (line.id, here);
+                        let eaten = crate::snow::eat(&mut grid, &mut meter, who, dish, limit);
                         let kept = budget.bite(efficiency, true)[1];
                         let base = eaten * TILE_FORAGE_RATE;
                         let gained = base * kept;

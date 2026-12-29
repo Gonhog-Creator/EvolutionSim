@@ -86,6 +86,8 @@ fn life_trial() {
     println!("minute,seed,minute,animals,families,births,deaths,killed");
     // Samples, then sums of speed, seen speed, plankton and their product.
     let mut strain = [0.0f64; 5];
+    // Dead matter eaten by each animal, in units of dissolved food.
+    let mut snowed = BTreeMap::<u64, f64>::new();
     // Animal seconds, and those that pass each test of `chances`.
     let mut meets = [0.0f64; 7];
     // CLOSE stops new founders after that many minutes.
@@ -99,15 +101,19 @@ fn life_trial() {
                 && let Some(p) = &mut app.world_mut().resource_mut::<WorldGrid>().plankton
                 && p.snow.as_ref().is_none_or(|s| !s.even)
             {
-                p.snow = Some(crate::snow::Snow {
-                    even: true,
-                    ..default()
-                });
+                p.snow = Some(crate::snow::Snow::new(seed, true));
             }
             let start = std::time::Instant::now();
             app.update();
             clock += start.elapsed();
             let world = app.world_mut();
+            if let Some(p) = &mut world.resource_mut::<WorldGrid>().plankton
+                && let Some(snow) = &mut p.snow
+            {
+                for (who, much) in snow.diary.get_or_insert_default().drain(..) {
+                    *snowed.entry(who).or_default() += much;
+                }
+            }
             world.resource::<Ledger>().assert_balanced();
             if tick % 60 == 0 {
                 let now = crate::hunting::tests::chances(world);
@@ -397,12 +403,13 @@ fn life_trial() {
     // Who descends from whom, for `scripts/family_luck.py`.
     for (id, l) in &lives {
         println!(
-            "given,{seed},{id},{},{},{:.1},{:.2},{}",
+            "given,{seed},{id},{},{},{:.1},{:.2},{},{:.3}",
             l.root,
             l.generation,
             l.strength,
             l.born as f64 / 3600.0,
-            l.children
+            l.children,
+            snowed.get(id).copied().unwrap_or(0.0)
         );
     }
     println!("kin,seed,id,root,parent,born,seconds,alive");

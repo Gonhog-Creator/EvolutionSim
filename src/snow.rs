@@ -54,6 +54,8 @@ impl Flake {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snow {
     pub flakes: Vec<Flake>,
+    /// Chance of its own, from the seed of the ocean.
+    pub(crate) seed: u64,
     pub(crate) next_id: u32,
     pub(crate) ticks: u32,
     /// Flakes that could not begin because there were `MOST` already.
@@ -64,16 +66,31 @@ pub struct Snow {
     /// Trials only: no flakes, and mouths strain the loose matter itself.
     #[serde(default)]
     pub even: bool,
+    /// Trials only: who ate how much since this was last emptied.
+    #[serde(skip)]
+    pub(crate) diary: Option<Vec<(u64, f64)>>,
+}
+
+/// Dead matter that a mouth can reach.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Dish {
+    /// By its place in `Snow::flakes`.
+    Flake(usize),
+    /// The loose matter of the tile, in trials with even food.
+    Loose,
 }
 
 /// An even number from 0 to 1 that depends on nothing but these. The ocean's own
 /// stream of chance is left alone.
-fn chance(a: u32, b: usize, c: u32) -> f32 {
-    let mut v =
-        (u64::from(a) << 32 | u64::from(c)) ^ (b as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    v = (v ^ (v >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    v = (v ^ (v >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    ((v ^ (v >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+fn chance(seed: u64, tick: u32, tile: usize, purpose: u32) -> f32 {
+    let mix = |v: u64| {
+        let v = (v ^ (v >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let v = (v ^ (v >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        v ^ (v >> 31)
+    };
+    let when = (u64::from(tick) << 32) | u64::from(purpose);
+    let tile = (tile as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    (mix(mix(mix(seed) ^ when) ^ tile) >> 40) as f32 / (1u64 << 24) as f32
 }
 
 impl Snow {
@@ -143,7 +160,7 @@ impl Snow {
             if loose * FIRST < LEAST || !tiles[i].kind.is_water() {
                 continue;
             }
-            if chance(self.ticks, i, 0) >= STICKS * loose * loose * long {
+            if chance(self.seed, self.ticks, i, 0) >= STICKS * loose * loose * long {
                 continue;
             }
             if self.flakes.len() >= MOST {
@@ -152,7 +169,7 @@ impl Snow {
             }
             let load = loose * FIRST;
             here[LOOSE] -= load;
-            let part = |k| 0.05 + 0.9 * chance(self.ticks, i, k);
+            let part = |k| 0.05 + 0.9 * chance(self.seed, self.ticks, i, k);
             let at = [(i % w) as f32 + part(1), (i / w) as f32 + part(2)];
             let id = self.next_id;
             self.next_id += 1;
@@ -160,31 +177,45 @@ impl Snow {
         }
     }
 
-    /// Bite the nearest flake within `reach` tiles of a mouth. Gives the matter
-    /// taken, `most` at most, and the same without rounding for the books.
-    pub(crate) fn bite(&mut self, mouth: Vec2, reach: f32, most: f32) -> (f32, f64) {
-        let gap = |f: &Flake| Vec2::from(f.at).distance(mouth) - f.radius();
-        let near = self.flakes.iter_mut().filter(|f| f.load > 0.0);
-        let near = near.map(|f| (gap(f), f)).filter(|(gap, _)| *gap < reach);
-        let Some((_, flake)) = near.min_by(|a, b| a.0.total_cmp(&b.0)) else {
-            return (0.0, 0.0);
-        };
-        let before = flake.load;
-        flake.load = (before - most.max(0.0)).max(0.0);
-        let taken = f64::from(before) - f64::from(flake.load);
-        self.eaten += taken;
-        (before - flake.load, taken)
+    pub fn new(seed: u64, even: bool) -> Self {
+        Self {
+            seed,
+            even,
+            ..default()
+        }
+    }
+
+    /// The nearest flake within `reach` tiles of a mouth.
+    fn nearest(&self, mouth: Vec2, reach: f32) -> Option<usize> {
+        let mut best = (reach, None);
+        for (i, f) in self.flakes.iter().enumerate() {
+            let gap = Vec2::from(f.at).distance(mouth) - f.radius();
+            if gap < best.0 && f.load > 0.0 {
+                best = (gap, Some(i));
+            }
+        }
+        best.1
     }
 }
 
-/// Eat dead matter with a mouth in this tile: a flake, or in trials with even
-/// food the loose matter that `share` of the tile holds. Gives the matter taken.
+/// What a mouth in tile `here` can eat of dead matter, if anything.
+pub(crate) fn dish(grid: &WorldGrid, here: usize, mouth: Vec2, reach: f32) -> Option<Dish> {
+    let plankton = grid.plankton.as_ref()?;
+    let snow = plankton.snow.as_ref()?;
+    if snow.even {
+        return (plankton.living[here][LOOSE] > 0.0).then_some(Dish::Loose);
+    }
+    snow.nearest(mouth, reach).map(Dish::Flake)
+}
+
+/// Eat from it, `most` at most, and of loose matter no more than `share` of the
+/// tile. Gives the matter taken.
 pub(crate) fn eat(
     grid: &mut WorldGrid,
     meter: &mut Meter,
-    (here, mouth): (usize, Vec2),
-    (reach, share): (f32, f32),
-    most: f32,
+    (who, here): (u64, usize),
+    dish: Dish,
+    (share, most): (f32, f32),
 ) -> f32 {
     let Some(plankton) = &mut grid.plankton else {
         return 0.0;
@@ -192,18 +223,24 @@ pub(crate) fn eat(
     let Some(snow) = &mut plankton.snow else {
         return 0.0;
     };
-    let (taken, booked) = if snow.even {
-        let loose = &mut plankton.living[here][LOOSE];
-        let before = *loose;
-        *loose = (before - (before * share.min(1.0)).min(most)).max(0.0);
-        let taken = f64::from(before) - f64::from(*loose);
-        snow.eaten += taken;
-        (before - *loose, taken)
-    } else {
-        snow.bite(mouth, reach, most)
+    let (matter, most) = match dish {
+        Dish::Flake(i) => (&mut snow.flakes[i].load, most),
+        Dish::Loose => {
+            let loose = &mut plankton.living[here][LOOSE];
+            let strained = *loose * share.min(1.0);
+            (loose, strained.min(most))
+        }
     };
+    let before = *matter;
+    *matter = (before - most.max(0.0)).max(0.0);
+    let left = *matter;
+    let booked = f64::from(before) - f64::from(left);
+    snow.eaten += booked;
+    if let Some(diary) = &mut snow.diary {
+        diary.push((who, booked));
+    }
     meter.add(Pool::Loose, "snow eaten", -booked);
-    taken
+    before - left
 }
 
 pub(crate) fn install(app: &mut App) {
@@ -229,8 +266,9 @@ fn snow_system(
     let Some((plankton, tiles)) = grid.plankton_and_tiles().filter(|(p, _)| p.splits) else {
         return;
     };
-    let mut snow = plankton.snow.take().unwrap_or_default();
     let sim = &settings.simulation;
+    let snow = plankton.snow.take();
+    let mut snow = snow.unwrap_or_else(|| Snow::new(sim.seed, false));
     let world = Vec2::new(sim.world_width, sim.world_height);
     let tile = world / Vec2::new(w as f32, h as f32);
     let flow = |at: Vec2| {
@@ -319,14 +357,38 @@ mod tests {
                 load: 0.5,
             });
         }
-        assert_eq!(snow.bite(Vec2::new(6.0, 3.0), 0.3, 1.0), (0.0, 0.0));
-        let first = snow.bite(Vec2::new(3.1, 3.0), 0.3, 0.2).0;
-        assert!((first - 0.2).abs() < 1e-6);
-        let rest = snow.bite(Vec2::new(3.1, 3.0), 0.3, 1.0).0;
-        assert!((rest - 0.3).abs() < 1e-6);
-        assert_eq!(snow.bite(Vec2::new(3.1, 3.0), 0.3, 1.0).0, 0.0);
+        let mut grid = WorldGrid::new(W, W);
+        grid.plankton = Some(crate::plankton::Plankton::barren(W * W));
+        grid.plankton.as_mut().unwrap().snow = Some(snow);
+        assert_eq!(dish(&grid, 0, Vec2::new(6.0, 3.0), 0.3), None);
+        let mouth = Vec2::new(3.1, 3.0);
+        for (most, taken) in [(0.2, 0.2), (1.0, 0.3)] {
+            let found = dish(&grid, 0, mouth, 0.3).unwrap();
+            assert_eq!(found, Dish::Flake(0));
+            let got = eat(&mut grid, &mut Meter::default(), (1, 0), found, (1.0, most));
+            assert!((got - taken).abs() < 1e-6);
+        }
+        assert_eq!(dish(&grid, 0, mouth, 0.3), None);
+        let snow = grid.plankton.unwrap().snow.unwrap();
         assert_eq!(snow.flakes[1].load, 0.5);
         assert!((snow.eaten - 0.5).abs() < 1e-6);
+    }
+
+    /// Oceans with the same water and other seeds get other flakes.
+    #[test]
+    fn every_ocean_has_its_own_flakes() {
+        let places = |seed: u64| {
+            let (mut living, tiles) = tank(0.4);
+            let mut snow = Snow::new(seed, false);
+            for _ in 0..60 * 60 {
+                snow.step(&mut living, &tiles, W, 1.0 / 60.0, |_| Vec2::ZERO);
+            }
+            assert!(snow.flakes.len() > 5);
+            snow.flakes.iter().map(|f| f.at[0]).collect::<Vec<_>>()
+        };
+        assert_eq!(places(1), places(1));
+        let (one, two) = (places(1), places(2));
+        assert!(one.iter().all(|x| !two.contains(x)));
     }
 
     /// Noses are a body width ahead of and behind the mouth, as in `sensor_system`.

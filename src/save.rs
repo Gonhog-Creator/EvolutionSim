@@ -4244,6 +4244,7 @@ mod tests {
                 load: 0.37,
             }],
             refused: 3,
+            seed: 9,
             eaten: 1.25,
             ..default()
         });
