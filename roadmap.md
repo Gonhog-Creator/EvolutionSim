@@ -120,6 +120,8 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Where temperature matters** (`WARMTH=1`) an ocean keeps 68 animals instead of 1, in six of six seeds. So the old heat step was a large part of why that rule emptied oceans.
 - **Speed.** About 0.02 ms a tick more.
 
+**29 December 2026, five times closer (PLAY-11).** Young animals are about 6 world units long, 40 pixels at the old limit. The camera now goes to scale 0.03. The skins hold up in a picture at that scale; the wheel was not tried by hand.
+
 **29 December 2026, why one family takes over (FOOD-10).**
 
 - **Found.** [Mostly luck](docs/research/families.md). Oceans hold about 80 animals. With all families equally good, the largest would still hold 60% after an hour. It holds 86%, so some are better too. The expectation of luck alone in 6 of 8 oceans was missed, 5.

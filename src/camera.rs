@@ -7,7 +7,7 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 
 const PAN_SPEED: f32 = 500.0; // world units per second at scale 1.0
 const MAX_SCALE: f32 = 4.0;
-const MIN_SCALE: f32 = 0.15;
+const MIN_SCALE: f32 = 0.03;
 /// Screen-space pixel distance the mouse must travel while held down before
 /// a left-click is treated as a drag instead of a click (Factorio-style).
 const DRAG_THRESHOLD_PX: f32 = 6.0;
@@ -364,7 +364,7 @@ mod tests {
     #[test]
     fn reciprocal_zoom() {
         assert!((wheel_scale(wheel_scale(1., 4., 4.), -4., 4.) - 1.).abs() < 0.00001);
-        assert_eq!(wheel_scale(MAX_SCALE, 16., 4.), MIN_SCALE);
+        assert_eq!(wheel_scale(MAX_SCALE, 24., 4.), MIN_SCALE);
     }
     #[test]
     fn zoom_shift_preserves_world_point_under_cursor() {
