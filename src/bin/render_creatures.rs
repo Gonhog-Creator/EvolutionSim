@@ -23,6 +23,7 @@ fn main() {
 
 fn minimal_phenotype(color: [f32; 3], eye_count: usize, food_mask: u8) -> Phenotype {
     Phenotype {
+        by_weight: false,
         speed: 20.0,
         size: 1.0,
         metabolism: 0.5,

@@ -47,6 +47,8 @@ const TENSION_COST: f64 = WORK_COST * 0.0002 / 0.00017;
 /// fifth power. Real upkeep grows as length to the 2.25 and desktop upkeep as
 /// size to the 0.75, so this keeps swimming in proportion to upkeep.
 const WORK_SCALE: f64 = 5.0 - 2.25 + 0.75;
+/// What to add to both where upkeep goes by weight, as it does in reality.
+const BY_WEIGHT: f64 = 2.25 - 0.75;
 /// Sliding friction between skin and rock.
 const FRICTION: f64 = 0.5;
 /// Head rotation, in radians per second, reported to the brain as a full turn.
@@ -82,6 +84,11 @@ pub struct Gait {
 }
 
 impl Gait {
+    /// Correction to how prices grow with size, see `Phenotype::by_weight`.
+    fn scale(&self) -> f64 {
+        if self.cilia.is_some() { BY_WEIGHT } else { 0.0 }
+    }
+
     fn decode(genome: &Genome) -> Self {
         Self {
             links: genome.body_links(),
@@ -230,7 +237,7 @@ impl JointedBody {
         body.now.angles = [heading; MOST];
         Self {
             water: Water::around(size * shrink),
-            price: size.powf(WORK_SCALE) * shrink.powi(5),
+            price: size.powf(WORK_SCALE + gait.scale()) * shrink.powi(5),
             body,
             gait,
             firm,
@@ -265,7 +272,7 @@ impl JointedBody {
         let weight = |b: &Self| f64::from(b.unit) * b.body.mass().cbrt();
         let size = weight(self) / weight(&body);
         body.unit *= size as f32;
-        body.price *= size.powf(WORK_SCALE);
+        body.price *= size.powf(WORK_SCALE + body.gait.scale());
         body.water = Water::around(f64::from(body.unit / (REFERENCE * LINK)));
         body
     }
@@ -450,7 +457,9 @@ impl JointedBody {
         // `firm` undoes the shape, which leaves the size that upkeep goes by.
         let size = link * self.firm.sqrt();
         let share = self.gait.cilia.unwrap_or(0.0);
-        BEAT_COST * share * skin / BALL * (link / size).powi(2) * size.powf(BEAT_SCALE)
+        BEAT_COST * share * skin / BALL
+            * (link / size).powi(2)
+            * size.powf(BEAT_SCALE + self.gait.scale())
     }
 
     /// Energy its muscles have used so far.
@@ -954,7 +963,7 @@ mod tests {
     #[test]
     fn a_ball_of_cells_swims_and_steers_with_cilia() {
         let mut genome = genome();
-        genome.round_up(50.0, 255);
+        genome.round_up(12.5, 255);
         assert_eq!(genome.body_links().len(), 1);
         let body = JointedBody::new(&genome, 0.0);
         let metres = f64::from(crate::currents::TILE_METRES) / 20.0;
@@ -1089,6 +1098,39 @@ mod tests {
             }
         }
         assert!(stopped > 5000, "{stopped}");
+    }
+
+    /// What an animal pays for follows the body it has, where it began as a
+    /// clump. Upkeep, cilia and food keep their real proportions.
+    #[test]
+    fn clumps_are_priced_by_their_weight() {
+        let clump = |energy: f32| {
+            let mut genome = genome();
+            genome.round_up(energy, 255);
+            let body = JointedBody::new(&genome, 0.0);
+            (genome.decode(), genome.reserve(), body)
+        };
+        let ((small, less, a), (large, more, b)) = (clump(15.0), clump(120.0));
+        let times = f64::from(b.length() / a.length());
+        assert!((1.9..2.1).contains(&times), "{times}");
+        let near = |got: f64, power: f64| {
+            let want = times.powf(power);
+            assert!((got / want - 1.0).abs() < 0.02, "{got} for {want}");
+        };
+        near(f64::from(more / less), 3.0);
+        near(f64::from(large.tissue_share() / small.tissue_share()), 3.0);
+        near(f64::from(large.upkeep_share() / small.upkeep_share()), 2.25);
+        near(f64::from(large.gape(0.0) / small.gape(0.0)), 1.25);
+        near(b.beating() / a.beating(), 2.0);
+        near(b.price / a.price, 5.0);
+        // Below the smallest body, a smaller gene saves nothing.
+        let tiny = crate::genome::Phenotype { size: 0.3, ..small };
+        let least = crate::genome::Phenotype { size: 0.5, ..small };
+        assert_eq!(tiny.upkeep_share(), least.upkeep_share());
+        // Older animals pay as before.
+        let old = genome().decode();
+        assert_eq!(old.tissue_share(), old.size.powf(0.75));
+        assert_eq!((old.bite_share(), old.gut_share()), (1.0, 1.0));
     }
 
     fn run(jointed: &mut JointedBody, muscles: [f32; 2], ticks: usize) -> (Vec2, f64) {

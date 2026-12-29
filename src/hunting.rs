@@ -168,7 +168,7 @@ pub fn hunting_system(
         let gentle = swallow && jawless(&plan.0);
         if !gentle {
             let before = energy.current;
-            energy.current -= LUNGE * tissue(body.0.size, growth);
+            energy.current -= LUNGE * tissue(&body.0, growth);
             meter.change(Animal, "attack", before, energy.current);
         }
 
@@ -177,8 +177,7 @@ pub fn hunting_system(
         // As much as the animal can still take in.
         let room = (energy.max * 2.0 - energy.current).max(0.0) / kept;
         let gape = plan.0.mouth_size * build.head;
-        let size = prey_body.0.size;
-        let flesh = budget.body(size, prey_growth, &health);
+        let flesh = budget.body(&prey_body.0, prey_growth, &health);
         let whole = flesh + reserve.current.max(0.0);
         let fits = target.girth <= gape && whole <= room;
         if gentle && !fits {
@@ -195,10 +194,10 @@ pub fn hunting_system(
         } else {
             // The jaw decides how deep the half ball goes.
             let share = BITE * gape.powi(3) * plan.0.jaw_size / target.volume;
-            let torn = (share * tissue(size, prey_growth)).min(room);
-            let lost = torn / (LETHAL * tissue(size, prey_growth));
+            let torn = (share * tissue(&prey_body.0, prey_growth)).min(room);
+            let lost = torn / (LETHAL * tissue(&prey_body.0, prey_growth));
             health.current = (health.current - lost * health.max).max(0.0);
-            let left = budget.body(size, prey_growth, &health);
+            let left = budget.body(&prey_body.0, prey_growth, &health);
             meter.change(Tissue, "bitten", flesh, left);
             flesh - left
         };
@@ -293,7 +292,7 @@ pub(crate) mod tests {
             .iter(world)
             .map(|a| {
                 let build = Build::new(a.1.0.size, a.3, a.11);
-                let flesh = tissue(a.1.0.size, a.3) + a.6.current;
+                let flesh = tissue(&a.1.0, a.3) + a.6.current;
                 let me = (
                     a.0.0,
                     build,

@@ -83,7 +83,7 @@ fn sink_falls(
         }
         let ph = genome.decode();
         // The ocean is one body deep, so food grows with the area of its side.
-        let flesh = ADULT_TISSUE * ph.size.powf(0.75) * LARGER * LARGER;
+        let flesh = ADULT_TISSUE * ph.tissue_share() * LARGER * LARGER;
         let carcass = Carcass::enlarged(&body, flesh, LARGER);
         meter.change(Pool::Meat, "food fall", 0.0, carcass.left());
         let (x, y) = grid.world_to_tile(at, size.0, size.1);

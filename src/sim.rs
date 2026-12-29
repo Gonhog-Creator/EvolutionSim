@@ -906,6 +906,8 @@ pub fn forage_system(
         let creature_visual = 8.0 * phenotype.0.size;
         let jaw_radius = body_plan.0.jaw_size * creature_visual;
         let eat_radius = jaw_radius.min(creature_visual).max(5.0); // Min 5.0, max creature size
+        let more = phenotype.0.bite_share();
+        let gape = phenotype.0.gape(body_plan.0.jaw_size);
         all_creatures.push((creature_entity, eating_opt.is_some()));
 
         let energy_before = energy.current;
@@ -1023,7 +1025,7 @@ pub fn forage_system(
                     };
                     let [haste, kept] = budget.bite(efficiency, bud.is_meat);
                     let mut drain =
-                        (EAT_RATE * size_ratio * eat_effort * dt * haste).min(bud.remaining);
+                        (EAT_RATE * size_ratio * more * eat_effort * dt * haste).min(bud.remaining);
                     let before = bud.remaining;
                     if let (Some((flesh, _)), Some((_, i))) = (&mut carcass, limb) {
                         drain = drain.min(flesh.flesh[i]);
@@ -1130,7 +1132,7 @@ pub fn forage_system(
                         let [haste, kept] = budget.bite(efficiency, true);
                         let (rate, worth) = if budget.real() {
                             let bite = (creature_visual / MICROBE_SIZE).clamp(0.1, 2.0);
-                            (EAT_RATE * bite * eat_effort * dt * haste, 1.0)
+                            (EAT_RATE * bite * more * eat_effort * dt * haste, 1.0)
                         } else {
                             let nibble =
                                 NUTRIENT_DRAIN * dt * phenotype.0.metabolism * 5.0 * eat_effort;
@@ -1181,7 +1183,7 @@ pub fn forage_system(
         // bring to it.
         let current = jointed.map_or(1.0, |j| j.feeding());
         let stream = velocity.0.length() + FEEDING_CURRENT * current * 2.0 * creature_visual;
-        let strained = (2.0 * eat_radius * stream * dt / tile_area).min(1.0);
+        let strained = (2.0 * gape * stream * dt / tile_area).min(1.0);
         let plankton = grid.plankton.as_ref().map_or(0.0, |p| p.amount(here));
         let food_here = plankton * strained > 0.0;
         let edible = grid.edible(tx, ty);
@@ -1215,7 +1217,12 @@ pub fn forage_system(
                         1.0
                     };
                     let [haste, kept] = budget.bite(efficiency, false);
-                    let sip = NUTRIENT_DRAIN * dt * phenotype.0.metabolism * haste * vigor;
+                    let sip = NUTRIENT_DRAIN
+                        * dt
+                        * phenotype.0.metabolism
+                        * phenotype.0.gut_share()
+                        * haste
+                        * vigor;
                     if edible > 0.01 && dissolved > 0.0 {
                         let consumed = (sip * dissolved).min(edible);
                         let (pool, food) = if grid.loose_mut(tx, ty).is_some() {
@@ -1421,7 +1428,7 @@ pub fn metabolism_system(
         let neural_cost = base_neural_cost * brain.size_metabolic_multiplier();
 
         // Scale base metabolism with size^0.75 (Kleiber's law)
-        let size_scaling = phenotype.0.size.powf(0.75);
+        let size_scaling = phenotype.0.upkeep_share();
         let total_metabolism = (phenotype.0.metabolism * size_scaling)
             + vision_cost
             + body_plan.0.organ_metabolic_cost()
@@ -1441,7 +1448,7 @@ pub fn metabolism_system(
         let mut cost = cost;
         if breathing {
             let power = cost / dt + jointed.map_or(0.0, |j| j.effort);
-            let extra = crate::budget::fermenting(phenotype.0.size, o2_frac, power) * dt;
+            let extra = crate::budget::fermenting(&phenotype.0, o2_frac, power) * dt;
             if extra > 0.0 {
                 let before = energy.current;
                 energy.current -= extra;
@@ -1983,13 +1990,12 @@ pub fn health_regen_system(
     let dt = time.delta_secs();
     for (mut health, mut energy, phenotype, growth, pos) in query.iter_mut() {
         if health.current < health.max && budget.real() {
-            let size = phenotype.0.size;
-            let old = budget.body(size, growth, &health);
+            let old = budget.body(&phenotype.0, growth, &health);
             let speed = budget.growth(energy.current, energy.max)
                 * pace(&budget, &grid, &settings, pos.0, &phenotype.0);
             let healed = phenotype.0.regeneration * dt * speed;
             health.current = (health.current + healed).min(health.max);
-            let new = budget.body(size, growth, &health);
+            let new = budget.body(&phenotype.0, growth, &health);
             let before = energy.current;
             energy.current -= (new - old) * (1.0 + REPRO_OVERHEAD);
             meter.change(Animal, "healing", before, energy.current);
@@ -2889,7 +2895,7 @@ pub fn death_system(
             // Where bodies are made of tissue, even a starved one leaves its body.
             // Older worlds multiply the reserve and leave nothing of the starved.
             let reserve = energy.current.max(0.);
-            let body = budget.body(phenotype.0.size, growth, health);
+            let body = budget.body(&phenotype.0, growth, health);
             let (scaled, meat_energy) = if budget.real() {
                 (reserve + body, reserve + body)
             } else if energy.current <= 0.0 {
@@ -3192,13 +3198,12 @@ pub fn juvenile_growth_system(
     let dt = time.delta_secs();
     for (mut juv, phenotype, mut energy, health, pos) in query.iter_mut() {
         if juv.elapsed < juv.period {
-            let size = phenotype.0.size;
-            let old = budget.body(size, &juv, health);
+            let old = budget.body(&phenotype.0, &juv, health);
             let speed = budget.growth(energy.current, energy.max)
                 * pace(&budget, &grid, &settings, pos.0, &phenotype.0);
             juv.elapsed = (juv.elapsed + dt * speed).min(juv.period);
             if budget.real() {
-                let new = budget.body(size, &juv, health);
+                let new = budget.body(&phenotype.0, &juv, health);
                 let before = energy.current;
                 energy.current -= (new - old) * (1.0 + REPRO_OVERHEAD);
                 meter.change(Animal, "growth", before, energy.current);
@@ -4446,7 +4451,7 @@ pub(crate) mod tests {
                 let founder_energy = animal.energy.current;
                 if real_energy {
                     animal.energy.current -=
-                        crate::budget::tissue(animal.phenotype.0.size, &animal.juvenile);
+                        crate::budget::tissue(&animal.phenotype.0, &animal.juvenile);
                 }
                 app.world_mut().spawn(animal);
                 let mut audit = app.world_mut().resource_mut::<FamilyAudit>();

@@ -10,6 +10,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::components::{Health, JuvenileState};
+use crate::genome::Phenotype;
 use crate::hunting::LETHAL;
 
 /// Energy rule of the current world. Saved, and off in older saves.
@@ -95,8 +96,8 @@ pub fn recent(old: f32, spent: f32, dt: f32) -> f32 {
 
 /// Extra fuel a second for power that oxygen cannot carry. `air` is oxygen as a
 /// share of saturation, `power` is upkeep and muscles together.
-pub fn fermenting(size: f32, air: f32, power: f32) -> f32 {
-    let carried = REACH * UPKEEP * size.powf(0.75) * air.clamp(0.0, 1.0);
+pub fn fermenting(body: &Phenotype, air: f32, power: f32) -> f32 {
+    let carried = REACH * UPKEEP * body.upkeep_share() * air.clamp(0.0, 1.0);
     (power - carried).max(0.0) * (FERMENTED - 1.0)
 }
 
@@ -105,10 +106,9 @@ pub fn fermenting(size: f32, air: f32, power: f32) -> f32 {
 /// value itself is an assumption.
 const SIGNAL_SHARE: f32 = 0.01;
 
-/// Energy bound in the body of an animal at this stage of growth. It follows
-/// adult size the way lifetime upkeep does.
-pub fn tissue(size: f32, growth: &JuvenileState) -> f32 {
-    ADULT_TISSUE * size.powf(0.75) * growth.mature_factor()
+/// Energy bound in the body of an animal at this stage of growth.
+pub fn tissue(body: &Phenotype, growth: &JuvenileState) -> f32 {
+    ADULT_TISSUE * body.tissue_share() * growth.mature_factor()
 }
 
 /// The rule as systems read it.
@@ -177,9 +177,9 @@ impl Budget<'_> {
 
     /// Energy for signalling at this strength for one tick. Older worlds pay
     /// the flat price on every tick, about 30 energy per second.
-    pub fn signal(&self, size: f32, strength: f32, dt: f32, flat: f32) -> f32 {
+    pub fn signal(&self, body: &Phenotype, strength: f32, dt: f32, flat: f32) -> f32 {
         if self.real() {
-            SIGNAL_SHARE * UPKEEP * size.powf(0.75) * strength * dt
+            SIGNAL_SHARE * UPKEEP * body.upkeep_share() * strength * dt
         } else {
             flat
         }
@@ -199,10 +199,10 @@ impl Budget<'_> {
 
     /// Tissue in this body, or nothing where the rule is off. Wounds are
     /// missing flesh, and health is what is left above the deadly share.
-    pub fn body(&self, size: f32, growth: &JuvenileState, health: &Health) -> f32 {
+    pub fn body(&self, body: &Phenotype, growth: &JuvenileState, health: &Health) -> f32 {
         if self.real() {
             let wounds = 1.0 - (health.current / health.max).clamp(0.0, 1.0);
-            tissue(size, growth) * (1.0 - LETHAL * wounds)
+            tissue(body, growth) * (1.0 - LETHAL * wounds)
         } else {
             0.0
         }
@@ -345,17 +345,23 @@ mod tests {
 
     #[test]
     fn rest_needs_a_quarter_of_the_oxygen_and_effort_needs_more() {
-        assert_eq!(fermenting(1.0, 0.25, UPKEEP), 0.0);
-        assert!(fermenting(1.0, 0.2, UPKEEP) > 0.0);
+        let mut one = crate::genome::Genome::from_rng(
+            &mut <rand_chacha::ChaCha8Rng as rand::SeedableRng>::seed_from_u64(1),
+        )
+        .decode();
+        one.size = 1.0;
+        let two = Phenotype { size: 2.0, ..one };
+        assert_eq!(fermenting(&one, 0.25, UPKEEP), 0.0);
+        assert!(fermenting(&one, 0.2, UPKEEP) > 0.0);
         // Swimming at the cost of rest doubles the need.
-        assert_eq!(fermenting(1.0, 0.5, 2.0 * UPKEEP), 0.0);
-        assert!(fermenting(1.0, 0.45, 2.0 * UPKEEP) > 0.0);
+        assert_eq!(fermenting(&one, 0.5, 2.0 * UPKEEP), 0.0);
+        assert!(fermenting(&one, 0.45, 2.0 * UPKEEP) > 0.0);
         // Without any oxygen the same life takes fifteen times the food.
-        let whole = UPKEEP + fermenting(1.0, 0.0, UPKEEP);
+        let whole = UPKEEP + fermenting(&one, 0.0, UPKEEP);
         assert!((whole / UPKEEP - FERMENTED).abs() < 1e-4);
         // Large animals need more, and take up more, in proportion.
         let large = UPKEEP * 2.0_f32.powf(0.75);
-        assert!(fermenting(2.0, 0.25, large) < 1e-6);
+        assert!(fermenting(&two, 0.25, large) < 1e-6);
     }
 
     #[test]

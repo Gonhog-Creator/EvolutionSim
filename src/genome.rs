@@ -220,6 +220,67 @@ pub struct Phenotype {
     /// plus a reproductive overhead, so it is the evolvable lever balancing
     /// offspring quality against brood frequency. (0.2..0.6)
     pub maternal_investment: f32,
+    /// Whether it is priced and fed by what its body weighs. True for animals
+    /// that began as clumps of cells.
+    pub by_weight: bool,
+}
+
+/// `size` is a length: it sets the width of the body. Older rules take it for
+/// a weight, so tiny animals pay far too much and also eat far too much. A
+/// weight grows with length to the 3, and resting upkeep with weight to the
+/// 0.75 (Kleiber's law). Intake keeps pace with upkeep.
+impl Phenotype {
+    /// The size its body really has, see `JointedBody::new`.
+    fn width(&self) -> f32 {
+        self.size.clamp(0.5, 3.0)
+    }
+
+    /// Resting upkeep over that of an animal of size 1.
+    pub fn upkeep_share(&self) -> f32 {
+        if self.by_weight {
+            self.width().powf(2.25)
+        } else {
+            self.size.powf(0.75)
+        }
+    }
+
+    /// Tissue and reserve over those of an animal of size 1.
+    pub fn tissue_share(&self) -> f32 {
+        if self.by_weight {
+            self.width().powi(3)
+        } else {
+            self.size.powf(0.75)
+        }
+    }
+
+    /// Bites over those of older rules, which grow with length.
+    pub fn bite_share(&self) -> f32 {
+        if self.by_weight {
+            self.width().powf(1.25)
+        } else {
+            1.0
+        }
+    }
+
+    /// What the gut takes in, over that of an animal of size 1.
+    pub fn gut_share(&self) -> f32 {
+        if self.by_weight {
+            self.upkeep_share()
+        } else {
+            1.0
+        }
+    }
+
+    /// Width of an open mouth that strains water, where the jaw is this large.
+    /// No mouth of older rules is smaller than 5.
+    pub fn gape(&self, jaw: f32) -> f32 {
+        if self.by_weight {
+            (8.0 * jaw).clamp(5.0, 8.0) * self.bite_share()
+        } else {
+            let whole = 8.0 * self.size;
+            (jaw * whole).min(whole).max(5.0)
+        }
+    }
 }
 
 /// Decoded body plan — pseudo-segmented visual layout derived from genome bytes.
@@ -528,6 +589,7 @@ impl Genome {
     pub fn decode(&self) -> Phenotype {
         let size = map_byte(self.bytes[OFF_SIZE], 0.3, 2.5);
         Phenotype {
+            by_weight: self.cilia.is_some(),
             speed: map_byte(self.bytes[OFF_SPEED], 0.5, 2.0),
             size,
             metabolism: map_byte(self.bytes[OFF_METABOLISM], 0.5, 5.0),
@@ -745,15 +807,15 @@ impl Genome {
     }
 
     /// Energy that an adult can store. Animals that began as clumps of cells
-    /// store it like they build tissue, in proportion to their lifetime upkeep.
-    /// Older rules give a tiny animal nearly as much as a large one, so its
-    /// young cost it far more than they need.
+    /// store it in proportion to their weight. Older rules give a tiny animal
+    /// nearly as much as a large one, so its young cost it far more than they
+    /// need.
     pub fn reserve(&self) -> f32 {
-        let size = self.decode().size;
-        if self.cilia.is_some() {
-            100.0 * size.powf(0.75)
+        let body = self.decode();
+        if body.by_weight {
+            100.0 * body.tissue_share()
         } else {
-            60.0 + 40.0 * size
+            60.0 + 40.0 * body.size
         }
     }
 
@@ -785,7 +847,7 @@ impl Genome {
             self.bytes[part] = 0;
         }
         // As large as the cells can fill, so nothing of them is lost.
-        let size = (energy / 100.0).powf(1.0 / 0.75).clamp(0.3, 2.5);
+        let size = (energy / 100.0).cbrt().clamp(0.3, 2.5);
         self.bytes[OFF_SIZE] = ((size - 0.3) / 2.2 * 255.0).round().min(255.0) as u8;
     }
 
@@ -1202,7 +1264,7 @@ mod tests {
     fn a_first_body_is_round_and_can_evolve() {
         let mut rng = StdRng::seed_from_u64(4);
         let mut genome = Genome::from_rng(&mut rng);
-        genome.round_up(40.0, 90);
+        genome.round_up(2.0, 90);
         let small = genome.decode().size;
         assert!(small < 0.31);
         let [ball] = genome.body_links()[..] else {

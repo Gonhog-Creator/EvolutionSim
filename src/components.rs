@@ -839,7 +839,7 @@ impl CreatureBundle {
     /// world's energy rule asks for one.
     pub(crate) fn bind_tissue(&mut self, budget: &Budget, meter: &mut Meter) {
         if budget.real() {
-            let body = budget.body(self.phenotype.0.size, &self.juvenile, &self.health);
+            let body = budget.body(&self.phenotype.0, &self.juvenile, &self.health);
             let before = self.energy.current;
             self.energy.current -= body;
             meter.change(Pool::Animal, "newborn body", before, self.energy.current);

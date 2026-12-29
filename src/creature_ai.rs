@@ -781,7 +781,7 @@ pub fn signal_emission_system(
         signal_grid.emit(tx, ty, amount);
         let before = energy.current;
         energy.current -= budget.signal(
-            body.0.size,
+            &body.0,
             actions.emit_signal,
             time.delta_secs(),
             SIGNAL_ENERGY_COST,

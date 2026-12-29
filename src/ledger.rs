@@ -292,7 +292,7 @@ impl Stocks<'_, '_> {
         for (energy, body, growth, health) in &self.animals {
             a[Animal as usize] += energy.current as f64;
             if let (Some(body), Some(growth), Some(health)) = (body, growth, health) {
-                a[Tissue as usize] += self.budget.body(body.0.size, growth, health) as f64;
+                a[Tissue as usize] += self.budget.body(&body.0, growth, health) as f64;
             }
         }
         a[Microbial as usize] = self.microbes.iter().map(|x| x.current as f64).sum();
