@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, water and visuals | `agent/swallow` | BODY-4, clumps that swallow, tried and dropped. Next a small crowded sea among cells. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
-| Claude, evolution and food web | `agent/first-blobs` | BODY-3, first animals as round clumps of cells with cilia. A trial, off by default. Also in `genome.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/squeeze` | BODY-5, muscle that squeezes, a trial, off by default. Also in `genome.rs` and `squeeze.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Codex | none active | | |
 
 ## What the owner wants
@@ -118,10 +118,19 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Rule.** Option for new oceans, off by default. A first animal is one round link of a few millimetres that swims and feeds with cilia. Muscle, fins, limbs, eyes and more links have to evolve. [Rules, sources and numbers](docs/research/first-bodies.md#tried-first-animals-as-clumps-of-cells).
 - **Result.** Both bars missed on eight held-out seeds. 7 of 8 oceans lived on for an hour without new founders, and muscle was in use in none after two hours. The oceans hold about as many animals as today's, 68 against 62.
 - **Why no muscle.** Our bodies can only bend, which helps from about 15 mm. Clumps stay at 4 to 10 mm, because larger ones leave fewer young.
-- **Next.** A calculation says that a single link that squeezes, as small jellyfish do, beats cilia from [about 4 to 5 mm](docs/research/first-bodies.md#would-a-squeeze-fill-the-gap). So it could carry clumps to muscle. Rules change only once the owner has said how long a start among blobs may last.
+- **Next.** A single link that squeezes, tried in BODY-5.
 - **Speed.** Oceans without the option are identical to before. With it about 0.3 ms a step more, measured with eight at once.
 - **On screen.** Up close, cells are now drawn smaller than the clumps that grow from them. The Inspector shows a clump as one, and speaks of cilia and gliding. The brain picture still says left and right muscle where cilia do the work.
 - **Not tested by hand.** The checkbox was not clicked.
+
+**29 December 2026, muscle that squeezes (BODY-5), a trial.**
+
+- **Why.** Bending helps a body from about 15 mm, and clumps stay at 4 to 10 mm. Small jellyfish squeeze.
+- **Rule.** `squeeze.rs`, an option on top of the clumps, off by default. Muscle around the hindmost link pushes water out behind it. It pays from the first trace, and reaches the speed of young jellyfish in still water.
+- **Result.** Evolution does not use it. Founders with ready-made muscle left as many young as plain ones in the same water, 0.70 against 0.69. [Numbers](docs/research/first-bodies.md#tried-muscle-that-squeezes).
+- **So** muscle is not what is missing. The ocean does not reward swimming: clumps draw their food to them, currents carry them, and nobody hunts. The planned run on eight new seeds was not made.
+- **Next.** An ocean where moving pays, such as a small crowded sea, before any further change to bodies.
+- **Not tested by hand.** The checkbox was not clicked. The squeeze is not drawn yet.
 
 **29 December 2026, clumps that swallow smaller ones (BODY-4), tried and not merged.**
 

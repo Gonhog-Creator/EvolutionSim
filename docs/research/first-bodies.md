@@ -128,7 +128,7 @@ With the option off, two oceans of eight minutes came out identical to those of 
 
 ## Would a squeeze fill the gap?
 
-**On paper, yes.** `scripts/squeeze_bench.py` calculates a ball that pushes 30% of its volume through an opening of half its cross-section, then refills. It is a calculation beside the game, and no rule uses it.
+**On paper, yes.** `scripts/squeeze_bench.py` calculates a ball that pushes 30% of its volume through an opening of half its cross-section, then refills. This came before the trial below and stands beside the game.
 
 | Length, mm | Cilia, mm/s | Squeeze at 2 beats a second | At 4 beats a second |
 |---|---|---|---|
@@ -143,3 +143,30 @@ With the option off, two oceans of eight minutes came out identical to those of 
 - **Cost.** 1 to 7% of resting upkeep at 6 mm, against 69% for cilia. Do not lean on this: the price of cilia is a guess, and tissue that resists the squeeze is left out.
 - **Assumptions.** The share and the opening are chosen, not measured. Below a Reynolds number of about 10 a jet loses half or more of its push to the refill, a rule of thumb. Without that loss, or with three times the limit, the crossing moves by up to a millimetre.
 - **What it does not solve.** Size still protects a clump from nothing while nobody hunts.
+
+## Tried: muscle that squeezes
+
+An option on top of the clumps, off by default (BODY-5): "Muscle can squeeze (trial)". The squeeze is no longer only a calculation. `src/squeeze.rs` narrows the hindmost link and pushes water out behind it.
+
+- **Same muscle, same tissue.** Pull and resistance are the ones that bend a hinge, laid around the link. The same gene and the same price for work apply.
+- **Shape.** Half a ball, open at the back like a bell, that can push out at most half of its water. These are assumptions. A first try with a narrow opening and no pressure drag swam about ten times too fast.
+- **No step at the start.** The first trace of muscle already helps a little. A 6 mm clump at 2.7 beats a second swims at 0.9 mm/s with cilia, 2.7 with strength 15 and 5.5 with strength 40. Young jellyfish do 5 to 8.
+
+**Evolution does not use it.** Seeds 3701 to 3708, 75 minutes, no new founders after 15: muscle does 5% of the swimming in no ocean, and two of the eight die out. Without the squeeze all eight lived, some with very few animals.
+
+**Muscle earns a clump nothing here.** Every other founder began with strength 40 and 2.7 beats a second, in the same water as plain ones. Seeds 3711 to 3718, 40 minutes, no new founders after 15. [All rows](../../experiments/food/given-muscle.csv).
+
+| | Founders | Young of each | Born | Young of each | Alive at the end |
+|---|---|---|---|---|---|
+| Given muscle | 526 | 1.20 | 2,090 | 0.70 | 184 |
+| Plain | 506 | 1.21 | 1,974 | 0.69 | 180 |
+| Given muscle, squeezing switched off | 512 | 1.12 | 1,511 | 0.62 | 130 |
+| Plain, squeezing switched off | 499 | 1.22 | 1,473 | 0.59 | 86 |
+
+Oceans differ far more among each other than the two starts do. So neither time nor stronger muscle is missing. **The ocean does not reward swimming.** Likely reasons, not tested one by one:
+
+- A clump feeds by drawing water to its mouth. At full beat that is 7.5 body lengths a second, and swimming adds less than one.
+- Water carries animals about eight times faster than they swim in it, so swimming hardly decides where they are.
+- There is nobody to catch or to flee. None of 3,741 deaths was a kill. [Swallowing did not change that](../../roadmap.md), because clumps rarely meet (BODY-4).
+
+A counted run was planned and not made, since this answers its question. In the record, too, large muscular animals come with hunting and with life on the sea floor. So the next thing to try is an ocean in which moving pays, not another muscle.
