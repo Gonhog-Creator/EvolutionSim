@@ -15,18 +15,42 @@ use crate::charts::{
     stat_bar,
 };
 use crate::components::*;
+use crate::creature_ai::{NeuralOutputs, motor};
 use crate::creature_inspect::{FollowSelected, NeuralNetData, SelectedCreature, SelectedFood};
 use crate::genome::{SpeciesId, derive_diet, genetic_complexity};
+use crate::lineage::Lineage;
 use crate::ui::icons::{self, Icon};
 use crate::ui::layout::UiLayout;
 use crate::ui::theme;
+
+/// Muscle tension below which an animal only drifts.
+const SLACK: f64 = 0.1;
+
+/// The living animal closest to a dead one: a child, then a sibling, then the
+/// member of the family nearest in generation.
+fn relative(dead: Lineage, living: impl Iterator<Item = (Entity, Lineage)>) -> Option<Entity> {
+    let near = |l: &Lineage| {
+        let close = if l.parent == dead.id {
+            0
+        } else if dead.parent != 0 && l.parent == dead.parent {
+            1
+        } else {
+            2
+        };
+        (close, l.generation.abs_diff(dead.generation), l.id)
+    };
+    living
+        .filter(|(_, l)| l.root == dead.root)
+        .min_by_key(|(_, l)| near(l))
+        .map(|(e, _)| e)
+}
 
 /// Render the Inspector into the egui LeftPanel.
 #[allow(clippy::too_many_arguments)]
 pub fn inspector_panel_system(
     mut ctx: EguiContexts,
     mut layout: ResMut<UiLayout>,
-    selected_creature: Res<SelectedCreature>,
+    mut selected_creature: ResMut<SelectedCreature>,
     selected_food: Res<SelectedFood>,
     mut analytics: ResMut<AnalyticsData>,
     nn_data: Res<NeuralNetData>,
@@ -40,12 +64,13 @@ pub fn inspector_panel_system(
             &SpeciesId,
             &CreatureBrain,
             &CreatureGenome,
-            &crate::lineage::Lineage,
+            &Lineage,
             Option<&JuvenileState>,
-            Option<&crate::jointed::JointedBody>,
+            Option<(&crate::jointed::JointedBody, &NeuralOutputs)>,
         ),
         With<Creature>,
     >,
+    members: Query<(Entity, &Lineage), With<Creature>>,
     microbe_query: Query<
         (
             &Energy,
@@ -60,7 +85,10 @@ pub fn inspector_panel_system(
     mut follow: ResMut<FollowSelected>,
     mut chart_tab: ResMut<ChartTab>,
     mut selected_species: ResMut<SelectedSpecies>,
-    mut prev_selection: Local<(Option<Entity>, Option<Entity>)>,
+    (mut prev_selection, mut last_seen): (
+        Local<(Option<Entity>, Option<Entity>)>,
+        Local<Option<(Entity, Lineage)>>,
+    ),
 ) {
     // Auto-open the panel when a new selection is made.
     if selected_creature.0.is_some() && selected_creature.0 != prev_selection.0 {
@@ -119,6 +147,7 @@ pub fn inspector_panel_system(
                         jointed,
                     )) = creature_query.get(entity)
                     {
+                        *last_seen = Some((entity, *line));
                         if line.id != 0 {
                             ui.strong(format!(
                                 "{} family · Generation {} · #{}",
@@ -171,7 +200,24 @@ pub fn inspector_panel_system(
                         draw_microbe(ui, energy, pos, microbe_type, cell);
                         return;
                     }
-                    ui.label("Selected entity is gone.");
+                    let lost = last_seen.filter(|l| l.0 == entity && l.1.id != 0);
+                    let Some((_, line)) = lost else {
+                        ui.label("Selected entity is gone.");
+                        return;
+                    };
+                    let family = crate::lineage::name(line.root);
+                    ui.strong(format!("{family} family · Generation {}", line.generation));
+                    ui.label("This animal is dead.");
+                    let living = members.iter().map(|(e, l)| (e, *l));
+                    match relative(line, living) {
+                        Some(kin) => {
+                            if ui.button("Go to its closest living relative").clicked() {
+                                selected_creature.0 = Some(kin);
+                                follow.0 = true;
+                            }
+                        }
+                        None => _ = ui.label("None of its family is left."),
+                    }
                     return;
                 }
 
@@ -210,7 +256,7 @@ fn draw_creature(
     brain: &CreatureBrain,
     genome: &CreatureGenome,
     juvenile: Option<&JuvenileState>,
-    jointed: Option<&crate::jointed::JointedBody>,
+    swimmer: Option<(&crate::jointed::JointedBody, &NeuralOutputs)>,
     analytics: &AnalyticsData,
     nn_data: &NeuralNetData,
     follow: &mut FollowSelected,
@@ -264,7 +310,7 @@ fn draw_creature(
     let (rect, _) = ui.allocate_exact_size(egui::vec2(240.0, 110.0), egui::Sense::hover());
     ui.painter()
         .rect_filled(rect, 4.0, egui::Color32::from_rgb(10, 14, 18));
-    if let Some(body) = jointed {
+    if let Some((body, _)) = swimmer {
         crate::jointed::draw_portrait(ui.painter(), rect.shrink(6.0), body, ph);
     } else {
         draw_creature_preview(
@@ -307,6 +353,15 @@ fn draw_creature(
         .map(|j| (j.elapsed / j.period.max(f32::EPSILON)).clamp(0.0, 1.0))
         .unwrap_or(1.0);
     stat_row(ui, "Maturity", &format!("{:.0}%", maturity * 100.0));
+    if let Some((_, outputs)) = swimmer {
+        let pull = |side: usize| crate::jointed::tension(outputs.values[side]);
+        let pull = pull(motor::LEFT).max(pull(motor::RIGHT));
+        let manner = if pull < SLACK { "drifting" } else { "swimming" };
+        stat_row(ui, "Muscles", &format!("{:.0}% · {manner}", pull * 100.0));
+        if pull < SLACK {
+            ui.weak("It keeps its muscles slack and lets the water carry it, which costs next to nothing.");
+        }
+    }
     ui.add_space(4.0);
 
     // ── Diet / lineage ──
@@ -626,4 +681,31 @@ fn draw_plant(
 /// theme helper, but the inspector uses it heavily).
 fn stat_row(ui: &mut egui::Ui, label: &str, value: &str) {
     theme::stat_row(ui, label, value);
+}
+
+#[test]
+fn the_closest_relative_is_a_child_then_a_sibling_then_kin() {
+    let line = |id, root, parent, generation| Lineage {
+        id,
+        root,
+        parent,
+        mate: 0,
+        generation,
+    };
+    let mut world = World::new();
+    let dead = line(5, 1, 2, 3);
+    let mut all = vec![
+        line(20, 9, 5, 4), // Another family.
+        line(21, 1, 8, 3), // Same generation.
+        line(22, 1, 2, 3), // Sibling.
+        line(23, 1, 5, 4), // Child.
+    ];
+    let mut found = Vec::new();
+    let lived: Vec<_> = all.iter().map(|_| world.spawn_empty().id()).collect();
+    let mut living: Vec<_> = lived.into_iter().zip(all.drain(..)).collect();
+    while let Some(kin) = relative(dead, living.iter().copied()) {
+        let at = living.iter().position(|l| l.0 == kin).unwrap();
+        found.push(living.remove(at).1.id);
+    }
+    assert_eq!(found, [23, 22, 21]);
 }

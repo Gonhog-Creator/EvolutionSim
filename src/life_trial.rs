@@ -465,3 +465,81 @@ fn life_trial() {
     );
     println!("feeding,{seed},{}", sum.map(|v| v.to_string()).join(","));
 }
+
+/// How many animals drift with a straight body, how old they are, and whether
+/// their muscles are asked to pull. SEED and MINUTES as above.
+#[test]
+#[ignore = "measurement"]
+fn drifters() {
+    use crate::creature_ai::motor;
+    let number =
+        |name: &str, other: u64| std::env::var(name).map_or(other, |v| v.parse::<u64>().unwrap());
+    let (seed, minutes) = (number("SEED", 42), number("MINUTES", 15));
+    let mut app = crate::testing::generated_ocean(seed);
+    println!(
+        "seed,minute,animals,straight,level,slack,straight_founders,founders,straight_pull,bent_pull,straight_age,bent_age,straight_speed,bent_speed,blocked"
+    );
+    for minute in 1..=minutes {
+        (0..3600).for_each(|_| app.update());
+        let world = app.world_mut();
+        let sim = world.resource::<Settings>().simulation.clone();
+        let mut all = world.query_filtered::<(
+            &crate::jointed::JointedBody,
+            &crate::creature_ai::NeuralOutputs,
+            &Lineage,
+            &Age,
+            &Velocity,
+            &Position,
+        ), With<Creature>>();
+        let grid = world.resource::<WorldGrid>();
+        // Straight or not: number, pull, age, speed.
+        let mut sums = [[0.0f32; 4]; 2];
+        let (mut level, mut slack, mut founders, mut first, mut blocked) = (0, 0, 0, 0, 0);
+        for (body, out, line, age, vel, pos) in all.iter(world) {
+            let joints = body.joints();
+            let span = joints[joints.len() - 1] - joints[0];
+            let long: f32 = joints.windows(2).map(|p| p[0].distance(p[1])).sum();
+            let straight = span.length() > 0.998 * long;
+            let pull = (out.values[motor::LEFT]
+                .max(out.values[motor::RIGHT])
+                .clamp(-1.0, 1.0)
+                + 1.0)
+                * 0.5;
+            slack += usize::from(pull < 0.05);
+            founders += usize::from(line.parent == 0);
+            if straight {
+                first += usize::from(line.parent == 0);
+                level += usize::from(span.y.abs() < 0.05 * long);
+                let near = |d| grid.is_blocked_at(pos.0 + d, sim.world_width, sim.world_height);
+                blocked += usize::from(
+                    [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y]
+                        .iter()
+                        .any(|d| near(*d * long * 0.6)),
+                );
+            }
+            let sum = &mut sums[usize::from(!straight)];
+            for (s, v) in sum.iter_mut().zip([1.0, pull, age.0, vel.0.length()]) {
+                *s += v;
+            }
+        }
+        let [s, b] = sums.map(|s| {
+            [
+                s[0],
+                s[1] / s[0].max(1.0),
+                s[2] / s[0].max(1.0),
+                s[3] / s[0].max(1.0),
+            ]
+        });
+        println!(
+            "{seed},{minute},{},{},{level},{slack},{first},{founders},{:.2},{:.2},{:.0},{:.0},{:.2},{:.2},{blocked}",
+            s[0] + b[0],
+            s[0],
+            s[1],
+            b[1],
+            s[2],
+            b[2],
+            s[3],
+            b[3]
+        );
+    }
+}

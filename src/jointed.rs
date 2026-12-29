@@ -112,7 +112,7 @@ impl std::ops::Deref for Points {
 
 /// A resting output keeps half tension, so a newborn swims with its inherited
 /// rhythm. The brain can relax either side completely or double it.
-fn tension(output: f32) -> f64 {
+pub(crate) fn tension(output: f32) -> f64 {
     f64::from((output.clamp(-1.0, 1.0) + 1.0) * 0.5)
 }
 

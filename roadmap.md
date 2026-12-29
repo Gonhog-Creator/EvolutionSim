@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/early-colonies` | FOOD-8, water that settles before life, also in `init_world` in `world.rs`. Then life after minute 20. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/family-names` | PLAY-5, families with names and an obituary | `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/family-names`, `agent/drifters` | PLAY-5, families with names and an obituary | `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -81,6 +81,17 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**29 December 2026, drifting animals and living relatives (PLAY-6).**
+
+- **Found.** Stiff, level animals in many pictures looked like a fault. They relax their muscles and drift, and a long body that sinks or rises turns level by itself. In seeds 42 to 44 they were 3 to 10% of the animals from minute 6 on, bar one sample of none, at a muscle tension near 0.05 against 0.5 to 0.8 in the others. Most were not founders.
+- **Rule.** None changed. The inspector now shows the muscle tension, and says when an animal only drifts.
+- **Relatives.** When a watched animal dies, the inspector names its family and leads to its closest living relative: a child, then a sibling, then the nearest generation.
+- **Not tested by hand.** Whether drifting pays was not measured.
+
+```sh
+FIRST_SEA=1 CURRENTS=1 TIDES=1 JOINTED=1 ENERGY=1 MICROBES=1 COLONIES=1 ENGULF=1 SEED=43 MINUTES=12 cargo test --locked --lib drifters -- --ignored --nocapture
+```
 
 **29 December 2026, families with names and an obituary (PLAY-5).**
 
