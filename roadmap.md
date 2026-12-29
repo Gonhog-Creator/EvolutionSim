@@ -6,8 +6,8 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/new-defaults` | FOOD-6, four rules on by default, also in `menu.rs`. Then families that die out. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/newer-rust`, `agent/opening-view` | CI style rules. PLAY-4, an ocean opens where life is | `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, evolution and food web | `agent/early-colonies` | FOOD-8, why the first cells and colonies run out. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, water and visuals | `agent/family-names` | PLAY-5, families with names and an obituary | `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -81,6 +81,14 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**28 December 2026, why new oceans stay thin (FOOD-7).**
+
+- **Found.** [Young animals do not starve more often](docs/research/food-chain.md#the-first-days). The cells run out, from 480 to 132 in six days, and with them the colonies that animals grow from.
+- **Dropped.** Cells that eat plankton. They ate it faster than it grew, and there were fewer animals.
+- **Helps.** Plants from the start double the animals at minute 12, 39 against 19.
+- **Decided.** The owner keeps *Life starts with cells* on by default. It is closest to life that starts small.
+- **Next (FOOD-8).** Help early colonies survive: find what the first cells die of, and what keeps them from living on light, as most life in the sunlit sea does.
 
 **28 December 2026, an ocean opens where life is (PLAY-4).**
 

@@ -182,3 +182,24 @@ The owner chose living food, minerals, life that starts with cells and cells tha
 At least 7 of the 8 open seas were expected to keep animals, and all 8 did. The chambers lost theirs in 3 of 4, so choosing that map unticks the four rules. Why was not tested. Each chamber is small and closed, so its few animals may have nowhere to go when food runs short.
 
 **A trial stopped on the way.** Terraces 2903 failed the matter check at minute 18, by 0.0000001 of 928. What an animal strains from thick plankton was booked after rounding. It is now booked exactly, and the same seed runs through. The row above is from that run.
+
+## The first days
+
+Why does a new ocean have far fewer animals than one with the old rules? Seeds 3001 to 3008, the first 12 minutes, six days. A look at causes, with no expectation written down first. [Rows](../../experiments/food/early-days.csv).
+
+| Mean of eight oceans | Old rules | New defaults | New, with plants from the start |
+|---|---:|---:|---:|
+| Animals at minute 5 | 28 | 23 | 28 |
+| Animals at minute 12 | 163 | 19 | 39 |
+| Animals that grew from colonies | 69 | 25 | 30 |
+| Young for each of those | 0.51 | 0.58 | 0.62 |
+| Dead young that died within a minute | 28% | 22% | 24% |
+| Food per animal and second | 0.33 | 0.28 | 0.25 |
+| Cells at minute 12 | 366 | 132 | 124 |
+| Colonies at minute 12 | 27 | 4 | 5 |
+
+- **The young do not starve more often.** An animal of the new oceans lives as long as before and its founders have as many young.
+- **The cells run out.** The 480 first cells shrink to 132 and 40 colonies to 4. Animals only come from colonies, so few arrive after the third day.
+- **Born animals have fewer young,** 0.68 each against 0.82. With fewer arrivals too, the numbers stand still instead of growing.
+
+**Tried and dropped: cells that eat plankton.** Unseen hunters take 146,000 of energy in plankton, more than the 85,000 that cells get from dissolved food. In the sea most of those hunters are single cells. So a mouth also caught plankton, at two speeds, a quarter and a half of a tile a second for a cell that is all mouth. Animals at minute 12 fell from 19 to 11 and 7, cells from 132 to 95 and 91. Plankton was eaten faster than it grew back, so it made 34 and 54% less from light. Code on the local branch `trial/cells-eat-plankton`.
