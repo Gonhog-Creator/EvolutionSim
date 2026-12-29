@@ -31,6 +31,7 @@ impl Plugin for EntityLightPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(Material2dPlugin::<PlantMaterial>::default())
             .add_plugins(Material2dPlugin::<CreatureMaterial>::default())
+            .add_plugins(crate::cell_skin::CellSkinPlugin)
             .add_systems(PostUpdate, (light_plants, light_creatures))
             .add_observer(add_bloom)
             .add_observer(soften_glow);

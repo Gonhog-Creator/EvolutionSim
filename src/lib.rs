@@ -7,6 +7,7 @@ pub mod budget;
 pub mod camera;
 pub mod carcass;
 pub mod carry;
+mod cell_skin;
 pub mod chain;
 pub mod charts;
 pub mod components;

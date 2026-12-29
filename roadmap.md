@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/honest-upkeep` | FOOD-11, animals that live at full upkeep. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/blob-look` | BODY-1, how first animals without muscle look, and a report of evolved parts. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/cell-looks` | CELL-LOOK, cells drawn from their genes. Also two small public functions in `microbes.rs`. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## What the owner wants
@@ -112,15 +112,24 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**29 December 2026, cells that look like their genes (CELL-LOOK).**
+
+- **Why.** Cells came in two drawn shapes, tinted. A start among cells would have been dull to watch, and even now a player could not see what a cell does.
+- **Now each part of the budget shows.** Swimmers are long and have whips. Users of light hold green discs, those of vent gas golden grains. Takers of food have hairs, eaters lobes, food bubbles and a groove for a mouth. Sensitive cells have a red spot. Sticky cells wear a coat of slime. How much of each follows the share in the budget. The shapes are signs for the player, inspired by real single-celled life, and not models of it.
+- **Speed.** All cells on screen share one mesh and one material, so they are one draw. Building it takes 0.1 ms a frame for 500 cells, measured while other work ran. Fine parts fade out when zoomed out.
+- **Limits.** The simulation is unchanged. A cell at its second job still shows its first one. The Inspector and the menus keep the old pictures.
+- **To see it.** `cargo run --release --bin render_cells`, or `PREVIEW_CELLS=1` with `render_game`.
+
 **29 December 2026, first animals as clumps of cells (BODY-1, trial, in progress).**
 
 - **Question.** Can animals start as small round blobs that move by cilia, and still evolve long, muscular bodies? How long does that take? The answer decides whether a start among cells is worth building.
 - **Look.** A body with almost no muscle, no fin and no limb is drawn as clear flesh with cells, nuclei, a gut and a beating fringe. It turns firm once one of them evolves. All in the shader on a patch of a few triangles, so it costs less to build than a fish. Not timed in a full ocean.
 - **Nothing changes in game yet.** Today's first animals all have muscle. Only a descendant that loses its muscle and fins would show the new skin.
+- **Pilots so far,** run by the other agent on seeds that do not count. Clumps swim, but each left only 0.4 to 0.6 young at first, so founders kept their numbers up. Eyes, fins and limbs evolved from nothing in several seas. In a bench test muscle hardly changes the speed of bodies under about 10 mm, and wins from about 15 mm with three links or more. The counted runs have started, with founders stopped after 60 of 120 minutes.
 - **Report.** Life trials print a `parts` row every minute with the living animals that have a hinge, three links, muscle, fins, limbs and eyes. It shows when each first appears.
-- **Bar, set before any run.** Seeds 3901 to 3908, two hours, with today's bodies as a control. Animals alive in all eight. Muscle does over 5% of the swimming work at the end in at least four. Own bodies longer than strangers' bodies. A pilot on seeds 3701 to 3704 does not count.
+- **Bar, set before the counted runs.** Seeds 3901 to 3908, two hours, with today's bodies as a control. Animals alive in all eight at the end. In at least four, a tenth of the living animals do over 5% of their swimming with muscle. Only then a further arm compares with strangers' bodies.
 - **To see it.** `BLOBS=1 cargo run --release --bin render_jointed`.
-- **A start among cells would look empty today.** Seen in the first sea at 60 and 200 seconds, close up where cells crowd most. The vent, smoke and rock hold up well. But at most 10 cells lie within 40 units of each other, because about 450 are spread over the whole ocean, and they come in two drawn shapes. There were 13 animals after a minute already, so cells never have the sea to themselves. Such a start needs many cells in a small space, looks that follow their genes, and animals that come later. Pictures: `PREVIEW_CELLS=1 PREVIEW_ZOOM=0.06` with `render_game`.
+- **A start among cells would look empty today.** Seen in the first sea at 60 and 200 seconds, close up where cells crowd most. The vent, smoke and rock hold up well. But at most 10 cells lie within 40 units of each other, because about 450 are spread over the whole ocean, and they came in two drawn shapes (changed since, CELL-LOOK). There were 13 animals after a minute already, so cells never have the sea to themselves. Such a start needs many cells in a small space and animals that come later. Pictures: `PREVIEW_CELLS=1 PREVIEW_ZOOM=0.06` with `render_game`.
 
 **29 December 2026, an ocean to watch and to read (UI-20).**
 

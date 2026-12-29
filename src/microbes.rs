@@ -557,7 +557,7 @@ impl Genes {
         }
     }
 
-    fn color(&self) -> Color {
+    pub fn color(&self) -> Color {
         let b = self.build();
         let feeding = (b.light + b.uptake + b.vent).max(1e-3);
         let green = b.light / feeding;
@@ -606,6 +606,25 @@ pub struct Cell {
 }
 
 impl Cell {
+    /// A cell to look at, outside any ocean.
+    pub fn sample(id: u64, genes: Genes) -> Self {
+        Self {
+            id,
+            parent: 0,
+            root: id,
+            generation: 0,
+            colony: 0,
+            genes,
+            age: 0,
+            heading: 0.0,
+            memory: 0.0,
+            busy: 0.0,
+            job: false,
+            held: false,
+            moored: false,
+        }
+    }
+
     /// A damaged record is dropped, and the microbe counts as a new arrival.
     pub(crate) fn from_save(cell: Option<Self>) -> Option<Self> {
         cell.filter(|c| c.heading.is_finite() && c.memory.is_finite() && c.busy.is_finite())
