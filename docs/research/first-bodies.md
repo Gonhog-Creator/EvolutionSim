@@ -170,3 +170,7 @@ Oceans differ far more among each other than the two starts do. So neither time 
 - There is nobody to catch or to flee. None of 3,741 deaths was a kill. [Swallowing did not change that](../../roadmap.md), because clumps rarely meet (BODY-4).
 
 A counted run was planned and not made, since this answers its question. In the record, too, large muscular animals come with hunting and with life on the sea floor. So the next thing to try is an ocean in which moving pays, not another muscle.
+
+## Weight, not length
+
+The runs above priced clumps as if their length were a weight, which made small ones far too dear. They also contain a fault that let limbs push a body along walls for free. Both are mended ([BODY-6 and SWIM-FIX](../../roadmap.md)). With weight, the same eight oceans hold 622 clumps instead of 262. Muscle given to founders still brings no clear gain, 0.81 against 0.78 young for each animal born, so the conclusion above stands.

@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, water and visuals | `agent/small-sea` | SEA-1, a small crowded sea around one vent. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
-| Claude, evolution and food web | `agent/squeeze` | BODY-5, muscle that squeezes, a trial, off by default. Also in `genome.rs` and `squeeze.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/clump-mass` | BODY-6, clumps that pay for what they weigh, part of the clump trial. Also in `genome.rs` and `squeeze.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Codex | none active | | |
 
 ## What the owner wants
@@ -111,6 +111,15 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**29 December 2026, clumps pay for what they weigh (BODY-6), part of the clump trial.**
+
+- **Fault.** The size gene sets how wide a body is, but upkeep, tissue and reserve treated it as a weight. So an animal of size 0.5 paid 0.59 of the upkeep of size 1, where Kleiber's law gives 0.21, and 0.59 of its tissue, where volume gives 0.13. The agent for water and visuals found this.
+- **Eating had the same fault.** Mouths never got smaller than 5 units, and the gut ignored size. Cheaper bodies alone would have let tiny animals eat like large ones for almost nothing.
+- **Rule.** Animals that began as clumps now pay upkeep as length to the 2.25, tissue and reserve as length to the 3, and take in food in step with upkeep. It is part of *Animals start as clumps of cells*, without a switch of its own. All other animals pay as before, and two oceans of 8 minutes with them are identical.
+- **Result.** Seeds 3711 to 3718, 40 minutes, no new founders after 15: 622 clumps alive instead of 262, and the emptiest ocean holds 32 instead of 2. [All rows](experiments/food/clump-weight.csv). These seeds were used to choose the rule. A run on new ones is still to come.
+- **Muscle** is no advantage yet. Founders given some left 0.81 young for each animal born, plain ones 0.78, and nobody was killed.
+- **Assumed.** Food intake grows like upkeep. Brains and eyes cost the same at any size, which weighs more on small animals. Lifetimes do not depend on size either, though small animals live shorter in reality.
 
 **29 December 2026, no more free rides along walls (SWIM-FIX).**
 
