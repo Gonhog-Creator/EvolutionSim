@@ -76,14 +76,31 @@ impl Toasts {
 }
 
 /// Render the toast stack bottom-right with fade-out.
-pub fn toast_system(mut ctx: EguiContexts, mut toasts: ResMut<Toasts>, time: Res<Time>) {
+pub(crate) fn toast_system(
+    mut ctx: EguiContexts,
+    mut toasts: ResMut<Toasts>,
+    time: Res<Time>,
+    clear: Option<Res<crate::camera::ClearView>>,
+) {
     let Ok(ctx) = ctx.ctx_mut() else {
         return;
     };
-    show(ctx, &mut toasts, time.elapsed_secs());
+    let clear = clear.map_or(1.0, |c| c.0.max.x);
+    show(ctx, &mut toasts, time.elapsed_secs(), clear);
 }
 
-fn show(ctx: &egui::Context, toasts: &mut Toasts, now: f32) {
+/// How far from the right edge messages stand: beside an open panel, unless that
+/// leaves them too little room. `clear` is where the panel begins, from 0 to 1.
+fn inset(width: f32, clear: f32) -> f32 {
+    let beside = 16.0 + width * (1.0 - clear);
+    if width - beside >= 400.0 {
+        beside
+    } else {
+        16.0
+    }
+}
+
+fn show(ctx: &egui::Context, toasts: &mut Toasts, now: f32, clear: f32) {
     // Expire old toasts.
     toasts.items.retain(|t| now - t.created < t.ttl);
     if toasts.items.is_empty() {
@@ -91,7 +108,10 @@ fn show(ctx: &egui::Context, toasts: &mut Toasts, now: f32) {
     }
     let colors = theme::ThemeColors::load();
     egui::Area::new(egui::Id::new("toasts"))
-        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -44.0))
+        .anchor(
+            egui::Align2::RIGHT_BOTTOM,
+            egui::vec2(-inset(ctx.content_rect().width(), clear), -44.0),
+        )
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             for toast in toasts.items.iter().rev() {
@@ -150,6 +170,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn messages_stand_beside_an_open_panel_if_there_is_room() {
+        assert_eq!(inset(1600.0, 1.0), 16.0);
+        assert_eq!(inset(1600.0, 0.6875), 516.0);
+        // A small window keeps them at its edge.
+        assert_eq!(inset(800.0, 0.375), 16.0);
+    }
+
+    #[test]
     fn toasts_stay_wide_when_new_ones_arrive() {
         let ctx = egui::Context::default();
         let mut toasts = Toasts::default();
@@ -165,7 +193,7 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| show(ctx, &mut toasts, now));
+            let _ = ctx.run(input, |ctx| show(ctx, &mut toasts, now, 1.0));
             if frame > 1 {
                 let area = ctx
                     .memory(|m| m.area_rect(egui::Id::new("toasts")))
