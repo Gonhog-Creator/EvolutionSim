@@ -112,6 +112,13 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**29 December 2026, no more free rides along walls (SWIM-FIX).**
+
+- **Fault.** When a wall stopped a stroke, the limbs and joints went back to where they were, but the push of that stroke stayed. A limb held by the water surface could flap from the same pose on every tick, and carry the animal along without ever moving.
+- **Found by evolution.** In seed 3718 of a trial, a family of floating clumps with limbs lived at the surface and went 42 mm/s. In open water the same bodies swim 1.3 mm/s. It applies to every animal with limbs or joints, not only to clumps.
+- **Fix.** A stroke that does not happen adds no speed. Cilia still push, since they do not need the pose. In the test, the fastest of six bodies along the surface went from 27 times its open water speed to the same speed.
+- **Results from before** contain this. Where muscle or limbs paid off near rock, the floor or the surface, take them with care.
+
 **29 December 2026, first animals as clumps of cells, tested (BODY-3).**
 
 - **Why.** The owner does not want first animals pigeonholed into long bodies with fins, and said to test the start with blobs.

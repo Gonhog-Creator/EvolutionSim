@@ -513,17 +513,22 @@ impl JointedBody {
         )
     }
 
+    /// Speed at which cilia on both sides beat, in links a second.
+    fn beat(&self, left: f64, right: f64) -> Option<[f64; 2]> {
+        let share = self.gait.cilia?;
+        let link = f64::from(self.unit) / 20.0 * f64::from(crate::currents::TILE_METRES);
+        let long = self.body.length() * link;
+        let fastest = BEAT * long / (long + BEAT_LENGTH);
+        Some([left, right].map(|side| fastest * share * side / link))
+    }
+
     /// Run muscles and cilia for one tick. Returns the energy spent.
     fn stroke(&mut self, left: f64, right: f64) -> f64 {
         let (mut cost, mut cilia) = (0.0, 0.0);
-        let beat = self.gait.cilia.map(|share| {
+        let beat = self.beat(left, right);
+        if beat.is_some() {
             cilia = self.beating() * DT * SUBSTEPS as f64;
-            // Links a second.
-            let link = f64::from(self.unit) / 20.0 * f64::from(crate::currents::TILE_METRES);
-            let long = self.body.length() * link;
-            let fastest = BEAT * long / (long + BEAT_LENGTH);
-            [left, right].map(|side| fastest * share * side / link)
-        });
+        }
         let turn = TAU * self.gait.frequency * DT;
         for _ in 0..SUBSTEPS {
             let jet = if self.squeezes && self.gait.cilia.is_some() {
@@ -709,7 +714,8 @@ fn swim(
     let old = jointed.body.now;
     jointed.body.now.at = [0.0; 2];
     jointed.body.now.speed[1] += f64::from(lift / unit);
-    let cost = jointed.stroke(tension(muscles[0]) * vigor, tension(muscles[1]) * vigor);
+    let [left, right] = muscles.map(|m| tension(m) * vigor);
+    let cost = jointed.stroke(left, right);
     let step = Vec2::from(jointed.body.now.at.map(|v| v as f32)) * unit;
     let bent = jointed.joints();
     if contacts(&bent, *pos + step, &blocked) == 0 {
@@ -732,6 +738,14 @@ fn swim(
         jointed.body.now.omega = [0.0; MOST];
         jointed.body.now.limbs = old.limbs;
         jointed.body.now.swing = [[0.0; 2]; MOST];
+        // So the stroke did not happen, and pushed nothing. Cilia still do.
+        let most = jointed
+            .beat(left, right)
+            .map_or(0.0, |[l, r]| 0.5 * (l + r))
+            .max(old.speed[0].hypot(old.speed[1]));
+        let speed = &mut jointed.body.now.speed;
+        let kept = (most / speed[0].hypot(speed[1]).max(1e-12)).min(1.0);
+        *speed = speed.map(|v| v * kept);
         clear(&straight).unwrap_or(Vec2::ZERO)
     });
     // Friction limits sliding by how hard the body met the wall. Without it,
@@ -1033,6 +1047,37 @@ mod tests {
         assert!(swim(2, true) > 0.999 * cilia);
         let strong = swim(51, true);
         assert!((4.0..9.0).contains(&strong), "{strong}");
+    }
+
+    /// A stroke that a wall stops does not push. Animals at the surface once
+    /// flapped their limbs from the same pose on every tick, and evolution
+    /// found that this carries them along at thirty times their real speed.
+    #[test]
+    fn a_stroke_that_a_wall_stops_does_not_push() {
+        let mut genome = genome();
+        genome.round_up(75.0, 228);
+        let link = &mut genome.links[0];
+        link[0] = 49;
+        link[6..].copy_from_slice(&[159, 113, 159, 180, 18, 20, 194, 134]);
+        let mut free = JointedBody::new(&genome, 0.0);
+        assert!(free.gait.links[0].limb.is_some());
+        let alone = run(&mut free, [1.0; 2], 1200).0.length() / 20.0;
+        let mut fastest = 0.0f32;
+        for heading in [6.117f64, 6.2, 0.1, 0.17, 3.0, 3.3] {
+            let mut body = JointedBody::new(&genome, heading);
+            // The body lies at the surface, and a limb sticks out of it.
+            let half = body.joints()[..2]
+                .iter()
+                .map(|p| p.y.abs())
+                .fold(0.0, f32::max);
+            let mut pos = Vec2::ZERO;
+            for _ in 0..1200 {
+                let surface = |p: Vec2| p.y > half + 0.001;
+                swim(&mut pos, &mut body, [1.0; 2], 1.0, 0.127, surface);
+            }
+            fastest = fastest.max(pos.x.abs() / 20.0);
+        }
+        assert!(fastest < 2.0 * alone, "{fastest} against {alone}");
     }
 
     fn run(jointed: &mut JointedBody, muscles: [f32; 2], ticks: usize) -> (Vec2, f64) {
