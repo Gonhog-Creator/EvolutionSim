@@ -2,6 +2,12 @@
 
 Leave a desktop ocean running. Pick a founder, follow its descendants and find out what changed while you were away.
 
+## Play
+
+On Windows, install [Rust](https://rustup.rs), download this repository and double-click `Play EvolutionSim.cmd`. The first start builds the game, which takes several minutes. On other systems run `cargo run --locked --release`.
+
+Choose **New Ocean**. The first sea has a volcano that feeds life on vent gas and shallows where kelp grows in the sun. The ocean starts paused, so press play at the top. Other waters stay shut until your ocean has earned the points to open them. Rules marked *trial* are still being tested and start switched off.
+
 ## Inspect the artwork
 
 Run `python scripts/gallery.py` from the checkout with Pillow installed. The script opens and closes Bevy previews, checks their logs and rejects missing or blank frames. Inspect `target/gallery/overview.png` and zoom into the originals under `target/gallery/test_output`. Run `python scripts/gallery.py creatures swimmers` to limit a pass to two scenes. The world seed is fixed but layouts and animation phase can vary. These are visual review aids. They do not certify simulation results or change approved baselines.

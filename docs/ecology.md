@@ -1,6 +1,6 @@
 # EvolutionSim • ecology handoff
 
-Read this first, then AGENTS.md. The Windows checkout is C:\Users\josem\PycharmProjects\EvolutionSim on codex/living-ocean-foundations. Check git status and git log before work. Keep the user's active session and saves intact. The desktop simulation, Swimmer Lab and experiments/ocean are different models. This page concerns the desktop.
+Read this first, then AGENTS.md. Work on codex/living-ocean-foundations. Check git status and git log before work. Keep the user's active session and saves intact. The desktop simulation, Swimmer Lab and experiments/ocean are different models. This page concerns the desktop.
 
 ## Progress
 

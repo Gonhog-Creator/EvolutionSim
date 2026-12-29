@@ -1,7 +1,8 @@
 $ErrorActionPreference = 'Continue'
-Set-Location C:\Users\josem\PycharmProjects\EvolutionSim
-$binary = 'C:\Users\josem\PycharmProjects\EvolutionSim\target\release\build\evolution_sim\f32374edee701d28\out\evolution_sim-f32374edee701d28.exe'
-$root = 'C:\Users\josem\PycharmProjects\EvolutionSim\logs\eco10'
+$repo = Split-Path -Parent $PSScriptRoot
+Set-Location $repo
+$binary = "$repo\target\release\build\evolution_sim\f32374edee701d28\out\evolution_sim-f32374edee701d28.exe"
+$root = "$repo\logs\eco10"
 New-Item -ItemType Directory -Force -Path $root | Out-Null
 
 "=== ECO-7b ten-minute replay confirmation ===" | Out-File -Encoding utf8 "$root\verifier10.txt"
