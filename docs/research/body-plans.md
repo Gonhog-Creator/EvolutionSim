@@ -113,6 +113,22 @@ Mostly because shorter ones fail. In 24 oceans every animal got its own body wit
 
 **A void first run.** Bodies were drawn from animal IDs, which start at one in every ocean, so the same founders got the same body in all 24. The draw now depends on the ocean too.
 
+## Does speed evolve when food has to be swum for?
+
+Not within an hour. Sixteen oceans of 60 minutes, seeds 2601 to 2616, with [plankton](food-chain.md#plankton) and no dissolved food for animals, and no new founders after minute 20. In one arm young got their parents' body and stroke. In the other they got a stranger's, while their own genes still passed on.
+
+| | Own genes | A stranger's body | Fixed beforehand |
+|---|---:|---:|---|
+| Oceans where the coded speed ends higher | 9 of 16 | 7 of 16 | 13 of 16, **missed** |
+| Coded speed at the end, links per second | 0.54 | 0.40 | |
+| Coded speed of the founders | 0.62 | 0.60 | |
+| Oceans where the faster half has more young | 13 of 16 | 6 of 16 | no bar |
+
+- **No gain.** With their own genes, lines ended slower than their founders in 11 of 16 oceans, after about 22 generations.
+- **A lead, not a finding.** The last row says that speed may bring more young where it is really used. Nobody set a bar for it, so it needs its own test on new seeds. If it holds, something else removes the gain, such as chance in families that shrink to a few.
+
+One ocean of the second arm died out and counts against the first. [Rows](../../experiments/reef/jointed/swim_plankton.csv).
+
 ## Limits
 
 - All links are straight rods and lie in one plane.
