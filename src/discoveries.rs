@@ -30,8 +30,9 @@ pub struct Discoveries {
     /// Points paid for broken walls, and how many there were.
     spent: u64,
     opened: u32,
-    /// Food falls so far.
+    /// Food falls so far, and groups that were carried.
     falls: u32,
+    journeys: u32,
 }
 
 /// One thing an ocean can achieve.
@@ -210,6 +211,21 @@ impl Discoveries {
         if enough {
             self.spent += price;
             self.falls += 1;
+        }
+        enough
+    }
+
+    /// Points for the next group that is carried, raised in the same way.
+    pub fn journey_price(&self) -> u64 {
+        5 * u64::from(2 + self.journeys)
+    }
+
+    /// Pay for a journey. False, and nothing paid, if the points do not reach.
+    pub(crate) fn pay_journey(&mut self, journal: &Journal, price: u64) -> bool {
+        let enough = self.left(journal) >= price;
+        if enough {
+            self.spent += price;
+            self.journeys += 1;
         }
         enough
     }

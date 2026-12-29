@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/sinking-cells` | FOOD-9, cells that sink, a trial. Then the dip after minute 12 and one family taking over. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/family-names`, `agent/drifters`, `agent/food-fall`, `agent/settling`, `agent/clear-messages` | PLAY-5, families with names and an obituary | `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/family-names`, `agent/drifters`, `agent/food-fall`, `agent/settling`, `agent/clear-messages`, `agent/carry` | PLAY-5, families with names and an obituary | `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -81,6 +81,17 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**29 December 2026, carrying a family to other water (PLAY-9).**
+
+- **Why.** Players could open a water but not decide who goes there. Now they can ask what a family becomes somewhere else.
+- **Rule.** *Carry elsewhere* in the Inspector takes the watched animal and up to five relatives near it to a place the player clicks. [Prices and trial](docs/research/first-sea.md#carrying-a-group). Only places change, never genes or energy. Shut waters refuse them.
+- **Tools.** Of the three tools the one picked up last stays in hand.
+- **Prices.** Points were measured again on the settled start. They come a little slower, 31 to 55 after forty minutes, and prices stay.
+- **Speed.** The group is worked out only while the tool is in hand and once for the journey.
+- **State.** One number in `Discoveries`, saved with the others. A journey chosen while paused is lost if the ocean is saved before time runs, and costs nothing.
+- **Mended.** A wall, fall or journey ordered while paused was carried out in the next ocean that was opened.
+- **Not tested by hand.** A test clicks open and shut water. The outlines under the pointer have not been seen.
 
 **29 December 2026, cells can sink (FOOD-9).**
 

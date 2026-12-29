@@ -61,6 +61,14 @@ None comes near the cap of 500 animals. With the older microbes on an earlier ma
 
 With animals growing from colonies, seeds 42, 7, 314 and 1001 have 16 points after 8 to 14 minutes and the 40 for two such walls after 25 to 30. After forty minutes they earned 47 to 62, with three or four lasting families, and nothing was opened in these runs. The best hunters got 0 to 23% of their food alive. The prices are a first guess from four oceans.
 
+**Measured again on settled water.** New oceans now start with [settled water and more life](food-chain.md). Seeds 5201 to 5206 (`discoveries::tests::points_report`) have 16 points after 3 to 19 minutes and 31 to 55 after forty, with one or two lasting families at the end. Four of six passed 40 by then, after 25 to 37 minutes. The best hunters got 0 to 10% of their food alive, so the 25 points for hunters were never paid. That is a little slower than before, and the prices stay.
+
+### Carrying a group
+
+For 10 points, then 15, 20 and so on, the player carries the watched animal and up to five relatives within ten tiles to open water. Genes, energy and age stay as they are. Shut waters stay shut, so walls keep their worth, and a habitat that is settled this way pays its points like any other.
+
+Seeds 5301 to 5304 (`carry::tests::carry_trial`), one group each, moved 1,000 to 2,000 units at the same depth after minute 5. The energy ledger closed on every tick. Four minutes later 0 of 4, 1 of 6, 3 of 5 and 5 of 6 of them lived, and each group had living young a minute after the journey, some perhaps born before it. Without the same oceans left alone this does not say whether the journey harms them.
+
 **What flows through.** Seed 42, five minutes after the slime cavern was opened: its water cooled from 21.0 to 19.8 °C and its oxygen rose from 2.7 to 4.2 mg/L. The same ocean left alone stayed at 21.0 and 2.7. The frozen sea behind its long tunnel changed by 0.2 °C.
 
 Four pairs of 30 minutes, slime cavern opened after ten or never (`passages::tests::opening_trial`). Each pair is the same until the wall breaks.

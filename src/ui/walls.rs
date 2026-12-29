@@ -42,11 +42,22 @@ pub struct WallTool {
 #[derive(Component)]
 struct Dark;
 
+impl WallTool {
+    /// Whether this tile is water that the sea cannot reach.
+    pub(super) fn shut(&self, tile: usize) -> bool {
+        self.dark && self.walls.as_ref().is_some_and(|w| w.shut(tile))
+    }
+}
+
 pub(super) fn install(app: &mut App) {
     app.init_resource::<WallTool>()
-        .add_systems(OnEnter(AppState::InGame), |mut tool: ResMut<WallTool>| {
-            *tool = default();
-        })
+        .add_systems(
+            OnEnter(AppState::InGame),
+            |mut tool: ResMut<WallTool>, mut breaking: ResMut<Breaking>| {
+                *tool = default();
+                breaking.0.clear();
+            },
+        )
         .add_systems(
             Update,
             (

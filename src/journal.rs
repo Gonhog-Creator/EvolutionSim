@@ -207,6 +207,17 @@ impl Journal {
         let text = format!("A large dead animal sank into the {}.", place.name());
         self.pending.push((text, None, false));
     }
+    pub(crate) fn carried(&mut self, animals: usize, root: u64, place: Biome) {
+        let (name, s) = (
+            crate::lineage::name(root),
+            if animals == 1 { "" } else { "s" },
+        );
+        let text = format!(
+            "You carried {animals} animal{s} of the {name} family to the {}.",
+            place.name()
+        );
+        self.pending.push((text, Some(root), false));
+    }
     pub(crate) fn cell_born(&mut self, generation: u32, family: u64) {
         if generation > self.cell_generation {
             self.cell_generation = generation;

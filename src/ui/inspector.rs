@@ -85,6 +85,7 @@ pub fn inspector_panel_system(
     mut follow: ResMut<FollowSelected>,
     mut chart_tab: ResMut<ChartTab>,
     mut selected_species: ResMut<SelectedSpecies>,
+    mut carry: Option<ResMut<crate::ui::carry::CarryTool>>,
     (mut prev_selection, mut last_seen): (
         Local<(Option<Entity>, Option<Entity>)>,
         Local<Option<(Entity, Lineage)>>,
@@ -173,6 +174,23 @@ pub fn inspector_panel_system(
                                 analytics.families.toggle(line.root);
                                 layout.right_panel_open = true;
                                 layout.right_tab = crate::ui::layout::RightTab::Families;
+                            }
+                            if let Some(tool) = carry.as_mut().filter(|_| jointed.is_some()) {
+                                let price = analytics.discoveries.journey_price();
+                                let label = match tool.leader {
+                                    Some(_) => "Stop".to_string(),
+                                    None => format!("Carry elsewhere · {price} points"),
+                                };
+                                if ui
+                                    .button(label)
+                                    .on_hover_text("Take this animal and up to five relatives near it to open water that you click. Their genes stay as they are, and what lives there decides the rest. Each journey costs more than the last.")
+                                    .clicked()
+                                {
+                                    tool.leader = match tool.leader {
+                                        Some(_) => None,
+                                        None => Some(entity),
+                                    };
+                                }
                             }
                         }
                         draw_creature(

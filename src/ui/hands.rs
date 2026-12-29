@@ -48,6 +48,9 @@ fn sea(points: f64) -> App {
     .insert_resource(JointedWorld(true))
     .init_resource::<Breaking>()
     .init_resource::<Falling>()
+    .init_resource::<crate::carry::Carrying>()
+    .init_resource::<crate::creature_inspect::SelectedCreature>()
+    .init_resource::<crate::creature_inspect::FollowSelected>()
     .init_resource::<CameraDragState>()
     .init_resource::<ClearView>()
     .init_resource::<ButtonInput<KeyCode>>()
@@ -56,6 +59,7 @@ fn sea(points: f64) -> App {
     .insert_state(AppState::InGame);
     super::walls::install(&mut app);
     super::falls::install(&mut app);
+    super::carry::install(&mut app);
     super::find_life::install(&mut app);
     let mut window = Window {
         resolution: WindowResolution::new(WINDOW.x, WINDOW.y),
@@ -232,4 +236,80 @@ fn h_goes_to_where_life_is() {
     assert_eq!(place(&mut app), Vec2::ZERO);
     tap(&mut app, KeyCode::KeyH);
     assert_eq!(place(&mut app), life);
+}
+
+#[test]
+fn a_click_sends_a_group_to_open_water_but_not_to_shut_water() {
+    use super::carry::CarryTool;
+    use crate::{carry::Carrying, components::Creature, creature_inspect::SelectedCreature};
+    let mut app = sea(10.0);
+    let world = app.world();
+    let grid = world.resource::<WorldGrid>();
+    let sim = &world.resource::<Settings>().simulation;
+    let size = (sim.world_width, sim.world_height);
+    let (genome, _) = body(42, 0);
+    let animal = crate::jointed::JointedBody::new(&genome, 0.0);
+    let walls = Walls::survey(grid);
+    let all = tiles(&app);
+    let find = |shut: bool| {
+        let good = |i: &usize| walls.shut(*i) == shut && fits(&animal, all[*i], grid, size);
+        all[(0..all.len()).find(good).unwrap()]
+    };
+    let (open, shut) = (find(false), find(true));
+    let line = crate::lineage::Lineage {
+        id: 1,
+        root: 1,
+        parent: 0,
+        mate: 0,
+        generation: 0,
+    };
+    let leader = app
+        .world_mut()
+        .spawn((Creature, line, Position(open), animal))
+        .id();
+    app.world_mut().resource_mut::<CarryTool>().leader = Some(leader);
+    point_at(&mut app, shut);
+    click(&mut app);
+    assert!(app.world().resource::<Carrying>().0.is_none());
+    point_at(&mut app, open);
+    click(&mut app);
+    let journey = app.world().resource::<Carrying>().0.as_ref().unwrap();
+    assert!(journey.leader == leader && journey.to.distance(open) < 0.1 && journey.price == 10);
+    app.update();
+    let world = app.world();
+    assert_eq!(world.resource::<SelectedCreature>().0, Some(leader));
+    assert!(world.resource::<CarryTool>().leader.is_none());
+}
+
+#[test]
+fn orders_do_not_follow_the_player_into_another_ocean() {
+    use crate::carry::{Carrying, Journey};
+    let mut app = sea(100.0);
+    let grid = app.world().resource::<WorldGrid>();
+    let walls = Walls::survey(grid);
+    let way = (0..grid.width * grid.height).find_map(|i| walls.passage(grid, i));
+    app.world_mut()
+        .resource_mut::<Breaking>()
+        .0
+        .push((way.unwrap(), 10));
+    let leader = app.world_mut().spawn_empty().id();
+    app.world_mut()
+        .resource_mut::<Falling>()
+        .0
+        .push((Vec2::ZERO, 10));
+    app.world_mut().resource_mut::<Carrying>().0 = Some(Journey {
+        leader,
+        to: Vec2::ZERO,
+        price: 10,
+    });
+    for state in [AppState::Menu, AppState::InGame] {
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(state);
+        app.update();
+    }
+    let world = app.world();
+    assert!(world.resource::<Falling>().0.is_empty());
+    assert!(world.resource::<Breaking>().0.is_empty());
+    assert!(world.resource::<Carrying>().0.is_none());
 }
