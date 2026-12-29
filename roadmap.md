@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/sinking-cells` | FOOD-9, cells that sink, a trial. Then the dip after minute 12 and one family taking over. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/many-families` | FOOD-10, why one family takes over: measured, no rule changed. Next the upkeep discount and the dip after minute 12. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/first-look` | PLAY-10, what a player sees from afar | `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -81,6 +81,14 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**29 December 2026, why one family takes over (FOOD-10).**
+
+- **Found.** [Mostly luck](docs/research/families.md). Oceans hold about 80 animals. With all families equally good, the largest would still hold 60% after an hour. It holds 86%, so some are better too. The expectation of luck alone in 6 of 8 oceans was missed, 5.
+- **Fault found.** Under the default rules, water of the wrong temperature saves upkeep and costs nothing. Animals pay 17% of theirs. *Temperature matters* mends that, but halves the animals and one family still wins. No rule was changed.
+- **Tool.** `scripts/family_luck.py` tells luck from advantage. `life_trial` prints mothers, birth times and genes.
+- **Speed.** Nothing in the game changed.
+- **Next.** Upkeep without the discount in oceans that stay lively. Showing the branches of a large family. The dip after minute 12.
 
 **29 December 2026, families on the map (PLAY-10).**
 

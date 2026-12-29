@@ -32,6 +32,10 @@ struct Life {
     samples: u32,
     children: u32,
     alive: bool,
+    root: u64,
+    parent: u64,
+    /// Tick of birth.
+    born: u64,
     genome: Option<crate::genome::Genome>,
     /// Cell family of an animal that grew from a cell.
     cell: Option<(u64, u32)>,
@@ -84,7 +88,7 @@ fn life_trial() {
         if minute > close {
             app.insert_resource(crate::sim::ClosedFounders);
         }
-        for _ in 0..3600 {
+        for tick in 0..3600 {
             let start = std::time::Instant::now();
             app.update();
             clock += start.elapsed();
@@ -112,6 +116,9 @@ fn life_trial() {
                     roots.push(line.root);
                     Life {
                         generation: line.generation.into(),
+                        root: line.root,
+                        parent: line.parent,
+                        born: (minute - 1) * 3600 + tick,
                         diet: body.0.food_mask,
                         size: body.0.size,
                         metabolism: body.0.metabolism,
@@ -191,6 +198,36 @@ fn life_trial() {
         );
         for (species, n) in &plants {
             println!("plants,{seed},{minute},{species},{n}");
+        }
+        if minute % 10 == 0 {
+            // Every living animal and its genes, to see how varied they are.
+            let mut all = world.query_filtered::<(
+                &Lineage,
+                &Position,
+                &CreatureGenome,
+                &CreaturePhenotype,
+                &crate::genome::SpeciesId,
+            ), With<Creature>>();
+            for (line, pos, genome, body, species) in all.iter(world) {
+                let grid = world.resource::<WorldGrid>();
+                let (x, y) = grid.world_to_tile(pos.0, w, h);
+                let genes: String = genome.0.bytes[..32]
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                println!(
+                    "one,{seed},{minute},{},{},{:x},{},{:.3},{:.1},{:.2},{},{x},{y},{:?},{genes}",
+                    line.id,
+                    line.root,
+                    species.0,
+                    body.0.food_mask,
+                    body.0.size,
+                    body.0.thermal_pref,
+                    body.0.maternal_investment,
+                    genome.0.body_links().len(),
+                    grid.tile(x, y).biome
+                );
+            }
         }
         // Colonies: how many, their largest, and the energy they hold.
         let mut held = BTreeMap::<u64, (u32, f32, u32)>::new();
@@ -277,6 +314,18 @@ fn life_trial() {
             world.resource::<AnalyticsData>().families.descendants,
             world.resource::<crate::state::SimStats>().deaths,
             world.resource::<crate::state::SimStats>().combat_deaths,
+        );
+    }
+    // Who descends from whom, for `scripts/family_luck.py`.
+    println!("kin,seed,id,root,parent,born,seconds,alive");
+    for (id, l) in &lives {
+        println!(
+            "kin,{seed},{id},{},{},{:.2},{:.2},{}",
+            l.root,
+            l.parent,
+            l.born as f64 / 60.0,
+            f64::from(l.samples) / 60.0,
+            u8::from(l.alive)
         );
     }
     println!(
