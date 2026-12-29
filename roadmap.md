@@ -112,6 +112,14 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**29 December 2026, the small sea again, with clumps priced by weight (SEA-2, trial).**
+
+- **What.** SEA-1 repeated with BODY-6 and with the fix for strokes blocked by walls: seeds 3731 to 3738, 40 minutes, squeezing on, half the founders given muscle. [All rows](experiments/food/small-sea-weight.csv). Code as in e1e58eb.
+- **Muscle still shows no clear gain.** Young for each founder 1.41 with muscle and 1.33 without, and 1.37 against 1.29 with swallowing. The gap between seas is as wide: +0.08 ± 0.06 and +0.07 ± 0.06 (standard error over 8 seas, leaving out animals born in the last ten minutes). Among animals born later there is no difference.
+- **Swallowing** made 88 of 5,013 deaths kills (1.8%), against none of 5,386 without. In SEA-1 it was 0.9%.
+- **Size.** Mean size gene 0.62 at the end, against 0.37 in SEA-1. The cause is not separated: seeds, wall fix and price all differ.
+- **Numbers.** 379 animals at the end over 8 seas, and 341 with swallowing, against 344 and 347 in SEA-1. The small sea did not fill up as the large one did. Why is not known.
+
 **29 December 2026, clumps pay for what they weigh (BODY-6), part of the clump trial.**
 
 - **Fault.** The size gene sets how wide a body is, but upkeep, tissue and reserve treated it as a weight. So an animal of size 0.5 paid 0.59 of the upkeep of size 1, where Kleiber's law gives 0.21, and 0.59 of its tissue, where volume gives 0.13. The agent for water and visuals found this.
