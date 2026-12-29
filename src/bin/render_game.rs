@@ -15,6 +15,7 @@
 //! PREVIEW_WALL=edge outlines the thinnest wall of a shut water, and PREVIEW_WALL=open breaks it.
 //! PREVIEW_BLOOM=1 puts made-up plankton into the water, to judge its colours.
 //! PREVIEW_ROOTS=1 starts without plants, which then grow out of colonies.
+//! PREVIEW_MINERALS=1 keeps minerals and edible matter apart, with plankton.
 //! PREVIEW_CLING=1 lets sticky microbes hold on to rock.
 //! PREVIEW_PLANKTON=1 grows real plankton, and animals live on it.
 //! PREVIEW_LAYER=1 shows the plankton layer.
@@ -36,6 +37,7 @@ fn main() {
     let mut settings = config::Settings::default();
     settings.simulation.seed = 42;
     settings.simulation.plankton = on("PREVIEW_PLANKTON");
+    settings.simulation.minerals = on("PREVIEW_MINERALS");
     if on("PREVIEW_FIRST_SEA") {
         let sim = &mut settings.simulation;
         sim.map = world_gen::Map::FirstSea(first_sea::Shape::Volcano);
@@ -312,7 +314,11 @@ fn bloom(mut grid: ResMut<world::WorldGrid>) {
         for (i, tile) in tiles.iter().enumerate().filter(|t| t.1.kind.is_water()) {
             let deep = (i / w) as f32 / h as f32;
             let patch = 0.5 + 0.5 * ((i % w) as f32 * 0.13).sin();
-            plankton.living[i] = [0.5 * patch * (1.0 - deep * 3.0).max(0.0), tile.h2s.min(0.5)];
+            plankton.living[i] = [
+                0.5 * patch * (1.0 - deep * 3.0).max(0.0),
+                tile.h2s.min(0.5),
+                0.0,
+            ];
         }
         grid.plankton = Some(plankton);
     }

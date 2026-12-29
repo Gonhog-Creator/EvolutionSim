@@ -1,6 +1,10 @@
 //! Life too small and too many to draw. Each tile of water holds an amount of
 //! it, which drifts and spreads with the water. An ocean without plankton has no
 //! `Plankton` and pays nothing.
+//!
+//! Where dissolved food is split, `Tile::nutrients` are minerals. They build
+//! living matter and feed nobody. What can be eaten is the loose matter kept
+//! here, and it comes only from life.
 use crate::currents::Currents;
 use crate::ledger::{Meter, Pool};
 use crate::microbes::{self as cells, Bulk};
@@ -15,25 +19,32 @@ const SPREAD: f32 = crate::world::D_NUTRIENTS;
 /// The kinds of plankton, as places in one entry of `Plankton::living`.
 pub const LIGHT: usize = 0;
 pub const GAS: usize = 1;
+/// Loose edible matter from the dead and from waste, in the last place.
+pub const LOOSE: usize = 2;
 
 /// Plankton per tile, in units of `Tile::nutrients`, first the kind that lives on
-/// light and then the kind that lives on vent gas. No amount is too much.
+/// light, then the kind that lives on vent gas, then loose edible matter. No
+/// amount is too much.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Plankton {
-    pub living: Vec<[f32; 2]>,
+    pub living: Vec<[f32; 3]>,
+    /// Whether minerals and edible matter are kept apart. Without this there is
+    /// no loose matter, and all dissolved food can be eaten.
+    #[serde(default)]
+    pub splits: bool,
     /// Ticks since it last grew.
     #[serde(default)]
     waited: u8,
     /// The amounts after a step while the old ones are still read.
     #[serde(skip)]
-    next: Vec<[f32; 2]>,
+    next: Vec<[f32; 3]>,
 }
 
 impl Plankton {
     /// Water for `tiles` tiles without any life in it yet.
     pub fn barren(tiles: usize) -> Self {
         Self {
-            living: vec![[0.0; 2]; tiles],
+            living: vec![[0.0; 3]; tiles],
             ..default()
         }
     }
@@ -46,15 +57,32 @@ impl Plankton {
         let tiles = grid.export_tiles().2.iter();
         let wet = tiles.map(|t| {
             if t.kind.is_water() {
-                [light, TRACE]
+                [light, TRACE, 0.0]
             } else {
-                [0.0; 2]
+                [0.0; 3]
             }
         });
         Self {
             living: wet.collect(),
             ..default()
         }
+    }
+
+    /// The same with minerals and edible matter apart, in a sea already full of
+    /// small life.
+    pub fn settled(grid: &WorldGrid) -> Self {
+        let mut plankton = Self::seeded(grid);
+        plankton.splits = true;
+        for here in &mut plankton.living {
+            for (amount, settled) in here.iter_mut().zip(SETTLED) {
+                // Rock stays empty, and a young ocean without life on light.
+                *amount *= settled / TRACE;
+            }
+            if here[GAS] > 0.0 {
+                here[LOOSE] = SETTLED[LOOSE];
+            }
+        }
+        plankton
     }
 
     /// Both kinds together in one tile.
@@ -70,13 +98,21 @@ impl Plankton {
         if taken <= 0.0 {
             return 0.0;
         }
-        *here = here.map(|v| (v * (1.0 - taken / all)).max(0.0));
+        for k in [LIGHT, GAS] {
+            here[k] = (here[k] * (1.0 - taken / all)).max(0.0);
+        }
         all - (here[LIGHT] + here[GAS])
     }
 
     /// All plankton of the ocean, both kinds together.
     pub(crate) fn total(&self) -> f64 {
-        self.living.iter().flatten().map(|v| f64::from(*v)).sum()
+        let both = |v: &[f32; 3]| f64::from(v[LIGHT]) + f64::from(v[GAS]);
+        self.living.iter().map(both).sum()
+    }
+
+    /// All loose matter of the ocean.
+    pub(crate) fn loose(&self) -> f64 {
+        self.living.iter().map(|v| f64::from(v[LOOSE])).sum()
     }
 
     /// Spread and carry everything for `dt` seconds. Nothing enters rock or air,
@@ -84,7 +120,8 @@ impl Plankton {
     pub(crate) fn drift(&mut self, tiles: &[Tile], w: usize, dt: f32, flow: Option<&Currents>) {
         let old = &self.living;
         debug_assert_eq!(old.len(), tiles.len());
-        self.next.resize(old.len(), [0.0; 2]);
+        self.next.resize(old.len(), [0.0; 3]);
+        let kinds = if self.splits { 3 } else { 2 };
         let share = SPREAD * dt / (DX * DX);
         let rows = self.next.par_chunks_exact_mut(w).with_min_len(16);
         rows.enumerate().for_each(|(y, next)| {
@@ -103,7 +140,7 @@ impl Plankton {
                 ];
                 for (inside, j) in sides {
                     if inside && tiles[j].kind.is_water() {
-                        for k in 0..2 {
+                        for k in 0..kinds {
                             new[k] += share * (old[j][k] - here[k]);
                         }
                     }
@@ -111,7 +148,7 @@ impl Plankton {
                 if let Some(flow) = flow {
                     let (speed, from) = flow.sources(x, y);
                     for (v, j) in speed.into_iter().zip(from) {
-                        for k in 0..2 {
+                        for k in 0..kinds {
                             new[k] += dt * v * old[j][k];
                         }
                     }
@@ -125,6 +162,10 @@ impl Plankton {
 
 /// Amount that new oceans start with.
 const TRACE: f32 = 0.01;
+/// The same where dissolved food is split. All other life lives on this, and
+/// small life had filled the sea long before there were animals. Rounded means
+/// of all depths in oceans that ran for an hour.
+const SETTLED: [f32; 3] = [0.04, 0.02, 0.1];
 /// Ticks between two steps of growth. Plankton changes over minutes.
 const PAUSE: u8 = 6;
 /// Share that unseen hunters clear per second for each unit in the tile, so
@@ -132,6 +173,11 @@ const PAUSE: u8 = 6;
 /// what plankton makes. In real seas it is 59 to 74%, by some authors less
 /// (Calbet and Landry 2004).
 const HUNTED: f32 = 0.03;
+/// Share of the loose matter that unseen decomposers turn back to minerals in a
+/// second. Fresh dissolved matter halves within hours to days in the sea (Hach
+/// et al. 2020). Three of our days is the slow end of that, chosen here because
+/// the cells we draw should get a share before it is gone.
+const ROTS: f32 = 1.0 / (3.0 * crate::world::DAY_LENGTH);
 
 /// Growth in full light over the upkeep, for algae. An assumption: reviews put
 /// the upkeep at a small part of the fastest growth.
@@ -174,12 +220,24 @@ struct Tally {
     burnt: f64,
     hunted: f64,
     returned: f64,
+    /// Loose matter that hunters left, and what rotted.
+    left: f64,
+    rotten: f64,
 }
 
 /// One tile for `dt` seconds. Light and gas give the energy, nutrients the
 /// matter. What dies or is burnt gives its matter back, because the energy in it
-/// came from light or gas.
-fn live(rates: &Rates, tile: &mut Tile, here: &mut [f32; 2], bright: f32, dt: f32) -> Tally {
+/// came from light or gas. Where there is loose matter, what is hunted becomes
+/// that first and rots later.
+fn live(
+    rates: &Rates,
+    tile: &mut Tile,
+    here: &mut [f32; 2],
+    mut loose: Option<&mut f32>,
+    bright: f32,
+    dt: f32,
+) -> Tally {
+    let rots = loose.as_ref().map(|v| **v * (ROTS * dt).min(1.0));
     let start = here.map(f64::from);
     let energy = cells::NUTRIENT_YIELD;
     let mut matter = here.map(|v| tile.nutrients * rates.intake * v * dt);
@@ -213,21 +271,36 @@ fn live(rates: &Rates, tile: &mut Tile, here: &mut [f32; 2], bright: f32, dt: f3
         [burnt, hunted].map(|share| v * share / most)
     };
     let [a, b] = here.map(gone);
-    let lost = a[0] + a[1] + b[0] + b[1];
+    let lost = match rots {
+        Some(rots) => a[0] + b[0] + rots,
+        None => a[0] + a[1] + b[0] + b[1],
+    };
     // A tile holds one unit of nutrients at most. The rest is not freed yet.
     let used = lit + fed;
     let freed = lost.min((1.0 - (tile.nutrients - used)).max(0.0));
     let part = if lost > 0.0 { freed / lost } else { 0.0 };
     let grown = [lit, fed];
-    let losses = [a[0] + a[1], b[0] + b[1]];
+    let losses = [a, b].map(|v| match rots {
+        Some(_) => v[0] * part + v[1],
+        None => (v[0] + v[1]) * part,
+    });
     for k in [LIGHT, GAS] {
-        here[k] = (here[k] + grown[k] - losses[k] * part).max(0.0);
+        here[k] = (here[k] + grown[k] - losses[k]).max(0.0);
     }
     let before = tile.nutrients;
     tile.nutrients = (before - used + freed).max(0.0);
     tile.oxygen = (tile.oxygen + cells::OXYGEN * energy * (lit - freed)).max(0.0);
     let (light, gas) = (f64::from(lit), f64::from(fed));
-    let hunted = f64::from((a[1] + b[1]) * part);
+    let gone = a[1] + b[1];
+    let hunted = f64::from(if rots.is_some() { gone } else { gone * part });
+    let (mut left, mut rotten) = (0.0, 0.0);
+    if let (Some(loose), Some(rots)) = (&mut loose, rots) {
+        let before = f64::from(**loose);
+        **loose = (**loose + gone - rots * part).max(0.0);
+        // Decay closes the sum, with the rounding in it.
+        left = f64::from(gone);
+        rotten = f64::from(**loose) - before - left;
+    }
     let end: f64 = here.map(f64::from).iter().sum();
     Tally {
         light,
@@ -236,6 +309,8 @@ fn live(rates: &Rates, tile: &mut Tile, here: &mut [f32; 2], bright: f32, dt: f3
         // Closes the sum, with the rounding of this tile in it.
         burnt: end - start[LIGHT] - start[GAS] - light - gas + hunted,
         returned: f64::from(tile.nutrients) - f64::from(before) + light + gas,
+        left,
+        rotten,
     }
 }
 
@@ -258,6 +333,7 @@ pub(crate) fn plankton_system(
         return;
     }
     plankton.waited = 0;
+    let splits = plankton.splits;
     let dt = time.delta_secs() * f32::from(PAUSE);
     let rates = Rates::new();
     let rows = tiles.par_chunks_exact_mut(w).with_min_len(16);
@@ -268,16 +344,22 @@ pub(crate) fn plankton_system(
         .map(|(y, (tiles, life))| {
             let mut sum = Tally::default();
             for (x, (tile, here)) in tiles.iter_mut().zip(life).enumerate() {
-                if !tile.kind.is_water() || *here == [0.0; 2] {
+                if !tile.kind.is_water() || *here == [0.0; 3] {
                     continue;
                 }
                 let bright = light.light(x, y).spectrum.bands.iter().sum();
-                let now = live(&rates, tile, here, bright, dt);
+                let [light_kind, gas_kind, loose] = here;
+                let mut living = [*light_kind, *gas_kind];
+                let loose = splits.then_some(loose);
+                let now = live(&rates, tile, &mut living, loose, bright, dt);
+                [*light_kind, *gas_kind] = living;
                 sum.light += now.light;
                 sum.gas += now.gas;
                 sum.burnt += now.burnt;
                 sum.hunted += now.hunted;
                 sum.returned += now.returned;
+                sum.left += now.left;
+                sum.rotten += now.rotten;
             }
             sum
         })
@@ -290,6 +372,8 @@ pub(crate) fn plankton_system(
         (Pool::Plankton, "unseen hunters", sum(|t| t.hunted)),
         (Pool::Nutrient, "plankton uptake", -sum(|t| t.light + t.gas)),
         (Pool::Nutrient, "plankton remains", sum(|t| t.returned)),
+        (Pool::Loose, "unseen hunters", sum(|t| t.left)),
+        (Pool::Loose, "decay", sum(|t| t.rotten)),
     ] {
         meter.add(pool, cause, amount);
     }
@@ -308,7 +392,7 @@ mod tests {
         for (i, tile) in grid.export_tiles().2.iter().enumerate() {
             if tile.kind.is_water() {
                 // Rich and empty tiles side by side are the hardest case.
-                plankton.living[i] = [(i % 7) as f32 * 9.0, (i % 3) as f32];
+                plankton.living[i] = [(i % 7) as f32 * 9.0, (i % 3) as f32, 0.0];
             }
         }
         grid.plankton = Some(plankton);
@@ -318,6 +402,23 @@ mod tests {
     fn totals(grid: &WorldGrid) -> [f64; 2] {
         let living = &grid.plankton.as_ref().unwrap().living;
         [LIGHT, GAS].map(|k| living.iter().map(|v| f64::from(v[k])).sum())
+    }
+
+    #[test]
+    fn a_settled_sea_is_full_of_life_and_food_in_water_only() {
+        for young in [false, true] {
+            let mut grid = sea();
+            if young {
+                grid.make_young();
+            }
+            let plankton = Plankton::settled(&grid);
+            assert!(plankton.splits);
+            for (tile, here) in grid.export_tiles().2.iter().zip(&plankton.living) {
+                let wet = tile.kind.is_water();
+                assert_eq!(here[GAS] > 0.0 && here[LOOSE] > 0.0, wet);
+                assert_eq!(here[LIGHT] > 0.0, wet && !young);
+            }
+        }
     }
 
     #[test]
@@ -343,7 +444,7 @@ mod tests {
             assert_ne!(&start, now);
             for (tile, amount) in grid.export_tiles().2.iter().zip(now) {
                 assert!(amount.iter().all(|v| v.is_finite() && *v >= 0.0));
-                assert!(tile.kind.is_water() || *amount == [0.0; 2]);
+                assert!(tile.kind.is_water() || *amount == [0.0; 3]);
             }
         }
     }
@@ -360,7 +461,7 @@ mod tests {
         let before = tile.nutrients + 0.05;
         let mut sum = 0.0;
         for _ in 0..seconds * 10 {
-            let t = live(&Rates::new(), &mut tile, &mut here, bright, 0.1);
+            let t = live(&Rates::new(), &mut tile, &mut here, None, bright, 0.1);
             sum += t.light + t.gas + t.burnt + t.hunted;
         }
         // Matter only changes hands, and the postings add up.

@@ -180,8 +180,9 @@ pub fn hunting_system(
         // What is not absorbed feeds the water, as after any other meal.
         let sim = &settings.simulation;
         let (x, y) = grid.world_to_tile(place.0, sim.world_width, sim.world_height);
-        let tile = grid.tile_mut(x, y);
-        if tile.kind.is_water() {
+        let wet = grid.tile(x, y).kind.is_water();
+        if wet && !grid.leave_edible(&mut meter, (x, y), "hunter waste", taken - gained) {
+            let tile = grid.tile_mut(x, y);
             let before = tile.nutrients;
             let raw = before + (taken - gained) * 0.006;
             tile.nutrients = raw.min(1.0);

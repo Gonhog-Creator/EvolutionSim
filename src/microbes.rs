@@ -33,7 +33,7 @@ use crate::{
     journal::CellStep,
     ledger::{
         Meter,
-        Pool::{Microbial, Nutrient},
+        Pool::{self, Microbial, Nutrient},
     },
     sim::pulse_rank,
     state::SimStats,
@@ -975,10 +975,17 @@ pub(crate) fn living_microbe_system(
         } else {
             1.0
         };
-        let taken = tile.nutrients * (build.uptake * UPTAKE * pace * bulk.wide * dt).min(1.0);
-        let before = tile.nutrients;
-        tile.nutrients -= taken;
-        meter.change(Nutrient, "microbial uptake", before, tile.nutrients);
+        let cleared = (build.uptake * UPTAKE * pace * bulk.wide * dt).min(1.0);
+        let split = grid.loose_mut(tx, ty).is_some();
+        let (pool, food) = match split {
+            true => (Pool::Loose, grid.loose_mut(tx, ty).unwrap()),
+            false => (Nutrient, &mut grid.tile_mut(tx, ty).nutrients),
+        };
+        let taken = *food * cleared;
+        let before = *food;
+        *food -= taken;
+        meter.change(pool, "microbial uptake", before, *food);
+        let tile = grid.tile_mut(tx, ty);
         let mut light_rate = build.light * bright * LIGHT_YIELD * bulk.area / sharing as f32;
         let mut gas_rate = 0.0;
         let uptake = taken * NUTRIENT_YIELD;
@@ -990,6 +997,23 @@ pub(crate) fn living_microbe_system(
             // What a cell spends it burns, as far as there is oxygen.
             let burning = OXYGEN * (upkeep + motor + glue) * dt * share(tile.oxygen);
             rule.gases.breathe(tile, burning);
+        }
+        if split {
+            // Light and gas give energy only as far as there are minerals to
+            // build with. What is burnt gives its minerals back.
+            let wanted = (light_rate + gas_rate) * dt / NUTRIENT_YIELD;
+            let built = wanted.min(tile.nutrients);
+            if built < wanted {
+                light_rate *= built / wanted;
+                gas_rate *= built / wanted;
+            }
+            let start = tile.nutrients;
+            tile.nutrients = (start - built).max(0.0);
+            meter.change(Nutrient, "cell growth", start, tile.nutrients);
+            let before = tile.nutrients;
+            let raw = before + (upkeep + motor + glue) * dt / NUTRIENT_YIELD;
+            tile.nutrients = raw.min(before.max(1.0));
+            meter.credit(Nutrient, "cell breath", before, raw, tile.nutrients);
         }
         let income = light_rate + uptake / dt + gas_rate;
         #[cfg(test)]
@@ -1017,12 +1041,17 @@ pub(crate) fn living_microbe_system(
         let uncapped = energy.current;
         energy.current = energy.current.min(energy.max);
         meter.change(Microbial, "capacity", uncapped, energy.current);
+        let spare = uncapped - energy.current;
+        if split && spare > 0.0 {
+            grid.leave_edible(&mut meter, (tx, ty), "cell overflow", spare);
+        }
         if energy.current <= 0.0 || luck.next() < HAZARD * dt {
             if energy.current <= 0.0 {
                 meter.change(Microbial, "starvation debt", energy.current, 0.);
                 rule.starved += 1;
             } else {
                 meter.change(Microbial, "accident", energy.current, 0.);
+                grid.leave_edible(&mut meter, (tx, ty), "cell remains", energy.current);
                 rule.accidents += 1;
             }
             commands.entity(entity).despawn();
@@ -1322,12 +1351,19 @@ pub(crate) fn engulf_system(
         line[i].energy = energy.current;
         let sim = &settings.simulation;
         let (x, y) = grid.world_to_tile(pos.0, sim.world_width, sim.world_height);
-        let tile = grid.tile_mut(x, y);
-        if tile.kind.is_water() {
+        if grid.tile(x, y).kind.is_water() {
+            let left = meal * LEFTOVERS;
+            let split = grid.leave_edible(&mut meter, (x, y), "microbial leftovers", left);
+            let tile = grid.tile_mut(x, y);
             let before = tile.nutrients;
-            let raw = before + meal * LEFTOVERS / NUTRIENT_YIELD;
+            // Edible scraps stay loose, and what digestion burnt is mineral.
+            let (cause, share) = match split {
+                true => ("cell breath", 1.0 - KEPT - LEFTOVERS),
+                false => ("microbial leftovers", LEFTOVERS),
+            };
+            let raw = before + meal * share / NUTRIENT_YIELD;
             tile.nutrients = raw.min(1.0);
-            meter.credit(Nutrient, "microbial leftovers", before, raw, tile.nutrients);
+            meter.credit(Nutrient, cause, before, raw, tile.nutrients);
         }
     }
 }
@@ -1495,6 +1531,84 @@ pub(crate) mod tests {
             .kind = crate::world::TileKind::Water;
         app.update();
         assert!(!app.world().get::<Cell>(id).unwrap().moored);
+    }
+
+    /// A sealed chamber in which dissolved food is split. Gives the matter in
+    /// minerals, loose matter, plankton and cells at the start and the end, and
+    /// the energy of all cells.
+    fn split_chamber(bright: f32, start: [f32; 2], genes: Genes) -> ([f64; 2], f64) {
+        let mut app = chamber(20, 1);
+        app.init_resource::<crate::state::SystemTimings>();
+        app.add_systems(PostUpdate, crate::plankton::plankton_system);
+        crate::ledger::audit_chamber(&mut app);
+        for id in 1..=20 {
+            let at = Vec2::new(id as f32 * 17.0 - 180.0, id as f32 * -8.0 - 10.0);
+            put(&mut app, id, at, 40.0, genes);
+        }
+        let world = app.world_mut();
+        for level in &mut world.resource_mut::<LightGrid>().levels {
+            level.spectrum.bands.fill(bright / 8.0);
+        }
+        let mut grid = world.resource_mut::<WorldGrid>();
+        each_water(&mut grid, |tile| {
+            (tile.nutrients, tile.nutrient_regen, tile.h2s) = (start[0], 0.0, 0.0);
+        });
+        let mut plankton = crate::plankton::Plankton::barren(400);
+        plankton.splits = true;
+        for (i, here) in plankton.living.iter_mut().enumerate() {
+            if grid.tile(i % 20, i / 20).kind.is_water() {
+                *here = [0.05, 0.0, start[1]];
+            }
+        }
+        grid.plankton = Some(plankton);
+        let sum = |world: &mut World| {
+            let cells: f64 = world
+                .query_filtered::<&Energy, With<Cell>>()
+                .iter(world)
+                .map(|e| f64::from(e.current))
+                .sum();
+            let grid = world.resource::<WorldGrid>();
+            let free: f64 = (grid.export_tiles().2.iter())
+                .filter(|t| t.kind.is_water())
+                .map(|t| f64::from(t.nutrients))
+                .sum();
+            let plankton = grid.plankton.as_ref().unwrap();
+            let matter = free + plankton.total() + plankton.loose();
+            (matter + cells / f64::from(NUTRIENT_YIELD), cells)
+        };
+        let (before, _) = sum(app.world_mut());
+        for _ in 0..3600 {
+            app.update();
+        }
+        let (after, cells) = sum(app.world_mut());
+        ([before, after], cells)
+    }
+
+    #[test]
+    fn split_food_makes_and_loses_no_matter() {
+        for (bright, light, uptake) in [(8.0, 200, 40), (0.0, 0, 200), (4.0, 120, 120)] {
+            let genes = genes(light, uptake, 20, 0);
+            let ([before, after], _) = split_chamber(bright, [0.4, 0.1], genes);
+            let off = (after / before - 1.0).abs();
+            assert!(off < 1e-4, "{bright} {light}: {before} became {after}");
+        }
+    }
+
+    #[test]
+    fn minerals_feed_no_cell_and_light_cells_need_them() {
+        let eater = genes(0, 200, 0, 0);
+        let maker = genes(200, 0, 0, 0);
+        let energy = |bright, food, genes| split_chamber(bright, food, genes).1;
+        let fed = energy(0.0, [0.0, 0.5], eater);
+        let minerals = energy(0.0, [0.5, 0.0], eater);
+        assert!(
+            minerals < 0.9 * 800.0 && fed > minerals + 60.0,
+            "{fed} {minerals}"
+        );
+        let lit = energy(8.0, [0.5, 0.0], maker);
+        let bare = energy(8.0, [0.0, 0.0], maker);
+        let dark = energy(0.0, [0.5, 0.0], maker);
+        assert!(lit > 1.2 * bare && lit > 1.2 * dark, "{lit} {bare} {dark}");
     }
 
     #[test]

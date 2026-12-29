@@ -573,7 +573,7 @@ fn bloom_tint(grid: &WorldGrid, clear: &[u8], plankton: &crate::plankton::Plankt
     let mut rich: Vec<Vec2> = plankton
         .living
         .iter()
-        .map(|v| Vec2::from_array(*v) / Vec2::from_array(BLOOM))
+        .map(|v| Vec2::new(v[0], v[1]) / Vec2::from_array(BLOOM))
         .collect();
     // Solids take the richness beside them, so that no clear line follows the shore.
     sweep(w, h, &mut rich, |i, own, other| {
@@ -920,7 +920,7 @@ mod tests {
             .find(|i| i / w > 30 && [i - 2, i - 1, *i, i + 1, i + 2].into_iter().all(wet))
             .unwrap();
         let green = |tint: &[u8]| i32::from(tint[at * 4 + 1]) - i32::from(tint[at * 4 + 2]);
-        plankton.living[at] = [2.0, 0.0];
+        plankton.living[at] = [2.0, 0.0, 0.0];
         let rich = bloom_tint(&grid, &clear, &plankton);
         assert!(green(&rich) > green(&clear) + 20);
         // Depth is kept, and water farther away stays clear.

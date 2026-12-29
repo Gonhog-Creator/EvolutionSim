@@ -320,6 +320,7 @@ pub struct Survey {
     real_energy: bool,
     warmth: bool,
     plankton: bool,
+    minerals: bool,
     currents: bool,
     tide: bool,
     microbes: bool,
@@ -349,6 +350,7 @@ impl Default for Survey {
             real_energy: true,
             warmth: false,
             plankton: false,
+            minerals: false,
             currents: true,
             tide: true,
             microbes: true,
@@ -509,6 +511,11 @@ fn draw_survey(
                     egui::Checkbox::new(&mut survey.plankton, "Animals need living food (trial)"),
                 )
                 .on_hover_text("Tiny plankton grows in sunlit water and around vents, and turns the water green. Animals strain it from the water and can no longer live on dissolved food. Expect fewer animals, and a slow start.");
+                ui.add_enabled(
+                    survey.real_energy && survey.plankton && survey.microbes,
+                    egui::Checkbox::new(&mut survey.minerals, "Minerals are not food (trial)"),
+                )
+                .on_hover_text("Minerals from the sea floor build living matter but feed nobody. Everything that can be eaten comes from light, vent gas, waste or the dead. Needs heritable microbes.");
                 ui.checkbox(&mut survey.currents, "Heat-driven currents")
                     .on_hover_text("Hot vents push warm water up and draw cool water in. The flow carries heat, gases, nutrients and anything afloat. Without it, vents feed few plants. Cannot be changed after the ocean is created.");
                 ui.add_enabled(
@@ -561,6 +568,7 @@ fn draw_survey(
                     cfg.map = survey.map;
                     cfg.seed = seed;
                     cfg.plankton = survey.real_energy && survey.plankton;
+                    cfg.minerals = cfg.plankton && survey.microbes && survey.minerals;
                     cfg.world_tiles_width = w;
                     cfg.world_tiles_height = h;
                     cfg.world_width = w as f32 * 20.;

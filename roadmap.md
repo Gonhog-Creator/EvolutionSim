@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, evolution and food web | `agent/clinging` | CELL-5, cells that hold on to rock. Then whether speed evolves. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
+| Claude, evolution and food web | `agent/minerals`, `agent/audit-fixes` | FOOD-4, minerals and edible matter apart. The brain and Swimmer Lab faults from the audit. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Claude, water and visuals | `agent/seep-bubbles` | LOOK, bubbles that rise from seeps and vents | `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
@@ -49,7 +49,7 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 | JOINT-7 | [Body plans that evolve](docs/research/body-plans.md) | Rule from the owner: shapes and limbs come only from evolutionary pressure. Animals inherit 1 to 24 links, each with its own shape, muscle, delay and fin, and mutations copy or lose links. In 21 of 24 hour-long oceans bodies gained links against a control, p 0.0003. Open: find out what extra links are good for. |
 | JOINT-8 | [Limbs](docs/research/body-plans.md#limbs) | Any link can grow a pair of limbs, with inherited size, blade, muscle, timing and folding. Best rowers are half as fast as tails and cheaper. In 24 hour-long oceans limbs spread no further than chance, 10 of 24, p 0.54. Open: limbs that touch the floor. |
 | JOINT-9 | [Why longer bodies win](docs/research/body-plans.md#why-do-longer-bodies-win) | Done. Losing a link is ruinous and extra ones cost little, so the average drifts up. |
-| JOINT-10 | Why does speed not pay? | Faster bodies travel no farther and eat no more. Find out what holds them back. |
+| JOINT-10 | [Why does speed not pay?](docs/research/body-plans.md#does-speed-evolve-when-food-has-to-be-swum-for) | Faster bodies travel no farther and eat no more. With plankton to swim for, speed still did not evolve in 16 hour-long oceans, bar missed. The faster half had more young in 13 of 16, against 6 of 16 where bodies came from strangers. Test that lead on new seeds. |
 | LIFE-1 | [Our ocean beside the history of life](docs/research/history-of-life.md) | Done. Bodies can evolve, but hunting never pays, cells cannot become animals and clumping protects nobody. |
 | PRED-1 | [Hunting by physics](docs/research/hunting.md) | Done, in worlds with a real energy budget. Health is flesh, a mouth swallows what fits, and only the brain strikes. Hunters last in all 24 hour-long oceans. Prey did not get faster, 10 of 24, p 0.54. Open: only about 6% of deaths are kills. |
 | CELL-3 | [Cells with different jobs](docs/origins.md#cells-with-different-jobs) | Built and off. Two jobs did not pay in 24 seeds. Open: a real reason to split work, such as things one cell cannot do at the same time, and larger colonies. |
@@ -89,6 +89,16 @@ Newest first. Say what was found, why the choice was made and what it cost in sp
 - **Standalone ocean.** A new last column says when the [first families were gone](docs/experiment.md). All 15 baseline rows are otherwise the same but for rounding in the balance check, which the old code shows too on this compiler.
 - **Automatic checks** now run the library tests on pull requests into this branch.
 - **Not affected.** No golden snapshot changed. The extra time is one short look at the list of animals a tick, in the standalone ocean only.
+
+**28 December 2026, minerals are not food (FOOD-4).**
+
+- **Why.** One number was both building material and food, and grew back by itself. Cells got most of their energy that way, so light hardly mattered.
+- **Rule.** Off by default. [Minerals feed nobody](docs/research/food-chain.md#minerals-are-not-food). Edible matter comes only from life and rots back to minerals.
+- **Result.** Animals alive after 40 minutes in 8 of 8 oceans, with living food, cells that take root and cells that hold on to rock all on. They number about the same as before, on a third of the cells.
+- **Missed.** Cells that make their own food became more common in only 3 of 8, where 6 were expected. Energy limits them, not minerals.
+- **Weak.** Few animals in the first 15 minutes, and only 2 to 9 families at the end.
+- **Speed.** A quarter less time a tick, with fewer cells.
+- **Next.** A young ocean without oxygen, then all four rules as the default if the owner agrees.
 
 **28 December 2026, cells that hold on to rock (CELL-5).**
 

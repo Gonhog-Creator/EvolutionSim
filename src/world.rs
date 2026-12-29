@@ -484,11 +484,46 @@ impl WorldGrid {
             let tile = self.tile(x, y);
             if tile.kind.is_water() {
                 let more = extra.get(y * self.width + x).copied().unwrap_or(0.0);
-                sum += part * (tile.nutrients * share + more);
+                sum += part * (self.edible(x, y) * share + more);
                 weight += part;
             }
         }
         (weight > 1e-3).then(|| sum / weight)
+    }
+
+    /// Loose edible matter of a tile, where dissolved food is split.
+    pub(crate) fn loose_mut(&mut self, x: usize, y: usize) -> Option<&mut f32> {
+        let plankton = self.plankton.as_mut().filter(|p| p.splits)?;
+        plankton
+            .living
+            .get_mut(y * self.width + x)
+            .map(|v| &mut v[crate::plankton::LOOSE])
+    }
+
+    /// Dissolved food in a tile that can be eaten.
+    pub fn edible(&self, x: usize, y: usize) -> f32 {
+        match self.plankton.as_ref().filter(|p| p.splits) {
+            Some(plankton) => plankton.living[y * self.width + x][crate::plankton::LOOSE],
+            None => self.tile(x, y).nutrients,
+        }
+    }
+
+    /// Where dissolved food is split, dead matter worth `energy` becomes loose
+    /// edible matter. False where it is not, and nothing happened.
+    pub(crate) fn leave_edible(
+        &mut self,
+        meter: &mut crate::ledger::Meter,
+        (x, y): (usize, usize),
+        cause: &'static str,
+        energy: f32,
+    ) -> bool {
+        let Some(loose) = self.loose_mut(x, y) else {
+            return false;
+        };
+        let before = *loose;
+        *loose += energy.max(0.0) / crate::microbes::NUTRIENT_YIELD;
+        meter.change(crate::ledger::Pool::Loose, cause, before, *loose);
+        true
     }
 
     /// Call after changing the kind of a tile while the world runs, so that
@@ -1034,10 +1069,11 @@ impl WorldGrid {
             young.step(&mut self.tiles, w, dt);
         }
         if let Some(plankton) = &mut self.plankton {
-            let before = meter.enabled().then(|| plankton.total());
+            let totals = |p: &crate::plankton::Plankton| [p.total(), p.loose()];
+            let before = meter.enabled().then(|| totals(plankton));
             plankton.drift(&self.tiles, w, dt, flow);
             if let Some(before) = before {
-                meter.drifted(before, plankton.total());
+                meter.drifted(before, totals(plankton));
             }
         }
     }
@@ -1544,7 +1580,13 @@ pub fn init_world(
             }
         };
         if settings.simulation.plankton {
-            grid.plankton = Some(crate::plankton::Plankton::seeded(&grid));
+            use crate::plankton::Plankton;
+            let start = if settings.simulation.minerals {
+                Plankton::settled
+            } else {
+                Plankton::seeded
+            };
+            grid.plankton = Some(start(&grid));
         }
         commands.insert_resource(grid);
     }

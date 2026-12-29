@@ -18,6 +18,10 @@ pub struct SimulationSettings {
     /// Seed the new ocean with life too small to draw. Kept only until then.
     #[serde(default)]
     pub plankton: bool,
+    /// Keep minerals and edible matter apart, with plankton and heritable microbes only. Kept only
+    /// until the ocean is made.
+    #[serde(default)]
+    pub minerals: bool,
     pub world_width: f32,
     pub world_height: f32,
     pub world_tiles_width: usize,
@@ -58,6 +62,7 @@ impl Default for Settings {
                 seed: 42,
                 map: crate::world_gen::Map::Chambers,
                 plankton: false,
+                minerals: false,
                 world_width: 2400.0,
                 world_height: 2400.0,
                 world_tiles_width: 120,

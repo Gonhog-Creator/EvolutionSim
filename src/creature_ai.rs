@@ -508,7 +508,7 @@ pub fn sensor_system(
             sensor.data[15] = ((sig_lr - sig_here) / 255.0).clamp(-1.0, 1.0);
             let plankton = grid.plankton.as_ref();
             let plankton = plankton.map_or(0.0, |p| p.amount(ty * w + tx));
-            sensor.sense_tile_nutrients(tile.nutrients * dissolved + plankton);
+            sensor.sense_tile_nutrients(grid.edible(tx, ty) * dissolved + plankton);
 
             // === Vision (17-26) ===
             for i in 0..eye_count {

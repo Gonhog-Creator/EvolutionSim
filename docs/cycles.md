@@ -359,7 +359,7 @@ For seed 42 with heritable cells, 3,600 tick traces and 30,628 early entity rows
 
 ### Two decisions for the owner
 
-Decision 4 is settled in favor of option B, funded by the mother and by growth, as the optional [real energy budget](research/energetics.md). Decision 1 is open.
+Decision 4 is settled in favor of option B, funded by the mother and by growth, as the optional [real energy budget](research/energetics.md). Decision 1 is settled by the owner in favor of keeping both apart, as the optional rule [minerals are not food](research/food-chain.md#minerals-are-not-food).
 
 These are proposals only. The estimates hold the observed events fixed. Changing prices would change survival, subsequent feeding and the number of deaths.
 

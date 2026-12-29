@@ -160,7 +160,9 @@ pub(crate) fn carcass_system(
                 carcass.flesh[i] * rotten
             };
             carcass.flesh[i] -= lost;
-            if let Some((x, y)) = wet {
+            if let Some((x, y)) = wet
+                && !grid.leave_edible(&mut meter, (x, y), "carcass seepage", lost)
+            {
                 let tile = grid.tile_mut(x, y);
                 let held = tile.nutrients;
                 let more = held + lost * DECOMPOSITION_NUTRIENT_FRACTION / 50.0;

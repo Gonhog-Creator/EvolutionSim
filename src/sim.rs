@@ -1037,8 +1037,10 @@ pub fn forage_system(
                     // Mineralize part of unassimilated plant matter where grazed.
                     if (budget.real() || !bud.is_meat) && kept < 1. {
                         let (x, y) = grid.world_to_tile(bud_pos.0, world_width, world_height);
-                        let tile = grid.tile_mut(x, y);
-                        if tile.kind.is_water() {
+                        let wet = grid.tile(x, y).kind.is_water();
+                        let waste = drain - gained;
+                        if wet && !grid.leave_edible(&mut meter, (x, y), "grazer waste", waste) {
+                            let tile = grid.tile_mut(x, y);
                             let before = tile.nutrients;
                             tile.nutrients = (tile.nutrients + (drain - gained) * 0.006).min(1.);
                             meter.credit(
@@ -1174,9 +1176,9 @@ pub fn forage_system(
         let strained = (2.0 * eat_radius * stream * dt / tile_area).min(1.0);
         let plankton = grid.plankton.as_ref().map_or(0.0, |p| p.amount(here));
         let food_here = plankton * strained > 0.0;
-        let tile = grid.tile_mut(tx, ty);
+        let edible = grid.edible(tx, ty);
 
-        if tile.nutrients > 0.01 && dissolved > 0.0 || food_here {
+        if edible > 0.01 && dissolved > 0.0 || food_here {
             let nutrient_type = FoodType::Nutrient;
 
             let nutrient_outside_mask = phenotype.0.food_mask & nutrient_type.mask() == 0;
@@ -1206,11 +1208,16 @@ pub fn forage_system(
                     };
                     let [haste, kept] = budget.bite(efficiency, false);
                     let sip = NUTRIENT_DRAIN * dt * phenotype.0.metabolism * haste * vigor;
-                    if tile.nutrients > 0.01 && dissolved > 0.0 {
-                        let consumed = (sip * dissolved).min(tile.nutrients);
-                        let before = tile.nutrients;
-                        tile.nutrients -= consumed;
-                        meter.change(Nutrient, "forage", before, tile.nutrients);
+                    if edible > 0.01 && dissolved > 0.0 {
+                        let consumed = (sip * dissolved).min(edible);
+                        let (pool, food) = if grid.loose_mut(tx, ty).is_some() {
+                            (Loose, grid.loose_mut(tx, ty).unwrap())
+                        } else {
+                            (Nutrient, &mut grid.tile_mut(tx, ty).nutrients)
+                        };
+                        let before = *food;
+                        *food -= consumed;
+                        meter.change(pool, "forage", before, *food);
 
                         let gained = consumed * TILE_FORAGE_RATE * kept;
                         meter.meal(Nutrient, &energy, consumed * TILE_FORAGE_RATE, gained);
@@ -1232,11 +1239,15 @@ pub fn forage_system(
                         stats.nutrients_eaten += gained;
                         gained_nutrient += gained;
                         gained_tile += gained;
-                        let tile = grid.tile_mut(tx, ty);
-                        let before = tile.nutrients;
-                        let raw = before + eaten * (1.0 - kept);
-                        tile.nutrients = raw.min(before.max(1.0));
-                        meter.credit(Nutrient, "grazer waste", before, raw, tile.nutrients);
+                        let waste = eaten * (1.0 - kept);
+                        let worth = waste * TILE_FORAGE_RATE;
+                        if !grid.leave_edible(&mut meter, (tx, ty), "grazer waste", worth) {
+                            let tile = grid.tile_mut(tx, ty);
+                            let before = tile.nutrients;
+                            let raw = before + waste;
+                            tile.nutrients = raw.min(before.max(1.0));
+                            meter.credit(Nutrient, "grazer waste", before, raw, tile.nutrients);
+                        }
                     }
                     ate_this_frame = true;
 
@@ -2679,7 +2690,25 @@ pub fn microbe_system(
                 } else {
                     30.0
                 };
-                let microbe_type = if tile.kind.is_water()
+                // Where minerals are no food, loose edible matter pays, and
+                // must be enough for the smallest new cell. Minerals stay where they are.
+                let loose = tile.kind.is_water().then(|| grid.edible(tx, ty));
+                let split = loose.filter(|_| grid.plankton.as_ref().is_some_and(|p| p.splits));
+                let charge = split.map_or(charge, |v| (v * 0.5 * TILE_FORAGE_RATE).min(30.0));
+                let microbe_type = if split.is_some() {
+                    if charge < 0.5 * crate::microbes::SMALLEST {
+                        continue;
+                    }
+                    let food = grid.loose_mut(tx, ty).unwrap();
+                    let before = *food;
+                    *food -= charge / TILE_FORAGE_RATE;
+                    meter.change(Loose, "respawn fee", before, *food);
+                    Some(if light >= MICROBE_SPAWN_LIGHT_THRESHOLD {
+                        MicrobeType::Photosynthetic
+                    } else {
+                        MicrobeType::Nutrient
+                    })
+                } else if tile.kind.is_water()
                     && tile.nutrients >= MICROBE_SPAWN_PHOTO_NUTRIENT_THRESHOLD
                     && light >= MICROBE_SPAWN_LIGHT_THRESHOLD
                 {
@@ -3036,8 +3065,16 @@ pub fn corpse_system(
             if corpse.meat_energy > 0.0 {
                 let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
                 if tx < grid.width && ty < grid.height {
-                    let tile = grid.tile_mut(tx, ty);
-                    if tile.kind.is_water() {
+                    let wet = grid.tile(tx, ty).kind.is_water();
+                    if wet
+                        && !grid.leave_edible(
+                            &mut meter,
+                            (tx, ty),
+                            "carcass decay",
+                            corpse.meat_energy,
+                        )
+                    {
+                        let tile = grid.tile_mut(tx, ty);
                         let deposit = corpse.meat_energy * DECOMPOSITION_NUTRIENT_FRACTION / 50.0;
                         let before = tile.nutrients;
                         tile.nutrients = (tile.nutrients + deposit).min(1.0);
@@ -3083,8 +3120,10 @@ pub fn meat_decay_system(
             if bud.remaining > 0.0 {
                 let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
                 if tx < grid.width && ty < grid.height {
-                    let tile = grid.tile_mut(tx, ty);
-                    if tile.kind.is_water() {
+                    let wet = grid.tile(tx, ty).kind.is_water();
+                    if wet && !grid.leave_edible(&mut meter, (tx, ty), "meat decay", bud.remaining)
+                    {
+                        let tile = grid.tile_mut(tx, ty);
                         let deposit = bud.remaining * DECOMPOSITION_NUTRIENT_FRACTION / 50.0;
                         let before = tile.nutrients;
                         tile.nutrients = (tile.nutrients + deposit).min(1.0);
@@ -5375,7 +5414,7 @@ pub(crate) mod tests {
             let (x, y) = grid.world_to_tile(Vec2::ZERO, 2400.0, 2400.0);
             let mut plankton = crate::plankton::Plankton::barren(grid.width * grid.height);
             let here = y * grid.width + x;
-            plankton.living[here] = [0.002, 0.001];
+            plankton.living[here] = [0.002, 0.001, 0.0];
             grid.plankton = Some(plankton);
             step(&mut app, 1);
             let gained = app.world().resource::<SimStats>().nutrients_eaten;
@@ -8554,6 +8593,27 @@ pub(crate) mod tests {
             grid.tile(tx, ty).nutrients
         );
         assert_eq!(app.world().resource::<SimStats>().biogenesis, 1);
+    }
+
+    #[test]
+    fn minerals_pay_for_no_replacement_cell() {
+        for loose in [0.0, 1.0] {
+            let mut app = test_app();
+            app.insert_resource(crate::budget::RealEnergy::new(true));
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let mut plankton = crate::plankton::Plankton::barren(grid.width * grid.height);
+            plankton.splits = true;
+            for tx in 0..grid.width {
+                for ty in 60..62 {
+                    grid.tile_mut(tx, ty).nutrients = 1.0;
+                    plankton.living[ty * grid.width + tx][crate::plankton::LOOSE] = loose;
+                }
+            }
+            grid.plankton = Some(plankton);
+            step(&mut app, 600);
+            let born = app.world().resource::<SimStats>().biogenesis;
+            assert_eq!(born > 0, loose > 0.0, "{born} cells from {loose}");
+        }
     }
 
     #[test]

@@ -226,15 +226,18 @@ fn life_trial() {
             let lights = world.resource::<LightGrid>();
             for y in (0..grid.height).step_by(10) {
                 let rows = (0..grid.width).filter(|x| grid.tile(*x, y).kind.is_water());
-                let of = |x: usize| -> [f32; 4] {
+                let of = |x: usize| -> [f32; 5] {
                     let bands = &lights.light(x, y).spectrum.bands;
                     let here = plankton.living[y * grid.width + x];
                     let food = grid.tile(x, y).nutrients;
-                    [bands.iter().sum(), here[0], here[1], food]
+                    [bands.iter().sum(), here[0], here[1], food, here[2]]
                 };
                 let all: Vec<_> = rows.map(of).collect();
                 let mean = |k: usize| all.iter().map(|v| v[k]).sum::<f32>() / all.len() as f32;
-                println!("depth,{seed},{minute},{y},{:.4?}", [0, 1, 2, 3].map(mean));
+                println!(
+                    "depth,{seed},{minute},{y},{:.4?}",
+                    [0, 1, 2, 3, 4].map(mean)
+                );
             }
             let sum = |k: usize| plankton.living.iter().map(|v| f64::from(v[k])).sum::<f64>();
             let mut rich: Vec<f32> = (0..plankton.living.len())

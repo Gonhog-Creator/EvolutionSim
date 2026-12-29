@@ -107,3 +107,45 @@ Eight oceans of 40 minutes, seeds 2201 to 2208, no dissolved food. From minute 2
 **Open.** Which of the plant kinds of its region a colony becomes is drawn at random. Animals still arrive before plants, within the first minute, as they need only a colony that eats.
 
 **Why some oceans get no plants.** Seeds 2401 to 2408, 20 minutes, counted once a minute. Of 50 to 86 attached cells only 1 to 7 make their own food, and about one in thirty of those is beside rock. Most that touch rock could live there. So the two hurdles are that few colonies live on light, and that they float in open water, as nothing holds a sticky cell to rock.
+
+## Minerals are not food
+
+Until now one number per tile was both. Plants built with it, and cells lived on it, in full darkness too. It came back out of the ground by itself, so most energy in our ocean came from nowhere. *Minerals are not food* in a new ocean keeps the two apart. Off by default, and only together with plankton and heritable microbes. In `life_trial`: `MINERALS=1`.
+
+**What is real.** Bacteria may channel [up to 50% of what the sea produces](https://academic.oup.com/nsr/article/5/4/481/5053813), as dissolved matter from other life. The part that is easy to eat has [a half-life of hours to days](https://pmc.ncbi.nlm.nih.gov/articles/PMC7400608).
+
+[**The rule.**](../../src/plankton.rs)
+
+- **Minerals** build plants, plankton, and cells that live on light or gas. They feed nobody. They still seep out of the ground, but bring no energy.
+- **Edible matter** is the third amount beside the two kinds of plankton. It comes only from life: what unseen hunters spill, dead cells, plants and animals, waste, and leftovers. It drifts with the water, and cells take it up.
+- **It rots** to minerals over three of our days, the slow end of the real range.
+- **What is burnt** gives its minerals back. In a sealed chamber the matter in minerals, edible matter, plankton and cells stays the same.
+- **Newcomers** among the cells are paid for with edible matter. In the first pilot minerals still paid, which gave cells as much energy as light did.
+- **A new ocean** starts with the plankton and edible matter that hour-long pilots settled at. From a mere trace there were almost no animals for 15 minutes.
+
+So energy enters by light and vent gas alone, besides what an ocean starts with and new founders bring.
+
+**Test.** Eight oceans of 40 minutes, seeds 2701 to 2708, with plankton, cells that take root and cells that hold on to rock. Newcomers arrive as in the game. Goals written down first. [Oceans](../../experiments/food/minerals.csv), [diet](../../experiments/food/minerals-diet.csv).
+
+| | Minerals apart | As before | Goal | Met |
+|---|---:|---:|---|---|
+| Oceans with animals at minute 40 | 8 | 8 | 8 of 8 | Yes |
+| Dissolved matter in the food of animals | 0 | 0 | Under 25% | Yes, but the control as well |
+| More cells that make their own food | 3 of 8 | | 6 of 8 | **No** |
+| Animals at minute 15, mean | 18 | 59 | none set | |
+| Animals at minute 40, mean | 68 | 73 | none set | |
+| Families at minute 40 | 2 to 9 | 7 to 18 | none set | |
+| Cells at minute 40, mean | 194 | 497 | none set | |
+
+- **As many animals in the end, on a third of the cells.** They eat more plankton, 49 to 70% of their food against 29 to 41%.
+- **Food limits cells now, not our cap.** Before, 6 of 8 oceans held 500 cells, the most allowed. Now none does.
+- **Slow start and few families.** Cells first fall to about half, and animals follow them late. Then hunters and prey rise and crash together, and few families come through.
+- **Minerals are plenty**, 0.95 per tile at the end, where 1 is full. So they are not what holds back cells that live on light. Eaters live better, on what the plankton leaves behind, and plankton does not shade the cells below it yet.
+
+| Share of what plankton makes | Here | Real seas |
+|---|---:|---:|
+| Eaten by unseen hunters | 61% | 59 to 74% |
+| Eaten by animals | 11% | 12 to 35% |
+| Taken up by cells as edible matter | 38% | up to 50% |
+
+**Cost.** None. A tick takes 1.16 ms against 1.57, as there are fewer cells.

@@ -3353,13 +3353,21 @@ const CARBON_COST: f32 = 0.05;
 
 /// Give the nutrients and carbon in `energy` back to the water. Rock takes none,
 /// and what a full tile cannot hold is lost.
-fn dissolve(meter: &mut Meter, tile: &mut crate::world::Tile, energy: f32) {
-    if energy > 0. && tile.kind.is_water() {
+fn dissolve(meter: &mut Meter, grid: &mut WorldGrid, (x, y): (usize, usize), energy: f32) {
+    if energy > 0. && grid.tile(x, y).kind.is_water() {
+        // A plant holds less matter for its energy than other life.
+        let matter = energy * NUTRIENT_COST;
+        let worth = matter * crate::microbes::NUTRIENT_YIELD;
+        let eaten = grid.leave_edible(meter, (x, y), "plant remains", worth);
+        let tile = grid.tile_mut(x, y);
+        tile.co2 = (tile.co2 + energy * CARBON_COST).min(5.);
+        if eaten {
+            return;
+        }
         let before = tile.nutrients;
         let raw = before + energy * NUTRIENT_COST;
         tile.nutrients = raw.min(before.max(1.));
         meter.credit(Nutrient, "plant remains", before, raw, tile.nutrients);
-        tile.co2 = (tile.co2 + energy * CARBON_COST).min(5.);
     }
 }
 
@@ -3518,7 +3526,7 @@ fn environmental_filtering_system(
             if !decorative {
                 meter.change(Bud, "plant death", bud.remaining, 0.);
                 let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
-                dissolve(&mut meter, grid.tile_mut(tx, ty), bud.remaining);
+                dissolve(&mut meter, &mut grid, (tx, ty), bud.remaining);
             }
             commands.entity(e).despawn();
         }
@@ -4597,7 +4605,7 @@ fn spore_germination_system(
                 materials.as_mut(),
             );
         }
-        dissolve(&mut meter, grid.tile_mut(tx, ty), spare);
+        dissolve(&mut meter, &mut grid, (tx, ty), spare);
     }
     timings.record("spore_germinate", _start.elapsed());
 }

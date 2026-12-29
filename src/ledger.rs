@@ -17,10 +17,13 @@ pub enum Pool {
     Tissue,
     /// Life too small to draw, in units of `Nutrient`.
     Plankton,
+    /// Edible matter in the water, in units of `Nutrient`. Empty unless
+    /// dissolved food is split.
+    Loose,
 }
 use Pool::*;
-pub const POOLS: [Pool; 9] = [
-    Animal, Microbial, Bud, Meat, Carcass, Spores, Nutrient, Tissue, Plankton,
+pub const POOLS: [Pool; 10] = [
+    Animal, Microbial, Bud, Meat, Carcass, Spores, Nutrient, Tissue, Plankton, Loose,
 ];
 pub const TOLERANCE: f64 = 1e-7;
 pub type Inventory = [f64; POOLS.len()];
@@ -162,6 +165,7 @@ impl Meter<'_> {
                 Microbial => "microbes",
                 Nutrient => "tiles",
                 Plankton => "plankton",
+                Loose => "tiles",
                 _ => unreachable!(),
             };
             let raw = energy.current + gained;
@@ -219,10 +223,12 @@ impl Meter<'_> {
             );
         }
     }
-    /// Drifting only moves plankton, so what changes is the rounding.
-    pub(crate) fn drifted(&mut self, before: f64, after: f64) {
+    /// Drifting only moves plankton and loose matter, so what changes is the
+    /// rounding.
+    pub(crate) fn drifted(&mut self, before: [f64; 2], after: [f64; 2]) {
         if let Some(l) = &mut self.0 {
-            l.post(Plankton, "drift rounding", after - before);
+            l.post(Plankton, "drift rounding", after[0] - before[0]);
+            l.post(Loose, "drift rounding", after[1] - before[1]);
         }
     }
     pub(crate) fn water(&mut self, w: Water) {
@@ -302,7 +308,10 @@ impl Stocks<'_, '_> {
             .iter()
             .map(|x| x.nutrients as f64)
             .sum();
-        a[Plankton as usize] = self.grid.plankton.as_ref().map_or(0., |p| p.total());
+        if let Some(plankton) = &self.grid.plankton {
+            a[Plankton as usize] = plankton.total();
+            a[Loose as usize] = plankton.loose();
+        }
         a
     }
 }
@@ -432,9 +441,9 @@ mod tests {
         l.assert_balanced();
         assert_eq!(
             l.start,
-            [12., 12., 4., 4., 20., 8., 0.99_f32 as f64, 0., 0.]
+            [12., 12., 4., 4., 20., 8., 0.99_f32 as f64, 0., 0., 0.]
         );
-        assert_eq!(l.end, [12., 12., 4., 20., 0., 8., 1., 0., 0.]);
+        assert_eq!(l.end, [12., 12., 4., 20., 0., 8., 1., 0., 0., 0.]);
         assert!(l.flows[&(Nutrient, "capacity")] < 0.);
     }
 

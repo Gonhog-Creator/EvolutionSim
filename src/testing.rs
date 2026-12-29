@@ -127,7 +127,13 @@ pub fn generated_ocean(seed: u64) -> App {
         grid.make_young();
     }
     if on("PLANKTON") {
-        grid.plankton = Some(crate::plankton::Plankton::seeded(&grid));
+        use crate::plankton::Plankton;
+        let start = if on("MINERALS") {
+            Plankton::settled
+        } else {
+            Plankton::seeded
+        };
+        grid.plankton = Some(start(&grid));
     }
     let mut app = App::new();
     app.add_plugins((TimePlugin, SimulationPlugin, crate::plants::PlantsPlugin))

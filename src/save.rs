@@ -4225,7 +4225,8 @@ mod tests {
             let (x, y) = (i % grid.width, i / grid.width);
             y > 20 && grid.tile(x, y).kind.is_water()
         });
-        plankton.living[wet.unwrap()] = [3.0, 0.7];
+        plankton.living[wet.unwrap()] = [3.0, 0.7, 0.4];
+        plankton.splits = true;
         grid.plankton = Some(plankton);
         (0..100).for_each(|_| step(&mut grid));
         assert!(grid.young.as_ref().unwrap().used.iron > 0.0);
