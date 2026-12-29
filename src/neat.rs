@@ -990,7 +990,10 @@ impl NeatGenome {
             weight: old_weight,
             enabled: true,
             innovation: inn2,
-            recurrent: old_recurrent,
+            // One tick of delay stays one tick, and one recurrent edge stays
+            // one. Nothing leads to the new node within a tick, so this cannot
+            // close a loop.
+            recurrent: false,
             plasticity: 0.0,
         });
 
@@ -1037,7 +1040,8 @@ impl NeatGenome {
 
     /// Randomly flip a small fraction of connections' enabled/disabled bit.
     /// Re-enabling a feedforward connection is only allowed if it keeps the
-    /// feedforward subgraph acyclic, otherwise the toggle is skipped.
+    /// feedforward subgraph acyclic, and a recurrent one only below
+    /// `MAX_RECURRENT_CONNECTIONS`, otherwise the toggle is skipped.
     ///
     /// Toggles are applied *sequentially*: each re-enable's cycle check sees
     /// the graph with all earlier toggles already applied. A batch check
@@ -1050,7 +1054,12 @@ impl NeatGenome {
             if rng.random_range(0.0..1.0_f32) >= rate {
                 continue;
             }
-            if !self.connections[i].enabled && !self.connections[i].recurrent {
+            let dormant = !self.connections[i].enabled;
+            if dormant && self.connections[i].recurrent {
+                if self.enabled_recurrent_count() >= MAX_RECURRENT_CONNECTIONS {
+                    continue;
+                }
+            } else if dormant {
                 // Re-enabling a connection could create a cycle if the graph
                 // changed while the connection was disabled. Verify before
                 // allowing it — recurrent edges skip the check since they
@@ -1508,6 +1517,59 @@ mod tests {
             for v in out {
                 assert!(v.is_finite());
             }
+        }
+    }
+
+    /// Eight recurrent edges and a dormant ninth. Neither switching it on nor
+    /// splitting an edge may pass the limit.
+    #[test]
+    fn no_mutation_passes_the_recurrent_limit() {
+        let mut tracker = InnovationTracker::new();
+        let mut r = rng();
+        let mut genome = NeatGenome::new_minimal(N_INPUTS, N_OUTPUTS, &mut tracker, &mut r);
+        let outputs = genome.nodes().iter().filter(|n| n.kind == NodeKind::Output);
+        let outputs: Vec<NodeId> = outputs.map(|n| n.id).collect();
+        let pairs = outputs
+            .iter()
+            .flat_map(|a| outputs.iter().map(move |b| (*a, *b)));
+        for (k, (in_node, out_node)) in pairs.take(MAX_RECURRENT_CONNECTIONS + 1).enumerate() {
+            genome.connections.push(ConnectionGene {
+                in_node,
+                out_node,
+                weight: 1.0,
+                enabled: k < MAX_RECURRENT_CONNECTIONS,
+                innovation: tracker.connection_innovation(in_node, out_node),
+                recurrent: true,
+                plasticity: 0.0,
+            });
+        }
+        genome.topo_cache = None;
+        let last = genome.connections.len() - 1;
+        for c in &mut genome.connections[..last] {
+            c.enabled &= c.recurrent;
+        }
+        let dormant = genome.connections.split_off(last);
+        let mut full = genome.clone();
+        full.connections.extend(dormant);
+        // Often only the ninth is switched, sometimes another goes off first.
+        let mut reached = 0;
+        for _ in 0..400 {
+            let mut child = full.clone();
+            child.mutate_toggle_enabled(&mut r, 0.1);
+            assert!(child.enabled_recurrent_count() <= MAX_RECURRENT_CONNECTIONS);
+            reached += usize::from(child.connections[last].enabled);
+        }
+        assert!(reached > 0, "the ninth has to come on when there is room");
+        // Every live edge starts out recurrent, so the first split takes one.
+        for _ in 0..20 {
+            assert!(genome.mutate_add_node(&mut tracker, &mut r));
+            assert_eq!(genome.enabled_recurrent_count(), MAX_RECURRENT_CONNECTIONS);
+            assert!(
+                genome
+                    .forward(&[0.1; N_INPUTS])
+                    .iter()
+                    .all(|v| v.is_finite())
+            );
         }
     }
 
