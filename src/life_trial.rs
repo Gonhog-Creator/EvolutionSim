@@ -64,6 +64,8 @@ fn life_trial() {
             .resource_mut::<crate::microbes::LivingMicrobes>()
             .unrelated = true;
     }
+    // SNOW=1 EVEN=1 is the control: no flakes, and mouths strain loose matter.
+    let even = std::env::var("EVEN").as_deref() == Ok("1");
     // AIR=old makes life cheaper in water without oxygen, as before.
     let old = |name: &str| std::env::var(name).as_deref() == Ok("old");
     app.insert_resource(crate::budget::OldRules {
@@ -93,6 +95,15 @@ fn life_trial() {
             app.insert_resource(crate::sim::ClosedFounders);
         }
         for tick in 0..3600 {
+            if even
+                && let Some(p) = &mut app.world_mut().resource_mut::<WorldGrid>().plankton
+                && p.snow.as_ref().is_none_or(|s| !s.even)
+            {
+                p.snow = Some(crate::snow::Snow {
+                    even: true,
+                    ..default()
+                });
+            }
             let start = std::time::Instant::now();
             app.update();
             clock += start.elapsed();
@@ -329,6 +340,18 @@ fn life_trial() {
                 println!(
                     "depth,{seed},{minute},{y},{:.4?}",
                     [0, 1, 2, 3, 4].map(mean)
+                );
+            }
+            if let Some(snow) = &plankton.snow {
+                // Flakes, matter in them and loose, eaten and landed so far.
+                println!(
+                    "snow,{seed},{minute},{},{:.2},{:.2},{:.2},{:.2},{}",
+                    snow.flakes.len(),
+                    snow.load(),
+                    plankton.loose(),
+                    snow.eaten,
+                    snow.landed,
+                    snow.refused
                 );
             }
             let sum = |k: usize| plankton.living.iter().map(|v| f64::from(v[k])).sum::<f64>();

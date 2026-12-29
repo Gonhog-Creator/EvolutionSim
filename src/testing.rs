@@ -190,6 +190,7 @@ pub fn generated_ocean(seed: u64) -> App {
                 genes.try_into().unwrap()
             });
             living.swallow = on("SWALLOW");
+            living.snow = on("SNOW");
             living
         })
         .insert_resource(FoodTextures {

@@ -45,6 +45,7 @@ pub mod rooting;
 pub mod save;
 pub mod sim;
 pub mod skin;
+pub mod snow;
 pub mod spatial;
 pub mod squeeze;
 pub mod state;

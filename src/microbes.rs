@@ -204,6 +204,9 @@ pub struct LivingMicrobes {
     /// as cells do. No ocean in the menu uses this yet.
     #[serde(default)]
     pub swallow: bool,
+    /// Loose matter sticks together into flakes, see `snow.rs`.
+    #[serde(default)]
+    pub snow: bool,
     next_id: u64,
     seed: u64,
     pub arrivals: u64,

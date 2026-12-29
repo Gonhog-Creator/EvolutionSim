@@ -173,6 +173,10 @@ pub fn scent_microbes(
         for (i, smell) in scent.0.iter_mut().enumerate() {
             *smell += plankton.amount(i);
         }
+        for flake in plankton.snow.iter().flat_map(|s| &s.flakes) {
+            let i = flake.at[1] as usize * grid.width + flake.at[0] as usize;
+            scent.0[i] += (flake.load * 1024.0).round() / 1024.0;
+        }
     }
     timings.record("microbe scent", _start.elapsed());
 }

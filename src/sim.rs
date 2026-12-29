@@ -353,6 +353,7 @@ impl Plugin for SimulationPlugin {
         crate::passages::install(app);
         crate::falls::install(app);
         crate::carry::install(app);
+        crate::snow::install(app);
         // The systems of a step run one after another anyway. Passing each to
         // another thread cost more than most of them take. Parallel loops
         // inside a system still use every thread.
@@ -1187,8 +1188,9 @@ pub fn forage_system(
         let plankton = grid.plankton.as_ref().map_or(0.0, |p| p.amount(here));
         let food_here = plankton * strained > 0.0;
         let edible = grid.edible(tx, ty);
+        let snow = grid.plankton.as_ref().is_some_and(|p| p.snow.is_some());
 
-        if edible > 0.01 && dissolved > 0.0 || food_here {
+        if edible > 0.01 && dissolved > 0.0 || food_here || snow {
             let nutrient_type = FoodType::Nutrient;
 
             let nutrient_outside_mask = phenotype.0.food_mask & nutrient_type.mask() == 0;
@@ -1240,6 +1242,29 @@ pub fn forage_system(
                         stats.nutrients_eaten += gained;
                         gained_nutrient += gained;
                         gained_tile += gained;
+                    }
+                    // Flakes come first, and share one gut with plankton.
+                    let mut sip = sip;
+                    if snow {
+                        let side = world_width / grid.width as f32;
+                        let mouth = Vec2::new(
+                            (pos.0.x + world_width * 0.5) / side,
+                            (world_height * 0.5 - pos.0.y) / side,
+                        );
+                        let how = (eat_radius / side, strained * eat_effort);
+                        let most = sip * eat_effort;
+                        let eaten =
+                            crate::snow::eat(&mut grid, &mut meter, (here, mouth), how, most);
+                        let kept = budget.bite(efficiency, true)[1];
+                        let base = eaten * TILE_FORAGE_RATE;
+                        let gained = base * kept;
+                        meter.meal(Loose, &energy, base, gained);
+                        energy.current = (energy.current + gained).min(energy.max * 2.0);
+                        stats.nutrients_eaten += gained;
+                        gained_nutrient += gained;
+                        gained_tile += gained;
+                        grid.leave_edible(&mut meter, (tx, ty), "grazer waste", base - gained);
+                        sip -= eaten;
                     }
                     // A gut holds as much plankton as it held dissolved food.
                     if food_here {
@@ -5466,6 +5491,50 @@ pub(crate) mod tests {
             (0.8..1.0001).contains(&(fast[1] / worth)),
             "{fast:?} {worth}"
         );
+    }
+
+    /// Flakes of dead matter and plankton fill the same gut, and the control with
+    /// the same matter spread out has the same limit.
+    #[test]
+    fn flakes_and_plankton_share_one_gut() {
+        let eaten = |amount: f32, flake: f32, even: bool| {
+            let (mut app, _) = forage_setup(false, 1.0, 20.0, FOOD_NUTRIENT, 0.0);
+            app.insert_resource(crate::budget::RealEnergy {
+                on: true,
+                barred: 1.0,
+                ..default()
+            });
+            let mut grid = app.world_mut().resource_mut::<WorldGrid>();
+            let (x, y) = grid.world_to_tile(Vec2::ZERO, 2400.0, 2400.0);
+            let mut plankton = crate::plankton::Plankton::barren(grid.width * grid.height);
+            let here = y * grid.width + x;
+            plankton.splits = true;
+            plankton.living[here] = [amount, 0.0, if even { flake } else { 0.0 }];
+            let mut snow = crate::snow::Snow { even, ..default() };
+            if !even && flake > 0.0 {
+                snow.flakes.push(crate::snow::Flake {
+                    id: 0,
+                    at: [x as f32, y as f32],
+                    load: flake,
+                });
+            }
+            plankton.snow = Some(snow);
+            grid.plankton = Some(plankton);
+            step(&mut app, 1);
+            let plankton = app.world().resource::<WorldGrid>().plankton.as_ref();
+            let plankton = plankton.unwrap();
+            let snow = plankton.snow.as_ref().unwrap().eaten as f32;
+            [amount - plankton.amount(here), snow]
+        };
+        // More than a gut can hold of each, so that only the gut limits.
+        let [alone, none] = eaten(500.0, 0.0, false);
+        assert!(alone > 0.0 && none == 0.0);
+        for even in [false, true] {
+            let [plankton, snow] = eaten(500.0, 500.0, even);
+            assert!(snow > 0.0, "{even}");
+            let both = plankton + snow;
+            assert!((both / alone - 1.0).abs() < 0.05, "{even} {both} {alone}");
+        }
     }
 
     /// What animals may not take up stays in the water, down to nothing eaten.

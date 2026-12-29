@@ -310,7 +310,7 @@ impl Stocks<'_, '_> {
             .sum();
         if let Some(plankton) = &self.grid.plankton {
             a[Plankton as usize] = plankton.total();
-            a[Loose as usize] = plankton.loose();
+            a[Loose as usize] = plankton.loose() + plankton.snow.as_ref().map_or(0.0, |s| s.load());
         }
         a
     }

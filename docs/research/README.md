@@ -21,6 +21,7 @@ Evidence behind the rules of EvolutionSim: what a source says, whether we read i
 | [Body plans](body-plans.md) | Links, fins and limbs that evolve |
 | [Other games](other-games.md) | How evolution games start, what players dislike, and how many creatures they hold |
 | [First bodies](first-bodies.md) | Why first animals should start as blobs, and how |
+| [Marine snow](marine-snow.md) | Dead matter that sticks together into flakes, as patches of food worth swimming to |
 | [Carcasses](carcasses.md) | How dead animals sink, rot and get eaten |
 | [What keeps people watching](players.md) | Reviews and design notes of similar games, and what they suggest here |
 | [Heat-driven currents](currents.md) | How vents move water, measured speeds and cost, and open questions |

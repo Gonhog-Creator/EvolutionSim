@@ -32,6 +32,9 @@ pub struct Plankton {
     /// no loose matter, and all dissolved food can be eaten.
     #[serde(default)]
     pub splits: bool,
+    /// Loose matter that sticks together, where the ocean has that rule.
+    #[serde(default)]
+    pub snow: Option<crate::snow::Snow>,
     /// Ticks since it last grew.
     #[serde(default)]
     waited: u8,
@@ -113,7 +116,7 @@ impl Plankton {
         self.living.iter().map(both).sum()
     }
 
-    /// All loose matter of the ocean.
+    /// All loose matter of the ocean, without flakes.
     pub(crate) fn loose(&self) -> f64 {
         self.living.iter().map(|v| f64::from(v[LOOSE])).sum()
     }

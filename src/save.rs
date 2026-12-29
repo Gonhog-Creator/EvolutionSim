@@ -4224,7 +4224,8 @@ mod tests {
             let tiles: Vec<_> = tiles
                 .map(|t| (t.oxygen.to_bits(), t.h2s.to_bits(), t.h2.to_bits()))
                 .collect();
-            let plankton = grid.plankton.as_ref().unwrap().living.clone();
+            let plankton = grid.plankton.clone().unwrap();
+            let plankton = (plankton.living, plankton.snow);
             (grid.young.clone().unwrap(), plankton, tiles)
         };
         let mut grid = world.resource_mut::<WorldGrid>();
@@ -4236,6 +4237,16 @@ mod tests {
         });
         plankton.living[wet.unwrap()] = [3.0, 0.7, 0.4];
         plankton.splits = true;
+        plankton.snow = Some(crate::snow::Snow {
+            flakes: vec![crate::snow::Flake {
+                id: 7,
+                at: [30.4, 50.6],
+                load: 0.37,
+            }],
+            refused: 3,
+            eaten: 1.25,
+            ..default()
+        });
         grid.plankton = Some(plankton);
         (0..100).for_each(|_| step(&mut grid));
         assert!(grid.young.as_ref().unwrap().used.iron > 0.0);
@@ -4279,6 +4290,7 @@ mod tests {
         rule.blobs = true;
         rule.squeeze = true;
         rule.swallow = true;
+        rule.snow = true;
         world.insert_resource(rule);
         world.insert_resource(crate::world::LightGrid::new(120, 120));
         world.init_resource::<Time>();
