@@ -73,6 +73,8 @@ The old rule kept 15.3 °C. Its fastest hundredth of rising water slowed from 2.
 
 No bar was set beforehand, and seeds differ by more than the two columns do. [Eight other seeds](families.md) gave 20 and 24 animals where temperature matters, short of the bar set for them. So conducting rock is right for its own sake, and does not make that rule livable.
 
+**Together with full upkeep** (`agent/honest-upkeep`, *Temperature matters* and `VIGOR` 30). Seeds 3801 to 3808 for an hour, with a bar set beforehand of 57 animals and life in all seas. Eight of eight seas kept animals. Minutes 30 to 60 had 93 animals, against 71 with the old heat step, and more in 6 of 8 seeds.
+
 An earlier version of this table was wrong. Its old side already had part of the new rule, and animals could live on dissolved food, which a new ocean bars.
 
 ```sh
