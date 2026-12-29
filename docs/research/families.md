@@ -71,9 +71,43 @@ The rules are chosen with the variables of `testing::generated_ocean`: `FIRST_SE
 
 - **More than luck.** The largest family was above that range in 13 of 32 seas and below it in none. Luck alone would give about one.
 - **Luck is still a large part.** Among equals the largest family would hold a third to two thirds as well. A sea with few animals left cannot show an edge, so 19 seas within the range do not mean that no family was better there.
-- **"Better" may be a place and not genes.** Relatives are born near each other, and the shuffling cannot tell a good family from a good spot.
+- **"Better" could mean a place or genes.** Relatives are born near each other, and the shuffling cannot tell a good family from a good spot. [It is what they inherit](#genes-not-places).
 - **No trait explains it so far.** In 24 seas where one family held 60% or more, its mean size, metabolism, preferred warmth, length and limbs were compared with those of its rivals. None leaned the same way in all four groups. Winners began early, on average between minute 2 and 9, but early families also had more time to grow, so this comparison says little.
 - **Winners hunt little.** At most 11% of a winner's food was hunted.
+
+## Genes, not places
+
+29 December 2026. Relatives are born near each other, so a family could win through its place. In a control run (`FOSTER=1` in life trials) every newborn gets the genes and brain of a random living animal, with new mutations, but keeps its mother's family and place. Seeds 4101 to 4108, today's animals, founders go on, 40 minutes. [Rows](../../experiments/food/fostered.csv).
+
+| Mean of 8 seas | Own genes | Fostered |
+|---|---|---|
+| Families left | 4.6 | 17.4 |
+| By luck alone | 8.3 | 16.0 |
+| Share of the largest family | 85% | 28% |
+| By luck alone | 51% | 32% |
+| Seas above the middle 95% of luck | 6 of 8 | 0 of 8 |
+| Animals alive | 598 | 616 |
+
+- **Written down before the run.** Less than half of the 34 points above luck left means genes, more means places. Nothing is left.
+- **So families win by what they inherit.** Separate waters would not change that by themselves.
+- **Winners take, they do not add.** Without inheritance there are as many animals.
+
+### Body or brain
+
+The same seeds with only one part from a random living animal, `FOSTER=body` or `FOSTER=brain`. Written down before the run: a part matters if swapping it alone brings the 34 points above luck below 17.
+
+| Mean of 8 seas | Own genes | Other body | Other brain | Both |
+|---|---|---|---|---|
+| Families left | 4.6 | 10.6 | 10.0 | 17.4 |
+| Share of the largest family | 85% | 49% | 60% | 28% |
+| By luck alone | 51% | 38% | 42% | 32% |
+| Points above luck | 34 | 10 | 18 | -4 |
+| Seas above the middle 95% of luck | 6 | 1 | 2 | 0 |
+| Animals alive | 598 | 838 | 603 | 616 |
+
+- **The body matters** by that rule. **The brain just misses it**, so its part is likely and not shown. Eight seas cannot rank the two.
+- **One thing is mixed in.** Fostered newborns have no second parent. A run with own genes and no mates has to show how much of the drop comes from that.
+- **Not simply the diet.** Shuffled only among mothers that can, or cannot, eat small life, luck gives the largest family 57%, against 56% without that split in the same simpler shuffle and 85% in truth. This was looked up afterwards.
 
 ## One way of life
 

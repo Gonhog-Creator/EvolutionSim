@@ -1801,6 +1801,27 @@ pub fn reproduction_system(
             continue;
         };
 
+        #[cfg(test)]
+        let (parent_genome, parent_brain, action) = {
+            let all = parent_query.iter().map(|a| (a.5.id, a.0)).collect();
+            let other = budget.foster(parent_line.id, stats.births, all);
+            match other.and_then(|e| parent_query.get(e).ok()) {
+                Some((_, _, _, genome, brain, _, _)) => {
+                    let alone = ReproAction {
+                        mate_entity: None,
+                        ..action
+                    };
+                    let [body, mind] = budget.fostered();
+                    (
+                        if body { genome } else { parent_genome },
+                        if mind { brain } else { parent_brain },
+                        alone,
+                    )
+                }
+                None => (parent_genome, parent_brain, action),
+            }
+        };
+
         // Body genome crossover only depends on whether a mate was found,
         // regardless of either creature's brain type.
         let mate_snapshot = action.mate_entity.and_then(|m| parent_query.get(m).ok());
