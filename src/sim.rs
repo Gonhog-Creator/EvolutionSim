@@ -1804,7 +1804,7 @@ pub fn reproduction_system(
         #[cfg(test)]
         let (parent_genome, parent_brain, action) = {
             let all = parent_query.iter().map(|a| (a.5.id, a.0)).collect();
-            let other = budget.foster(parent_line.id, u64::from(stats.births), all);
+            let other = budget.foster(parent_line.id, stats.births, all);
             match other.and_then(|e| parent_query.get(e).ok()) {
                 Some((_, _, _, genome, brain, _, _)) => {
                     let alone = ReproAction {
