@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/sinking-cells` | FOOD-9, cells that sink, a trial. Then the dip after minute 12 and one family taking over. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/family-names`, `agent/drifters`, `agent/food-fall`, `agent/settling`, `agent/clear-messages`, `agent/carry` | PLAY-5, families with names and an obituary | `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/first-look` | PLAY-10, what a player sees from afar | `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## Resume desktop development
@@ -81,6 +81,14 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**29 December 2026, families on the map (PLAY-10).**
+
+- **Why.** Zoomed out, an ocean with 50 animals looked empty. Nobody could see where a family lives or that it spreads.
+- **Rule.** From scale 1.1 outward each animal gets a dot in the colour of its family, `ui/markers.rs`. A pinned family has larger dots with a white edge. Pointing at one names the family. The same dot stands before the name in Families and in the Inspector. Animals in shut waters stay hidden.
+- **Colour.** It follows from the number of the family, as the name does, so nothing is saved. Two of many families can look alike.
+- **Speed.** One circle for each animal in view, at most 500, and nothing when close. Frame time was not measured.
+- **Not tested by hand.** Seen in pictures at two scales. Pointing at a dot and a pinned family were not.
 
 **29 December 2026, carrying a family to other water (PLAY-9).**
 

@@ -820,6 +820,7 @@ fn draw_families(
     let mut toggle = None;
     for (place, (&id, family)) in rows.into_iter().enumerate() {
         ui.horizontal_wrapped(|ui| {
+            crate::ui::markers::dot(ui, id);
             ui.strong(format!(
                 "{}  ·  {} alive",
                 crate::lineage::name(id),

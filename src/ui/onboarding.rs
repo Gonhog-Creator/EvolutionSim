@@ -118,7 +118,7 @@ pub fn onboarding_system(
             for (title, desc) in [
                 (
                     "Camera",
-                    "Drag to pan, scroll to zoom. WASD also pans. H goes to where most life is.",
+                    "Drag to pan, scroll to zoom. H goes to where most life is. From afar each animal is a dot in the colour of its family.",
                 ),
                 ("Speed", "Tab cycles 1× / 3× / 10×. Shift+Tab reverses."),
                 (

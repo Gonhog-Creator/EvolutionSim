@@ -150,12 +150,15 @@ pub fn inspector_panel_system(
                     {
                         *last_seen = Some((entity, *line));
                         if line.id != 0 {
-                            ui.strong(format!(
-                                "{} family · Generation {} · #{}",
-                                crate::lineage::name(line.root),
-                                line.generation,
-                                line.id
-                            ));
+                            ui.horizontal(|ui| {
+                                crate::ui::markers::dot(ui, line.root);
+                                ui.strong(format!(
+                                    "{} family · Generation {} · #{}",
+                                    crate::lineage::name(line.root),
+                                    line.generation,
+                                    line.id
+                                ));
+                            });
                             if line.parent != 0 {
                                 ui.label(if line.mate == 0 {
                                     format!("Parent #{}", line.parent)

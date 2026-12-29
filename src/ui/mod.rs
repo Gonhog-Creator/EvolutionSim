@@ -15,6 +15,7 @@ pub mod icons;
 pub mod inspector;
 pub mod layout;
 pub mod legacy;
+pub mod markers;
 pub mod menu;
 pub mod notifications;
 pub mod onboarding;
