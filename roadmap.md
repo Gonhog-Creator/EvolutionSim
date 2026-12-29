@@ -112,6 +112,15 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
 
+**29 December 2026, first animals with many shapes (FORM-1), trial, off by default.**
+
+- **Why.** The owner does not want everything to start as a fish with three segments, and shapes must not be written by hand.
+- **What.** The body genes of each first cell pass through 300 generations of the game's own mutation without selection. That gives bodies of 1 to 23 links with or without limbs and fins. Choose "First animals have many shapes (trial)" for a new ocean, `FORMS=1` in life trials.
+- **Missed its bar by one sea.** At least 3 forms had to hold 10% of the animals each in 5 of 8 seas. It was 4, and 1 with today's founders. Animals were 524 against 598, which was allowed. Seeds 4101 to 4108.
+- **What it does give.** 60% of living animals have limbs instead of 12%, and the commonest form differs from ocean to ocean.
+- **Why it is not the default.** Without new founders after 20 minutes it kept 457 animals against 694, and one sea nearly died out. Seeds 4111 to 4118. A tick also takes 2.01 ms instead of 1.66.
+- **Next.** Several families that last side by side, which matters whatever bodies look like. [Notes](docs/research/first-forms.md), [all rows](experiments/reef/jointed/first-forms.csv).
+
 **29 December 2026, flakes of dead matter as patches of food (SNOW-1), tried and not kept.**
 
 - **Why.** Muscle earned nothing in SEA-1 and SEA-2, and food there is even, so there is little to swim to.

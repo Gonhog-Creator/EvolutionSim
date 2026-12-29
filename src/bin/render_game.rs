@@ -24,6 +24,7 @@
 //! PREVIEW_ROOTS=1 starts without plants, which then grow out of colonies.
 //! PREVIEW_MINERALS=1 keeps minerals and edible matter apart, with plankton.
 //! PREVIEW_CLING=1 lets sticky microbes hold on to rock, and PREVIEW_MAT=1 follows the largest mat.
+//! PREVIEW_FORMS=1 lets mutation alone shape the first animals.
 //! PREVIEW_BLOBS=1 lets animals start as round clumps of cells with cilia.
 //! PREVIEW_SQUEEZE=1 lets their muscle push water out behind them.
 //! PREVIEW_SINK=1 makes microbes heavier than water.
@@ -120,6 +121,7 @@ fn main() {
             r.clinging = on("PREVIEW_CLING");
             r.sinking = on("PREVIEW_SINK");
             r.blobs = on("PREVIEW_BLOBS");
+            r.forms = on("PREVIEW_FORMS");
             r.squeeze = on("PREVIEW_SQUEEZE");
             r.sizes = on("PREVIEW_SIZES");
             r

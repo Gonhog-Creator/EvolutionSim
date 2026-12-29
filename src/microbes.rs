@@ -668,7 +668,7 @@ impl BodyGenes {
     fn first_of(luck: u64, forms: bool) -> Self {
         let mut first = Self::first(luck);
         if forms {
-            let mut rng = ChaCha8Rng::seed_from_u64(luck ^ 0x666f_726d_73);
+            let mut rng = ChaCha8Rng::seed_from_u64(luck ^ 0x0066_6f72_6d73);
             first.0.drift(&mut rng, crate::genome::FORMING);
         }
         first
