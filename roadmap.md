@@ -7,7 +7,7 @@ Update your row when you start and when you finish, and land that change at once
 | Who | Branch | Topic | Files |
 |---|---|---|---|
 | Claude, evolution and food web | `agent/honest-upkeep` | FOOD-11, animals that live at full upkeep. Also in `plankton.rs` and `rooting.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Claude, water and visuals | `agent/heat-and-ground` | HEAT-1, heat through rock. Then contact with the drawn seabed and samples of a new look | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/heat-and-ground`, `agent/live-tank` | HEAT-1, heat through rock, and UI-20, screens like a live fish tank. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Codex | none active | | |
 
 ## What the owner wants
@@ -109,6 +109,18 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**29 December 2026, an ocean to watch and to read (UI-20).**
+
+- **Why.** The owner wants to see at a glance how the ocean does, to look at one thing at a time as in *Oxygen Not Included*, a clearer brain, and something to watch like a fish tank, in the style of a deep sea documentary.
+- **Layers.** Heat, oxygen, food, plankton, vent gas, light and currents, one at a time, by button or keys 1 to 7. Each has a colour key and tells the value under the pointer. `ui/layers.rs`.
+- **Strip.** Animals, births and deaths, plants, cells and families stay on screen with ten minutes of history and one word for how animals fare. A click opens the full chart. "Growing" and "Shrinking" mean 12% in two minutes, a choice and not a measurement. `ui/vitals.rs`.
+- **Brain.** Both kinds of brain share one drawing. The Inspector shows the nine senses with the most weight, and a window shows all. Links are the five strongest into each neuron. `ui/brain.rs`.
+- **Watch mode.** The camera goes to newborns, attackers, the oldest, the largest and others, 14 seconds each, and says why. Any hand on the controls stops it for 12 seconds. `ui/tank.rs`.
+- **Look.** Darker, bluer water, softer cliffs behind it, a rim of light on animals, and thin edges on panels. Animals and rocks are still today's drawings. New models come next.
+- **Speed.** A layer is one picture, redrawn four times a second in 0.3 to 0.5 ms (benchmark `layer_costs`). Before, each tile was a sprite, 19,200 of them, and the layer stood still until it was switched.
+- **Charts** start with animals only, since cells flatten their lines.
+- **Not tested by hand.** Seen in pictures. Clicks, keys, the pointer over a neuron and taking over the camera were not tried.
 
 **29 December 2026, magma heats the rock and the rock heats the sea (HEAT-1).**
 

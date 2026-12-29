@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn theme_colors_load_from_yaml() {
         let colors = ThemeColors::load();
-        assert_eq!(colors.panel, egui::Color32::from_rgb(0x10, 0x20, 0x2b));
-        assert_eq!(colors.accent, egui::Color32::from_rgb(0x75, 0xe2, 0xcc));
+        assert_eq!(colors.panel, egui::Color32::from_rgb(0x09, 0x13, 0x1b));
+        assert_eq!(colors.accent, egui::Color32::from_rgb(0x6f, 0xd3, 0xcf));
     }
 }
