@@ -189,6 +189,7 @@ pub fn generated_ocean(seed: u64) -> App {
                 let genes: Vec<u8> = v.split(',').map(|g| g.parse().unwrap()).collect();
                 genes.try_into().unwrap()
             });
+            living.swallow = on("SWALLOW");
             living
         })
         .insert_resource(FoodTextures {

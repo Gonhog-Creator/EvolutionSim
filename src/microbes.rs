@@ -200,6 +200,10 @@ pub struct LivingMicrobes {
     /// Muscle also squeezes water out behind animals that began that way.
     #[serde(default)]
     pub squeeze: bool,
+    /// Animals without jaws swallow what they touch and what fits their mouth,
+    /// as cells do. No ocean in the menu uses this yet.
+    #[serde(default)]
+    pub swallow: bool,
     next_id: u64,
     seed: u64,
     pub arrivals: u64,

@@ -84,6 +84,8 @@ fn life_trial() {
     println!("minute,seed,minute,animals,families,births,deaths,killed");
     // Samples, then sums of speed, seen speed, plankton and their product.
     let mut strain = [0.0f64; 5];
+    // Animal seconds, and those that pass each test of `chances`.
+    let mut meets = [0.0f64; 7];
     // CLOSE stops new founders after that many minutes.
     let close = number("CLOSE", u64::MAX);
     for minute in 1..=minutes {
@@ -96,6 +98,12 @@ fn life_trial() {
             clock += start.elapsed();
             let world = app.world_mut();
             world.resource::<Ledger>().assert_balanced();
+            if tick % 60 == 0 {
+                let now = crate::hunting::tests::chances(world);
+                for (sum, now) in meets.iter_mut().zip(now) {
+                    *sum += now;
+                }
+            }
             let mut query = world.query_filtered::<(
                 &Lineage,
                 (&Position, &Velocity),
@@ -232,6 +240,8 @@ fn life_trial() {
                 );
             }
         }
+        println!("meets,{seed},{minute},{meets:.0?}");
+        meets = [0.0; 7];
         // How many living animals have each part of a body that can evolve.
         let mut parts = [0u32; 6];
         let mut all = world.query_filtered::<&CreatureGenome, With<Creature>>();
