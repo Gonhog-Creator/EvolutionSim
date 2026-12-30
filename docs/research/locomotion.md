@@ -107,3 +107,9 @@ The terrain is drawn as a curve with a small ripple, while bodies stopped at squ
 **First run: bar 2 missed.** 688 animals against 546, stroke bar met, 2.3% more time. But 3.13% of looks found an animal where it was, against 2.06%. The jammed ones were not in rock. They were mostly limp, lay in small dips, and touched the slope with more than one point. Drift could only slide sideways or up and down, which suits square tiles. Now each touching point takes away the part of the step that leads into the ground. In ten minutes on the same seeds that brought 2.01% down to 1.16%, against 1.08% on tiles.
 
 **Second run, written before it.** Same four bars, fresh seeds 4511 to 4518, both ways, because the change was made while looking at the first seeds.
+
+**Second run: bar 1 missed.** 768 animals at minute 40 against 950, 81% where 85% was needed. Still animals 2.03% against 1.78% (met), fast strokes 5.4% against 4.8% (met), 2.6% more time (met). So it is not merged.
+
+**The two runs contradict each other.** Mean animals over minutes 21 to 40, looked up afterwards: 1.40 times before in the first run (t 2.1), 0.80 times in the second (t -2.2). Either the mend costs animals, or eight seas are too few for this question. One sea holds 31 to 228 animals.
+
+**Third run, written before it.** Seeds 4521 to 4536, 16 seas, both ways, nothing changed in the rules. The measure is the mean number of animals over minutes 21 to 40, which a single minute sways less. It is merged if the total is at least 85% of before and the paired t is above -2.13, with bars 2 and 3 as they were. If it fails, the old ground stays for living animals, and only the dead rest on the drawn one.
