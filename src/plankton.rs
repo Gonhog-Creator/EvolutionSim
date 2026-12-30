@@ -566,6 +566,22 @@ mod tests {
                 .or_default()
                 .push(row);
         }
+        let breathes = |i: &usize| {
+            let flags = grid.tile(i % w, i / w).terrain_flags;
+            flags & (flags::VENT | flags::HOT_VENT) != 0
+        };
+        let wet = |i: &usize| grid.tile(i % w, i / w).kind.is_water();
+        let (in_water, in_rock): (Vec<_>, Vec<_>) = (0..w * h).filter(breathes).partition(wet);
+        // Energy a second if cells burnt all sulfide with oxygen, and what they made.
+        let most = in_water.len() as f64 * 0.1 / f64::from(cells::BURNT_SULFIDE);
+        let used = made.iter().map(|m| m[GAS]).sum::<f64>() / f64::from(crate::world::DAY_LENGTH);
+        println!("gas,seed,vents_in_water,vents_in_rock,energy_offered,energy_made");
+        println!(
+            "gas,{seed},{},{},{most:.3},{:.3}",
+            in_water.len(),
+            in_rock.len(),
+            used * f64::from(cells::NUTRIENT_YIELD)
+        );
         println!(
             "larder,seed,part,tiles,light,gas,loose,warmth,air,h2s,minerals,light_made,gas_made,animals_fed"
         );

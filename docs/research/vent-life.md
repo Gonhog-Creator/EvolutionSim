@@ -124,6 +124,27 @@ Tried and dropped. The code stays on the local branch `trial/gene-switches`.
 
 **Next:** a path that evolution can walk. How the first ones arise is a choice for the owner.
 
+## Could animals live at vents?
+
+Animals of the first sea spend 3% of their time in the vent region ([one way of life](families.md#one-way-of-life)). Is it poisonous, too hot, too poor or too small? `plankton::tests::larder_report` lets water and plankton settle, without cells or animals, and adds up one day. Seeds 4101 to 4108. [Regions](../../experiments/food/larder.csv), [gas](../../experiments/food/vent-gas.csv).
+
+| Region | Tiles | Plankton per tile | Animals fed per tile | Animals fed in all |
+|---|---:|---:|---:|---:|
+| Vents | 387 | 0.163 | 0.115 | 45 |
+| Sunlit shallows | 1,975 | 0.210 | 0.172 | 340 |
+| Kelp forest | 689 | 0.215 | 0.262 | 180 |
+| Open ocean | 2,813 | 0.045 | 0.008 | 23 |
+
+Fed means animals of size 1 at rest, at home in that water, if they got all that plankton makes. Unseen hunters take about half, and moving costs more. So these are upper limits.
+
+- **Not poisonous.** No rule for animals reads the gas. Real sulfide harms most animals.
+- **Not hot.** The region has 15.4 °C on average. Of the water within nine tiles of a hot vent, 53% is under 15 °C, 47% has 15 to 25 °C, and almost none more.
+- **Not poor.** A tile offers two thirds of what one in the shallows does, and 83% of that comes from gas.
+- **Small.** The region makes 7% of the food of the sea.
+- **Not a living of its own.** Its food is plankton, as in the light, so the same sieve wins there.
+
+**Little gas is left over.** Vents give off sulfide worth 12 to 18 energy a second in each sea, if burnt with oxygen. Plankton already makes 72 to 84% of that. Cells inside an animal, as real tubeworms have, would thus take gas from plankton and not find it unused. They could still gain, because unseen hunters eat half of the plankton and would not reach them. All the gas of a sea is worth the resting upkeep of about 70 animals of size 1. So partners could feed a small second kind of animal, tens at most. This is an estimate, not a test.
+
 ## Limits
 
 - Every first sea on this page is the map from before the kelp shelf joined it (commit 4a2ff78). The same seeds give another sea today.

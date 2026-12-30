@@ -6,7 +6,7 @@ Update your row when you start and when you finish, and land that change at once
 
 | Who | Branch | Topic | Files |
 |---|---|---|---|
-| Claude, water and visuals | `agent/first-forms` | FORM-1, first animals with many different bodies. Physics are on `agent/first-blobs` with the other agent. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
+| Claude, water and visuals | `agent/vent-living` | VENT-1, whether animals could live at vents. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Claude, evolution and food web | `agent/winning-genes` | FAMILY-3, why one family wins, then a second way to make a living. Also in `genome.rs` and `squeeze.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
 | Codex | none active | | |
 
@@ -111,6 +111,8 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**29 December 2026, vents are mild and rich, but small (VENT-1).** Their water has 15 °C, no rule makes gas harmful, and a tile offers two thirds of the food of a sunlit one. The region makes 7% of the food of the sea, and it is plankton again, so the same sieve wins. Plankton already uses 79% of the gas, so partners inside an animal would compete for it, and could feed tens of animals at most. A first guess, that heat keeps animals away, was wrong. **Next:** how full guts are, before a sieve gets a price. [Notes](docs/research/vent-life.md#could-animals-live-at-vents).
 
 **29 December 2026, going to food is not proven to pay (FOOD-1).** Half of the families in each first sea were steered. By the nose they passed the bar in 6 of 8 seas, and missed it in the repeat with 5. Toward carcasses they missed it, even when told where each one lay. Present brains turn toward a stronger smell in 53% of clear ticks, near chance. `steer_trial` had counted carcasses as living, which is mended. **Next:** find what the winning bodies share (FAMILY-3), before changing food or senses. [Notes](docs/research/going-to-food.md).
 
