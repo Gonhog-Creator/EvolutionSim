@@ -29,6 +29,8 @@ struct Life {
     off: f64,
     liking: f32,
     at: Option<Vec2>,
+    /// Where it was at the last look, once in ten seconds.
+    anchor: Option<Vec2>,
     samples: u32,
     children: u32,
     alive: bool,
@@ -90,6 +92,9 @@ fn life_trial() {
     let mut strain = [0.0f64; 5];
     // Animal seconds, and those that pass each test of `chances`.
     let mut meets = [0.0f64; 7];
+    // Looks ten seconds apart, and those that found an animal where it was. Then
+    // animal ticks, and those with a stroke over 20 mm/s, of which few are real.
+    let mut rest = [0u64; 4];
     // CLOSE stops new founders after that many minutes.
     let close = number("CLOSE", u64::MAX);
     for minute in 1..=minutes {
@@ -151,6 +156,15 @@ fn life_trial() {
                 life.age = age.0;
                 life.peak = life.peak.max(energy.current / life.birth_cost);
                 life.samples += 1;
+                if tick % 600 == 0 {
+                    if let Some(was) = life.anchor {
+                        rest[0] += 1;
+                        rest[1] += u64::from(was.distance(pos.0) < 0.5);
+                    }
+                    life.anchor = Some(pos.0);
+                }
+                rest[2] += 1;
+                rest[3] += u64::from(vel.0.length() > 20.0 / 2.8);
                 let grid = world.resource::<WorldGrid>();
                 let (x, y) = grid.world_to_tile(pos.0, w, h);
                 let tile = grid.tile(x, y);
@@ -573,6 +587,9 @@ fn life_trial() {
         let (living, depth, hunted) = (f.living, f.depth, f.hunted());
         println!("family,{seed},{root},{living},{depth},{hunted:.3},{dead:.3}");
     }
+    println!("rest,seed,looks,still,ticks,fast");
+    let [looks, still, ticks_all, fast] = rest;
+    println!("rest,{seed},{looks},{still},{ticks_all},{fast}");
     let stats = world.resource::<crate::state::SimStats>();
     println!(
         "deaths,{seed},{},{},{}",

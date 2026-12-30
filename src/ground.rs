@@ -45,6 +45,14 @@ fn rippled(raw: Vec2) -> Vec2 {
     raw + (pair(0.9, 11.0, 47.0) + 0.35 * pair(3.1, 0.0, 23.0)) * RIPPLE
 }
 
+/// GROUND=tiles lets bodies stop at square tiles, as before. A control for trials.
+#[cfg(test)]
+fn by_tiles() -> bool {
+    static OLD: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var("GROUND").as_deref() == Ok("tiles"));
+    *OLD
+}
+
 fn is_rock(kind: TileKind) -> bool {
     !kind.is_water() && kind != TileKind::Air
 }
@@ -53,14 +61,14 @@ fn is_rock(kind: TileKind) -> bool {
 /// upwards. Above zero is inside. The unit is a smoothed share of rock, about
 /// 1 for each tile near a flat edge.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Ground {
+pub struct Ground {
     pub depth: f32,
     pub inward: Vec2,
 }
 
 impl WorldGrid {
     /// The drawn ground at a point of the world.
-    pub(crate) fn ground_at(&self, pos: Vec2, width: f32, height: f32) -> Ground {
+    pub fn ground_at(&self, pos: Vec2, width: f32, height: f32) -> Ground {
         let raw = Vec2::new(
             (pos.x / width + 0.5) * self.width as f32,
             (0.5 - pos.y / height) * self.height as f32,
@@ -102,17 +110,26 @@ impl WorldGrid {
         }
     }
     /// Whether a point lies in the drawn ground, or in air, where no body goes.
-    pub(crate) fn is_closed_at(&self, pos: Vec2, width: f32, height: f32) -> bool {
+    pub fn is_closed_at(&self, pos: Vec2, width: f32, height: f32) -> bool {
+        #[cfg(test)]
+        if by_tiles() {
+            return self.is_blocked_at(pos, width, height);
+        }
         let (x, y) = self.world_to_tile(pos, width, height);
         self.tile(x, y).kind == TileKind::Air || self.ground_at(pos, width, height).depth > 0.0
     }
 
     /// The tile whose water surrounds a point. The curve cuts the corners of
-    /// tiles, so a body in open water can be over a tile of rock.
-    pub(crate) fn water_by(&self, pos: Vec2, width: f32, height: f32) -> Option<(usize, usize)> {
+    /// tiles, so a body in open water can be over a tile of rock. Without water
+    /// beside it, the tile under the point.
+    pub fn water_by(&self, pos: Vec2, width: f32, height: f32) -> (usize, usize) {
         let (x, y) = self.world_to_tile(pos, width, height);
+        #[cfg(test)]
+        if by_tiles() {
+            return (x, y);
+        }
         if self.tile(x, y).kind.is_water() {
-            return Some((x, y));
+            return (x, y);
         }
         let raw = Vec2::new(
             (pos.x / width + 0.5) * self.width as f32,
@@ -126,6 +143,7 @@ impl WorldGrid {
         rows.flat_map(|j| (x.saturating_sub(1)..=(x + 1).min(self.width - 1)).map(move |i| (i, j)))
             .filter(|&(i, j)| self.tile(i, j).kind.is_water())
             .min_by(|a, b| away(a).total_cmp(&away(b)))
+            .unwrap_or((x, y))
     }
 }
 
@@ -168,7 +186,8 @@ mod tests {
                 apart += 1;
                 // Some tile of the other sort is close by.
                 let near = (0..16).any(|k| {
-                    let q = pos + Vec2::from_angle(k as f32 * 0.3927) * TILE * 0.75;
+                    let q = pos
+                        + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_8) * TILE * 0.75;
                     let (x, y) = grid.world_to_tile(q, w, h);
                     is_rock(grid.tile(x, y).kind) == drawn
                 });
@@ -205,7 +224,7 @@ mod tests {
             if grid.is_closed_at(pos, w, h) {
                 continue;
             }
-            let (x, y) = grid.water_by(pos, w, h).unwrap();
+            let (x, y) = grid.water_by(pos, w, h);
             assert!(grid.tile(x, y).kind.is_water());
             corners += u32::from((x, y) != grid.world_to_tile(pos, w, h));
         }

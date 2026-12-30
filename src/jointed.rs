@@ -641,7 +641,7 @@ pub(crate) fn attach_bodies(
         // Beside a wall, turn until the tail is in open water.
         for turn in 0..8 {
             jointed.body.now.angles = [start + TAU * f64::from(turn) / 8.0; MOST];
-            if contacts(&jointed.joints(), pos.0, |p| grid.is_blocked_at(p, w, h)) == 0 {
+            if contacts(&jointed.joints(), pos.0, |p| grid.is_closed_at(p, w, h)) == 0 {
                 break;
             }
         }
@@ -689,7 +689,7 @@ pub(crate) fn swim_system(
             jointed.squeezes = squeezes;
             let lift = ph.0.buoyancy * crate::sim::BUOYANCY_FORCE * dt;
             let vigor = if warmth {
-                let (x, y) = grid.world_to_tile(pos.0, w, h);
+                let (x, y) = grid.water_by(pos.0, w, h);
                 crate::budget::vigor(grid.tile(x, y).temperature, ph.0.thermal_pref)
             } else {
                 1.0
@@ -700,7 +700,7 @@ pub(crate) fn swim_system(
                 [motor::LEFT, motor::RIGHT].map(|side| outputs.values[side]),
                 f64::from(vigor),
                 lift,
-                |p| grid.is_blocked_at(p, w, h),
+                |p| grid.is_closed_at(p, w, h),
             );
             energy.current -= cost as f32;
             jointed.effort = crate::budget::recent(jointed.effort, cost as f32, dt);

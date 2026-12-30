@@ -18,6 +18,7 @@
 //! PREVIEW_PANEL=brain opens the brain of the animal that PREVIEW_ZOOM picks.
 //! PREVIEW_PANEL=away tells what happened in the second half of the run.
 //! PREVIEW_PANEL=toggle pauses, opens both panels, closes them, and saves a picture of each step.
+//! PREVIEW_GROUND=1 marks the ground that bodies are to rest on, to compare it with the drawn one.
 //! PREVIEW_FALL=30 lets a food fall sink into the middle of the view that many seconds before the end.
 //! PREVIEW_WALL=edge outlines the thinnest wall of a shut water, and PREVIEW_WALL=open breaks it.
 //! PREVIEW_BLOOM=1 puts made-up plankton into the water, to judge its colours.
@@ -143,8 +144,33 @@ fn main() {
             Update,
             (away, food_fall, open_brain, toggle.after(run)).run_if(in_state(AppState::InGame)),
         )
+        .add_systems(
+            Update,
+            ground_line.run_if(in_state(AppState::InGame).and(|| on("PREVIEW_GROUND"))),
+        )
         .add_systems(Update, (keep_crowd, time_frames).run_if(|| crowd() > 0))
         .run();
+}
+
+/// A line where `WorldGrid::ground_at` changes sign, in the middle of the view.
+fn ground_line(
+    (grid, settings): (Res<world::WorldGrid>, Res<config::Settings>),
+    camera: Single<&Transform, With<Camera2d>>,
+    mut gizmos: Gizmos,
+) {
+    let sim = &settings.simulation;
+    let depth = |at: Vec2| grid.ground_at(at, sim.world_width, sim.world_height).depth;
+    let middle = camera.translation.truncate();
+    for i in 0..160 * 160 {
+        let at = middle + Vec2::new((i % 160) as f32 - 80.0, (i / 160) as f32 - 80.0);
+        for side in [Vec2::X, Vec2::Y] {
+            if (depth(at) > 0.0) != (depth(at + side) > 0.0) {
+                let across = side.perp() * 0.5;
+                let edge = at + side * 0.5;
+                gizmos.line_2d(edge - across, edge + across, Color::srgb(1.0, 0.1, 0.9));
+            }
+        }
+    }
 }
 
 /// Outline or break the thinnest wall there is at the start.

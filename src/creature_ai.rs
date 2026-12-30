@@ -249,7 +249,7 @@ pub fn sensor_system(
             mut sensor,
             jointed,
         )| {
-            let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
+            let (tx, ty) = grid.water_by(pos.0, world_width, world_height);
             let tile = grid.tile(tx, ty);
 
             let facing = if let Some(jointed) = jointed {

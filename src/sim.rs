@@ -1177,7 +1177,7 @@ pub fn forage_system(
             }
         }
 
-        let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
+        let (tx, ty) = grid.water_by(pos.0, world_width, world_height);
         let here = ty * grid.width + tx;
         // An open mouth strains the water that swimming and its own current
         // bring to it.
@@ -1381,7 +1381,7 @@ pub fn metabolism_system(
     for (pos, mut energy, mut age, phenotype, body_plan, brain, jointed) in query.iter_mut() {
         age.0 += dt;
 
-        let (tx, ty) = grid.world_to_tile(pos.0, world_width, world_height);
+        let (tx, ty) = grid.water_by(pos.0, world_width, world_height);
         let tile = grid.tile(tx, ty);
 
         // Arrhenius-style metabolic multiplier based on thermal preference

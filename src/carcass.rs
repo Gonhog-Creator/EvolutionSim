@@ -157,7 +157,7 @@ pub(crate) fn carcass_system(
             // Rotting flesh gets lighter, until what is left barely sinks.
             let share = carcass.left() / bud.max_energy;
             let sink = GRAVITY * EXCESS / INERTIA * share * dt;
-            vel.0 = body.fall(&mut pos.0, sink, |p| rock.is_blocked_at(p, w, h));
+            vel.0 = body.fall(&mut pos.0, sink, |p| rock.is_closed_at(p, w, h));
             pos.0 = pos.0.clamp(-half, half);
         });
     // They seep into shared water, so this part keeps its order.
@@ -176,7 +176,7 @@ pub(crate) fn carcass_system(
             let middle = pos.0 + (joints[i] + joints[i + 1]) * 0.5;
             // A link pressed into a wall seeps out beside the body.
             let wet = [middle, pos.0]
-                .map(|p| grid.world_to_tile(p, w, h))
+                .map(|p| grid.water_by(p, w, h))
                 .into_iter()
                 .find(|&(x, y)| grid.tile(x, y).kind.is_water());
             let lost = if share < SCRAPS {

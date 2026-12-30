@@ -638,6 +638,10 @@ fn down(v: Vec2) -> Vec2 {
     Vec2::new(v.x, -v.y)
 }
 
+/// Share of the current that a body withstands by holding on, from 0 to 1.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Hold(pub f32);
+
 type Afloat = Or<(
     With<Creature>,
     With<Microbe>,
@@ -661,6 +665,7 @@ pub(crate) fn drift_system(
             Option<&Cell>,
             Option<&FoodBud>,
             Option<(&Spore, &SporeDispersal)>,
+            Option<&Hold>,
         ),
         (Afloat, Without<StemSegment>),
     >,
@@ -678,13 +683,6 @@ pub(crate) fn drift_system(
     );
     let half = world * 0.5;
     let wall = |p: Vec2| p.clamp(-half, half) != p || grid.is_blocked_at(p, world.x, world.y);
-    // Everything that decides whether a point is in a wall.
-    let tile_of = |p: Vec2| {
-        (
-            grid.world_to_tile(p, world.x, world.y),
-            p.clamp(-half, half) == p,
-        )
-    };
     let colony = |cell: Option<&Cell>| cell.map(|c| c.colony).filter(|id| *id != 0);
 
     // A colony is one rigid raft, carried by the average flow around it.
@@ -712,7 +710,7 @@ pub(crate) fn drift_system(
     let colonies = &*colonies;
     afloat
         .par_iter_mut()
-        .for_each(|(mut pos, body, cell, bud, spore)| {
+        .for_each(|(mut pos, body, cell, bud, spore, hold)| {
             let rests = spore.is_some_and(|(spore, way)| spore.settled(way));
             let holds = cell.is_some_and(|c| c.moored);
             if rests || holds || bud.is_some_and(|b| b.plant.is_some()) {
@@ -723,15 +721,17 @@ pub(crate) fn drift_system(
                 pos.0 += raft.0 * Vec2::from_array(free);
                 return;
             }
-            let step = currents.at(pos.0, world) * dt;
+            let loose = hold.map_or(1.0, |h| 1.0 - h.0.clamp(0.0, 1.0));
+            let step = currents.at(pos.0, world) * dt * loose;
             if step == Vec2::ZERO {
                 return;
             }
             let shape = body.map(JointedBody::joints);
             // A long body stops when another of its points would enter rock.
-            // Points that stay in their tile, nearly all of them, need no look.
-            let enters =
-                |from: Vec2, to: Vec2| tile_of(from) != tile_of(to) && wall(to) && !wall(from);
+            // It rests on the ground as drawn, like when it swims.
+            let shut =
+                |p: Vec2| p.clamp(-half, half) != p || grid.is_closed_at(p, world.x, world.y);
+            let enters = |from: Vec2, to: Vec2| shut(to) && !shut(from);
             let hits = |from: Vec2, to: Vec2| match &shape {
                 Some(points) => points.iter().any(|p| enters(from + *p, to + *p)),
                 None => wall(to),

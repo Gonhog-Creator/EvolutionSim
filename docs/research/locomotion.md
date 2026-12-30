@@ -90,3 +90,16 @@ Across fish, amphibians, larvae, reptiles, mammals and birds, speed follows two 
 - ***Metaspriggina* length and swimming.** [Wikipedia](https://en.wikipedia.org/wiki/Metaspriggina), citing Conway Morris and Caron 2014.
 - ***C. elegans*.** See [stroke limits](stroke-limits.md). Drag ratios of 1.4 to 2 are from [arXiv:2210.11015](https://arxiv.org/abs/2210.11015), search excerpt.
 - **Zebrafish larvae and carp red muscle.** Search excerpts only.
+
+## Resting on the ground that is drawn
+
+The terrain is drawn as a curve with a small ripple, while bodies stopped at square tiles. So they floated over the seabed or sank into it, as the owner saw. `ground_at` in `src/ground.rs` is the drawn curve for the simulation. `PREVIEW_GROUND=1` draws it over a picture of the game, and it lies on the edge of the rock.
+
+**What follows it.** Swimming, drifting and sinking bodies with links. Where the curve cuts the corner of a tile, a body feels and strains the nearest water. Cells, plants, spores and newborn placement still go by tiles.
+
+**Bars, written before the run.** Seeds 4501 to 4508, first sea, all present rules, 40 minutes, both ways from one build (`GROUND=tiles` is the old way).
+
+1. Animals at minute 40, all seas together: at least 85% of before.
+2. Animals that moved less than half a unit in ten seconds, as a share of all looks: at most 1.25 times before, or under 2%.
+3. Ticks with a stroke faster than 20 mm/s, as a share: at most 1.25 times before, or under 0.1%. Such speeds came from walls once.
+4. Time per tick at most 5% more in a crowd of 200 animals or more.
