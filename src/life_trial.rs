@@ -68,8 +68,9 @@ fn life_trial() {
     let old = |name: &str| std::env::var(name).as_deref() == Ok("old");
     app.insert_resource(crate::budget::OldRules {
         air: old("AIR"),
-        // FOSTER=1 swaps body genes and brain, FOSTER=body or brain only one.
-        foster: ["body", "brain"]
+        // FOSTER=1 swaps body genes and brain, FOSTER=body or brain only one,
+        // and FOSTER=none swaps nothing. All of them take away the mate.
+        foster: ["body", "brain", "none"]
             .map(|part| std::env::var("FOSTER").is_ok_and(|v| v == "1" || v == part)),
         // CELLS=old leaves cells without a sense of temperature.
         cells: old("CELLS"),
@@ -401,6 +402,9 @@ fn life_trial() {
             l.children,
             u8::from(l.alive)
         );
+        let genes = l.genome.as_ref().map_or_else(Vec::new, |g| g.to_bytes());
+        let genes: String = genes.iter().map(|g| format!("{g:02x}")).collect();
+        println!("genes,{seed},{id},{genes}");
     }
     println!("kin,seed,id,root,parent,born,seconds,alive");
     for (id, l) in &lives {

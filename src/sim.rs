@@ -1811,7 +1811,7 @@ pub fn reproduction_system(
                         mate_entity: None,
                         ..action
                     };
-                    let [body, mind] = budget.fostered();
+                    let [body, mind, _] = budget.fostered();
                     (
                         if body { genome } else { parent_genome },
                         if mind { brain } else { parent_brain },
