@@ -523,14 +523,15 @@ pub(crate) fn save_world(world: &mut World) -> SaveData {
     let mut buds_query = world.query::<(
         &FoodBud,
         &Position,
-        &Sprite,
+        Option<&Sprite>,
         Option<&FoodCluster>,
         Option<&Inedible>,
     )>();
     let food_buds: Vec<FoodBudRecord> = buds_query
         .iter(world)
         .map(|(bud, pos, sprite, cluster, inedible)| {
-            let color = sprite.color.to_srgba();
+            // Fruit that grew in this game is drawn as a mesh.
+            let color = sprite.map_or(Color::WHITE, |s| s.color).to_srgba();
             let plant_index = bud
                 .plant
                 .and_then(|plant| plant_entities.iter().position(|&e| e == plant));
@@ -1327,7 +1328,7 @@ fn build_save_data(
     bud_query: &Query<(
         &FoodBud,
         &Position,
-        &Sprite,
+        Option<&Sprite>,
         Option<&FoodCluster>,
         Option<&Inedible>,
     )>,
@@ -1456,7 +1457,8 @@ fn build_save_data(
     let food_buds: Vec<FoodBudRecord> = bud_query
         .iter()
         .map(|(bud, pos, sprite, cluster, inedible)| {
-            let color = sprite.color.to_srgba();
+            // Fruit that grew in this game is drawn as a mesh.
+            let color = sprite.map_or(Color::WHITE, |s| s.color).to_srgba();
             let plant_index = bud
                 .plant
                 .and_then(|plant| plant_entities.iter().position(|&e| e == plant));
@@ -1637,7 +1639,7 @@ fn autosave_system(
         Query<(
             &FoodBud,
             &Position,
-            &Sprite,
+            Option<&Sprite>,
             Option<&FoodCluster>,
             Option<&Inedible>,
         )>,
@@ -1778,7 +1780,7 @@ fn handle_save_request(
         Query<(
             &FoodBud,
             &Position,
-            &Sprite,
+            Option<&Sprite>,
             Option<&FoodCluster>,
             Option<&Inedible>,
         )>,
@@ -3625,7 +3627,7 @@ mod tests {
         buds: Query<(
             &FoodBud,
             &Position,
-            &Sprite,
+            Option<&Sprite>,
             Option<&FoodCluster>,
             Option<&Inedible>,
         )>,
@@ -3999,6 +4001,71 @@ mod tests {
                 world.resource_mut::<PendingLoad>().path = Some(path.to_str().unwrap().into());
                 restore(&mut world);
                 assert_eq!(shape(&mut world), before, "{name}");
+            }
+        }
+    }
+
+    /// Fruit that grew in this game is drawn as a mesh and has no sprite. It was
+    /// once left out of every save.
+    #[test]
+    fn fruit_grown_in_play_survives_both_captures_and_every_restore() {
+        use bevy::ecs::system::RunSystemOnce;
+        fn fruit(world: &mut World) -> Vec<(f32, Option<usize>, bool)> {
+            let mut all: Vec<_> = world
+                .query::<&FoodBud>()
+                .iter(world)
+                .map(|b| (b.remaining, b.attached_node, b.plant.is_some()))
+                .collect();
+            all.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            all
+        }
+        let mut world = bare_world();
+        load_world(&mut world, mapped_fixture_data(0.0));
+        let plant = world
+            .query_filtered::<Entity, With<Plant>>()
+            .single(&world)
+            .unwrap();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<ColorMaterial>>();
+        let grow = move |mut commands: Commands,
+                         mut meshes: ResMut<Assets<Mesh>>,
+                         mut materials: ResMut<Assets<ColorMaterial>>| {
+            let bud = FoodBud {
+                remaining: 3.25,
+                max_energy: 40.0,
+                base_size: 6.0,
+                is_meat: false,
+                growth_rate: 0.1,
+                plant: Some(plant),
+                attached_node: Some(1),
+                offset_along: 1.0,
+            };
+            crate::plants::spawn_bud(
+                &mut commands,
+                &mut meshes,
+                &mut materials,
+                bud,
+                Vec2::ZERO,
+                6.0,
+                Color::WHITE,
+                0.6,
+            );
+        };
+        world.run_system_once(grow).unwrap();
+        let before = fruit(&mut world);
+        assert!(before.contains(&(3.25, Some(1), true)));
+        let disk = world.run_system_once(capture_for_disk).unwrap();
+        let memory = save_world(&mut world);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fruit.ron");
+        for data in [&disk, &memory] {
+            fs::write(&path, ron::to_string(data).unwrap()).unwrap();
+            for (name, restore) in RESTORE_PATHS {
+                let mut world = bare_world();
+                world.init_resource::<MicrobeRespawnTimer>();
+                world.resource_mut::<PendingLoad>().path = Some(path.to_str().unwrap().into());
+                restore(&mut world);
+                assert_eq!(fruit(&mut world), before, "{name}");
             }
         }
     }

@@ -1921,7 +1921,7 @@ pub(crate) fn build_bud_mesh(size: f32, color: Color) -> Mesh {
 }
 
 /// Spawn a food bud entity with an organic blob mesh.
-fn spawn_bud(
+pub(crate) fn spawn_bud(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<ColorMaterial>,
