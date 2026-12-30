@@ -458,6 +458,124 @@ mod tests {
         rows.collect()
     }
 
+    /// What plankton offers an animal in each part of the sea, before there are any.
+    /// Sums over one day after the water has settled. SEED.
+    #[test]
+    #[ignore = "measurement"]
+    fn larder_report() {
+        use crate::world::flags;
+        let seed = std::env::var("SEED").map_or(4101, |v| v.parse().unwrap());
+        let map = Map::FirstSea(Shape::Volcano);
+        let mut grid = map.generate(seed, map.width(120), 120);
+        grid.plankton = Some(Plankton::settled(&grid));
+        let mut currents = Currents::new(true).with_tide(true);
+        settle(&mut grid, &mut currents, true, SETTLING);
+        let (w, h) = (grid.width, grid.height);
+        let mut light = LightGrid::new(w, h);
+        let dt = STRIDE / 60.0;
+        let day = (crate::world::DAY_LENGTH / dt).round() as u32;
+        let mut made = vec![[0.0f64; 2]; w * h];
+        for step in 1..=day {
+            grid.settle_step(dt, &mut currents, true);
+            if step.is_multiple_of(u32::from(PAUSE)) {
+                crate::world::march_light(&mut light, &grid, step as f32 * dt);
+                let span = dt * f32::from(PAUSE);
+                for (i, made) in made.iter_mut().enumerate() {
+                    let mut tile = grid.tile(i % w, i / w).clone();
+                    if tile.kind.is_water() {
+                        let [a, b, mut loose] = grid.plankton.as_ref().unwrap().living[i];
+                        let bright = light.light(i % w, i / w).spectrum.bands.iter().sum();
+                        let rates = Rates::new();
+                        let now = live(
+                            &rates,
+                            &mut tile,
+                            &mut [a, b],
+                            Some(&mut loose),
+                            bright,
+                            span,
+                        );
+                        made[LIGHT] += now.light;
+                        made[GAS] += now.gas;
+                    }
+                }
+                super::grow(&mut grid, &light, span);
+            }
+        }
+        let vents: Vec<_> = (0..w * h)
+            .filter(|i| grid.tile(i % w, i / w).terrain_flags & flags::HOT_VENT != 0)
+            .map(|i| ((i % w) as i32, (i / w) as i32))
+            .collect();
+        let mut parts = std::collections::BTreeMap::<String, Vec<[f64; 10]>>::new();
+        for (i, made) in made.iter().enumerate() {
+            let (x, y) = (i % w, i / w);
+            let tile = grid.tile(x, y);
+            if !tile.kind.is_water() {
+                continue;
+            }
+            let near = |v: &(i32, i32)| (v.0 - x as i32).abs().max((v.1 - y as i32).abs());
+            let far = vents.iter().map(near).min().unwrap_or(99);
+            let v = grid.plankton.as_ref().unwrap().living[i];
+            let full = crate::world::do_saturation(tile.temperature).max(0.001);
+            let row = [
+                v[LIGHT],
+                v[GAS],
+                v[LOOSE],
+                tile.temperature,
+                tile.oxygen / full,
+            ];
+            let row = row.map(f64::from);
+            let seconds = f64::from(crate::world::DAY_LENGTH);
+            // Animals of size 1, at home in this water, that could live on all that
+            // is made here, if unseen hunters left them everything.
+            let fuel =
+                (made[LIGHT] + made[GAS]) / seconds * f64::from(crate::sim::TILE_FORAGE_RATE);
+            let needs =
+                0.275 * f64::from(crate::budget::warmth(tile.temperature, tile.temperature));
+            let feeds = fuel * f64::from(crate::budget::FLESH_ABSORBED) / needs;
+            let row = [
+                row[0],
+                row[1],
+                row[2],
+                row[3],
+                row[4],
+                f64::from(tile.h2s),
+                f64::from(tile.nutrients),
+                made[LIGHT] / seconds,
+                made[GAS] / seconds,
+                feeds,
+            ];
+            parts
+                .entry(format!("{:?}", tile.biome))
+                .or_default()
+                .push(row);
+            let ring = match far {
+                0..=1 => "vents 0 to 1",
+                2..=4 => "vents 2 to 4",
+                5..=9 => "vents 5 to 9",
+                _ => continue,
+            };
+            parts.entry(ring.into()).or_default().push(row);
+            let band = match tile.temperature {
+                ..15.0 => "under 15",
+                ..25.0 => "15 to 25",
+                ..35.0 => "25 to 35",
+                _ => "over 35",
+            };
+            parts
+                .entry(format!("within 9 of vents {band}"))
+                .or_default()
+                .push(row);
+        }
+        println!(
+            "larder,seed,part,tiles,light,gas,loose,warmth,air,h2s,minerals,light_made,gas_made,animals_fed"
+        );
+        for (part, rows) in parts {
+            let mean = |k: usize| rows.iter().map(|r| r[k]).sum::<f64>() / rows.len() as f64;
+            let all: Vec<_> = (0..10).map(|k| format!("{:.6}", mean(k))).collect();
+            println!("larder,{seed},{part},{},{}", rows.len(), all.join(","));
+        }
+    }
+
     /// What longer steps and shorter settling change, and the time each takes.
     #[test]
     #[ignore = "measurement"]
