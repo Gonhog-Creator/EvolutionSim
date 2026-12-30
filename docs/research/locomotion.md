@@ -103,3 +103,7 @@ The terrain is drawn as a curve with a small ripple, while bodies stopped at squ
 2. Animals that moved less than half a unit in ten seconds, as a share of all looks: at most 1.25 times before, or under 2%.
 3. Ticks with a stroke faster than 20 mm/s, as a share: at most 1.25 times before, or under 0.1%. Such speeds came from walls once.
 4. Time per tick at most 5% more in a crowd of 200 animals or more.
+
+**First run: bar 2 missed.** 688 animals against 546, stroke bar met, 2.3% more time. But 3.13% of looks found an animal where it was, against 2.06%. The jammed ones were not in rock. They were mostly limp, lay in small dips, and touched the slope with more than one point. Drift could only slide sideways or up and down, which suits square tiles. Now each touching point takes away the part of the step that leads into the ground. In ten minutes on the same seeds that brought 2.01% down to 1.16%, against 1.08% on tiles.
+
+**Second run, written before it.** Same four bars, fresh seeds 4511 to 4518, both ways, because the change was made while looking at the first seeds.

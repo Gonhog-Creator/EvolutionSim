@@ -743,6 +743,24 @@ pub(crate) fn drift_system(
                     next += part;
                 }
             }
+            // The ground slopes, so a body held on both axes slides along it. Each
+            // point that would enter takes away the part of the step toward it, and
+            // a little more, since the slope bends.
+            if let Some(points) = shape.as_ref().filter(|_| next == pos.0) {
+                let mut along = step;
+                for _ in 0..4 {
+                    let hit = points
+                        .iter()
+                        .find(|p| enters(pos.0 + **p, pos.0 + **p + along));
+                    let Some(hit) = hit else {
+                        next = pos.0 + along;
+                        break;
+                    };
+                    let ground = grid.ground_at(pos.0 + *hit + along, world.x, world.y);
+                    let into = along.dot(ground.inward).max(0.0) + 0.1 * along.length();
+                    along = (along - ground.inward * into).clamp_length_max(step.length());
+                }
+            }
             if next != pos.0 {
                 pos.0 = next;
             }
