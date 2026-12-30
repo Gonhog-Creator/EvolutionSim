@@ -105,9 +105,22 @@ The same seeds with only one part from a random living animal, `FOSTER=body` or 
 | Seas above the middle 95% of luck | 6 | 1 | 2 | 0 |
 | Animals alive | 598 | 838 | 603 | 616 |
 
-- **The body matters** by that rule. **The brain just misses it**, so its part is likely and not shown. Eight seas cannot rank the two.
-- **One thing is mixed in.** Fostered newborns have no second parent. A run with own genes and no mates has to show how much of the drop comes from that.
+- **First read as "the body matters", which was too early.** Fostered newborns have no second parent. A control with own genes and brain but no mates (`FOSTER=none`) gave 22 points, in between the bars set for it (25 and 17), so the question was open again.
 - **Not simply the diet.** Shuffled only among mothers that can, or cannot, eat small life, luck gives the largest family 57%, against 56% without that split in the same simpler shuffle and 85% in truth. This was looked up afterwards.
+
+**Settled on fresh seeds.** Seeds 4301 to 4316, 48 oceans, no mates in any of them. Written down before the run: a part matters if swapping it lowers the points above luck, paired by seed, with t of at least 2.13.
+
+| Mean of 16 seas, no mates | Own genes and brain | Other body | Other brain |
+|---|---|---|---|
+| Families left | 6.6 | 12.5 | 10.0 |
+| Share of the largest family | 79% | 49% | 67% |
+| By luck alone | 44% | 36% | 45% |
+| Points above luck | 35 | 13 | 23 |
+| Lower than own by | | 22 (t 3.6) | 12 (t 2.2) |
+| Animals alive, all seas | 1,244 | 1,335 | 1,271 |
+
+- **Both matter.** The body clearly, the brain just.
+- **No single gene explains it.** Of 44 body genes compared with the number of young inside each sea, none had a rank correlation above 0.06. The two strongest on old seeds were tested on these: a wide colour sense failed (+0.01, t 0.7), and low metabolism just missed (-0.04, t -2.0). The edge is many small things together, or a combination.
 
 ## One way of life
 
