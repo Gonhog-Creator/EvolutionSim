@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EvolutionSim · What can a grazer eat?</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#edf8f6;--dim:#aac6cb;--mint:#7bf0cd;--amber:#ffd894;--line:#294752;--sea:#071923}
+body{margin:0;background:#05121b;color:var(--ink);font:16px/1.48 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1160px;margin:auto;padding:25px 4%}
+header,.row,footer,.spread{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header{border-bottom:1px solid var(--line);padding-bottom:15px}
+small,.small,footer,label,p{color:var(--dim)}
+.cap{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.15em;color:var(--mint)}
+.brand{display:flex;align-items:center;gap:12px;font-weight:700}
+button,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:7px;background:#0d2734;cursor:pointer;padding:8px 12px}
+button:hover,select:hover{border-color:#85bab9}
+button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--amber);outline-offset:3px}
+button[aria-pressed=true]{background:var(--mint);color:#06232a;border-color:var(--mint);font-weight:650}
+select{margin-left:8px;font-size:14px}
+h1{margin:20px 0 3px;letter-spacing:-.04em;line-height:1.06;font:normal clamp(32px,4vw,48px)/1.1 Georgia,serif}
+p{margin:.4em 0}
+h2{margin:.18em 0;font:normal 29px/1.2 Georgia,serif}
+#sites{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:16px 0}
+#sites button{padding:12px 8px;font-size:15px}
+.panel{border-radius:12px;border:1px solid var(--line);background:var(--sea);overflow:hidden;display:grid;grid-template-columns:1.08fr 1fr}
+article,aside{padding:23px;min-width:0}
+article{border-right:1px solid var(--line);background:linear-gradient(154deg,#103747 0%,#091e2c 72%)}
+aside{display:flex;flex-direction:column;justify-content:space-between;gap:12px}
+.row{font-size:14px}
+.title{color:var(--ink);font-weight:600}
+#stock{margin:16px 0 18px;display:grid;gap:13px}
+#stock button{width:100%;display:block;text-align:left;padding:0;border:0;background:none;color:inherit;font-weight:400}
+#stock button[aria-pressed=true] .title{text-decoration:underline;text-underline-offset:4px}
+#stock .num{font:600 18px/1.3 ui-monospace,monospace}
+.track,.part{border-radius:3px;width:100%;background:#223f4b;height:12px;position:relative;display:flex;overflow:hidden;margin:6px 0 3px}
+.fill{background:var(--mint)}
+.loose{background:repeating-linear-gradient(120deg,#e9bb7a 0px,#e9bb7a 4px,#856e52 4px,#856e52 6px)}
+.minerals{background:#9ebbea}
+.key{font:normal 13px/1.4 system-ui;color:var(--dim)}
+#lens{padding:11px 14px;border-left:2px solid var(--mint);background:#071c28;font-size:14px;min-height:85px}
+#lens strong{color:var(--mint);display:block;margin-bottom:3px}
+#headline{font:normal 31px/1.1 Georgia,serif;letter-spacing:-.02em}
+#fraction{color:var(--mint);font:normal 45px/1.05 Georgia,serif}
+.part{height:16px;background:var(--amber)}
+#gas{background:repeating-linear-gradient(-45deg,#5fd2ca 0px,#5fd2ca 5px,#38908e 5px,#38908e 7px)}
+#answer{font-size:15px;color:var(--ink);margin:4px 0}
+#share{color:var(--mint)}
+.rule{border-top:1px solid var(--line);padding-top:13px}
+.stats{display:flex;gap:12px;justify-content:space-between;flex-wrap:wrap}
+.stats b{display:block;font-size:18px;font-weight:500}
+.stats small{font-size:12px}
+footer{font-size:13px;margin-top:18px;align-items:flex-start;flex-wrap:wrap}
+summary{color:var(--mint);cursor:pointer}
+details{max-width:100%}
+details p{max-width:820px;margin-top:10px}
+.trial{margin-top:16px;border-radius:12px;background:var(--sea);border:1px solid var(--line);padding:22px}
+.trial h2{font-size:25px;margin:6px 0}
+.try{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin:17px 0}
+.try label{display:grid;grid-template-columns:1fr auto;gap:7px;font-size:15px}
+.try output{color:var(--mint);font-weight:600}
+.try input{width:100%;grid-column:1/-1;accent-color:var(--mint);margin:0;min-height:25px;cursor:pointer}
+input:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:14px}
+.steps b{display:block;font:normal 21px/1.5 ui-monospace,monospace}
+.steps b#stored{color:var(--mint)}
+#limit{font-size:15px;min-height:44px;color:var(--ink)}
+.trial summary{font-size:14px}
+@media(max-width:740px){.try{grid-template-columns:1fr;gap:12px}.steps{grid-template-columns:1fr 1fr}.trial{padding:16px}.steps b{font-size:18px}}
+@media(max-width:740px){.panel{grid-template-columns:1fr}article{border-right:none;border-bottom:1px solid var(--line)}main{padding:16px}.brand small,label span{display:none}#sites{grid-template-columns:1fr 1fr}#sites button{font-size:14px}article,aside{padding:16px}.stats{gap:7px}.stats b{font-size:16px}h1{margin-top:16px}header{gap:5px}select{margin:0;padding:6px}}
+</style>
+<main>
+<header>
+<div class="brand">
+<svg width="39" height="39" viewBox="0 0 40 40" aria-hidden="true" fill="none" stroke="#7bf0cd"><circle cx="20" cy="20" r="18"/><path d="M5 21 Q12 14 20 21 T35 21M6 26 Q12 19 20 26 T34 26"/><circle cx="20" cy="11" r="2" fill="#7bf0cd"/></svg>
+<div>EvolutionSim <small> &nbsp; / &nbsp; Field notes</small></div>
+</div>
+<label><span>Volcano</span><select aria-label="Ocean sample" id="seed"><option value="-1">8 oceans · mean</option></select></label>
+</header>
+<h1>What can a grazer eat?</h1>
+<p>Pick a habitat. Follow the food from the water to a filter feeder’s mouth.</p>
+<nav id="sites" aria-label="Habitats"></nav>
+<section class="panel">
+<article>
+<div class="spread"><div class="cap">In the water</div><span class="key">End of day</span></div>
+<h2 id="region"></h2>
+<div class="key">Mean model units per tile · select a pool</div>
+<div id="stock"></div>
+<div id="lens" aria-live="polite"></div>
+</article>
+<aside aria-live="polite">
+<div class="cap">Where the food came from</div>
+<div id="headline"></div>
+<div>
+<div class="row"><span style="color:var(--amber)" id="lighttext"></span><span style="color:var(--mint)" id="gastext"></span></div>
+<div class="part"><div id="sun"></div><div id="gas"></div></div>
+<div class="key">Share of new plankton production over one day</div>
+</div>
+<div id="answer"></div>
+<div class="rule stats">
+<div><small>Temperature</small><b id="temp"></b></div>
+<div><small>O₂ saturation</small><b id="oxygen"></b></div>
+<div><small>Sulfide</small><b id="sulfide"></b></div>
+</div>
+</aside>
+</section>
+<section class="trial" aria-labelledby="question">
+<div class="cap">Try it &nbsp; / &nbsp; One simulated tick</div>
+<h2 id="question">When does filtering more stop helping?</h2>
+<p>Try a hypothetical grazer in <strong id="patch"></strong>. Raise the share of the tile it filters, then make its energy reserve almost full.</p>
+<div class="try">
+<label>Water filtered<output for="flow" id="filtered"></output>
+<input id="flow" type="range" value="25" min="0" max="200" step="1"></label>
+<label>Room for energy<output for="space" id="capacity"></output>
+<input id="space" type="range" value="100" min="0" max="100" step="1"></label>
+</div>
+<div class="steps">
+<div><small>Available to sieve</small><b id="demand"></b><small>plankton units</small></div>
+<div><small>Taken from water</small><b id="eaten"></b><small>plankton units</small></div>
+<div><small>Absorbed</small><b id="absorbed"></b><small>energy units</small></div>
+<div><small>Kept in reserve</small><b id="stored"></b><small>energy units</small></div>
+</div>
+<p id="limit" aria-live="polite"></p>
+<details><summary>Show the calculation and assumptions</summary>
+<p>Use a tile with the regional mean living stock. This is an illustration of the intake calculation after feeding is permitted. No animal was measured here. Each change starts from the same stock.</p>
+<p>At 60 ticks per second with full effort, set metabolism, gut share, haste, vigor and feeding efficiency to 1. Multiply living stock by the share of water filtered. Intake is capped at 0.05 / 60 plankton units per tick. Food supplies 12 energy units per plankton unit, of which 90.6% is absorbed. Keep only what fits in the remaining reserve.</p>
+<p>This step excludes the costs of pumping, movement and staying alive. A larger catch can still leave the animal with a net loss. The two controls are illustrative inputs. See forage_system in src/sim.rs and bite in src/budget.rs.</p>
+</details>
+</section>
+<footer>
+<span>Design study &nbsp;·&nbsp; Archived water trial &nbsp;·&nbsp; No animals present</span>
+<details><summary>How to read this sample</summary>
+<p>Each sample covers a region in one Volcano ocean, seeds 4101–4108. The experiment ran the water and plankton for one day after settling. Temperatures and amounts are end-of-day tile averages. Saturation averages each tile’s oxygen divided by its local saturation. Production accumulates over the day. The mean gives each seed equal weight.</p>
+<p>Bar lengths use one common scale for all habitats. Gas and light shares are computed per seed from new growth. The share of the whole ocean weights each biome by its water area. The vent distance bands overlap other rows and are excluded. Source file &nbsp; experiments/food/larder.csv.</p>
+<p>The filter feeder is hypothetical. Living plankton is available to a compatible mouth in the default rules. Intake also depends on motion, feeding effort and throughput. Individual cells and larger food are outside this survey. Values below 0.05% may round to 0.0%.</p>
+</details>
+</footer>
+</main>
+<script type="application/json" id="data">{"SunlitShallows":[{"tiles":1958.0,"light":0.20011,"gas":0.012223,"loose":0.753482,"minerals":0.541982,"warmth":16.148853,"air":0.970752,"h2s":0.021883,"light_made":0.003535,"gas_made":3.7e-05},{"tiles":1977.0,"light":0.198887,"gas":0.013898,"loose":0.754913,"minerals":0.551539,"warmth":16.170031,"air":0.963839,"h2s":0.021679,"light_made":0.003525,"gas_made":4.9e-05},{"tiles":1938.0,"light":0.200322,"gas":0.010841,"loose":0.739355,"minerals":0.539752,"warmth":16.294961,"air":0.995683,"h2s":0.013809,"light_made":0.003448,"gas_made":3.4e-05},{"tiles":1951.0,"light":0.20022,"gas":0.012746,"loose":0.762486,"minerals":0.547982,"warmth":16.393147,"air":0.963581,"h2s":0.015681,"light_made":0.00351,"gas_made":4.3e-05},{"tiles":1967.0,"light":0.199278,"gas":0.009098,"loose":0.710229,"minerals":0.53512,"warmth":16.371173,"air":1.017175,"h2s":0.019465,"light_made":0.003386,"gas_made":2.9e-05},{"tiles":1967.0,"light":0.19665,"gas":0.010514,"loose":0.705938,"minerals":0.541823,"warmth":16.419295,"air":1.010561,"h2s":0.019146,"light_made":0.003366,"gas_made":3.1e-05},{"tiles":2047.0,"light":0.195679,"gas":0.009529,"loose":0.719567,"minerals":0.531902,"warmth":16.443147,"air":1.011739,"h2s":0.016226,"light_made":0.003385,"gas_made":3.1e-05},{"tiles":1998.0,"light":0.199098,"gas":0.011397,"loose":0.76018,"minerals":0.517572,"warmth":16.159448,"air":1.014189,"h2s":0.01863,"light_made":0.00352,"gas_made":4.3e-05}],"KelpForest":[{"tiles":683.0,"light":0.209519,"gas":1.2e-05,"loose":1.06475,"minerals":0.695088,"warmth":13.572424,"air":1.128225,"h2s":2e-06,"light_made":0.004485,"gas_made":0.0},{"tiles":749.0,"light":0.208978,"gas":1.2e-05,"loose":1.048471,"minerals":0.702298,"warmth":13.704788,"air":1.132403,"h2s":1e-06,"light_made":0.004355,"gas_made":0.0},{"tiles":735.0,"light":0.204992,"gas":2.8e-05,"loose":1.03245,"minerals":0.711756,"warmth":13.555569,"air":1.129191,"h2s":2e-06,"light_made":0.004296,"gas_made":0.0},{"tiles":727.0,"light":0.20883,"gas":8e-06,"loose":1.057279,"minerals":0.704926,"warmth":13.484658,"air":1.130549,"h2s":2e-06,"light_made":0.004466,"gas_made":0.0},{"tiles":710.0,"light":0.212069,"gas":6e-06,"loose":1.080818,"minerals":0.696214,"warmth":13.44898,"air":1.130227,"h2s":3e-06,"light_made":0.004561,"gas_made":0.0},{"tiles":613.0,"light":0.207183,"gas":3e-05,"loose":1.061888,"minerals":0.705837,"warmth":13.320267,"air":1.128858,"h2s":3e-06,"light_made":0.00448,"gas_made":0.0},{"tiles":648.0,"light":0.236036,"gas":3.7e-05,"loose":1.043141,"minerals":0.721621,"warmth":13.191621,"air":1.130552,"h2s":2e-06,"light_made":0.004452,"gas_made":0.0},{"tiles":649.0,"light":0.237833,"gas":3.4e-05,"loose":1.035888,"minerals":0.704639,"warmth":13.457428,"air":1.127418,"h2s":2e-06,"light_made":0.004431,"gas_made":0.0}],"HydrothermalVent":[{"tiles":378.0,"light":0.018657,"gas":0.16833,"loose":0.253359,"minerals":0.835241,"warmth":15.679501,"air":0.742205,"h2s":0.330899,"light_made":0.000373,"gas_made":0.002426},{"tiles":412.0,"light":0.01702,"gas":0.157946,"loose":0.216732,"minerals":0.809907,"warmth":15.160246,"air":0.788932,"h2s":0.311414,"light_made":0.000352,"gas_made":0.002283},{"tiles":390.0,"light":0.013481,"gas":0.150364,"loose":0.161661,"minerals":0.823965,"warmth":15.156048,"air":0.832541,"h2s":0.313101,"light_made":0.000353,"gas_made":0.002007},{"tiles":402.0,"light":0.010762,"gas":0.169572,"loose":0.187242,"minerals":0.85783,"warmth":15.800896,"air":0.774405,"h2s":0.353803,"light_made":0.000287,"gas_made":0.002375},{"tiles":372.0,"light":0.022389,"gas":0.131714,"loose":0.191309,"minerals":0.818031,"warmth":15.142956,"air":0.844418,"h2s":0.312188,"light_made":0.000443,"gas_made":0.001714},{"tiles":367.0,"light":0.024806,"gas":0.127149,"loose":0.191474,"minerals":0.81869,"warmth":15.303731,"air":0.858323,"h2s":0.329264,"light_made":0.000471,"gas_made":0.00171},{"tiles":390.0,"light":0.021604,"gas":0.151009,"loose":0.235,"minerals":0.856002,"warmth":15.924287,"air":0.785389,"h2s":0.355432,"light_made":0.00041,"gas_made":0.001914},{"tiles":388.0,"light":0.023206,"gas":0.097467,"loose":0.15138,"minerals":0.823997,"warmth":14.73076,"air":0.927292,"h2s":0.317554,"light_made":0.000405,"gas_made":0.001443}],"OpenOcean":[{"tiles":2684.0,"light":0.032455,"gas":0.016942,"loose":0.11255,"minerals":0.677978,"warmth":13.413041,"air":0.977226,"h2s":0.012475,"light_made":0.000128,"gas_made":3.7e-05},{"tiles":3001.0,"light":0.030338,"gas":0.015708,"loose":0.103006,"minerals":0.667258,"warmth":13.139461,"air":0.98247,"h2s":0.00934,"light_made":0.000119,"gas_made":2.9e-05},{"tiles":2941.0,"light":0.029235,"gas":0.013786,"loose":0.094085,"minerals":0.659645,"warmth":13.037655,"air":0.989928,"h2s":0.010077,"light_made":0.000114,"gas_made":2.5e-05},{"tiles":2924.0,"light":0.03037,"gas":0.016492,"loose":0.104548,"minerals":0.663842,"warmth":13.233354,"air":0.982366,"h2s":0.010189,"light_made":0.000116,"gas_made":3.1e-05},{"tiles":2680.0,"light":0.030479,"gas":0.015289,"loose":0.096764,"minerals":0.659851,"warmth":13.284648,"air":0.991378,"h2s":0.011277,"light_made":0.000122,"gas_made":2.9e-05},{"tiles":2578.0,"light":0.03152,"gas":0.015445,"loose":0.097688,"minerals":0.659493,"warmth":13.424218,"air":0.995327,"h2s":0.011861,"light_made":0.000123,"gas_made":2.9e-05},{"tiles":2755.0,"light":0.029767,"gas":0.01577,"loose":0.092084,"minerals":0.660977,"warmth":13.417231,"air":0.981785,"h2s":0.013358,"light_made":0.000122,"gas_made":3.4e-05},{"tiles":2942.0,"light":0.028784,"gas":0.011384,"loose":0.080479,"minerals":0.630219,"warmth":12.888616,"air":1.001034,"h2s":0.011494,"light_made":0.000121,"gas_made":2.2e-05}],"CoralReef":[{"tiles":330.0,"light":0.118494,"gas":1.5e-05,"loose":0.270166,"minerals":0.663325,"warmth":16.66493,"air":0.983727,"h2s":0.0,"light_made":0.001404,"gas_made":0.0},{"tiles":370.0,"light":0.110035,"gas":2.8e-05,"loose":0.233146,"minerals":0.708791,"warmth":16.776768,"air":0.981081,"h2s":0.0,"light_made":0.001239,"gas_made":0.0},{"tiles":339.0,"light":0.133983,"gas":9e-06,"loose":0.315823,"minerals":0.602185,"warmth":16.333203,"air":0.984586,"h2s":0.0,"light_made":0.001633,"gas_made":0.0},{"tiles":386.0,"light":0.117017,"gas":1.6e-05,"loose":0.263317,"minerals":0.67165,"warmth":16.565818,"air":0.980119,"h2s":0.0,"light_made":0.001386,"gas_made":0.0},{"tiles":265.0,"light":0.121753,"gas":1.6e-05,"loose":0.270857,"minerals":0.659374,"warmth":15.669281,"air":0.971696,"h2s":0.0,"light_made":0.001444,"gas_made":0.0},{"tiles":393.0,"light":0.124969,"gas":1.5e-05,"loose":0.291587,"minerals":0.635429,"warmth":16.780178,"air":0.988978,"h2s":0.0,"light_made":0.001538,"gas_made":0.0},{"tiles":300.0,"light":0.107718,"gas":2.7e-05,"loose":0.240309,"minerals":0.703946,"warmth":16.499352,"air":0.980013,"h2s":0.0,"light_made":0.001284,"gas_made":0.0},{"tiles":297.0,"light":0.125078,"gas":1.2e-05,"loose":0.300552,"minerals":0.626359,"warmth":16.249013,"air":0.983091,"h2s":0.0,"light_made":0.001651,"gas_made":0.0}],"AbyssalPlain":[{"tiles":348.0,"light":0.000858,"gas":0.000429,"loose":0.003249,"minerals":0.460229,"warmth":3.038687,"air":0.620372,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":366.0,"light":0.000855,"gas":0.000428,"loose":0.003237,"minerals":0.454602,"warmth":2.73665,"air":0.615482,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":368.0,"light":0.000852,"gas":0.000426,"loose":0.003222,"minerals":0.37099,"warmth":2.756974,"air":0.615906,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":374.0,"light":0.000854,"gas":0.000427,"loose":0.003231,"minerals":0.389894,"warmth":2.620741,"air":0.613817,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":344.0,"light":0.000857,"gas":0.000428,"loose":0.003243,"minerals":0.440345,"warmth":2.812654,"air":0.616863,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":340.0,"light":0.000852,"gas":0.000426,"loose":0.003222,"minerals":0.330408,"warmth":2.98793,"air":0.619579,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":327.0,"light":0.000856,"gas":0.000428,"loose":0.00324,"minerals":0.424509,"warmth":3.028372,"air":0.620164,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":370.0,"light":0.000858,"gas":0.000429,"loose":0.00325,"minerals":0.450459,"warmth":2.850863,"air":0.617205,"h2s":0.0,"light_made":0.0,"gas_made":0.0}],"FossilCave":[{"tiles":423.0,"light":0.006587,"gas":0.003293,"loose":0.038947,"minerals":1.0,"warmth":4.381139,"air":0.795598,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":334.0,"light":0.006608,"gas":0.003304,"loose":0.03912,"minerals":1.0,"warmth":4.415165,"air":0.795718,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":347.0,"light":0.006403,"gas":0.003202,"loose":0.037194,"minerals":1.0,"warmth":4.396662,"air":0.795412,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":335.0,"light":0.006567,"gas":0.003283,"loose":0.038737,"minerals":1.0,"warmth":4.446207,"air":0.796405,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":365.0,"light":0.006573,"gas":0.003286,"loose":0.038756,"minerals":1.0,"warmth":4.522991,"air":0.798242,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":351.0,"light":0.006403,"gas":0.003201,"loose":0.037186,"minerals":1.0,"warmth":4.534175,"air":0.798622,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":404.0,"light":0.00647,"gas":0.003235,"loose":0.037853,"minerals":1.0,"warmth":4.377484,"air":0.795547,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":409.0,"light":0.006513,"gas":0.003256,"loose":0.038221,"minerals":1.0,"warmth":4.432931,"air":0.796114,"h2s":0.0,"light_made":0.0,"gas_made":0.0}],"FrozenSea":[{"tiles":523.0,"light":0.000878,"gas":0.000439,"loose":0.003342,"minerals":0.537697,"warmth":-0.328839,"air":1.04052,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":583.0,"light":0.000456,"gas":0.036503,"loose":0.028096,"minerals":0.402077,"warmth":-0.877142,"air":0.970185,"h2s":0.059604,"light_made":0.0,"gas_made":0.000182},{"tiles":555.0,"light":0.000667,"gas":0.020439,"loose":0.02553,"minerals":0.489497,"warmth":-0.61404,"air":0.9924,"h2s":0.039108,"light_made":0.0,"gas_made":0.000129},{"tiles":505.0,"light":0.000624,"gas":0.022842,"loose":0.024828,"minerals":0.511508,"warmth":-0.675973,"air":0.989521,"h2s":0.041835,"light_made":0.0,"gas_made":0.000133},{"tiles":549.0,"light":0.000767,"gas":0.008182,"loose":0.005926,"minerals":0.524381,"warmth":-0.433298,"air":1.02826,"h2s":0.01512,"light_made":0.0,"gas_made":3.4e-05},{"tiles":595.0,"light":0.000612,"gas":0.02148,"loose":0.015987,"minerals":0.454524,"warmth":-0.633676,"air":1.00096,"h2s":0.037153,"light_made":0.0,"gas_made":0.000104},{"tiles":518.0,"light":0.000758,"gas":0.008362,"loose":0.005806,"minerals":0.507004,"warmth":-0.455026,"air":1.027944,"h2s":0.016828,"light_made":0.0,"gas_made":3.4e-05},{"tiles":521.0,"light":0.000638,"gas":0.020776,"loose":0.018845,"minerals":0.443131,"warmth":-0.639565,"air":0.998835,"h2s":0.048545,"light_made":0.0,"gas_made":0.00011}],"SaltFlats":[{"tiles":381.0,"light":0.000852,"gas":0.000426,"loose":0.003222,"minerals":0.6315,"warmth":8.211056,"air":0.687078,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":371.0,"light":0.000852,"gas":0.000426,"loose":0.003222,"minerals":0.6315,"warmth":8.234558,"air":0.687074,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":404.0,"light":0.000852,"gas":0.000426,"loose":0.003222,"minerals":0.6315,"warmth":8.229847,"air":0.687044,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":452.0,"light":0.000852,"gas":0.000426,"loose":0.003222,"minerals":0.6315,"warmth":8.245287,"air":0.687106,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":371.0,"light":0.000852,"gas":0.000426,"loose":0.003222,"minerals":0.6315,"warmth":8.212421,"air":0.687069,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":361.0,"light":0.000852,"gas":0.000426,"loose":0.003222,"minerals":0.6315,"warmth":8.201489,"air":0.687075,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":427.0,"light":0.000852,"gas":0.000426,"loose":0.003222,"minerals":0.6315,"warmth":8.240629,"air":0.687082,"h2s":0.0,"light_made":0.0,"gas_made":0.0},{"tiles":350.0,"light":0.000852,"gas":0.000426,"loose":0.003222,"minerals":0.6315,"warmth":8.237377,"air":0.687053,"h2s":0.0,"light_made":0.0,"gas_made":0.0}],"SlimeBiome":[{"tiles":482.0,"light":0.007184,"gas":0.010302,"loose":0.073749,"minerals":1.0,"warmth":21.073456,"air":0.28331,"h2s":0.003588,"light_made":0.0,"gas_made":1e-06},{"tiles":447.0,"light":0.00729,"gas":0.010387,"loose":0.076279,"minerals":1.0,"warmth":20.963116,"air":0.283219,"h2s":0.003498,"light_made":0.0,"gas_made":1e-06},{"tiles":541.0,"light":0.00728,"gas":0.010384,"loose":0.076059,"minerals":1.0,"warmth":21.067171,"air":0.28321,"h2s":0.003514,"light_made":0.0,"gas_made":1e-06},{"tiles":535.0,"light":0.007238,"gas":0.010349,"loose":0.075074,"minerals":1.0,"warmth":21.082096,"air":0.283258,"h2s":0.003546,"light_made":0.0,"gas_made":1e-06},{"tiles":526.0,"light":0.007245,"gas":0.010356,"loose":0.075224,"minerals":1.0,"warmth":21.124708,"air":0.283464,"h2s":0.003542,"light_made":0.0,"gas_made":1e-06},{"tiles":495.0,"light":0.007274,"gas":0.010379,"loose":0.075952,"minerals":1.0,"warmth":21.122237,"air":0.28344,"h2s":0.003519,"light_made":0.0,"gas_made":1e-06},{"tiles":566.0,"light":0.007244,"gas":0.010354,"loose":0.075208,"minerals":1.0,"warmth":21.073125,"air":0.283266,"h2s":0.003542,"light_made":0.0,"gas_made":1e-06},{"tiles":536.0,"light":0.007261,"gas":0.010364,"loose":0.075613,"minerals":1.0,"warmth":21.008532,"air":0.283177,"h2s":0.003525,"light_made":0.0,"gas_made":1e-06}]}</script>
+<script>
+const el=id=>document.getElementById(id), data=JSON.parse(el("data").textContent);
+const sites={SunlitShallows:"Sunlit shallows",KelpForest:"Kelp forest",HydrothermalVent:"Vent field",OpenOcean:"Open water"};
+let chosen="KelpForest", pool=0;
+const labels=["Living plankton","Loose organic matter","Dissolved minerals"];
+const categories=["Can enter the sieve","Food for small cells","Material for growth"];
+const colors=["fill","loose","minerals"];
+const measures=[r=>r.light+r.gas,r=>r.loose,r=>r.minerals];
+const maximum=Math.ceil(Math.max(...Object.keys(sites).flatMap(k=>data[k].flatMap(r=>measures.map(f=>f(r)))))*10)/10;
+const buttons=Object.entries(sites).map(([key,label])=>{
+  const b=document.createElement("button");b.textContent=label;b.dataset.region=key;
+  b.onclick=()=>{chosen=key;draw()};el("sites").append(b);return b;
+});
+const stocks=labels.map((s,i)=>{
+  const b=document.createElement("button");
+  b.innerHTML='<span class="row"><span class="title">'+s+'</span><span class="num"></span></span><span class="track"><span class="'+colors[i]+'"></span></span><span class="key">'+categories[i]+'</span>';
+  b.onclick=()=>{pool=i;draw()};el("stock").append(b);return b;
+});
+for(let i=0;i<8;i++)el("seed").add(new Option("Seed "+(4101+i),i));
+el("seed").onchange=draw;
+const growth=r=>r.light_made+r.gas_made;
+function meal(live){
+  const fraction=Number(el("flow").value)/10000, room=Number(el("space").value)/10000;
+  const demand=live*fraction, ceiling=0.05/60, eaten=Math.min(demand,ceiling);
+  const absorbed=eaten*12*0.906, stored=Math.min(absorbed,room);
+  el("patch").textContent=sites[chosen];
+  el("filtered").textContent=(100*fraction).toFixed(2)+"%";
+  el("capacity").textContent=room.toFixed(4)+" units";
+  el("flow").setAttribute("aria-valuetext",el("filtered").textContent);
+  el("space").setAttribute("aria-valuetext",el("capacity").textContent);
+  for(const [key,value] of Object.entries({demand,eaten,absorbed,stored})){
+    el(key).textContent=value.toFixed(6);
+  }
+  el("limit").textContent=demand===0?"No water passed through the sieve. Open it a little.":
+    stored<absorbed?"The reserve is full. More filtering would remove food without storing another unit of energy.":
+    demand>=ceiling?"Intake has reached its limit. More water brings extra plankton past the mouth, but this animal cannot take it in any faster.":
+    "The sieve could take more. Raise the flow or try the same settings in a richer patch.";
+}
+el("flow").oninput=el("space").oninput=draw;
+function draw(){
+  const ix=Number(el("seed").value), a=data[chosen];
+  const ids=ix<0?a.map((_,i)=>i):[ix];
+  const avg=f=>ids.reduce((n,i)=>n+f(a[i],i),0)/ids.length;
+  const stocksNow=measures.map(f=>avg(f));
+  const [live,loose]=stocksNow;
+  meal(live);
+  const gas=avg(r=>r.gas_made/growth(r));
+  const share=avg((r,i)=>r.tiles*growth(r)/Object.values(data).reduce((n,v)=>n+v[i].tiles*growth(v[i]),0));
+  const pct=n=>(100*n).toFixed(1)+"%";
+  buttons.forEach(b=>b.setAttribute("aria-pressed",b.dataset.region===chosen));
+  stocks.forEach((b,i)=>{
+    b.setAttribute("aria-pressed",pool===i);
+    b.querySelector(".num").textContent=stocksNow[i].toFixed(3);
+    b.querySelector(".track span").style.width=100*stocksNow[i]/maximum+"%";
+  });
+  el("region").textContent=sites[chosen];
+  const tips=[
+    ["What would fit?", "A sieve could collect "+live.toFixed(3)+" units per tile if it cleared all the water here. The loose matter would pass through."],
+    ["Where do scraps go?", "Cells can use this pool. Counting it as plankton would make the living stock look "+((live+loose)/live).toFixed(2)+" times as large."],
+    ["Why stay near minerals?", "Plankton needs building material as well as energy. An animal can benefit later by straining the living cells that grow here."]
+  ];
+  el("lens").innerHTML="<strong>"+tips[pool][0]+"</strong>"+tips[pool][1];
+  el("headline").innerHTML='<span id="fraction">'+pct(Math.max(gas,1-gas))+'</span><br>grew on '+(gas>.5?"vent gas":"light");
+  el("lighttext").textContent="Light  "+pct(1-gas);
+  el("gastext").textContent="Vent gas  "+pct(gas);
+  el("sun").style.width=100*(1-gas)+"%";
+  el("gas").style.width=100*gas+"%";
+  el("answer").innerHTML="This habitat produced <b id='share'>"+pct(share)+"</b> of the ocean’s new plankton. "+({
+    KelpForest:"How much of this material slips through a sieve? Select loose organic matter.",
+    HydrothermalVent:"The water feeds plankton even in the dark. A grazer can use the same sieve here as in the shallows.",
+    SunlitShallows:"Compare this broad shelf with the kelp forest. Similar amounts of food per tile can hide different totals.",
+    OpenOcean:"Compare the sulfide reading with the vent field. A gas reading alone cannot tell you how much food grew here."
+  })[chosen];
+  el("temp").textContent=avg(r=>r.warmth).toFixed(1)+" °C";
+  el("oxygen").textContent=pct(avg(r=>r.air));
+  el("sulfide").textContent=avg(r=>r.h2s).toFixed(3)+" mg/L";
+}
+draw();
+</script>
+</html>

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1020" height="460" viewBox="0 0 1020 460" role="img" aria-labelledby="name desc">
+<title id="name">What reaches the sieve?</title>
+<desc id="desc">Living plankton and loose matter in four habitats across eight Volcano surveys. In the kelp forest, the total is 5.88 times the living stock. Only the living portion can be strained.</desc>
+<defs><pattern id="hatch" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(30)"><rect width="7" height="7" fill="#daa96b"/><rect width="2" height="7" fill="#a57647"/></pattern></defs>
+<rect width="1020" height="460" rx="16" fill="#091f2b"/>
+<g fill="#ecf7f4" font-family="DejaVu Sans, sans-serif" font-size="16">
+<text x="36" y="38" font-weight="bold" font-size="13" letter-spacing="2" fill="#80e5cc">EVOLUTIONSIM   /   VOLCANO WATER SURVEY</text>
+<text x="36" y="85" font-family="DejaVu Serif, serif" font-size="36">What reaches the sieve?</text>
+<text x="36" y="117" fill="#b4d1d5">A filter feeder can strain the living cells. The loose organic matter passes through.</text>
+<rect x="37" y="142" width="26" height="13" rx="2" fill="#80e5cc"/><text x="73" y="155">Living plankton</text>
+<rect x="242" y="142" width="26" height="13" rx="2" fill="url(#hatch)"/><text x="280" y="155">Loose matter</text>
+<g fill="#b4d1d5" font-size="13" text-anchor="end"><text x="763" y="155">Live</text><text x="855" y="155">Loose</text><text x="977" y="155">Total / live</text></g>
+<path d="M36 176H984 M36 373H984" stroke="#35535e"/>
+<text x="36" y="211">Kelp forest</text>
+<rect x="203" y="196" width="77.65" height="20" fill="#80e5cc"/>
+<rect x="280.65" y="196" width="379.11" height="20" fill="url(#hatch)"/>
+<g text-anchor="end" font-family="DejaVu Sans Mono, monospace">
+<text x="763" y="211" fill="#80e5cc">0.216</text>
+<text x="855" y="211" fill="#ffcf92">1.053</text>
+<text x="977" y="211">5.88×</text>
+</g>
+<text x="36" y="258">Sunlit shallows</text>
+<rect x="203" y="243" width="75.62" height="20" fill="#80e5cc"/>
+<rect x="278.62" y="243" width="265.78" height="20" fill="url(#hatch)"/>
+<g text-anchor="end" font-family="DejaVu Sans Mono, monospace">
+<text x="763" y="258" fill="#80e5cc">0.210</text>
+<text x="855" y="258" fill="#ffcf92">0.738</text>
+<text x="977" y="258">4.51×</text>
+</g>
+<text x="36" y="305">Vent field</text>
+<rect x="203" y="290" width="58.75" height="20" fill="#80e5cc"/>
+<rect x="261.75" y="290" width="71.47" height="20" fill="url(#hatch)"/>
+<g text-anchor="end" font-family="DejaVu Sans Mono, monospace">
+<text x="763" y="305" fill="#80e5cc">0.163</text>
+<text x="855" y="305" fill="#ffcf92">0.199</text>
+<text x="977" y="305">2.22×</text>
+</g>
+<text x="36" y="352">Open water</text>
+<rect x="203" y="337" width="16.37" height="20" fill="#80e5cc"/>
+<rect x="219.37" y="337" width="35.15" height="20" fill="url(#hatch)"/>
+<g text-anchor="end" font-family="DejaVu Sans Mono, monospace">
+<text x="763" y="352" fill="#80e5cc">0.045</text>
+<text x="855" y="352" fill="#ffcf92">0.098</text>
+<text x="977" y="352">3.15×</text>
+</g>
+<g font-size="14" fill="#b4d1d5">
+<text x="36" y="405">Mean model units per water tile at the end of one day after settling. Each seed has equal weight.</text>
+<text x="36" y="431">Seeds 4101–4108   ·   experiments/food/larder.csv   ·   Water and plankton only, before animal grazing.</text>
+</g></g></svg>

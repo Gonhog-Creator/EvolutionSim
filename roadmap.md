@@ -8,11 +8,11 @@ Update your row when you start and when you finish, and land that change at once
 |---|---|---|---|
 | Claude, water and visuals | `agent/vent-living` | VENT-1, whether animals could live at vents. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Claude, evolution and food web | `agent/winning-genes` | FAMILY-3, why one family wins, then a second way to make a living. Also in `genome.rs` and `squeeze.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Codex | `codex/overnight-roadmap` | Auditing overnight evolution, science, performance and player experience. Documentation and offline analysis only | `roadmap.md`, `docs/roadmap/` |
+| Codex | none active | | |
 
 ## What the owner wants
 
-Collected on 29 December 2026 from the owner's messages. Decided points stand until the owner changes them. Agents add here only what the owner said.
+Collected on 29 and 31 December 2026 from the owner's messages. Decided points stand until the owner changes them. Agents add here only what the owner said.
 
 **The game.** A world you start, leave running and come back to, as interesting to watch as a live fish tank. You should see quickly how it is doing and find the unusual things in it.
 
@@ -36,15 +36,62 @@ Collected on 29 December 2026 from the owner's messages. Decided points stand un
 - First animals that are not pigeonholed into long bodies with fins, possibly after a start among cells. To be tested before a direction is chosen. [Research and first trial](docs/research/first-bodies.md), [other games](docs/research/other-games.md).
 - Behavior that comes from brains, niches and living together: animal with animal, animal with plant, and animals that eat only one species.
 
+**31 December request.** Make the science behind the ocean, including dissolved compounds, enjoyable to discover. Assess whether the game can develop complex niches and behavior overnight. Improve performance, gameplay and visual polish, and give Opus 5.6 an actionable roadmap informed by games, literature and media.
+
 **Open.** The number of animals, the order of the larger plan, and prices of points.
 
 ## Resume desktop development
 
-**Active task - Many more animals at a top speed of 5x.** Animals now [pay their full upkeep](docs/research/food-chain.md#as-fertile-as-a-coast) in a sea as fertile as a real coast (FOOD-11). About 70 of them live in the volcano sea, and one family holds 87% after an hour. Larger or separate waters would slow that. The older task ECO-10C, why original families fail, is set aside. Finished work is merged and pushed.
+**31 December 2026 · Active plan for Opus 5.6 and the next agents**
 
-**To audit the current state,** read [families](docs/research/families.md), [the food chain](docs/research/food-chain.md) and the newest entries under [progress](#progress-and-reasoning). Numbers of animals mean nothing without `DISSOLVED=0`, which every new ocean has.
+**Make one meal understandable, then find a second way to make a living.** Keep the goal of more animals at a measured 5×. The next playable slice should let someone follow a real animal, find out what it could eat in a patch of water, see how much it actually kept, and return to discover whether its descendants still make a living there. The same observations should tell us why the ecosystem succeeds or fails.
 
-**Small-context start.** Read [project rules](AGENTS.md), this section and [the current experiment](docs/ecology.md#microbial-founding-investigation). Check the relevant part of [the living ocean plan](docs/ocean.md) before changing rules. Skip the historical inventory and full logs until needed.
+### What the evidence supports
+
+**Selection is working.** Inherited bodies and brains change family outcomes. **Lasting niche diversity in the desktop ocean is still unproven.** The first danger is an ocean full of descendants feeding the same way. The second is an ocean full of newcomers after the original population has died. Leaving either running longer can make a misleading demonstration look stronger.
+
+| Question | Best evidence available on 31 December | Next decision |
+|---|---|---|
+| How complex is it? | The default Volcano Bay has a 160 × 120 physical grid, eight bands of light, moving water, two producer pools, heritable cells and colonies, plants, articulated animals, 34 controller inputs and five outputs. Adults have an inherited body plan within a bounded family of shapes. | [Audit of the actual desktop build](docs/roadmap/evidence.md) and [where the software chooses the outcome](docs/roadmap/evolution.md). Make physical consequences and useful functions visible. |
+| Are families adapting? | In 16 paired no-mate tests, swapping inherited bodies reduced excess dominance by 22.1 percentage points. Swapping brains reduced it by 11.9, with more uncertainty. In a separate 32-ocean study cells and plankton still provided 90–93% of animal food. | [Recalculated trials](docs/roadmap/results.md) and [family study](docs/research/families.md). Trace the gain to a behavior, net return and reproducing offspring. |
+| Can parts appear without useful complexity? | In an older clump experiment, 508 of 619 survivors had a positive muscle gene. One spent over 5% of swimming energy on muscle. Under later weight-based rules, one seed held 51% of all survivors. | [First bodies](docs/roadmap/results.md#when-a-part-exists-but-barely-works). Test whether active motion beats drifting or pumping in the same water. |
+| How many animals can live here? | Eight full-upkeep Volcano runs averaged 70.6 animals at 60 minutes, range 39–121, median three paying-parent families. The 500-animal crowd test replenishes animals. | [Separate sustainable abundance, update cost and rendering](docs/roadmap/performance.md). Measure productive area, contact, food turnover and cap refusals before changing density. |
+| Can I leave it overnight? | The separate CLI experiment has 15 eight-hour runs. At refuge 8 with no arrivals, two of three oceans retained descendants, each with one family. With arrivals every ten seconds the three worlds were populated and none retained its original cohort. | [Desktop protocol](docs/roadmap/overnight.md). Uptime, replay, resident persistence, multiple incomes and adaptive behavior get separate verdicts. No desktop overnight claim yet. |
+| Can I trust the water view? | In the default rules Food shows minerals. Plankton includes loose organic matter. Across eight kelp surveys the display formula counts 5.88 times the living stock before color mapping. | [Try the water comparison](docs/roadmap/water.html) locally, [see the chart](docs/roadmap/water.svg) or read [the player walkthrough](docs/roadmap/play.md). Fix that first. |
+
+### Start here on the next shift
+
+Read [project rules](AGENTS.md) and the ownership table first. Inspect current main and any overlapping work, particularly [ground contact](https://github.com/Gonhog-Creator/EvolutionSim/commit/8e6615b6ab4fa250e8d7e4d5b58bad4514baee58). The two Claude rows above remain reserved. The following assignments are proposals for the relevant owner. Coordinate shared modules before editing. The [older experiment](docs/ecology.md#microbial-founding-investigation) and [living ocean plan](docs/ocean.md) provide background. The live menu and actual saved settings determine which rules a trial used.
+
+| First independent change | Files to start in | Evidence that closes the change |
+|---|---|---|
+| **Water and UI · WATER-1** | [Layers](src/ui/layers.rs), [plankton](src/plankton.rs), [water](src/world.rs). Follow [the fixture and Opus brief](docs/roadmap/play.md). | Test 0.04 + 0.02 living with 0.10 loose and 0.80 mineral. The living readout is 0.06 everywhere. Show split and combined rules, a loose-only patch, missing data, keyboard and pointer captures, unchanged trace and layer cost. No balance change. |
+| **Evolution and feeding · FEED-1** | [Foraging](src/sim.rs), [sensors](src/creature_ai.rs), [jointed body](src/jointed.rs), [budget](src/budget.rs). Use the [feeding measurements](docs/roadmap/science.md#feed-1--find-the-first-unpaid-step). | Record exposure → detection → choice → contact → source debit → retained gain → offspring. Separate standing intake from travel. Locate the first failure even when heading is supplied. Keep costs, movement and brain rules unchanged. |
+| **Runtime · CLOCK-1 and RUN-1** | [Fixed steps](src/main.rs), [settings](src/ui/settings.rs), [life trial](src/life_trial.rs), [test ocean](src/testing.rs). Use [the short commands](docs/roadmap/overnight.md#reproduce-the-short-baseline). | Test matched time at 30/60/120 Hz, log actual tick delivery, and replace repeated full-history observation with bounded live bookkeeping. Compare identical seeds, whole-process time, memory, ledger and the first divergence. Land timing and telemetry independently. |
+| **Presentation · ART-1** | [Skin path](src/jointed.rs), [pelt](src/pelt.rs), [light](src/lighting.rs), [preview](src/bin/render_game.rs). Start with [the camera and Opus brief](docs/roadmap/art.md). | Capture a real swimmer and damaged body with solved contact overlaid. Compare close and wide frame costs. Fix one verified discrepancy or measured bottleneck. Preserve simulation traces. Procedural anatomy can deliver this without a Blender dependency. |
+
+If one agent is available, start with WATER-1, then CLOCK-1 and the shared event records for RUN-1 and FEED-1. The visual owner can collect scenes while the feeding owner works. Serialize builds and full suites on a shared host. Do not start a second implementation of ground contact, lineage tracking or the water ledger.
+
+### What ships in each playable increment
+
+All thresholds below are proposed review targets. Preserve failed seeds, baseline rules and measurements. A negative result closes a well-designed experiment. A mechanics change earns a default only through the agreed test.
+
+| Order | What a player can do | Build and verify | If it fails |
+|---|---|---|---|
+| 1 · Read the water | Compare a vent and kelp, follow the mouth and understand a missed meal. | WATER-1, ART-1, CLOCK-1. Add PLAY-12 once FEED-1 records events. [Test with new players](docs/roadmap/play.md#review-and-playtest). | Show a measured stock or an unknown cause. Remove unsupported explanations. |
+| 2 · Trust a night | Leave Watch running, return to a verified save and see who survived. | RUN-1 → SAVE-2 → NIGHT-1. PERF-4 measures natural and crowded worlds. [Run the desktop focused, unfocused and minimized](docs/roadmap/overnight.md#night-1--distinguish-wall-time-from-model-time). Build [PLAY-13, the morning report](docs/roadmap/play.md#the-morning-report). | If ticking stalls, fix scheduling. If replay drifts, isolate the first mismatched tick. If new founders hide extinction, tell the recovery story and investigate lost residents. |
+| 3 · Find a second livelihood | Compare two sibling branches at a ledge and in open water. | [Water and energy accounts](docs/roadmap/science.md) → FEED-2 → [the shoreline trial](docs/roadmap/evolution.md#a-first-ecology-worth-staying-up-for) → NIGHT-2. Hold total inputs fixed. Test growth when rare in both directions. | If even an ideal navigator loses, examine opportunity, contact and costs. If both types can live but never arise, check mutation paths, intermediate viability and bottlenecks. |
+| 4 · See a behavior evolve | Trace a family's first useful adaptation and replay it in a copy. | [BRAIN-1 and BODY-7](docs/roadmap/evolution.md), [VIS-1](docs/roadmap/art.md#countershading-has-to-work-for-the-observer-that-hunts). Compare matched relatives, removal, restoration and unfamiliar sites. | If a cue, organ or interaction has no effect, label it observed or unused. Keep experiments optional. |
+| 5 · Change an ecosystem | Open a passage or send a paid fall, compare an undisturbed copy and watch the consequences spread. | [Development and habitat feedback](docs/roadmap/science.md#development-beyond-one-food-source). Test resource transfer, loss of a partner and environmental feedback separately. Recheck long-run capacity at every step. | Simplify mechanisms that have no measurable effect. Keep the original saved ocean and show ambiguous outcomes. |
+
+**Overnight decision.** At 60 Hz, eight simulated hours cost 1,728,000 ticks. Eight wall hours at a sustained 5× cost 8,640,000 ticks. At 5× the game needs 300 completed ticks/s. Start with 2.50 ms mean per tick to reserve a quarter of the wall budget. The present speed logic recognizes 3× and 10× acceleration. Benchmark before offering 5×. A higher count of distant animals must never depend on where the camera points.
+
+**Ecology decision.** After short checks, pair 16 held-out seeds with ordinary arrivals and with new animal origins stopped at minute 20. The present `CLOSE` switch also stops new rooting. Split those controls first. Initial targets are 12/16 cutoff oceans with the marked cohort still reproducing and 8/16 with two distinct sources of retained income sustained by reproducing branches. Score the full [criteria, alternative niches and uncertainty](docs/roadmap/overnight.md#night-2--evidence-for-increasingly-strong-claims). Treat a pass as evidence for this world under these rules.
+
+**Return with each change.** Record branch and SHA, preset, seeds, exact tick range, tests run and skipped, before and after, frame and tick costs, cap refusals, relevant captures, failures and what the next agent should decide. Test capture and both restores for new state. Keep experimental flags and player interventions in the record. Reproduce baseline tables with `python docs/roadmap/recount.py --check` and exercise the offline sketch with `node docs/roadmap/check-water.cjs`. The latter tests interaction logic with a document double. Check the actual scene and browser layout visually as well.
+
+<details>
+<summary>Earlier debugging entry points</summary>
 
 ```powershell
 git status --short --branch
@@ -53,9 +100,13 @@ git diff HEAD -- src/sim.rs
 rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produces|golden_snapshot_regression|reef_trial)' src/sim.rs
 ```
 
-**Local models start with [the desktop audit](docs/audit.md).** Replay checks passed with stable species ordering in eb9fcb6. Start with the 22 December audit and the founder pressure test. Keep balance rates unchanged while testing observation. Preserve concurrent changes, running games and saves.
+The [desktop audit](docs/audit.md), 22 December founder pressure test and stable species ordering in eb9fcb6 remain useful for historical replays. ECO-10C remains deferred. Preserve concurrent changes, running games and saves.
+
+</details>
 
 ### Continuous development queue
+
+This is the historical inventory. Use the dated plan above for priorities. Some opt-in descriptions and proposed next steps below predate later defaults and completed trials.
 
 | ID | Work in order | Evidence needed to close |
 |---|---|---|
@@ -111,6 +162,8 @@ rg -n 'fn (microbe_system|spawn_initial_microbes|spawn_microbe|abiogenesis_produ
 ### Progress and reasoning
 
 Newest first. Say what was found, why the choice was made and what it cost in speed.
+
+**31 December 2026, what an overnight ocean would prove.** [Audited main at 3cdbfc6](docs/roadmap/evidence.md) and [recalculated the archived data](docs/roadmap/results.md). Inheritance changes who wins. Many bodies still earn food the same way. The first work is to show the true living stock and trace where travel fails to pay, while a bounded runner measures continuous descent separately from fresh origins. Added [the implementation plan](#resume-desktop-development), controlled experiments, rendering and player briefs, and an offline water comparison. No runtime, default, save or balance change and no new speed claim. Reproduced the tables and embedded water data, checked 108 interaction states with a document double and ran the 18 existing Python script tests. No local Rust toolchain or live desktop available for this review. Fresh runtime tests, overnight trials, real browser visual review and player testing remain open.
 
 **29 December 2026, vents are mild and rich, but small (VENT-1).** Their water has 15 °C, no rule makes gas harmful, and a tile offers two thirds of the food of a sunlit one. The region makes 7% of the food of the sea, and it is plankton again, so the same sieve wins. Plankton already uses 79% of the gas, so partners inside an animal would compete for it, and could feed tens of animals at most. A first guess, that heat keeps animals away, was wrong. **Next:** how full guts are, before a sieve gets a price. [Notes](docs/research/vent-life.md#could-animals-live-at-vents).
 
