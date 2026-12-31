@@ -92,6 +92,45 @@ class Validation(unittest.TestCase):
         self.assertFalse(food.screen({1: first, 2: second}, 2000, Counter({1: 1})))
         self.assertFalse(food.screen({1: first, 2: second}, 12000, children))
 
+    def test_diet_streak_requires_contiguous_full_blocks_and_breeding_children(self):
+        def run(hole):
+            records, history = [], []
+            for slot in range(5):
+                left = 3600 + slot * food.BLOCK
+                tick = left + (1 if slot == 4 else food.BLOCK)
+                amount = tick - left
+                history.append(dict(tick=tick, animal_ticks=amount * 2))
+                for root, sources in [(1, "5,0,0,0,0"), (2, "0,5,0,0,0")]:
+                    records.append(f"family,{tick},{root},1,{amount},1,2,2,0,5,0,{sources},0,0")
+                    paid = int(slot != hole or root == 1)
+                    records.append(f"life,{slot * 2 + root + 2},{root},{root},0,1,"
+                                   f"{left + 1},{tick},0,1,{paid},1,0,0")
+            self.path.write_text("\n".join(records))
+            return food.diets(self.path, CASE, dict(PLAN, span=4 * 1800 + 1), history)[1]
+
+        hits = run(None)
+        self.assertEqual([h["consecutive_full_blocks"] for h in hits], [1, 2, 3, 4, 0])
+        self.assertEqual([h["review_final_two_hours"] for h in hits], [False] * 3 + [True, False])
+        self.assertFalse(any(h["review_final_two_hours"] for h in run(1)))
+
+    def test_zero_exposure_is_not_an_income(self):
+        first, last = windows()
+        last.update(animal_ticks=0, samples=0)
+        result = lab.summarize(CASE, [first, last], PLAN)
+        self.assertIsNone(result["food_less_work_s"])
+        self.assertIsNone(result["young_per_1000s"])
+
+    def test_cutoffs_and_relaxation(self):
+        summaries = []
+        for policy in lab.CUTOFFS:
+            case = lab.Case(61001, "own", "native", policy)
+            summaries.append(lab.summarize(case, windows(case), PLAN))
+        self.assertEqual(len(list(lab.contrasts(summaries))), 3)
+        drift = lab.Case(61001, "drift", "native", "animal")
+        first, last = windows(drift)
+        with self.assertRaisesRegex(ValueError, "relaxed motor"):
+            lab.check_window(last, drift, 3600, 7200, first)
+
     def test_impossible_counts(self):
         first, end = windows()
         for change in [dict(born=3), dict(positive=700), dict(samples=0), dict(marked=6),

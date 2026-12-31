@@ -104,12 +104,13 @@ def check_window(row, case, warm, end, prev=None):
         require(row["marked"] == row["animals"], "lost paid ancestry")
     if row["tick"] == warm:
         require(row["marked"] == row["animals"], "incomplete resident census")
-    require(row["residual"] <= 1e-7 and row["stock"] >= 0, "failed mass balance")
+    require(0 <= row["residual"] <= 1e-7 and row["stock"] >= 0, "failed mass balance")
     require(max(row["empty"], row["capped"]) <= step, "bad occupancy duration")
     require(row["samples"] == (0 if case.arm == "bare" else row["animal_ticks"]),
             "mismatched live exposure")
     require(row["positive"] <= row["attempts"] <= row["samples"]
             and row["at_limit"] <= row["attempts_here"] <= row["exposed"] <= row["samples"]
+            and row["missed"] <= row["attempts"] and row["low"] <= row["samples"]
             and row["attempts_here"] <= row["attempts"] and row["cross_tile"] <= row["samples"],
             "invalid feeding sequence")
     require(row["full_offer"] >= row["pump_offer"] >= 0, "bad encounter estimate")
@@ -117,6 +118,8 @@ def check_window(row, case, warm, end, prev=None):
             "wrong redistribution state")
     if case.arm == "no_ram" and last >= warm:
         require(row["full_offer"] == row["pump_offer"], "velocity still used by feeding")
+    if case.arm == "drift" and last >= warm:
+        require(row["muscles"] == 0, "relaxed motor still consuming energy")
 
 
 def read_log(path, case, plan):
@@ -253,8 +256,8 @@ def contrasts(summaries):
             alternatives.extend(Case(case.seed, a, case.layout, case.cutoff) for a in ("no_ram", "drift"))
         if case.layout == "patch":
             alternatives.extend(Case(case.seed, case.arm, a, case.cutoff) for a in ("scatter", "pulse"))
-        if case.cutoff == "open":
-            alternatives.append(Case(case.seed, case.arm, case.layout, "animal"))
+        for cutoff in CUTOFFS[CUTOFFS.index(case.cutoff) + 1:]:
+            alternatives.append(Case(case.seed, case.arm, case.layout, cutoff))
         for other in alternatives:
             if other not in by_case:
                 continue
@@ -309,7 +312,8 @@ def report(folder, plan):
         "",
         "Food measures reserve gains during foraging. The margin subtracts muscle work. "
         "It excludes attack income, upkeep and other costs. Young counts paid births per "
-        "1,000 living animal-seconds. Empty exposure gives an unmeasured rate.",
+        "1,000 living animal-seconds. New breeders count marked descendants born after the "
+        "cutoff who have paid for their first child. Empty exposure gives an unmeasured rate.",
         "",
         "| Seed | Arm | Water | Founding | Start → end | New origins | Paid young | "
         "New breeders | Food/s | Work/s | Margin/s | Young rate |",
@@ -327,6 +331,8 @@ def report(folder, plan):
     if plan["lives"]:
         leads = sum(int(x["review_final_two_hours"]) for x in hits)
         lines.extend(["", "## Family diets", "",
+                      ("This run is too short for three full 30-minute blocks. " if
+                       plan["span"] * HZ < 3 * food.BLOCK else "") +
                       f"{len(groups)} root-block records, {len(hits)} candidate pairs including "
                       f"partial blocks, {leads} repeated screens in the last two hours. "
                       "These use absorbed income before storage limits and family roots. "
@@ -401,17 +407,37 @@ def digest(path):
     return value.hexdigest()
 
 
+def edits():
+    """Fingerprint tracked edits and untracked model files without staging anything."""
+    scope = ("Cargo.toml", "Cargo.lock", "src", "assets", "experiments/ocean",
+             "scripts/forage_lab*.py")
+    changed = subprocess.check_output(["git", "diff", "--binary", "HEAD", "--", *scope], cwd=ROOT)
+    extra = subprocess.check_output(
+        ["git", "ls-files", "--others", "--exclude-standard", "-z", "--", *scope], cwd=ROOT)
+    if not (changed or extra):
+        return None
+    value = hashlib.sha256(changed)
+    for name in sorted(extra.split(b"\0")):
+        if name:
+            value.update(name + b"\0" + digest(ROOT / os.fsdecode(name)).encode())
+    return value.hexdigest()
+
+
 def prepare(args):
     cases = list(itertools.product(seeds(args.seeds), split_choices(args.arms, ARMS),
                                    split_choices(args.layouts, LAYOUTS),
                                    split_choices(args.cutoffs, CUTOFFS)))
     require(min(args.warm, args.span, args.jobs, args.threads) > 0, "positive settings required")
     require((args.warm + args.span) * HZ < 2 ** 64, "trial too long")
-    require(not command("git", "status", "--porcelain", "--", "Cargo.toml", "Cargo.lock",
-                        "src", "assets", "experiments/ocean", "scripts/forage_lab*.py"),
-            "commit or isolate changes to the model and runner before recording a cohort")
+    revision = command("git", "rev-parse", "HEAD")
+    dirty = edits()
+    if dirty:
+        print("Development build with local edits. Keep the source alongside this run.", file=sys.stderr)
     exe = compile_test(args.profile)
-    plan = dict(version=1, commit=command("git", "rev-parse", "HEAD"), binary_sha256=digest(exe),
+    require((revision, dirty) == (command("git", "rev-parse", "HEAD"), edits()),
+            "source changed during compilation, retry with a stable checkout")
+    plan = dict(version=2, commit=revision, edits_sha256=dirty, binary_sha256=digest(exe),
+                machine=platform.machine(), logical_cpus=os.cpu_count(), python=platform.python_version(),
                 profile=args.profile, platform=platform.platform(), rustc=command("rustc", "-Vv"),
                 hz=HZ, warm=args.warm, span=args.span, shape=args.shape, flags=FLAGS,
                 lives=args.lives, threads=args.threads, jobs=args.jobs,
