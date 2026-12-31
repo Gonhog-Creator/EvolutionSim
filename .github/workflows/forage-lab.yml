@@ -29,15 +29,22 @@ jobs:
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
             libx11-dev libxcursor-dev libxi-dev libxrandr-dev pkg-config
       - uses: Swatinem/rust-cache@v2
-      - name: Build the headless desktop tests
-        run: cargo test --locked --lib --all-features --no-run
-      - name: Baseline with the original desktop observer
+      - name: Check the observer and report canonical formatting
+        run: |
+          rustfmt --edition 2024 src/forage_trial.rs
+          echo FORMAT_BEGIN
+          cat src/forage_trial.rs
+          echo FORMAT_END
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Run the controlled desktop pilot
         run: |
           set -eo pipefail
           export FIRST_SEA=1 JOINTED=1 ENERGY=1 WARMTH=1 CURRENTS=1 TIDES=1
           export MICROBES=1 COLONIES=1 ENGULF=1 PLANKTON=1 MINERALS=1
-          export ROOTS=1 CLING=1 DISSOLVED=0 SEED=61001 MINUTES=4
-          cargo test --locked --lib --all-features life_trial::life_trial -- \
-            --exact --ignored --nocapture > "$RUNNER_TEMP/baseline.txt"
-          grep -E '^(minute,|strain,|meets,|balance,|flow,61001,Animal,)' "$RUNNER_TEMP/baseline.txt"
-          grep -q '^minute,61001,4,' "$RUNNER_TEMP/baseline.txt"
+          export ROOTS=1 CLING=1 DISSOLVED=0 LAB_SEED=61001 LAB_WARM=60 LAB_SPAN=60 LAB_LIVES=0
+          cargo test --locked --all-features --lib forage_trial::parcel_
+          for experiment in 'bare native open' 'own native open' 'no_ram native open' 'drift native open' 'own patch animal' 'own scatter animal' 'own pulse both'; do
+            read -r LAB_ARM LAB_LAYOUT LAB_CUTOFF <<< "$experiment"
+            export LAB_ARM LAB_LAYOUT LAB_CUTOFF
+            cargo test --locked --all-features --lib forage_trial::measure -- --exact --ignored --nocapture
+          done
