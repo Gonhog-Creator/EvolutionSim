@@ -14,9 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        first: [61001, 61002, 61003]
+        first: [61010, 61011, 61012, 61013]
     runs-on: ubuntu-latest
-    timeout-minutes: 135
+    timeout-minutes: 80
     env:
       SEED: ${{ matrix.first }}
       RUSTFLAGS: "-D warnings"
@@ -41,24 +41,23 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Build first and test stock conservation
         run: cargo test --locked --lib --all-features forage_trial::parcel_
-      - name: Follow original families through 100 minutes of treatment
+      - name: Extend the water comparison to twenty minutes of treatment
         run: |
-          /usr/bin/time -v python3 scripts/forage_lab.py run --profile test --out target/founding \
-            --seeds "$SEED" --arms own --layouts native --cutoffs open,animal,both \
-            --warm 1200 --span 6000 --jobs 3 --threads 1 --lives
-      - name: Include the last record even from a failed run
+          python3 scripts/forage_lab.py run --profile test --out target/layouts --lives \
+            --warm 120 --span 1200 --cutoffs animal --seeds "$SEED" --arms own,drift \
+            --layouts patch,scatter,pulse --threads 1 --jobs 3
+      - name: Retain the last observations
         if: always()
         run: |
-          for f in target/founding/*.{log,partial}; do
+          for f in target/layouts/*.{log,partial}; do
             if [[ -f "$f" ]]; then
               echo "CASE $f"
-              grep -E '^(lab,|ocean,)' "$f" | tail -2
               tail -6 "$f"
             fi
           done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: founding-${{ matrix.first }}
-          path: target/founding
+          name: layouts-${{ matrix.first }}
+          path: target/layouts
           retention-days: 14
