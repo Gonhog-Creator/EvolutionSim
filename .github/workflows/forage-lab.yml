@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 jobs:
-  pilot:
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 80
     env:
@@ -29,22 +29,37 @@ jobs:
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
             libx11-dev libxcursor-dev libxi-dev libxrandr-dev pkg-config
       - uses: Swatinem/rust-cache@v2
-      - name: Check the observer and report canonical formatting
+      - name: Check the observer
         run: |
-          rustfmt --edition 2024 src/forage_trial.rs
+          cp src/forage_trial.rs "$RUNNER_TEMP/forage_trial.rs"
+          rustfmt --edition 2024 "$RUNNER_TEMP/forage_trial.rs"
           echo FORMAT_BEGIN
-          cat src/forage_trial.rs
+          cat "$RUNNER_TEMP/forage_trial.rs"
           echo FORMAT_END
           cargo clippy --locked --all-targets --all-features -- -D warnings
-      - name: Run the controlled desktop pilot
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Compile once and test parcel conservation
+        run: cargo test --locked --lib --all-features forage_trial::parcel_
+      - name: Check the driver and observer with matched seeds
         run: |
-          set -eo pipefail
-          export FIRST_SEA=1 JOINTED=1 ENERGY=1 WARMTH=1 CURRENTS=1 TIDES=1
-          export MICROBES=1 COLONIES=1 ENGULF=1 PLANKTON=1 MINERALS=1
-          export ROOTS=1 CLING=1 DISSOLVED=0 LAB_SEED=61001 LAB_WARM=60 LAB_SPAN=60 LAB_LIVES=0
-          cargo test --locked --all-features --lib forage_trial::parcel_
-          for experiment in 'bare native open' 'own native open' 'no_ram native open' 'drift native open' 'own patch animal' 'own scatter animal' 'own pulse both'; do
-            read -r LAB_ARM LAB_LAYOUT LAB_CUTOFF <<< "$experiment"
-            export LAB_ARM LAB_LAYOUT LAB_CUTOFF
-            cargo test --locked --all-features --lib forage_trial::measure -- --exact --ignored --nocapture
+          python3 scripts/forage_lab.py run --profile test --out target/control --lives --arms bare,own,no_ram,drift
+          python3 scripts/forage_lab.py run --profile test --out target/patches --lives --arms own --layouts patch,scatter,pulse --cutoffs animal
+          python3 scripts/forage_lab.py run --profile test --out target/cutoff --arms own --cutoffs both
+      - name: Inspect measured checkpoints and preserve failures
+        if: always()
+        run: |
+          for f in target/{control,patches,cutoff}/*.{log,partial}; do
+            if [[ -f "$f" ]]; then
+              echo "CASE $f"
+              grep -vE '^(family|life),' "$f" || true
+            fi
           done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-study
+          path: |
+            target/control
+            target/patches
+            target/cutoff
+          retention-days: 7
