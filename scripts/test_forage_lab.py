@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import forage_lab as lab
+import forage_lab_diets as food
 
 
 CASE = lab.Case(61001, "own", "native", "open")
@@ -67,8 +68,29 @@ class Validation(unittest.TestCase):
         self.assertRaises(ValueError, lab.read_log, self.path, CASE, dict(PLAN, lives=True))
         records = ["life,1,1,0,0,0,1,4800,0,1,1,4,1,2", "life,2,2,0,0,0,2,7200,1,1,0,0,0,0",
                    "life,3,1,1,0,1,4300,7200,1,1,0,4,0,2"]
-        self.path.write_text(log_text().replace("done,", "\n".join(records) + "\ndone,"))
-        lab.read_log(self.path, CASE, dict(PLAN, lives=True))
+        data = log_text().replace("done,", "\n".join(records) + "\ndone,")
+        for t, observed, births, attempts in [(3600, 3600, 0, 0), (7200, 7200, 1, 600)]:
+            family = f"family,{t},1,2,{observed},{births},{attempts},0,0,12,0,9,3,0,0,0,0,0"
+            at = data.rindex("lab,", 0, data.index(f"tick={t},"))
+            data = data[:at] + family + "\n" + data[at:]
+        self.path.write_text(data)
+        rows, _ = lab.read_log(self.path, CASE, dict(PLAN, lives=True))
+        groups, pairs = food.diets(self.path, CASE, PLAN, rows)
+        self.assertFalse(pairs)
+        self.assertEqual(groups[0]["plankton"], 0.75)
+        self.assertFalse(groups[0]["full"])
+        self.path.write_text(data.replace("family,7200", "family,7201"))
+        self.assertRaises(ValueError, lab.read_log, self.path, CASE, dict(PLAN, lives=True))
+
+    def test_same_diet_and_childless_branches_fail(self):
+        from collections import Counter
+        first = Counter(exposure=1000, plankton=5, cells=1)
+        second = Counter(exposure=1000, plants=4, cells=1)
+        children = Counter({1: 1, 2: 1})
+        self.assertEqual(len(food.screen({1: first, 2: second}, 2000, children)), 1)
+        self.assertFalse(food.screen({1: first, 2: first}, 2000, children))
+        self.assertFalse(food.screen({1: first, 2: second}, 2000, Counter({1: 1})))
+        self.assertFalse(food.screen({1: first, 2: second}, 12000, children))
 
     def test_impossible_counts(self):
         first, end = windows()

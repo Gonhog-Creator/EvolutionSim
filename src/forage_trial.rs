@@ -121,7 +121,11 @@ fn before_meal(
     time: Res<Time>,
     settings: Res<Settings>,
     grid: Res<WorldGrid>,
-    (mut probe, mut audit, analytics): (ResMut<Probe>, ResMut<sim::FamilyAudit>, Res<AnalyticsData>),
+    (mut probe, mut audit, analytics): (
+        ResMut<Probe>,
+        ResMut<sim::FamilyAudit>,
+        Res<AnalyticsData>,
+    ),
     mut animals: Query<
         (
             &Lineage,
@@ -507,7 +511,8 @@ impl Census {
         for life in self.live.values() {
             *roots.entry(life.line.root).or_insert(0_u64) += 1;
         }
-        let (mut energy_reject, mut space_reject, mut missed, mut low) = (0_u64, 0_u64, 0_u64, 0_u64);
+        let (mut energy_reject, mut space_reject, mut missed, mut low) =
+            (0_u64, 0_u64, 0_u64, 0_u64);
         if let Some(audit) = world.get_resource::<sim::FamilyAudit>() {
             let mut observed = 0_u64;
             for (id, a) in &audit.families {
@@ -520,10 +525,20 @@ impl Census {
                     let count = roots.get(id).copied().unwrap_or(0);
                     println!(
                         "family,{tick},{id},{count},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
-                        a.observed_ticks, a.births, a.attempts, a.edible_encounters,
-                        a.missed_attempts, a.energy_credited, a.energy_overflow, a.food_tile,
-                        a.food_microbe, a.food_plant, a.food_meat, p.hunts[id].1,
-                        a.rejected_energy, a.rejected_crowded
+                        a.observed_ticks,
+                        a.births,
+                        a.attempts,
+                        a.edible_encounters,
+                        a.missed_attempts,
+                        a.energy_credited,
+                        a.energy_overflow,
+                        a.food_tile,
+                        a.food_microbe,
+                        a.food_plant,
+                        a.food_meat,
+                        p.hunts[id].1,
+                        a.rejected_energy,
+                        a.rejected_crowded
                     );
                 }
             }
@@ -606,6 +621,10 @@ impl Census {
 #[test]
 #[ignore = "headless paired foraging experiment, run via scripts/forage_lab.py"]
 fn measure() {
+    if std::env::var_os("LAB_SEED").is_none() {
+        eprintln!("Use scripts/forage_lab.py to set the experiment parameters.");
+        return;
+    }
     let start = Instant::now();
     let run = Run::read();
     let mut app = crate::testing::generated_ocean(run.seed);
@@ -640,7 +659,9 @@ fn measure() {
                     .before(sim::movement_system),
                 relax.after(sim::movement_system).before(swim_system),
                 after_swim.after(swim_system).before(sim::metabolism_system),
-                after_hunt.after(crate::hunting::hunting_system).before(sim::reproduction_system),
+                after_hunt
+                    .after(crate::hunting::hunting_system)
+                    .before(sim::reproduction_system),
             )
                 .in_set(OceanPhase::Animals),
         );

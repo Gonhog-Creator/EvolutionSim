@@ -23,6 +23,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from statistics import median
 
+import forage_lab_diets as food
+
 ROOT = Path(__file__).resolve().parents[1]
 TEST = "forage_trial::measure"
 HZ = 60
@@ -121,7 +123,8 @@ def read_log(path, case, plan):
     warm = plan["warm"] * HZ
     end = warm + plan["span"] * HZ
     rows, ocean, done = [], None, None
-    lives = survivors = 0
+    lives = survivors = paid = children = 0
+    family = {}
     with path.open(encoding="utf8", errors="replace") as stream:
         for line in stream:
             if line.startswith("ocean,"):
@@ -132,20 +135,46 @@ def read_log(path, case, plan):
                 require(ocean is not None and done is None, "misplaced window")
                 row = parse_window(line)
                 check_window(row, case, warm, end, rows[-1] if rows else None)
+                if plan["lives"] and case.arm != "bare":
+                    require(all(k[0] == row["tick"] for k in family), "wrong family timestamp")
+                    for measure, key in [("exposure", "samples"), ("attempts", "attempts"),
+                                         ("misses", "missed"), ("births", "born")]:
+                        require(sum(f[measure] for f in family.values()) == row[key],
+                                f"family {measure} mismatch")
+                    family.clear()
                 rows.append(row)
+            elif line.startswith("family,"):
+                require(plan["lives"] and case.arm != "bare" and done is None, "unexpected families")
+                f = food.family_row(line)
+                key = f["tick"], f["root"]
+                require(key not in family, "duplicate family window")
+                family[key] = f
             elif line.startswith("life,"):
                 data = line.strip().split(",")[1:]
-                require(len(data) == len(LIFE) and data[7] in ("0", "1") and
+                require(plan["lives"] and done is None and len(data) == len(LIFE)
+                        and data[7] in ("0", "1") and data[8] in ("0", "1") and
                         all(math.isfinite(float(x)) for x in data), "invalid life record")
+                actor, root, parent, mate, generation, born, seen, alive, marked, young = map(int, data[:10])
+                require(min(actor, root, born) > 0 and min(parent, mate, generation, young) >= 0
+                        and born <= seen <= end and alive == int(seen == end), "invalid life span")
+                if born <= warm:
+                    require(marked == int(seen >= warm), "wrong resident status")
+                elif case.cutoff != "open":
+                    require(parent and marked, "missing resident parent")
+                paid += int(bool(parent))
+                children += young
                 lives += 1
-                survivors += int(data[7])
+                survivors += alive
             elif line.startswith("done,"):
                 require(done is None, "duplicate completion")
                 done = list(map(int, line.strip().split(",")[1:]))
+    require(not family, "orphan family rows")
     require(rows and rows[-1]["tick"] == end and done and len(done) == 2 and done[0] == end,
             "incomplete trial or Rust filter matched zero tests")
     expected = (rows[-1]["total_births"], rows[-1]["animals"]) if plan["lives"] else (0, 0)
     require((lives, survivors) == expected, "missing lifetime rows")
+    if plan["lives"]:
+        require(paid == children == sum(r["born"] for r in rows), "parent and child totals disagree")
     return rows, dict(width=ocean[0], height=ocean[1], setup_us=ocean[2], process_us=done[1])
 
 
@@ -262,6 +291,15 @@ def report(folder, plan):
     write_csv(folder / "windows.csv", (row for rows, _ in results.values() for row in rows))
     write_csv(folder / "endpoints.csv", summary)
     write_csv(folder / "paired.csv", pairs)
+    if plan["lives"]:
+        groups, hits = [], []
+        for case, (rows, _) in results.items():
+            if case.arm != "bare":
+                group, pairs_found = food.diets(folder / (case.key() + ".log"), case, plan, rows)
+                groups.extend(group)
+                hits.extend(pairs_found)
+        write_csv(folder / "families.csv", groups)
+        write_csv(folder / "diet_leads.csv", hits)
     complete = len(results) == len(plan["cases"])
     heading = "Complete" if complete else "INCOMPLETE"
     lines = [
@@ -286,6 +324,13 @@ def report(folder, plan):
         lines.append(f"| {r['seed']} | {r['arm']} | {r['layout']} | {r['cutoff']} | "
                      f"{r['start']} → {r['end']} | {r['new_origins']} | {r['births']} | "
                      f"{r['breeders']} | " + " | ".join(rates) + " |")
+    if plan["lives"]:
+        leads = sum(int(x["review_final_two_hours"]) for x in hits)
+        lines.extend(["", "## Family diets", "",
+                      f"{len(groups)} root-block records, {len(hits)} candidate pairs including "
+                      f"partial blocks, {leads} repeated screens in the last two hours. "
+                      "These use absorbed income before storage limits and family roots. "
+                      "Inspect overflow, opportunities and within-family differences before interpretation."])
     if complete and pairs:
         lines.extend(["", "## Within-seed differences", "",
                       "First minus second. Each seed has one vote. Positive counts exclude ties. "
@@ -363,7 +408,7 @@ def prepare(args):
     require(min(args.warm, args.span, args.jobs, args.threads) > 0, "positive settings required")
     require((args.warm + args.span) * HZ < 2 ** 64, "trial too long")
     require(not command("git", "status", "--porcelain", "--", "Cargo.toml", "Cargo.lock",
-                        "src", "assets", "experiments/ocean", "scripts/forage_lab.py"),
+                        "src", "assets", "experiments/ocean", "scripts/forage_lab*.py"),
             "commit or isolate changes to the model and runner before recording a cohort")
     exe = compile_test(args.profile)
     plan = dict(version=1, commit=command("git", "rev-parse", "HEAD"), binary_sha256=digest(exe),

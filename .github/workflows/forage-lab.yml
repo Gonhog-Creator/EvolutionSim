@@ -11,9 +11,14 @@ permissions:
   contents: read
 jobs:
   check:
+    strategy:
+      fail-fast: false
+      matrix:
+        first: [61002, 61003, 61004, 61005]
     runs-on: ubuntu-latest
     timeout-minutes: 80
     env:
+      SEED: ${{ matrix.first }}
       RUSTFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@v4
@@ -29,37 +34,43 @@ jobs:
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
             libx11-dev libxcursor-dev libxi-dev libxrandr-dev pkg-config
       - uses: Swatinem/rust-cache@v2
-      - name: Check the observer
+      - name: Check the observer and runner
         run: |
-          cp src/forage_trial.rs "$RUNNER_TEMP/forage_trial.rs"
-          rustfmt --edition 2024 "$RUNNER_TEMP/forage_trial.rs"
-          echo FORMAT_BEGIN
-          cat "$RUNNER_TEMP/forage_trial.rs"
-          echo FORMAT_END
+          cargo fmt --all -- --check
           cargo clippy --locked --all-targets --all-features -- -D warnings
           python3 -m unittest discover -s scripts -p 'test_*.py'
-      - name: Compile once and test parcel conservation
+      - name: Build first and test stock conservation
         run: cargo test --locked --lib --all-features forage_trial::parcel_
-      - name: Check the driver and observer with matched seeds
+      - name: Matched swimming comparisons
         run: |
-          python3 scripts/forage_lab.py run --profile test --out target/control --lives --arms bare,own,no_ram,drift
-          python3 scripts/forage_lab.py run --profile test --out target/patches --lives --arms own --layouts patch,scatter,pulse --cutoffs animal
-          python3 scripts/forage_lab.py run --profile test --out target/cutoff --arms own --cutoffs both
-      - name: Inspect measured checkpoints and preserve failures
+          python3 scripts/forage_lab.py run --profile test --out target/native --lives \
+            --warm 120 --span 120 --cutoffs animal --seeds "$SEED,$((SEED+4))"
+      - name: Matched water comparisons
+        if: success() || failure()
+        run: |
+          python3 scripts/forage_lab.py run --profile test --out target/water --lives \
+            --warm 120 --span 120 --cutoffs animal --seeds "$SEED" --arms own,drift --layouts patch,scatter,pulse
+      - name: Preserve measurement records
         if: always()
         run: |
-          for f in target/{control,patches,cutoff}/*.{log,partial}; do
+          for f in target/{native,water}/{manifest.json,*.log,*.partial}; do
             if [[ -f "$f" ]]; then
               echo "CASE $f"
               grep -vE '^(family|life),' "$f" || true
+              echo "ENDCASE"
             fi
           done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: desktop-study
+          name: study-${{ matrix.first }}
           path: |
-            target/control
-            target/patches
-            target/cutoff
-          retention-days: 7
+            target/native
+            target/water
+          retention-days: 14
+      - name: Run short desktop soaks
+        if: matrix.first == 61002
+        run: |
+          DETERMINISTIC_SOAK_MINUTES=3 cargo test --locked --lib --all-features deterministic_long_soak_regression -- --ignored --nocapture
+          ECOSYSTEM_STRESS_MINUTES=3 cargo test --locked --lib --all-features ecosystem_herbivore_bootstrap_stresstest -- --ignored --nocapture
+          bash scripts/check_ocean.sh
