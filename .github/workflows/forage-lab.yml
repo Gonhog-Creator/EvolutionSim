@@ -1,0 +1,43 @@
+name: Desktop foraging lab
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/foraging-lab]
+    paths:
+      - '.github/workflows/forage-lab.yml'
+      - 'src/forage_trial.rs'
+      - 'scripts/forage_lab.py'
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install Bevy system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the headless desktop tests
+        run: cargo test --locked --lib --all-features --no-run
+      - name: Baseline with the original desktop observer
+        run: |
+          set -eo pipefail
+          export FIRST_SEA=1 JOINTED=1 ENERGY=1 WARMTH=1 CURRENTS=1 TIDES=1
+          export MICROBES=1 COLONIES=1 ENGULF=1 PLANKTON=1 MINERALS=1
+          export ROOTS=1 CLING=1 DISSOLVED=0 SEED=61001 MINUTES=4
+          cargo test --locked --lib --all-features life_trial::life_trial -- \
+            --exact --ignored --nocapture > "$RUNNER_TEMP/baseline.txt"
+          grep -E '^(minute,|strain,|meets,|balance,|flow,61001,Animal,)' "$RUNNER_TEMP/baseline.txt"
+          grep -q '^minute,61001,4,' "$RUNNER_TEMP/baseline.txt"
