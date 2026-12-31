@@ -1,0 +1,86 @@
+name: Desktop foraging lab
+on:
+  workflow_dispatch:
+    inputs:
+      study:
+        type: choice
+        description: Desktop experiment
+        default: smoke
+        options:
+          - smoke
+          - swimming
+          - water-repeat
+          - founding
+          - eight-model-hours
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 210
+    env:
+      STUDY: ${{ inputs.study }}
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install Bevy system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+      - name: Check source and offline analysis
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+          python3 experiments/forage/analyze.py --check
+      - name: Build once and test parcel conservation
+        run: cargo test --locked --lib --all-features forage_trial::parcel_
+      - name: Run desktop trials
+        run: |
+          set -euo pipefail
+          run_trial() {
+            python3 scripts/forage_lab.py run --profile test --lives --out "target/study/$1" "${@:2}"
+          }
+          case "$STUDY" in
+            smoke)
+              run_trial controls --arms bare,own,no_ram,drift
+              run_trial layouts --arms own --layouts patch,scatter,pulse --cutoffs animal
+              run_trial combined --arms own --cutoffs both
+              ;;
+            swimming)
+              run_trial native --warm 120 --span 120 --cutoffs animal --seeds 61002:61009
+              run_trial water --warm 120 --span 120 --cutoffs animal --seeds 61002:61005 \
+                --arms own,drift --layouts patch,scatter,pulse
+              python3 experiments/forage/collect.py short target/study --out target/study/tables
+              ;;
+            water-repeat)
+              run_trial layouts --warm 120 --span 1200 --cutoffs animal --seeds 61010:61013 \
+                --arms own,drift --layouts patch,scatter,pulse --threads 1 --jobs 3
+              python3 experiments/forage/collect.py repeat target/study --out target/study/tables
+              ;;
+            founding)
+              run_trial founding --warm 1200 --span 6000 --seeds 61001:61003 --arms own \
+                --cutoffs open,animal,both --jobs 3 --threads 1
+              python3 experiments/forage/collect.py long target/study --out target/study/tables
+              ;;
+            eight-model-hours)
+              run_trial pilot-night --warm 1200 --span 27600 --seeds 61001 --arms own \
+                --cutoffs open,animal --jobs 2 --threads 1
+              ;;
+            *) exit 2 ;;
+          esac
+      - name: Keep manifests, completed and partial trials
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-study
+          path: target/study
+          retention-days: 14

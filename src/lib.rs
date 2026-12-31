@@ -20,6 +20,8 @@ pub mod currents;
 pub mod discoveries;
 pub mod falls;
 pub mod first_sea;
+#[cfg(test)]
+mod forage_trial;
 pub mod genome;
 pub(crate) mod heat;
 pub mod hunting;
