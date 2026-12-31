@@ -47,6 +47,10 @@ This is a smoke pair on an already explored seed. Inspect the header, actual fla
 
 ## RUN-1 · A bounded desktop runner
 
+**Available for desktop experiments, 31 December.** Use [the foraging lab](../../experiments/forage/README.md) and [its original measurements](../../experiments/forage/results.md) for fixed-tick comparisons. It reuses the desktop schedule, checks the existing ledger every tick, keeps the living census, streams completed lives and tracks both parents. Compare open founding, closed animal founding and the combined cutoff separately. Reuse the runner for stage B. [The two-hour pilot](../../experiments/forage/founding.md) covers three of the proposed development seeds. Keep the confirmation seeds untouched.
+
+**Still open.** The observer samples phase boundaries. It cannot yet recover individual cause codes, every rejected mutation, all body and brain sources, a complete world hash or a restorable checkpoint. Its active maps are bounded by current lives and the current window. The engine and offline reports have their own memory costs. Compare the interactive reference, measure memory and saves over time, and verify continuation before treating the overnight gates as passed.
+
 Do not scale the current diagnostic to 8.64 million ticks unchanged. [life_trial](../../src/life_trial.rs) stores every life, clones genomes and marks **all historical entries** dead before marking living ones each tick. Its timer encloses `app.update()` and excludes much of that observer work. This can make the observer progressively slower while its printed time still looks healthy.
 
 1. Use the real desktop fixed schedule, preset builder, startup settling and commands, retaining the same update order. Compare against an interactive reference before using a headless app. Bind each flag explicitly. The reference medium sea is 160 × 120. Store actual values after creation. Keep analysis code independent of the simulation random stream.

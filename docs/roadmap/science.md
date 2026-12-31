@@ -59,6 +59,10 @@ Use one unit throughout, restrict exchange to the surface and count transport $T
 
 ## FEED-1 · Find the first unpaid step
 
+**First intervention results, 31 December.** [Matched native oceans](../../experiments/forage/measurements.md#swimming-in-native-water) give swimmers more ordinary food per living second on 8/8 development seeds. Extra muscle work consumes the advantage twice. The 6/8 positive margins fall below the 7/8 design threshold. Movement can pay. Attribution to active search remains open. The [observer and controls](../../experiments/forage/README.md) already separate reserve credit, muscle cost, velocity in filtration, actual mouth stock, body stock, attempts, family income and reproductive outcomes. See [the longer resource test](../../experiments/forage/results.md) before changing the feeding rule.
+
+**Next measurement.** Resolve the actual food transaction for one chosen animal. Keep mouth and body tile separate. Trace sensed plankton, nearby cell contacts, eat effort, competing consumers, effective ceiling, source lost, reserve credited and overflow. Record the first reason an eligible encounter produced no reserve gain. Compare free swimming with a matched-cost, direction-scrambled controller and an unchanged pump. Preserve the existing drift comparison. Make the selected transaction available to PLAY-12, including cases with no eligible food or no decision to bite.
+
 **Start with observation only.** The rough question “are guts full?” conflates four different states. There is a rate ceiling called `sip`, an energy reserve and a capacity clamp. There need not be a persistent stomach full of prey. Label each quantity by what it measures.
 
 Capture counters at the existing decision sites in [forage_system](../../src/sim.rs), [sensors](../../src/creature_ai.rs), [hunting](../../src/hunting.rs), [carcass](../../src/carcass.rs) and [budget](../../src/budget.rs). Attach a read-only summary to the selected individual and aggregate other animals by time window, size, habitat and branch. Use actual IDs and ticks. No extra random draw, extra spatial sweep or per-tick event file.

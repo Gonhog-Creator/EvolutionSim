@@ -87,6 +87,10 @@ The last story takes inspiration from [NOAA's whale falls](https://oceanservice.
 
 ## The morning report
 
+**Try the recorded version first.** Open [the field notes](../../experiments/forage/watch.html) locally. At minute 20, pick the largest family and predict whether it will still lead at minute 120. Move the slider. Check how much of its income came from cells and how much came from living plankton. Switch the founding policy while holding the seed fixed. The graph separates animals in the original paying lines from later lines. All values come from the [desktop experiment](../../experiments/forage/results.md). This is a design reference for the game. A live player sees one realized world. Only offer the controls that change history when actual comparison branches exist.
+
+For the in-game view, let the player pin the starting family and keep following that same ID through turnover, including extinction. An outline around the mouth and a mark on the tile sampled by the body can explain a missed meal. The two were in different tiles for a median 36.4% of animal time across eight short native swims. Different tiles alone cannot establish why a bite failed. The readout needs the transaction, or it should say that the cause was unobserved.
+
 [Recap](../../src/ui/recap.rs) already marks a quiet session after 10 seconds, considers a return after 120 seconds of inactivity and asks for at least one model day to have passed. Keep this useful short path. Add an explicit **Leave running** action with a verified checkpoint, chosen question and family, free space estimate, achieved speed and current save status. Explain that sleeping the computer can stop progress. A separate **Close and save** action never promises offline simulation.
 
 **On return, answer three questions on one screen.**
