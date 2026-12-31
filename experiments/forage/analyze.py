@@ -74,7 +74,7 @@ def meals(lookup):
     payload = defaultdict(lambda: defaultdict(dict))
     for (seed, layout, arm), row in sorted(lookup.items()):
         payload[layout][seed][arm] = [
-            row[k] for k in ("food_kept_s", "muscle_s", MARGIN, "births")]
+            row[k] for k in ("food_kept_s", "muscle_s", MARGIN, "births", "end", "empty_s")]
     return payload
 
 
