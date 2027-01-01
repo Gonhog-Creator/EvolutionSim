@@ -17,7 +17,12 @@ struct Donor {
 
 pub(super) fn record(world: &mut World, folder: &Path, tick: u64) {
     let mut q = world.query_filtered::<(
-        &Lineage, &CreatureGenome, &CreatureBrain, &Age, &Energy, &Position,
+        &Lineage,
+        &CreatureGenome,
+        &CreatureBrain,
+        &Age,
+        &Energy,
+        &Position,
     ), With<Creature>>();
     let mut donors = Vec::new();
     for (line, body, brain, age, energy, position) in q.iter(world) {
