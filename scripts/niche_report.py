@@ -52,7 +52,11 @@ def write(path, items):
         out = csv.DictWriter(f, items[0], lineterminator="\n")
         out.writeheader()
         for row in items:
-            out.writerow({k: f"{v:.10g}" if isinstance(v, float) else v for k, v in row.items()})
+            # Keep raw float precision in the population ledger for replay checks.
+            if "offered" in row:
+                out.writerow(row)
+            else:
+                out.writerow({k: f"{v:.10g}" if isinstance(v, float) else v for k, v in row.items()})
 
 
 def field(replay):
@@ -333,6 +337,43 @@ def intervention(raw, expected):
         yield row
 
 
+def follow_up(later, earlier):
+    """Stop on first loss. A zero loss tick means both still lived at the horizon."""
+    keys = ("seed", "rare", "second", "root")
+    prefix = {tuple(r[k] for k in keys): r for r in earlier if r["food"] == "mixed"}
+    series = defaultdict(dict)
+    for r in later:
+        key = tuple(r[k] for k in keys)
+        seed, rare, t, root = key
+        check(r["food"] == "mixed" and root in ROOTS and 0 < t <= 28800 and not t % 60,
+              ("follow-up outside design", key))
+        run = series[seed, rare]
+        check((t, root) not in run, ("duplicate", key))
+        if t <= 480:
+            check(r == prefix.get(key), ("changed baseline", key))
+        run[t, root] = r
+    check(series.keys() == set(product(SEEDS, ROOTS)), "missing follow-up")
+    for (seed, rare), run in sorted(series.items()):
+        end = max(t for t, _ in run)
+        check(end >= 480 and run.keys() == set(product(range(60, end+1, 60), ROOTS)),
+              "incomplete follow-up")
+        for t in range(60, end+1, 60):
+            a, b = [run[t, r] for r in ROOTS]
+            check(all(a[k] == b[k] for k in WINDOW), "divergent tank observations")
+            for r in ROOTS:
+                check_census(run[t, r], run.get((t-60, r)), delivery=4)
+            if 480 <= t < end:
+                check(a["alive"] and b["alive"], "continued after irreversible loss")
+        times = [(x["extinct_tick"], x["root"]) for x in (a, b) if x["extinct_tick"]]
+        check(times or end == 28800, "premature censoring")
+        tick = min((v for v, _ in times), default=0)
+        lost = [r for v, r in times if v == tick]
+        yield dict(seed=seed, rare=rare, census_s=end, first_loss_tick=tick,
+                   lost=lost[0] if len(lost) == 1 else (-1 if lost else 0),
+                   alive_19=a["alive"], alive_629=b["alive"], peak=a["peak"],
+                   residual=a["residual"])
+
+
 def analyze(replay, raw, dest):
     expected, histories = field(replay)
     data, individuals = meals(rows(raw/"acute.csv"), expected)
@@ -348,6 +389,12 @@ def analyze(replay, raw, dest):
         ("fast", fast, ("mixed",), 4)]
         for p in contests(sample, foods, delivery)]
     all_counts = populations + patterns + rich + varied + fast
+    later = list(rows(raw/"follow_19.csv")) + list(rows(raw/"follow_629.csv"))
+    losses = list(follow_up(later, rich))
+    print("Follow-up", len(losses), "runs,", sum(not r["first_loss_tick"] for r in losses),
+          "still together at the horizon")
+    write(dest/"duration.csv", losses)
+    write(dest/"follow.csv", [r for r in later if r["second"] > 480])
     changed = list(intervention(rows(raw/"intervention.csv"), expected))
     for name, items in (("intervention", changed), ("history", histories), ("rates", rates(histories)), ("meals", data), ("individuals", individuals),
                         ("gaps", gaps), ("census", populations), ("layouts", patterns), ("rich", rich),
@@ -364,7 +411,8 @@ def analyze(replay, raw, dest):
           sum(r["exhausted"] for r in data), "max residual", max(r["residual"] for r in data))
     print("Contests", len(paired)*2, "max population", max(r["peak"] for r in all_counts),
           "max residual", max(r["residual"] for r in all_counts))
-    for name in ("acute", "contests", "layouts", "rich", "rich_layouts", "fast", "intervention"):
+    for name in ("acute", "contests", "layouts", "rich", "rich_layouts", "fast", "intervention",
+                 "follow_19", "follow_629"):
         path = raw/(name+".csv")
         print(path.name, hashlib.sha256(path.read_bytes()).hexdigest())
 

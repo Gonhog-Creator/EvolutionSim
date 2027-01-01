@@ -84,6 +84,14 @@ class TestNicheReport(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(report.intervention(trials[:-1], expected))
 
+    def test_long_follow_up_preserves_every_original_draw(self):
+        rich = list(report.rows(report.BASE / "data" / "rich.csv"))
+        rich = [r for r in rich if r["food"] == "mixed"]
+        with self.assertRaisesRegex(ValueError, "premature censoring"):
+            list(report.follow_up(rich, rich))
+        with self.assertRaisesRegex(ValueError, "changed baseline"):
+            list(report.follow_up([rich[0] | {"alive": 0}]+rich[1:], rich))
+
     def test_frozen_sampling_frame(self):
         with (report.BASE / "reference.csv").open() as f:
             reference = list(csv.DictReader(f))

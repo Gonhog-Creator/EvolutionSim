@@ -1,0 +1,79 @@
+band,seed,food,rare_19,common_vs_19,result_19,rare_629,common_vs_629,result_629,both
+usual,61101,mixed,0,0,both lost,0,0,both lost,0
+usual,61101,cells,0,0,both lost,0,0,both lost,0
+usual,61101,plankton,0,0,both lost,0,0,both lost,0
+usual,61102,mixed,0,0,both lost,0,0,both lost,0
+usual,61102,cells,0,0,both lost,0,0,both lost,0
+usual,61102,plankton,0,0,both lost,0,0,both lost,0
+usual,61103,mixed,0,0,both lost,0,0,both lost,0
+usual,61103,cells,0,0,both lost,0,0,both lost,0
+usual,61103,plankton,0,0,both lost,0,0,both lost,0
+usual,61104,mixed,0,0,both lost,0,0,both lost,0
+usual,61104,cells,0,0,both lost,0,0,both lost,0
+usual,61104,plankton,0,0,both lost,0,0,both lost,0
+usual,61105,mixed,0,0,both lost,0,0,both lost,0
+usual,61105,cells,0,0,both lost,0,0,both lost,0
+usual,61105,plankton,0,0,both lost,0,0,both lost,0
+usual,61106,mixed,0,0,both lost,0,0,both lost,0
+usual,61106,cells,0,0,both lost,0,0,both lost,0
+usual,61106,plankton,0,0,both lost,0,0,both lost,0
+usual,61101,banks,0,0,both lost,0,0,both lost,0
+usual,61101,stripes,0,0,both lost,0,0,both lost,0
+usual,61101,alternating,0,0,both lost,0,0,both lost,0
+usual,61102,banks,0,0,both lost,0,0,both lost,0
+usual,61102,stripes,0,0,both lost,0,0,both lost,0
+usual,61102,alternating,0,0,both lost,0,0,both lost,0
+usual,61103,banks,0,0,both lost,0,0,both lost,0
+usual,61103,stripes,0,0,both lost,0,0,both lost,0
+usual,61103,alternating,0,0,both lost,0,0,both lost,0
+usual,61104,banks,0,0,both lost,0,0,both lost,0
+usual,61104,stripes,0,0,both lost,0,0,both lost,0
+usual,61104,alternating,0,0,both lost,0,0,both lost,0
+usual,61105,banks,0,0,both lost,0,0,both lost,0
+usual,61105,stripes,0,0,both lost,0,0,both lost,0
+usual,61105,alternating,0,0,both lost,0,0,both lost,0
+usual,61106,banks,0,0,both lost,0,0,both lost,0
+usual,61106,stripes,0,0,both lost,0,0,both lost,0
+usual,61106,alternating,0,0,both lost,0,0,both lost,0
+rich,61101,mixed,0,46,rare lost,32,10,recovered,0
+rich,61101,cells,0,0,both lost,0,3,rare lost,0
+rich,61101,plankton,0,2,rare lost,2,10,no recovery,0
+rich,61102,mixed,0,4,rare lost,0,73,rare lost,0
+rich,61102,cells,0,1,rare lost,0,45,rare lost,0
+rich,61102,plankton,0,8,rare lost,0,22,rare lost,0
+rich,61103,mixed,9,32,recovered,7,25,recovered,1
+rich,61103,cells,0,0,both lost,0,1,rare lost,0
+rich,61103,plankton,9,9,recovered,0,18,rare lost,0
+rich,61104,mixed,0,35,rare lost,34,3,recovered,0
+rich,61104,cells,0,0,both lost,0,2,rare lost,0
+rich,61104,plankton,0,16,rare lost,0,5,rare lost,0
+rich,61105,mixed,2,33,no recovery,0,45,rare lost,0
+rich,61105,cells,0,0,both lost,0,16,rare lost,0
+rich,61105,plankton,2,16,no recovery,0,10,rare lost,0
+rich,61106,mixed,0,44,rare lost,28,8,recovered,0
+rich,61106,cells,1,30,no recovery,0,3,rare lost,0
+rich,61106,plankton,0,12,rare lost,19,11,recovered,0
+rich,61101,banks,0,2,rare lost,0,6,rare lost,0
+rich,61101,stripes,0,10,rare lost,0,32,rare lost,0
+rich,61101,alternating,0,4,rare lost,2,22,no recovery,0
+rich,61102,banks,0,0,both lost,0,13,rare lost,0
+rich,61102,stripes,0,6,rare lost,0,16,rare lost,0
+rich,61102,alternating,0,0,both lost,0,17,rare lost,0
+rich,61103,banks,0,1,rare lost,0,4,rare lost,0
+rich,61103,stripes,23,0,common lost,0,3,rare lost,0
+rich,61103,alternating,17,0,common lost,0,21,rare lost,0
+rich,61104,banks,0,3,rare lost,5,2,recovered,0
+rich,61104,stripes,0,10,rare lost,0,2,rare lost,0
+rich,61104,alternating,0,2,rare lost,0,0,both lost,0
+rich,61105,banks,1,0,common lost,0,9,rare lost,0
+rich,61105,stripes,4,0,common lost,0,6,rare lost,0
+rich,61105,alternating,1,21,no recovery,0,2,rare lost,0
+rich,61106,banks,1,0,common lost,0,3,rare lost,0
+rich,61106,stripes,1,0,common lost,0,13,rare lost,0
+rich,61106,alternating,0,13,rare lost,0,9,rare lost,0
+fast,61101,mixed,0,0,both lost,0,1,rare lost,0
+fast,61102,mixed,0,0,both lost,0,1,rare lost,0
+fast,61103,mixed,0,0,both lost,0,0,both lost,0
+fast,61104,mixed,0,0,both lost,0,0,both lost,0
+fast,61105,mixed,0,0,both lost,0,1,rare lost,0
+fast,61106,mixed,0,0,both lost,0,0,both lost,0
