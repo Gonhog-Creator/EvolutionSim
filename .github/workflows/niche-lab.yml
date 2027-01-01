@@ -1,0 +1,60 @@
+name: Desktop niche tests
+on:
+  push:
+    branches: [codex/feeding-niches]
+    paths: ['.github/workflows/niche-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install Bevy system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+      - name: Compile and check capture
+        run: |
+          rustfmt --edition 2024 src/forage_trial/niches.rs
+          echo FORMAT_BEGIN
+          cat src/forage_trial/niches.rs
+          echo FORMAT_END
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo test --locked --lib --all-features forage_trial::parcel_
+      - name: Export inherited material from the original two-hour ocean
+        run: |
+          export LAB_ARCHIVE="$PWD/target/donors"
+          python3 scripts/forage_lab.py run --profile test --seeds 61002 --arms own --cutoffs animal --warm 1200 --span 6000 --threads 1 --lives --out target/replay
+          python3 - <<'PY'
+          import csv
+          with open("experiments/niches/reference.csv") as f:
+              ref = list(csv.DictReader(f))
+          with open("target/replay/windows.csv") as f:
+              run = list(csv.DictReader(f))
+          assert len(ref) == len(run) == 120
+          for before, after in zip(ref, run):
+              assert all(after[key] == value for key, value in before.items()), before
+          print("All 120 minute histories match the archived run.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: niche-donors
+          path: |
+            target/donors
+            target/replay
+          retention-days: 14
