@@ -32,3 +32,13 @@ An energetic crossover alone cannot show that rare groups recover in competition
 ## 4. Decide what to build
 
 If a reliable crossover disappears with equal opportunity, first ask where the animals encountered their food and whether one strategy was generally cheaper. If only the held test separates them, inspect controllers before changing the food rules. If only one group recovers across supplies, compare its birth threshold, age at first paid child, handling and movement costs. If neither reproduces, diagnose supply and initial conditions. Never give a bonus for family ID or a desired diet. Keep the observation UI at the weakest supported claim, from a recorded meal through a repeated advantage to recovery in competition.
+
+## Addendum · Keep the energy, move the food
+
+Added before seeing any chamber results, after reviewing the original within-minute field records. This exploratory extension leaves the decisions above intact. Three more conditions use identical draws, turnover, energy, starting mouths and scoring. Match the total delivery of each food over every pair of refills to the mixed condition. Every tile still receives 1.5 units at every refill.
+
+- **Banks.** Give cells to one side of the tank and plankton to the other. Split the center column equally.
+- **Stripes.** Alternate pure columns on each side and reverse their phase across the mixed central column. As in banks there are seven pure columns of each food.
+- **Alternating.** Fill the entire tank with one form and replace it with the other after 15 seconds. Repeat.
+
+Balance which side or pulse goes first by draw parity. Use the same ≥4/6 screen for a follow-up lead. Report how often the two groups persist even when they fail the stricter recovery test. A higher count here might reflect reduced chance of extinction, shared access, or asymmetric growth. Compare against steady mixed and pure stocks before proposing any new ecological rule.

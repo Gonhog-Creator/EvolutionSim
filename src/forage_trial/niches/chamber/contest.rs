@@ -14,7 +14,25 @@ struct Design {
     seed: u64,
     rare: u64,
     food: &'static str,
-    fraction: f32,
+}
+
+const LAYOUTS: [&str;3]=["banks","stripes","alternating"];
+
+impl Design {
+    fn supply(self,x:usize,pulse:u64)->[f32;2] {
+        let half=[SUPPLY/2.;2];
+        let side=match self.food {
+            "cells"=>return [SUPPLY,0.],
+            "plankton"=>return [0.,SUPPLY],
+            "mixed"=>return half,
+            "alternating"=>pulse.is_multiple_of(2),
+            "banks" | "stripes" if x==N/2=>return half,
+            "banks"=>x<N/2,
+            "stripes"=>x.is_multiple_of(2) == (x < N/2),
+            _=>unreachable!(),
+        };
+        if side==self.seed.is_multiple_of(2) {[SUPPLY,0.]}else{[0.,SUPPLY]}
+    }
 }
 
 // Start a fresh mutation window above every inherited identifier.
@@ -184,12 +202,7 @@ fn interval(w: &mut World, design: Design, tick: u64, b: &mut Boundaries) {
         for e in b.cells.drain(..) {
             w.despawn(e);
         }
-        b.cells = stock(
-            w,
-            N,
-            SUPPLY * design.fraction,
-            SUPPLY * (1. - design.fraction),
-        );
+        b.cells=by_column(w,N,|x|design.supply(x,(tick-1)/PULSE));
     }
     step(w, tick);
     let l = w.resource::<Ledger>();
@@ -288,14 +301,24 @@ fn contest(donors: &[Donor], design: Design, seconds: u64, out: &mut impl Write)
 #[test]
 #[ignore = "requires archived 61002 donors"]
 fn low_frequency() {
+    series("contests",["mixed","cells","plankton"]);
+}
+
+#[test]
+#[ignore="requires archived 61002 donors"]
+fn arrangements() {
+    series("layouts",LAYOUTS);
+}
+
+fn series(name:&str,foods:[&'static str;3]){
     let Some(dir) = std::env::var_os("NICHE_SOURCE") else {
         return;
     };
     let donors = read_donors(Path::new(&dir), 70);
-    let mut out = output("contests", HEADER);
+    let mut out = output(name, HEADER);
     let start = Instant::now();
     for seed in 61101..=61106 {
-        for (food, fraction) in [("mixed", 0.5), ("cells", 1.), ("plankton", 0.)] {
+        for food in foods {
             for rare in ROOTS {
                 contest(
                     &donors,
@@ -303,7 +326,6 @@ fn low_frequency() {
                         seed,
                         rare,
                         food,
-                        fraction,
                     },
                     480,
                     &mut out,
@@ -329,12 +351,30 @@ fn swaps_are_repeatable_and_replenishment_balances() {
             seed: 61101,
             rare,
             food: "mixed",
-            fraction: 0.5,
         };
         let mut a = Vec::new();
         let mut b = Vec::new();
         contest(&donors, design, 16, &mut a);
         contest(&donors, design, 16, &mut b);
         assert_eq!(a, b);
+    }
+}
+
+#[test]
+fn equal_energy_across_space_and_time() {
+    for seed in [61101,61102]{
+        for food in LAYOUTS {
+            let d=Design{seed,food,rare:19};
+            let mut total=[0.;2];
+            for pulse in 0..2{
+                for x in 0..N{
+                    let [a,b]=d.supply(x,pulse);
+                    assert_eq!(a+b,SUPPLY);
+                    total[0]+=a;
+                    total[1]+=b;
+                }
+            }
+            assert_eq!(total,[SUPPLY*N as f32;2]);
+        }
     }
 }

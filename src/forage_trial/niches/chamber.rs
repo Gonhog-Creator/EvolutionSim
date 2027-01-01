@@ -148,11 +148,16 @@ fn step(world: &mut World, tick: u64) {
 
 // Supply exactly the stated amounts to each tile, in stored energy units.
 fn stock(world: &mut World, width: usize, cells: f32, plankton: f32) -> Vec<Entity> {
-    let mut ids = Vec::new();
+    by_column(world,width,|_| [cells,plankton])
+}
+
+fn by_column(world:&mut World,width:usize,supply:impl Fn(usize)->[f32;2])->Vec<Entity>{
+    let mut ids=Vec::new();
     let start = (N - width) / 2;
     let center = (N / 2) as f32;
     for y in start..start + width {
         for x in start..start + width {
+            let [cells,plankton]=supply(x);
             if cells > 0. {
                 let pos = Vec2::new(x as f32 - center, center - y as f32) * 20.;
                 ids.push(
