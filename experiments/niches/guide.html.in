@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>A mouthful of water · EvolutionSim</title>
+<style>
+*{box-sizing:border-box}
+:root{--sea:#07171d;--ink:#f4f4e7;--muted:#a5bfc3;--veil:#153139;--line:#29474e;--a:#ffb476;--b:#71e0ce;--paper:#dbf5de}
+body{margin:0;background:radial-gradient(ellipse at 70% -45%,#17444b 0,transparent 70%),var(--sea);color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums;min-height:100vh}
+main{max-width:1170px;padding:30px 40px 28px;margin:auto}
+.brand,.eyebrow,.scale,.number,small,footer{font:600 11px/1.6 ui-monospace,monospace;letter-spacing:1.6px;text-transform:uppercase}
+.brand,.header,.spread,.legend,.choices,.scrub,.row,.read,.scale,.options,nav{display:flex;align-items:center;gap:12px}
+.brand{justify-content:space-between;color:var(--muted);border-bottom:1px solid var(--line);padding-bottom:17px}
+.mark{display:inline-flex;align-items:center;gap:10px;color:var(--b)}.mark svg{width:32px;height:23px}
+.header{margin:26px 0 25px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:18px}
+h1,h2,h3,p{margin:0}h1,h2,.big{font:400 clamp(36px,4.2vw,58px)/1.04 Georgia,serif;letter-spacing:-.045em}
+h2{font-size:clamp(29px,3vw,38px);letter-spacing:-.03em;max-width:22ch}h3{font-size:17px;line-height:1.32;font-weight:500}
+header p,.sub{margin-top:10px;color:var(--muted);font-size:15px;max-width:49ch}
+button,select{font:inherit;color:var(--ink);background:none;border:1px solid var(--line);border-radius:7px;cursor:pointer;padding:10px 14px;font-size:14px;line-height:1.3;min-height:42px}
+button:hover,select:hover{background:#21424b}
+:focus-visible{outline:3px solid var(--a);outline-offset:3px}
+button[aria-pressed=true]{color:#071d23;background:var(--paper);border-color:var(--paper);font-weight:600}
+nav{gap:2px;flex-wrap:wrap}
+nav button{border:none;color:var(--muted);padding:10px 12px;white-space:nowrap}
+nav button[aria-selected=true]{color:var(--ink);box-shadow:inset 0 -2px var(--b);border-radius:0}
+nav button span{color:var(--b);font:12px monospace;margin-right:5px}
+.layout{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(300px,1fr);border:1px solid var(--line);border-radius:16px;overflow:hidden;background:#0c222a}
+aside{padding:28px 26px;display:flex;flex-direction:column;gap:19px;justify-content:center;border-left:1px solid var(--line)}
+mark{color:var(--a);background:none}
+[hidden]{display:none!important}
+.eyebrow,small,.scale,footer{color:var(--muted)}
+.eyebrow{display:block;color:var(--b);margin-bottom:8px}
+.choices{gap:6px;flex-wrap:wrap}.choices button{flex:1;white-space:nowrap}
+.options{margin-top:5px;align-items:stretch;gap:6px}.options button{flex:1;white-space:nowrap}
+.tank{position:relative;display:grid;place-items:center;min-height:390px;flex:1;overflow:hidden;background:radial-gradient(ellipse at 52% 21%,#235663 0%,#103740 48%,#03181e)}
+.tank svg{height:100%;width:100%;position:absolute;inset:0;display:block}
+.pin{position:absolute;top:18px;left:20px;padding:4px 8px;border:1px solid #75b6bb61;background:#06212aca;border-radius:5px;font-size:12px}
+.pin b{font-weight:500}.pin i{display:inline-block;width:7px;height:7px;background:var(--a);margin:0 5px 1px 0;border-radius:50%}
+.stage{min-width:0;display:flex;flex-direction:column}
+.scrub{padding:14px 20px 12px;gap:15px;border-top:1px solid var(--line);background:#0c252c}
+.scrub button{padding:7px 14px;color:#09272a;background:var(--b);font-weight:600;min-width:82px}
+input{margin:0;accent-color:var(--b);min-width:10px;flex:1;cursor:pointer}
+output{font-size:14px;white-space:nowrap}.hint{color:var(--muted);font-size:13px;line-height:1.55}
+#clipHint{padding:0 20px 16px;background:#0c252c}
+.read,.scale,.row{justify-content:space-between}.read{align-items:baseline;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:11px}
+.big{font-size:39px}.row{font-size:14px;margin-top:6px}.row span:first-child{color:var(--muted)}
+.bars{position:relative;height:6px;border-radius:4px;background:#23434c;margin:7px 0 13px}
+.bars > i{position:absolute;height:6px;border-radius:4px;background:var(--a);min-width:1px}
+.bars:after{position:absolute;height:12px;top:-3px;width:1px;background:#ffffff75;content:"";left:50%}
+.note{border-left:2px solid var(--b);padding:1px 0 1px 13px;font-size:14px;line-height:1.55;color:#d1e6e7}
+.below{display:grid;grid-template-columns:1fr 1fr;gap:38px;padding:23px 4px}
+.below p{color:var(--muted);margin-top:6px;font-size:14px}.below strong{color:var(--ink)}
+footer{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line);padding:16px 0 6px;font-size:10px}
+a{color:var(--b);text-decoration-thickness:1px;text-underline-offset:3px}
+.charts{padding:26px 28px;display:flex;flex-direction:column;justify-content:center;gap:14px;min-width:0}
+.graph{min-height:150px}.graph svg{display:block;width:100%;overflow:visible}
+.legend{gap:20px;font-size:13px;flex-wrap:wrap}.one{color:var(--a)}.two{color:var(--b)}
+.legend span:before{content:"";display:inline-block;margin:0 6px 3px 0;width:20px;border-top:2px solid}.legend .two:before{border-top-style:dashed}
+.spread{justify-content:space-between;flex-wrap:wrap}
+.caveat{background:#102c32;padding:15px 18px;border-radius:8px}
+select{background:#103039}.series button{font-family:ui-monospace,monospace;padding:7px;flex:1}
+.questions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.questions>div{border:1px solid var(--line);border-radius:9px;padding:15px;font-size:14px}.questions b{font-size:21px;font-weight:500}
+@media(max-width:880px){main{padding:20px 22px}.layout{grid-template-columns:minmax(0,1fr) minmax(270px,.8fr)}aside,.charts{padding:20px 18px}.choices button,.options button{padding:9px 10px}.header{margin:20px 0 19px}nav button:first-child{padding-left:0}.tank{min-height:338px}.scrub{gap:11px;padding:12px}#clipHint{padding-left:12px}.questions{grid-template-columns:1fr}}
+@media(max-width:720px){main{padding:20px 14px}.brand{font-size:10px;letter-spacing:1px}.mark{gap:5px}.mark svg{width:24px}.header{gap:12px}nav{width:100%;justify-content:space-between}nav button{font-size:13px;padding:6px 5px;min-height:38px}nav button span{font-size:11px;margin-right:4px}.layout,.below{grid-template-columns:1fr}aside{border-left:none;border-top:1px solid var(--line);gap:15px}h2{font-size:30px;max-width:none}.tank{min-height:0;height:min(85vw,400px);flex:none}.pin{top:10px;left:10px}.below{padding:17px 3px 21px;gap:15px}footer{font-size:9px;letter-spacing:1px;flex-wrap:wrap}h1{font-size:39px}.charts{padding:18px 15px}.graph{min-height:0}.questions{grid-template-columns:1fr 1fr}.questions>div{padding:9px}.series{gap:4px}button{min-height:44px}}
+</style></head>
+<body>
+<main>
+<div class="brand"><span class="mark"><svg viewBox="0 0 40 26" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M1 10q8-9 18-1t20-1M1 17q9-9 18-1t20-1M14 22q7 4 13 2"/><circle cx="30" cy="3" r="2"/></svg>EvolutionSim</span><span>Volcano Bay &nbsp; / &nbsp; 61002</span></div>
+<header class="header"><div><h1>A mouthful of water</h1><p>Two families. The same food energy. Who can live on it?</p></div>
+<nav aria-label="Field guide" role="tablist">
+<button role="tab" aria-controls="bite" id="biteTab" aria-selected="true"><span>01</span>The bite</button>
+<button role="tab" aria-controls="families" id="familiesTab" aria-selected="false"><span>02</span>Families</button>
+<button role="tab" aria-controls="recovery" id="recoveryTab" aria-selected="false"><span>03</span>Comeback</button>
+</nav></header>
+<section role="tabpanel" aria-labelledby="biteTab" id="bite">
+<div class="layout">
+<div class="stage">
+<div class="tank"><svg id="scene" viewBox="-84 -66 168 132" role="img" aria-label="Recorded body joints, mouth trace and remaining edible stock across twenty-five tiles"></svg><span class="pin" id="who"></span></div>
+<div class="scrub"><button id="play">▶ Play</button><input id="clock" type="range" min="0" max="41" value="0" step="1" aria-label="Recorded frame"><output id="timestamp" for="clock"></output></div>
+<p class="hint" id="clipHint">The ring follows the mouth. The fine line marks where it has been.</p>
+</div>
+<aside>
+<div><span class="eyebrow">01 &nbsp; / &nbsp; One mouth</span><h2>What pays for a swim?</h2><p class="sub">Switch the food. Watch the same animal start four units from the center of a tile.</p></div>
+<div><small>Individual</small><div class="choices" id="actor" role="group" aria-label="Choose an individual"></div></div>
+<div><small>Food in the water</small><div class="choices" id="source" role="group" aria-label="Food form"></div></div>
+<div><div class="read"><div><small>Reserve change</small><div class="big" id="delta"></div></div><span class="hint">energy units</span></div>
+<div class="row"><span>Food kept</span><span id="kept"></span></div><div class="row"><span>Muscle work</span><span id="work"></span></div><div class="row"><span>Upkeep &amp; signals</span><span id="rest"></span></div></div>
+<p class="note" id="formNote"></p>
+</aside></div>
+<div class="below"><div><h3>Why can’t it eat everything dissolved here?</h3><p>Dissolved minerals feed the producers. An animal takes up food by catching a cell or straining living plankton from the water. In this test the food is already made. Neither source regrows.</p></div>
+<div><h3>A controlled replay</h3><p>Each patch starts with 37.5 energy. The cells stay in place. Each plankton tile fades as food leaves. The body follows recorded joints at 10 samples per second plus the first tick. The skin and particles are illustrations.</p></div></div>
+</section>
+<section role="tabpanel" aria-labelledby="familiesTab" id="families" hidden>
+<div class="layout"><div class="charts">
+<div class="spread"><h3>Who led in the original bay?</h3><div class="legend"><span class="one">Lorilen</span><span class="two">Belene</span></div></div>
+<div id="wild" class="graph"></div>
+<div class="choices series" id="minute" role="group" aria-label="Choose the original minute"></div>
+<div class="caveat" id="wildNote"></div>
+<div class="hint">A point is a count of living animals at that minute. Diet shares below the chart cover the preceding minute, including meals by animals that died.</div>
+</div><aside>
+<div><span class="eyebrow">02 &nbsp; / &nbsp; Equal opportunities</span><h2>Does the leader change with the food?</h2><p class="sub" id="mealCaption"></p></div>
+<div><small>Energy per tile</small><div class="choices" id="dose" role="group" aria-label="Energy in each trial tile"></div></div>
+<div id="returns"></div>
+<p class="note" id="verdict"></p>
+</aside></div>
+<div class="below"><div><h3>How to read the bars</h3><p>Zero is in the middle. Each bar gives a family’s mean change in reserve as a percentage of each animal’s nominal capacity. Each animal swims for four seconds from eight starts per food.</p></div><div><h3>Six snapshots from one bay</h3><p>These 378 individuals share ancestry. A family name follows the parent that paid for a birth. A consistent advantage in this tank would justify testing more bays.</p></div></div>
+</section>
+<section role="tabpanel" aria-labelledby="recoveryTab" id="recovery" hidden>
+<div class="layout"><div class="charts">
+<div class="spread"><h3 id="contestLabel"></h3><div class="legend"><span class="one">Lorilen</span><span class="two">Belene</span></div></div>
+<div id="pop" class="graph"></div>
+<div class="questions" id="ends"></div><p class="hint" id="children"></p>
+</div><aside>
+<div><span class="eyebrow">03 &nbsp; / &nbsp; In competition</span><h2>Can two catch ten?</h2><p class="sub">Put one family in the minority. Swap their places and see if both can recover.</p></div>
+<div><small>Initially rare</small><div class="choices" id="rare" role="group" aria-label="Initially rare family"></div></div>
+<div><small>Food supply</small><div class="choices" id="mix" role="group" aria-label="Food in contest"></div></div>
+<div><small>Paired draw</small><div class="choices series" id="draw" role="group" aria-label="Contest number"></div></div>
+<p class="note" id="recoveryNote"></p>
+</aside></div>
+<div class="below"><div><h3>What counts as recovery?</h3><p>After eight minutes the rare family must have more than two animals and more than one sixth of the population. At least one locally born member must have reproduced. Its competitor must still be alive.</p></div>
+<div><h3>Why this is a test tank</h3><p>The food is replaced every 15 seconds. No new families arrive. Bodies leave on death. The 450-second age limit means every original animal is gone at the end. Recovery over this interval cannot establish permanent coexistence.</p></div></div>
+</section>
+<footer><span>Field notes &nbsp; / &nbsp; Desktop study &nbsp; · &nbsp; 60 Hz</span><a href="https://github.com/Gonhog-Creator/EvolutionSim/tree/main/experiments/niches" target="_blank" rel="noopener">Methods and observations ↗</a></footer>
+</main>
+<script>
+"use strict";
+const data=/*OBSERVATIONS*/;
+const $=id=>document.getElementById(id), names={19:"Lorilen",629:"Belene"};
+const actors=[19,629], food=["cells","plankton"], colors={19:"#ffb476",629:"#71e0ce"};
+const minutes=[50,60,70,80,90,100], seeds=[61101,61102,61103,61104,61105,61106];
+const num=(v,p=2)=>(Math.abs(v)<.5*10**-p?0:v).toFixed(p).replace("-","−");
+const signed=(v,p=2)=>(v>=.5*10**-p?"+":"")+num(v,p);
+const pct=v=>signed(100*v,2)+"%";
+const put=(id,s)=>$(id).textContent=s;
+const state={actor:19,source:"cells",minute:70,dose:1.5,rare:19,mix:"mixed",draw:61101};
+const title=s=>s[0].toUpperCase()+s.slice(1);
+let timer=null;
+const current=()=>data.clips[state.actor+state.source];
+function stop(){
+  clearTimeout(timer);
+  timer=null;
+  put("play",+$("clock").value===41?"↺ Replay":"▶ Play");
+}
+function choices(key,values,fn,show=String){
+  for(const value of values){
+    const b=document.createElement("button");
+    b.type="button";
+    b.textContent=show(value);
+    b.setAttribute("aria-pressed",state[key]===value);
+    b.onclick=()=>{
+      state[key]=value;
+      for(const x of $(key).children)x.setAttribute("aria-pressed",x===b);
+      fn();
+    };
+    $(key).appendChild(b);
+  }
+}
+const tabs=Array.from(document.querySelectorAll("nav button"));
+tabs.forEach((tab,i)=>{
+  tab.onclick=()=>{
+    stop();
+    for(const t of tabs){
+      $(t.getAttribute("aria-controls")).hidden=tab!==t;
+      t.setAttribute("aria-selected",tab===t);
+      t.tabIndex=tab===t?0:-1;
+    }
+  };
+  tab.onkeydown=e=>{
+    const j={ArrowLeft:(i+2)%3,ArrowRight:(i+1)%3,Home:0,End:2}[e.key];
+    if(j!==undefined){e.preventDefault();tabs[j].focus();tabs[j].click()}
+  };
+});
+tabs[0].click();
+const rnd=i=>{const v=Math.sin(i*83.11+33.57)*12513.92;return v-Math.floor(v)};
+const dot=(x,y,r,fill,opacity=1)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" opacity="${opacity}"/>`;
+const line=(x,y,xx,yy,c,w=0.3,attr="")=>`<line x1="${x}" y1="${y}" x2="${xx}" y2="${yy}" stroke="${c}" stroke-width="${w}" stroke-linecap="round" ${attr}/>`;
+function draw(){
+  let n=+$("clock").value;
+  const c=current(), [tick,reserve,action,paid,work,rest,pts,left]=c.frames[n];
+  const id=state.actor, ink=colors[id], isCell=state.source==="cells";
+  const span=Math.max(66,...c.frames.flatMap(f=>f[6].map(v=>Math.abs(v)+10)));
+  $("scene").setAttribute("viewBox",[-span*1.19,-span,span*2.38,span*2].join(" "));
+  let svg=`<defs>
+    <radialGradient id="cell" cx="37%" cy="25%" r="72%">
+      <stop stop-color="#f7ffd1"/><stop offset=".42" stop-color="#c9ed83"/>
+      <stop offset=".81" stop-color="#6ca768"/><stop offset="1" stop-color="#396350"/>
+    </radialGradient><radialGradient id="halo"><stop stop-color="#d5ffb1" stop-opacity=".26"/><stop offset="1" stop-color="#c8f295" stop-opacity="0"/></radialGradient>
+    <linearGradient id="ray" x1="0" y1="0" x2=".43" y2="1"><stop stop-color="#bdfcf9" stop-opacity=".08"/><stop offset="1" stop-color="#a1ffef" stop-opacity="0"/></linearGradient>
+  </defs><path d="M-95 -100L-57 -100L28 90L-42 90ZM-50 -100L-27 -100L61 90L39 90Z" fill="url(#ray)"/>`;
+  for(let i=0;i<125;i++)svg+=dot(260*rnd(i+2)-130,170*rnd(i+131)-85,.07+.21*rnd(i+301),"#cdf3e6",.08+.3*rnd(i+921));
+  for(let i=-50;i<=50;i+=20){
+    svg+=line(-50,i,50,i,"#bfe0e437",.23)+line(i,-50,i,50,"#bfe0e437",.23);
+  }
+  for(let i=0;i<25;i++){
+    let x=i%5*20-40,y=Math.floor(i/5)*20-40;
+    const ratio=(left[i]??1.5)/1.5;
+    if(isCell){
+      if(ratio>0){
+        const r=1.74*Math.sqrt(ratio);
+        svg+=dot(x,y,r*4,"url(#halo)")+dot(x,y,r,"url(#cell)")+dot(x+.25*r,y+.1*r,.46*r,"#577948",.74)+dot(x-.32*r,y-.30*r,.19*r,"#feffda");
+      }else svg+=`<circle cx="${x}" cy="${y}" r="1.7" fill="none" stroke="#d4f3a9" stroke-opacity=".4" stroke-dasharray="1 1" stroke-width=".25"/>`;
+    }else{
+      svg+=dot(x,y,14,"url(#halo)",ratio*.65);
+      for(let k=0;k<16;k++){
+        const s=16*i+k;
+        svg+=dot(x+18*rnd(s+23)-9,y+18*rnd(s+633)-9,.22+.35*rnd(s+1423),"#deffaa",(.38+.58*rnd(s+1873))*ratio);
+      }
+    }
+  }
+  const trail=c.frames.slice(0,n+1).map(f=>f[6].at(-2)+","+(-f[6].at(-1))).join(" ");
+  svg+='<polyline fill="none" stroke="#fffdde" stroke-opacity=".82" stroke-width=".53" stroke-dasharray=".45 1.25" stroke-linecap="round" points="'+trail+'"/>';
+  for(const [tint,factor,amp] of [["#05202a",1,.8],[ink,1,0],["#174449",.64,0],["#d6faf0",.11,0]]){
+    for(let j=0;j<c.spans.length;j++){
+      const k=j*2;
+      svg+=line(pts[k],-pts[k+1],pts[k+2],-pts[k+3],tint,Math.max(.18,c.spans[j]*factor+amp));
+    }
+  }
+  for(let j=2;j<pts.length-2;j+=2)svg+=dot(pts[j],-pts[j+1],.49,ink);
+  const x=pts.at(-2),y=-pts.at(-1);
+  svg+=dot(x,y,.7,"#fffde2")+`<circle cx="${x}" cy="${y}" r="2.35" fill="none" stroke="#fffbd4" stroke-width=".44"/>`;
+  const dir=x<18?1:-1, tip=x+dir*15;
+  svg+=line(x+dir*2,y-2,tip,y-14,"#eaf3db",.21);
+  svg+=`<text x="${tip}" y="${y-15.7}" text-anchor="${dir===1?"start":"end"}" font-family="system-ui" font-size="3.8" fill="#fffee9">Mouth</text>`;
+  svg+=line(-50,56,-30,56,"#bdd8d8",.55)+line(-50,55,-50,57,"#bdd8d8")+line(-30,55,-30,57,"#bdd8d8");
+  svg+='<text x="-26" y="57.4" font-size="3.6" fill="#bdd8d8" font-family="system-ui">20 world units</text>';
+  $("scene").innerHTML=svg;
+  $("who").innerHTML='<i style="background:'+ink+'"></i> '+names[id]+' <b>#'+c.id+'  ·  Generation '+c.gen+'</b>';
+  put("timestamp",num(tick/60)+" / 4 s");
+  $("clock").setAttribute("aria-valuetext",num(tick/60)+" seconds");
+  put("delta",signed(reserve-c.frames[0][1],3));
+  put("kept",signed(paid,3));
+  put("work",signed(-work,3));
+  put("rest",signed(-rest,3));
+  const eaten=Object.values(left).reduce((s,v)=>s+1.5-v,0);
+  put("formNote",(isCell?"A bite needs a cell within reach. ":"An open mouth can filter passing water. ")+num(eaten,3)+" of 37.5 units removed so far. "+(tick===0?"Ready to swim.":action>=.01?"Trying to feed.":"Mouth idle."));
+  if(!timer)stop();
+}
+function play(){
+  if(timer){stop();return}
+  if(+$("clock").value===41)$("clock").value=0;
+  const next=()=>{
+    const i=+$("clock").value,frames=current().frames;
+    if(i===frames.length-1){stop();draw();return}
+    timer=setTimeout(()=>{$("clock").value=i+1;next()},(frames[i+1][0]-frames[i][0])*1000/60);
+    draw();
+  };
+  put("play","Ⅱ Pause");
+  next();
+}
+$("clock").oninput=()=>{stop();draw()};
+$("play").onclick=play;
+document.addEventListener("visibilitychange",()=>{if(document.hidden)stop()});
+choices("actor",actors,draw,x=>names[x]);
+choices("source",food,draw,x=>x==="cells"?"Cells":"Plankton");
+
+function chart(id,points,at,label,step){
+  const first=points[0][0],end=points.at(-1)[0],max=Math.max(4, ...points.flatMap(p=>p.slice(1)));
+  const gap=Math.max(1,Math.ceil(max/4)), top=gap*4;
+  const X=v=>40+490*(v-first)/(end-first),Y=v=>222-194*v/top;
+  let g='<svg viewBox="0 0 555 262" role="img" aria-label="'+label+'" fill="#acc5c8" font-size="14"><text x="6" y="13">Animals</text><text x="531" y="13" text-anchor="end">Minutes</text>';
+  for(let j=0;j<=4;j++){
+    const y=Y(gap*j);
+    g+=line(40,y,530,y,"#2c4b53",1)+'<text x="30" y="'+(y+4)+'" text-anchor="end">'+(gap*j)+'</text>';
+  }
+  for(let t=first;t<=end;t+=step)g+='<text x="'+X(t)+'" y="248" text-anchor="middle">'+t+'</text>';
+  if(at!==null)g+=line(X(at),24,X(at),222,"#e3f7de",1,'opacity=".62"');
+  for(const [idx,root] of actors.entries()){
+    const path=points.map(p=>X(p[0])+","+Y(p[idx+1])).join(" ");
+    g+='<polyline points="'+path+'" fill="none" stroke="'+colors[root]+'" stroke-width="2.8" stroke-linejoin="round" '+(idx?'stroke-dasharray="8 4"':'')+'/>';
+    for(const p of points)if(at===null||at===p[0])g+=dot(X(p[0]),Y(p[idx+1]),at===null?3.6:5.5,colors[root]);
+  }
+  $(id).innerHTML=g+"</svg>";
+}
+function families(){
+  const at=state.minute,d=state.dose;
+  const history=m=>actors.map(r=>data.wild.find(x=>x[0]===m&&x[1]===r));
+  chart("wild",Array.from({length:71},(_,j)=>[50+j,...history(50+j).map(r=>r[2])]),at,"Living members of each family, minutes 50 to 120",10);
+  $("wildNote").innerHTML='<span class="eyebrow">Minute '+at+' · Original bay</span>'+history(at).map(([_,r,n,c,p,o])=>'<div class="row"><b class="'+(r===19?"one":"two")+'">'+names[r]+'</b><span>'+n+' alive · '+(c+p+o?num(100*c/(c+p+o),0)+'% from cells':'no intake')+'</span></div>').join("");
+  const rows=m=>food.flatMap(s=>actors.map(r=>data.meals.find(x=>x[0]===m&&x[1]===r&&x[2]==="free"&&x[3]===d&&x[4]===s)));
+  const pass=m=>{const [a,b,c,e]=rows(m).map(x=>x[5]);return a>b&&e>c&&Math.min(a,e)>0};
+  const trials=rows(at),scale=Math.max(.005,...data.meals.filter(x=>x[2]==="free"&&x[3]===d).map(x=>Math.abs(x[5])));
+  put("mealCaption","Test all "+(trials[0][6]+trials[1][6])+" animals alive at minute "+at+", one at a time.");
+  $("returns").innerHTML=trials.map(([m,r,_,dose,s,v,n,positive],i)=>{
+    const width=Math.abs(v)/scale*50;
+    return (i%2===0?'<small>'+title(s)+'</small>':'')+'<div class="row"><span>'+names[r]+' · '+n+'</span><b>'+pct(v)+'</b></div><div class="bars" title="'+positive+' of '+n+' gained energy"><i style="background:'+colors[r]+';left:'+(v<0?50-width:50)+'%;width:'+width+'%"></i></div>';
+  }).join("");
+  put("verdict","Prediction met in "+minutes.filter(pass).length+" of 6 snapshots at this density. Lorilen must lead on cells and Belene on plankton, with both winners gaining energy.");
+}
+choices("minute",minutes,families);
+choices("dose",[.375,1.5,6],families);
+function recovery(){
+  const r=state.rare,s=state.draw,f=state.mix;
+  const group=data.populations.filter(x=>x[0]===s&&x[1]===f&&x[2]===r);
+  const get=(m,id)=>group.find(x=>x[3]===60*m&&x[4]===id);
+  const series=Array.from({length:9},(_,m)=>[m,...actors.map(id=>m?get(m,id)[5]:r===id?2:10)]);
+  const pairs=data.pairs.filter(x=>x[1]===f),match=pairs.find(x=>x[0]===s);
+  chart("pop",series,null,"Competition in a supplied tank, one count per minute",1);
+  put("contestLabel","Draw "+(s-61100)+" · "+names[r]+" starts rare");
+  $("ends").innerHTML=actors.map(id=>{
+    const a=get(8,id);
+    return '<div><h3 class="'+(id===19?"one":"two")+'">'+names[id]+'</h3><b>'+(r===id?2:10)+' → '+a[5]+'</b> alive<p class="hint">'+a[6]+' paid births</p></div>';
+  }).join("");
+  const n=get(8,r)[7];
+  put("children",n+" births paid for by locally born members of "+names[r]+". Each point is a census. The line connects observations a minute apart.");
+  const result=match[r===19?2:3];
+  const feedback={"both lost":"Both families died out.","rare lost":"The rare family disappeared.","common lost":"The common family disappeared.","no recovery":"Both survived. The rare family missed the recovery test.","recovered":"The rare family recovered.","capped":"The population cap intervened."};
+  put("recoveryNote",feedback[result]+" Across all six draws, "+pairs.filter(x=>x[4]).length+" passed with both starting orders.");
+}
+choices("rare",actors,recovery,x=>names[x]);
+choices("mix",["mixed",...food],recovery,title);
+choices("draw",seeds,recovery,x=>x-61100);
+draw();families();recovery();
+</script>
+</body></html>

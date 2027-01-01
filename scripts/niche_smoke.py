@@ -1,0 +1,73 @@
+"""Optional UI smoke test. Needs Playwright and a local Chromium browser."""
+import argparse
+import shutil
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+
+def check(page, errors, path, filename):
+    if errors:
+        raise RuntimeError(errors)
+    if page.evaluate("document.documentElement.scrollWidth > innerWidth"):
+        raise RuntimeError(f"Horizontal overflow at {filename}")
+    if "NaN" in page.locator("body").inner_text():
+        raise RuntimeError(f"Missing numerical value at {filename}")
+    if page.evaluate("""Array.from(document.querySelectorAll('svg *')).some(
+        e=>Array.from(e.attributes).some(a=>/NaN|undefined|Infinity/.test(a.value)))"""):
+        raise RuntimeError(f"Invalid SVG at {filename}")
+    if path:
+        page.screenshot(path=path / f"{filename}.png", full_page=True)
+
+
+def exercise(browser, file, size, path):
+    w, h = size
+    page = browser.new_page(viewport={"width": w, "height": h})
+    errors, requests = [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("request", lambda r: requests.append(r.url))
+    page.set_default_timeout(5000)
+    page.goto(file.as_uri())
+    check(page, errors, path, f"{w}-bite")
+    page.click("#play")
+    page.wait_for_function("Number(document.getElementById('clock').value)>0")
+    page.click("#play")
+    page.locator("#clock").press("End")
+    for actor in (1, 0):
+        page.locator("#actor button").nth(actor).click()
+        for source in (1, 0):
+            page.locator("#source button").nth(source).click()
+            if "4.00 / 4 s" not in page.locator("#timestamp").inner_text():
+                raise RuntimeError("Comparison did not keep the same time")
+            check(page, errors, path, f"{w}-end-{actor}-{source}")
+    page.locator("#biteTab").press("ArrowRight")
+    page.wait_for_selector("#families", state="visible")
+    check(page, errors, path, f"{w}-families")
+    page.evaluate("""for(const b of document.querySelectorAll('#minute button,#dose button'))
+                      b.click()""")
+    page.click("#recoveryTab")
+    check(page, errors, path, f"{w}-recovery")
+    page.evaluate("""for(const b of document.querySelectorAll('#rare button,#mix button,#draw button'))
+                      b.click()""")
+    check(page, errors, None, f"{w}-last")
+    if requests != [file.as_uri()]:
+        raise RuntimeError("Unexpected fetch " + str(requests))
+    print(f"Passed {w} × {h}, {page.locator('#recoveryNote').inner_text()}")
+    page.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("file", type=Path)
+    parser.add_argument("--screens", type=Path)
+    args = parser.parse_args()
+    if args.screens:
+        args.screens.mkdir(exist_ok=True, parents=True)
+
+    with sync_playwright() as api:
+        exe = next((p for p in (shutil.which("google-chrome"), shutil.which("chromium"),
+                                api.chromium.executable_path) if p and Path(p).is_file()), None)
+        with api.chromium.launch(executable_path=exe) as chrome:
+            for width in (1360, 768, 390, 320):
+                exercise(chrome, args.file.resolve(), (width, 870),
+                         args.screens if width in (1360, 390) else None)

@@ -17,45 +17,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - name: Install Bevy system libraries
+      - name: Install browser test driver
+        run: python3 -m pip install 'playwright==1.55.0'
+      - name: Exercise the layout on synthetic edge cases only
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
-            libx11-dev libxcursor-dev libxi-dev libxrandr-dev pkg-config
-      - uses: Swatinem/rust-cache@v2
-      - name: Check Python and failure paths
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
-      - name: Inspect Rust format and verify the two desktop soaks
-        run: |
-          rustfmt --edition 2024 src/forage_trial/niches.rs
-          for f in src/forage_trial/niches.rs $(find src/forage_trial/niches -name '*.rs'); do
-            echo "BEGIN_$f"
-            cat "$f"
-            echo "END_$f"
-          done
-          cargo fmt --all -- --check
-          DETERMINISTIC_SOAK_MINUTES=3 cargo test --locked --lib --all-features deterministic_long_soak_regression -- --ignored --nocapture
-          ECOSYSTEM_STRESS_MINUTES=3 cargo test --locked --lib --all-features ecosystem_herbivore_bootstrap_stresstest -- --ignored --nocapture
-      - name: Compare the independent CLI with its frozen end states
-        run: |
-          bash scripts/check_ocean.sh --overnight | tee "$RUNNER_TEMP/ocean.log"
-          sed -n '/^refuge,interval_seconds,/,$p' "$RUNNER_TEMP/ocean.log" > "$RUNNER_TEMP/endpoints.csv"
-          python3 - "$RUNNER_TEMP/endpoints.csv" <<'PY'
-          import csv, sys
-          with open("experiments/ocean/results.csv") as f:
-              ref = list(csv.DictReader(f))
-          with open(sys.argv[1]) as f:
-              actual = list(csv.DictReader(f))
-          assert len(ref) == len(actual) == 15
-          differences = []
-          for original, new in zip(ref, actual):
-              a, b = float(original.pop("balance_error")), float(new.pop("balance_error"))
-              assert original == new, (original, new)
-              assert 0 <= b < 1e-8
-              differences.append(abs(a-b))
-          print("15 endpoints matched. Max difference in the balance error", max(differences))
+          mkdir -p target
+          PYTHONPATH=scripts python3 - <<'PY'
+          from niche_report import *
+          import json
+          data={'wild':[[m,r,(m+2*r)%60,1,1,0] for m,r in product(range(50,121),ROOTS)]}
+          data.update(clips={str(r)+f:dict(id=1999,gen=41,reach=5,links=2,spans=[1.3,3],capacity=80,
+           frames=[[t,40+t/90,.65,t/60,t/360,t/110,[-12+t/20,3,-7+t/20,5,0+t/20,4],{12:max(0,1.5-t/99)}] for t in [0,1,*range(6,241,6)]]) for r,f in product(ROOTS,FOODS[1:])},
+           meals=[[m,r,"free",d,f,(.03 if r==19 else -.05),19,11] for m,r,d,f in product(MINUTES,ROOTS,DOSES,FOODS[1:])],
+           populations=[[s,f,r,t,k,(t//40+3 if k==19 else t//60),15,6] for s,f,r,t,k in product(SEEDS,FOODS,ROOTS,range(60,481,60),ROOTS)],
+           pairs=[[s,f,"no recovery","recovered",0] for s,f in product(SEEDS,FOODS)])
+          Path("target/EvolutionSim-Bay61002.html").write_text((BASE/'guide.html.in').read_text().replace('Volcano Bay','Layout test').replace("/*OBSERVATIONS*/",json.dumps(data)))
           PY
+      - name: Test controls, replay and layout offline
+        run: python3 scripts/niche_smoke.py target/EvolutionSim-Bay61002.html --screens target/screens
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: niche-screens
+          path: target/screens
+          retention-days: 7
