@@ -9,6 +9,7 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use std::io::{BufWriter, Write};
 
+mod camera;
 mod contest;
 
 const N: usize = 15;
@@ -213,23 +214,28 @@ struct Score {
 }
 
 fn meal(world: &mut World, d: &Donor, held: bool, pose: usize, cells: f32, plankton: f32) -> Score {
+    observe(world,d,held,pose,cells,plankton,|_,_,_,_|{})
+}
+
+fn observe(world:&mut World,d:&Donor,held:bool,pose:usize,cells:f32,plankton:f32,mut sample:impl FnMut(&World,Entity,&[Entity],u64))->Score {
     reset(world, held);
-    let mut ids = stock(world, 5, cells, plankton);
+    let ids = stock(world, 5, cells, plankton);
     let heading = if pose < 4 { 0. } else { std::f64::consts::PI };
     let offset = [0., 4., 7., 9.][pose % 4] * if pose < 4 { 1. } else { -1. };
     let (bundle, body) = adult(d, Vec2::new(0., offset), heading, 0.5);
     let capacity = bundle.energy.max;
     let start = bundle.energy.current;
     let animal = world.spawn((bundle, body)).id();
-    ids.push(animal);
     world
         .resource_mut::<sim::FamilyAudit>()
         .families
         .entry(d.line.root)
         .or_default()
         .living = 1;
+    sample(world,animal,&ids,0);
     for tick in 1..=4 * HZ {
         step(world, tick);
+        sample(world,animal,&ids,tick);
         if world.get::<Energy>(animal).unwrap().current <= 0. {
             break;
         }
@@ -265,6 +271,7 @@ fn meal(world: &mut World, d: &Donor, held: bool, pose: usize, cells: f32, plank
         ticks: ledger.tick,
         peak: ledger.peak.iter().copied().fold(0., f64::max),
     };
+    world.despawn(animal);
     for e in ids {
         world.despawn(e);
     }
