@@ -3,6 +3,8 @@ use super::*;
 use crate::components::{Age, CreatureBrain, CreatureGenome};
 use std::path::Path;
 
+mod chamber;
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Donor {
     line: Lineage,
