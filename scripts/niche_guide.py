@@ -12,7 +12,7 @@ from niche_report import BASE, MINUTES, ROOTS, check, write
 
 def load(folder, stem):
     def value(key, v):
-        if key in ("brain", "source", "food", "mode", "screen", "absolute") or key.startswith("result_"):
+        if key in ("band", "brain", "source", "food", "mode", "screen", "absolute") or key.startswith("result_"):
             return v
         if key in ("widths", "points", "amounts"):
             return [float(x) for x in v.split()]
@@ -77,11 +77,15 @@ def build(data, output, raw=None):
         return [[round(r[k], 7) if isinstance(r[k], float) else r[k] for k in columns.split()]
                 for r in load(data, stem) if keep(r)]
 
-    pack = dict(clips=clips, wild=table("history", "minute root alive cells plankton other"),
+    track = "seed food rare second root alive births paid_by_children"
+    groups = [("usual", "census"), ("usual", "layouts"), ("rich", "rich"),
+              ("rich", "rich_layouts"), ("fast", "fast")]
+    outcomes = [[*r, band] for band, name in groups for r in table(name, track)]
+    pack = dict(clips=clips, wild=table("history", "minute root alive cells plankton other exposure"),
                 meals=table("meals", "minute root mode dose source fraction donors positive",
                             lambda r: r["source"] != "empty"),
-                populations=table("census", "seed food rare second root alive births paid_by_children"),
-                pairs=table("pairs", "seed food result_19 result_629 both"))
+                populations=outcomes,
+                pairs=table("pairs", "seed food result_19 result_629 both band"))
     html = (BASE / "guide.html.in").read_text(encoding="utf8")
     check(html.count("/*OBSERVATIONS*/") == 1, "missing placeholder")
     payload = json.dumps(pack, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")

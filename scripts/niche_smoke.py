@@ -43,11 +43,15 @@ def exercise(browser, file, size, path):
     page.locator("#biteTab").press("ArrowRight")
     page.wait_for_selector("#families", state="visible")
     check(page, errors, path, f"{w}-families")
+    page.locator("#basis button").nth(1).click()
+    if "per sec" not in page.locator("#wildNote").inner_text():
+        raise RuntimeError("Cell rates missing")
+    check(page, errors, None, f"{w}-rates")
     page.evaluate("""for(const b of document.querySelectorAll('#minute button,#dose button'))
                       b.click()""")
     page.click("#recoveryTab")
     check(page, errors, path, f"{w}-recovery")
-    page.evaluate("""for(const b of document.querySelectorAll('#rare button,#mix button,#draw button'))
+    page.evaluate("""for(const b of document.querySelectorAll('#rare button,#mix button,#draw button,#band button'))
                       b.click()""")
     check(page, errors, None, f"{w}-last")
     if requests != [file.as_uri()]:

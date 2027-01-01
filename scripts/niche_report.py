@@ -16,6 +16,7 @@ BASE = Path(__file__).resolve().parents[1] / "experiments/niches"
 MINUTES = (50, 60, 70, 80, 90, 100)
 ROOTS = (19, 629)
 FOODS = ("mixed", "cells", "plankton")
+LAYOUTS = ("banks", "stripes", "alternating")
 SEEDS = range(61101, 61107)
 DOSES = (0.375, 1.5, 6.)
 TEXT = {"food", "source", "mode"}
@@ -210,19 +211,19 @@ def recovery(rare, common):
     return "recovered"
 
 
-def check_census(r, prior=None):
+def check_census(r, prior=None, delivery=1):
     start = 2 if r["root"] == r["rare"] else 10
     check(r["alive"]+r["starved"]+r["aged"] == start+r["births"], "population mismatch")
     check(max(r["paid_by_children"], r["cross_mates"]) <= r["births"], "impossible parentage")
     check(0 <= r["attempts"] <= r["ticks"], "excess attempts")
     check(r["alive"] <= r["peak"] and 12 <= r["peak"] <= 500, "wrong peak")
-    check(r["offered"] == 337.5*(r["second"]//15), "wrong supply")
+    check(r["offered"] == 337.5*delivery*(r["second"]//15), "wrong supply")
     check(abs(r["offered"]-r["exports"]-r["remaining"]-r["consumed"]) <= 1e-6,
           "food outside ledger")
     check(r["residual"] <= 1e-7, "ledger drift")
     check(bool(r["extinct_tick"]) == (r["alive"] == 0)
           and r["extinct_tick"] <= 60*r["second"], "wrong extinction")
-    if r["food"] != "mixed":
+    if r["food"] in FOODS[1:]:
         other = "cells" if r["food"] == "plankton" else "plankton"
         check(r[other] == 0, "wrong food")
     if prior:
@@ -237,17 +238,17 @@ def check_census(r, prior=None):
             check(r["extinct_tick"] > 60*prior["second"], "extinction before live census")
 
 
-def contests(raw):
+def contests(raw, foods=FOODS, delivery=1):
     pairs = {}
     for r in raw:
         key = tuple(r[k] for k in ("seed", "food", "rare", "second", "root"))
         check(key not in pairs, ("duplicate census", key))
         pairs[key] = r
     times = range(60, 481, 60)
-    expected = set(product(SEEDS, FOODS, ROOTS, times, ROOTS))
+    expected = set(product(SEEDS, foods, ROOTS, times, ROOTS))
     check(pairs.keys() == expected, "incomplete treatment matrix")
     results = []
-    for seed, food in product(SEEDS, FOODS):
+    for seed, food in product(SEEDS, foods):
         tally = dict(seed=seed, food=food)
         for rare in ROOTS:
             other = next(r for r in ROOTS if r != rare)
@@ -255,7 +256,7 @@ def contests(raw):
                 key = (seed, food, rare, t)
                 a, b = (pairs[(*key, r)] for r in (rare, other))
                 for r in (a, b):
-                    check_census(r, pairs.get((seed, food, rare, t-60, r["root"])))
+                    check_census(r, pairs.get((seed, food, rare, t-60, r["root"])), delivery)
                 check(all(a[k] == b[k] for k in WINDOW), "world counters disagree")
                 check(a["alive"]+b["alive"] <= a["peak"], "below headcount")
                 absorbed = sum(r["cells"]+r["plankton"] for r in (a, b))
@@ -269,25 +270,102 @@ def contests(raw):
     return results
 
 
+def rates(histories):
+    """Intervals following a live count, ending inclusively on the last minute."""
+    for start, end in ((50, 80), (80, 110), (110, 120), (50, 120)):
+        for root in ROOTS:
+            g = [r for r in histories if start < r["minute"] <= end and r["root"] == root]
+            check(len(g) == end-start, "incomplete field interval")
+            d = {k: sum(r[k] for r in g) for k in
+                 ("exposure", "cells", "plankton", "other", "births", "attempts")}
+            seconds = d["exposure"]/60
+            total = d["cells"]+d["plankton"]+d["other"]
+            yield dict(start=start, end=end, root=root, animal_seconds=seconds,
+                       cell_fraction=d["cells"]/total, plankton_fraction=d["plankton"]/total,
+                       cells_per_s=d["cells"]/seconds, plankton_per_s=d["plankton"]/seconds,
+                       birth_count=d["births"], births_per_1000s=1000*d["births"]/seconds,
+                       attempt_fraction=d["attempts"]/d["exposure"])
+
+
+def intervention(raw, expected):
+    """One contrast per donor, resource and density, never one vote per frame."""
+    by_id = defaultdict(dict)
+    for r in raw:
+        donor = r["minute"], r["root"], r["id"]
+        key = r["dose"], r["source"], r["code"], r["pose"]
+        check(donor in expected and key not in by_id[donor], ("bad paired trial", donor, key))
+        by_id[donor][key] = verify_meal(dict(r, mode="free"))
+    check(by_id.keys() == expected, "missing intervention donor")
+    codes = (68, 215)
+    treatments = set(product(DOSES, FOODS[1:], codes, range(8)))
+    groups = defaultdict(list)
+    for (m, root, _), cases in sorted(by_id.items()):
+        check(cases.keys() == treatments, "incomplete intervention")
+        check(len({x["capacity"] for x in cases.values()}) == 1, "capacity changed")
+        for dose in DOSES:
+            pair = {}
+            for source, code in product(FOODS[1:], codes):
+                trials = [cases[dose, source, code, pose] for pose in range(8)]
+                pair[source, code] = means(trials)
+            outcomes = {}
+            for source in FOODS[1:]:
+                low, high = (pair[source, k] for k in codes)
+                delta = high["net"] - low["net"]
+                outcomes.update({source+"_low": low["net"], source+"_high": high["net"],
+                                 source+"_better_high": int(delta > .0001),
+                                 source+"_better_low": int(delta < -.0001)})
+                for metric in ("net", "upkeep", "absorbed", "muscles", "signal"):
+                    outcomes[source+"_"+metric] = high[metric] - low[metric]
+            cross = outcomes["cells_better_low"] and outcomes["plankton_better_high"]
+            outcomes["crossover"] = int(cross)
+            outcomes["profitable"] = int(cross and min(outcomes["cells_low"],
+                                                       outcomes["plankton_high"]) > 0)
+            trials = [r for k, r in cases.items() if k[0] == dose]
+            outcomes["exhausted"] = sum(x["exhausted"] for x in trials)
+            outcomes["residual"] = max(x["residual"] for x in trials)
+            groups[m, root, dose].append(outcomes)
+            groups[0, 0, dose].append(outcomes)
+    for (m, root, dose), items in sorted(groups.items()):
+        row = dict(minute=m, root=root, dose=dose, donors=len(items))
+        for key in items[0]:
+            fn = max if key == "residual" else sum if isinstance(items[0][key], int) else fmean
+            row[key] = fn(x[key] for x in items)
+        yield row
+
+
 def analyze(replay, raw, dest):
     expected, histories = field(replay)
     data, individuals = meals(rows(raw/"acute.csv"), expected)
     gaps = list(comparisons(data))
     populations = list(rows(raw/"contests.csv"))
-    paired = contests(populations)
-    for name, items in (("history", histories), ("meals", data), ("individuals", individuals),
-                        ("gaps", gaps), ("census", populations), ("pairs", paired)):
+    patterns = list(rows(raw/"layouts.csv"))
+    rich = list(rows(raw/"rich.csv"))
+    varied = list(rows(raw/"rich_layouts.csv"))
+    fast = list(rows(raw/"fast.csv"))
+    paired = [dict(band=band, **p) for band, sample, foods, delivery in [
+        ("usual", populations, FOODS, 1), ("usual", patterns, LAYOUTS, 1),
+        ("rich", rich, FOODS, 4), ("rich", varied, LAYOUTS, 4),
+        ("fast", fast, ("mixed",), 4)]
+        for p in contests(sample, foods, delivery)]
+    all_counts = populations + patterns + rich + varied + fast
+    changed = list(intervention(rows(raw/"intervention.csv"), expected))
+    for name, items in (("intervention", changed), ("history", histories), ("rates", rates(histories)), ("meals", data), ("individuals", individuals),
+                        ("gaps", gaps), ("census", populations), ("layouts", patterns), ("rich", rich),
+                        ("rich_layouts", varied), ("fast", fast), ("pairs", paired)):
         write(dest/f"{name}.csv", items)
     for mode, dose in [("free", d) for d in DOSES] + [("held", 1.5)]:
         selected = [r for r in gaps if r["mode"] == mode and r["dose"] == dose]
         print(mode, dose, dict(Counter(r["screen"] for r in selected)))
-    for food in FOODS:
-        print(food, sum(r["both"] for r in paired if r["food"] == food), "of 6")
+    for band in ("usual", "rich", "fast"):
+        for food in (("mixed",) if band == "fast" else FOODS + LAYOUTS):
+            print(band, food, sum(r["both"] for r in paired
+                                  if r["food"] == food and r["band"] == band), "of 6")
     print("Meal trials", len(expected)*len(set(meal_keys())), "exhausted",
           sum(r["exhausted"] for r in data), "max residual", max(r["residual"] for r in data))
-    print("Contests", len(paired)*2, "max population", max(r["peak"] for r in populations),
-          "max residual", max(r["residual"] for r in populations))
-    for path in (raw/"acute.csv", raw/"contests.csv"):
+    print("Contests", len(paired)*2, "max population", max(r["peak"] for r in all_counts),
+          "max residual", max(r["residual"] for r in all_counts))
+    for name in ("acute", "contests", "layouts", "rich", "rich_layouts", "fast", "intervention"):
+        path = raw/(name+".csv")
         print(path.name, hashlib.sha256(path.read_bytes()).hexdigest())
 
 

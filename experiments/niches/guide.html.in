@@ -17,7 +17,7 @@ h1,h2,h3,p{margin:0}h1,h2,.big{font:400 clamp(36px,4.2vw,58px)/1.04 Georgia,seri
 h2{font-size:clamp(29px,3vw,38px);letter-spacing:-.03em;max-width:22ch}h3{font-size:17px;line-height:1.32;font-weight:500}
 header p,.sub{margin-top:10px;color:var(--muted);font-size:15px;max-width:49ch}
 button,select{font:inherit;color:var(--ink);background:none;border:1px solid var(--line);border-radius:7px;cursor:pointer;padding:10px 14px;font-size:14px;line-height:1.3;min-height:42px}
-button:hover,select:hover{background:#21424b}
+button:disabled{opacity:.37;cursor:default}button:enabled:hover,select:hover{background:#21424b}
 :focus-visible{outline:3px solid var(--a);outline-offset:3px}
 button[aria-pressed=true]{color:#071d23;background:var(--paper);border-color:var(--paper);font-weight:600}
 nav{gap:2px;flex-wrap:wrap}
@@ -31,7 +31,7 @@ mark{color:var(--a);background:none}
 .eyebrow,small,.scale,footer{color:var(--muted)}
 .eyebrow{display:block;color:var(--b);margin-bottom:8px}
 .choices{gap:6px;flex-wrap:wrap}.choices button{flex:1;white-space:nowrap}
-.options{margin-top:5px;align-items:stretch;gap:6px}.options button{flex:1;white-space:nowrap}
+#mix{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}#mix button{padding:8px 2px;font-size:13px}
 .tank{position:relative;display:grid;place-items:center;min-height:390px;flex:1;overflow:hidden;background:radial-gradient(ellipse at 52% 21%,#235663 0%,#103740 48%,#03181e)}
 .tank svg{height:100%;width:100%;position:absolute;inset:0;display:block}
 .pin{position:absolute;top:18px;left:20px;padding:4px 8px;border:1px solid #75b6bb61;background:#06212aca;border-radius:5px;font-size:12px}
@@ -62,7 +62,7 @@ select{background:#103039}.series button{font-family:ui-monospace,monospace;padd
 .questions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .questions>div{border:1px solid var(--line);border-radius:9px;padding:15px;font-size:14px}.questions b{font-size:21px;font-weight:500}
 @media(max-width:880px){main{padding:20px 22px}.layout{grid-template-columns:minmax(0,1fr) minmax(270px,.8fr)}aside,.charts{padding:20px 18px}.choices button,.options button{padding:9px 10px}.header{margin:20px 0 19px}nav button:first-child{padding-left:0}.tank{min-height:338px}.scrub{gap:11px;padding:12px}#clipHint{padding-left:12px}.questions{grid-template-columns:1fr}}
-@media(max-width:720px){main{padding:20px 14px}.brand{font-size:10px;letter-spacing:1px}.mark{gap:5px}.mark svg{width:24px}.header{gap:12px}nav{width:100%;justify-content:space-between}nav button{font-size:13px;padding:6px 5px;min-height:38px}nav button span{font-size:11px;margin-right:4px}.layout,.below{grid-template-columns:1fr}aside{border-left:none;border-top:1px solid var(--line);gap:15px}h2{font-size:30px;max-width:none}.tank{min-height:0;height:min(85vw,400px);flex:none}.pin{top:10px;left:10px}.below{padding:17px 3px 21px;gap:15px}footer{font-size:9px;letter-spacing:1px;flex-wrap:wrap}h1{font-size:39px}.charts{padding:18px 15px}.graph{min-height:0}.questions{grid-template-columns:1fr 1fr}.questions>div{padding:9px}.series{gap:4px}button{min-height:44px}}
+@media(max-width:880px){#mix{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:720px){main{padding:20px 14px}.brand{font-size:10px;letter-spacing:1px}.mark{gap:5px}.mark svg{width:24px}.header{gap:12px}nav{width:100%;justify-content:space-between}nav button{font-size:13px;padding:6px 5px;min-height:38px}nav button span{font-size:11px;margin-right:4px}.layout,.below{grid-template-columns:1fr}aside{border-left:none;border-top:1px solid var(--line);gap:15px}h2{font-size:30px;max-width:none}.tank{min-height:0;height:min(85vw,400px);flex:none}.pin{top:10px;left:10px}.below{padding:17px 3px 21px;gap:15px}footer{font-size:9px;letter-spacing:1px;flex-wrap:wrap}h1{font-size:39px}.charts{padding:18px 15px}.graph{min-height:0}.questions{grid-template-columns:1fr 1fr}.questions>div{padding:9px}.series{gap:4px}button{min-height:44px}}
 </style></head>
 <body>
 <main>
@@ -96,15 +96,15 @@ select{background:#103039}.series button{font-family:ui-monospace,monospace;padd
 <div class="spread"><h3>Who led in the original bay?</h3><div class="legend"><span class="one">Lorilen</span><span class="two">Belene</span></div></div>
 <div id="wild" class="graph"></div>
 <div class="choices series" id="minute" role="group" aria-label="Choose the original minute"></div>
-<div class="caveat" id="wildNote"></div>
-<div class="hint">A point is a count of living animals at that minute. Diet shares below the chart cover the preceding minute, including meals by animals that died.</div>
+<div class="caveat"><div class="choices" id="basis" role="group" aria-label="Cell intake measure"></div><div id="wildNote" style="margin-top:14px"></div></div>
+<div class="hint" id="basisNote"></div>
 </div><aside>
 <div><span class="eyebrow">02 &nbsp; / &nbsp; Equal opportunities</span><h2>Does the leader change with the food?</h2><p class="sub" id="mealCaption"></p></div>
 <div><small>Energy per tile</small><div class="choices" id="dose" role="group" aria-label="Energy in each trial tile"></div></div>
 <div id="returns"></div>
 <p class="note" id="verdict"></p>
 </aside></div>
-<div class="below"><div><h3>How to read the bars</h3><p>Zero is in the middle. Each bar gives a family’s mean change in reserve as a percentage of each animal’s nominal capacity. Each animal swims for four seconds from eight starts per food.</p></div><div><h3>Six snapshots from one bay</h3><p>These 378 individuals share ancestry. A family name follows the parent that paid for a birth. A consistent advantage in this tank would justify testing more bays.</p></div></div>
+<div class="below"><div><h3>How to read the bars</h3><p>Zero is in the middle. Each bar gives a family’s mean change in reserve as a percentage of each animal’s nominal capacity. Each animal swims for four seconds from eight starts per food.</p></div><div><h3>Six snapshots from one bay</h3><p>These 378 individuals share ancestry. A family name follows the parent that paid for a birth. Try the cell readings at minute 70. Belene took in more cell energy per animal-second, even though cells made up a smaller share of its diet.</p></div></div>
 </section>
 <section role="tabpanel" aria-labelledby="recoveryTab" id="recovery" hidden>
 <div class="layout"><div class="charts">
@@ -114,12 +114,13 @@ select{background:#103039}.series button{font-family:ui-monospace,monospace;padd
 </div><aside>
 <div><span class="eyebrow">03 &nbsp; / &nbsp; In competition</span><h2>Can two catch ten?</h2><p class="sub">Put one family in the minority. Swap their places and see if both can recover.</p></div>
 <div><small>Initially rare</small><div class="choices" id="rare" role="group" aria-label="Initially rare family"></div></div>
-<div><small>Food supply</small><div class="choices" id="mix" role="group" aria-label="Food in contest"></div></div>
+<div><small>Supply per tile</small><div class="choices" id="band" role="group" aria-label="Refill level"></div></div>
+<div><small>Food in the tank</small><div class="choices" id="mix" role="group" aria-label="Food in contest"></div><p class="hint" id="layoutInfo" style="margin-top:9px"></p></div>
 <div><small>Paired draw</small><div class="choices series" id="draw" role="group" aria-label="Contest number"></div></div>
 <p class="note" id="recoveryNote"></p>
 </aside></div>
 <div class="below"><div><h3>What counts as recovery?</h3><p>After eight minutes the rare family must have more than two animals and more than one sixth of the population. At least one locally born member must have reproduced. Its competitor must still be alive.</p></div>
-<div><h3>Why this is a test tank</h3><p>The food is replaced every 15 seconds. No new families arrive. Bodies leave on death. The 450-second age limit means every original animal is gone at the end. Recovery over this interval cannot establish permanent coexistence.</p></div></div>
+<div><h3>Why this is a test tank</h3><p>Each refill replaces leftover food. No new families arrive. Bodies leave on death. The 450-second age limit means every original animal is gone at the end. Recovery over this interval cannot establish permanent coexistence.</p></div></div>
 </section>
 <footer><span>Field notes &nbsp; / &nbsp; Desktop study &nbsp; · &nbsp; 60 Hz</span><a href="https://github.com/Gonhog-Creator/EvolutionSim/tree/main/experiments/niches" target="_blank" rel="noopener">Methods and observations ↗</a></footer>
 </main>
@@ -133,7 +134,7 @@ const num=(v,p=2)=>(Math.abs(v)<.5*10**-p?0:v).toFixed(p).replace("-","−");
 const signed=(v,p=2)=>(v>=.5*10**-p?"+":"")+num(v,p);
 const pct=v=>signed(100*v,2)+"%";
 const put=(id,s)=>$(id).textContent=s;
-const state={actor:19,source:"cells",minute:70,dose:1.5,rare:19,mix:"mixed",draw:61101};
+const state={actor:19,source:"cells",minute:70,basis:"share",dose:1.5,rare:19,mix:"mixed",draw:61101,band:"rich"};
 const title=s=>s[0].toUpperCase()+s.slice(1);
 let timer=null;
 const current=()=>data.clips[state.actor+state.source];
@@ -220,8 +221,9 @@ function draw(){
   const x=pts.at(-2),y=-pts.at(-1);
   svg+=dot(x,y,.7,"#fffde2")+`<circle cx="${x}" cy="${y}" r="2.35" fill="none" stroke="#fffbd4" stroke-width=".44"/>`;
   const dir=x<18?1:-1, tip=x+dir*15;
-  svg+=line(x+dir*2,y-2,tip,y-14,"#eaf3db",.21);
-  svg+=`<text x="${tip}" y="${y-15.7}" text-anchor="${dir===1?"start":"end"}" font-family="system-ui" font-size="3.8" fill="#fffee9">Mouth</text>`;
+  const ty=y < -span+25 ? 1 : -1;
+  svg+=line(x+dir*2,y+ty*2,tip,y+ty*14,"#eaf3db",.21);
+  svg+=`<text x="${tip}" y="${y+ty*16+(ty===1?2:0)}" text-anchor="${dir===1?"start":"end"}" font-family="system-ui" font-size="3.8" fill="#fffee9">Mouth</text>`;
   svg+=line(-50,56,-30,56,"#bdd8d8",.55)+line(-50,55,-50,57,"#bdd8d8")+line(-30,55,-30,57,"#bdd8d8");
   svg+='<text x="-26" y="57.4" font-size="3.6" fill="#bdd8d8" font-family="system-ui">20 world units</text>';
   $("scene").innerHTML=svg;
@@ -276,7 +278,8 @@ function families(){
   const at=state.minute,d=state.dose;
   const history=m=>actors.map(r=>data.wild.find(x=>x[0]===m&&x[1]===r));
   chart("wild",Array.from({length:71},(_,j)=>[50+j,...history(50+j).map(r=>r[2])]),at,"Living members of each family, minutes 50 to 120",10);
-  $("wildNote").innerHTML='<span class="eyebrow">Minute '+at+' · Original bay</span>'+history(at).map(([_,r,n,c,p,o])=>'<div class="row"><b class="'+(r===19?"one":"two")+'">'+names[r]+'</b><span>'+n+' alive · '+(c+p+o?num(100*c/(c+p+o),0)+'% from cells':'no intake')+'</span></div>').join("");
+  $("wildNote").innerHTML='<span class="eyebrow">Minute '+at+' · Original bay</span>'+history(at).map(([_,r,n,c,p,o,time])=>'<div class="row"><b class="'+(r===19?"one":"two")+'">'+names[r]+'</b><span>'+n+' alive · '+(state.basis==="rate"?num(60*c/time,3)+" per sec":(c+p+o?num(100*c/(c+p+o),0)+'% from cells':'no intake'))+'</span></div>').join("");
+  put("basisNote",state.basis==="share"?"Of all energy absorbed in the last minute, how much came from individual cells? Try switching to intake rate.":"Cell energy divided by total animal-seconds in the preceding minute. Animals that died count for the time they lived.");
   const rows=m=>food.flatMap(s=>actors.map(r=>data.meals.find(x=>x[0]===m&&x[1]===r&&x[2]==="free"&&x[3]===d&&x[4]===s)));
   const pass=m=>{const [a,b,c,e]=rows(m).map(x=>x[5]);return a>b&&e>c&&Math.min(a,e)>0};
   const trials=rows(at),scale=Math.max(.005,...data.meals.filter(x=>x[2]==="free"&&x[3]===d).map(x=>Math.abs(x[5])));
@@ -288,13 +291,17 @@ function families(){
   put("verdict","Prediction met in "+minutes.filter(pass).length+" of 6 snapshots at this density. Lorilen must lead on cells and Belene on plankton, with both winners gaining energy.");
 }
 choices("minute",minutes,families);
+choices("basis",["share","rate"],families,k=>k==="share"?"Cell share":"Intake rate");
 choices("dose",[.375,1.5,6],families);
 function recovery(){
   const r=state.rare,s=state.draw,f=state.mix;
-  const group=data.populations.filter(x=>x[0]===s&&x[1]===f&&x[2]===r);
+  const designs={mixed:"Each tile holds half of each food.",cells:"One stationary cell at the center of each tile.",plankton:"Only living plankton in each tile.",banks:"One food on each side, a mixture in the middle column.",stripes:"Seven columns of each food around a mixed center column.",alternating:"Every tile switches food together every 15 seconds."};
+  const del={usual:"1.5 every 15 s.",rich:"6 every 15 s.",fast:"1.5 every 3.75 s, mixed food only."};
+  put("layoutInfo",del[state.band]+" "+designs[f]);
+  const group=data.populations.filter(x=>x[0]===s&&x[1]===f&&x[2]===r&&x[8]===state.band);
   const get=(m,id)=>group.find(x=>x[3]===60*m&&x[4]===id);
   const series=Array.from({length:9},(_,m)=>[m,...actors.map(id=>m?get(m,id)[5]:r===id?2:10)]);
-  const pairs=data.pairs.filter(x=>x[1]===f),match=pairs.find(x=>x[0]===s);
+  const pairs=data.pairs.filter(x=>x[1]===f&&x[5]===state.band),match=pairs.find(x=>x[0]===s);
   chart("pop",series,null,"Competition in a supplied tank, one count per minute",1);
   put("contestLabel","Draw "+(s-61100)+" · "+names[r]+" starts rare");
   $("ends").innerHTML=actors.map(id=>{
@@ -308,7 +315,11 @@ function recovery(){
   put("recoveryNote",feedback[result]+" Across all six draws, "+pairs.filter(x=>x[4]).length+" passed with both starting orders.");
 }
 choices("rare",actors,recovery,x=>names[x]);
-choices("mix",["mixed",...food],recovery,title);
+choices("band",["usual","rich","fast"],()=>{
+  Array.from($("mix").children).forEach((b,i)=>{b.disabled=state.band==="fast"&&i>0});
+  if(state.band==="fast")$("mix").children[0].click();else recovery();
+},k=>({usual:"1.5",rich:"6",fast:"1.5 fast"}[k]));
+choices("mix",["mixed",...food,"banks","stripes","alternating"],recovery,title);
 choices("draw",seeds,recovery,x=>x-61100);
 draw();families();recovery();
 </script>

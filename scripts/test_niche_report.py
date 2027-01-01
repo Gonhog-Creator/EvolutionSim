@@ -67,6 +67,23 @@ class TestNicheReport(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.contests([a])
 
+    def test_intervention_requires_paired_complete_starts(self):
+        trials = []
+        for dose in report.DOSES:
+            for source in ("cells", "plankton"):
+                for code in (68, 215):
+                    for pose in range(8):
+                        row = template_meal("free", dose, source, pose)
+                        if (source == "cells") == (code == 68):
+                            row.update(absorbed=1.8, removed=2, net=0.8)
+                        trials.append(dict(row, code=code))
+        expected = {(50, 19, 1)}
+        groups = list(report.intervention(trials, expected))
+        self.assertEqual(len(groups), 6)
+        self.assertTrue(all(g["profitable"] == g["crossover"] == 1 for g in groups))
+        with self.assertRaises(ValueError):
+            list(report.intervention(trials[:-1], expected))
+
     def test_frozen_sampling_frame(self):
         with (report.BASE / "reference.csv").open() as f:
             reference = list(csv.DictReader(f))
