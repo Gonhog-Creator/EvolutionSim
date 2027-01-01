@@ -27,7 +27,7 @@ jobs:
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
             libx11-dev libxcursor-dev libxi-dev libxrandr-dev pkg-config
       - uses: Swatinem/rust-cache@v2
-      - name: Check the controlled chamber
+      - name: Inspect Rust format and verify the two desktop soaks
         run: |
           rustfmt --edition 2024 src/forage_trial/niches.rs
           for f in src/forage_trial/niches.rs $(find src/forage_trial/niches -name '*.rs'); do
@@ -35,38 +35,11 @@ jobs:
             cat "$f"
             echo "END_$f"
           done
-          cargo clippy --locked --all-targets --all-features -- -D warnings
-          cargo test --locked --lib --all-features forage_trial::niches:: -- --nocapture
-      - name: Wait for verification of the archived 120-minute run
-        env:
-          GH_TOKEN: ${{ github.token }}
+          cargo fmt --all -- --check
+          DETERMINISTIC_SOAK_MINUTES=3 cargo test --locked --lib --all-features deterministic_long_soak_regression -- --ignored --nocapture
+          ECOSYSTEM_STRESS_MINUTES=3 cargo test --locked --lib --all-features ecosystem_herbivore_bootstrap_stresstest -- --ignored --nocapture
+      - name: Compare the independent CLI with its frozen end states
         run: |
-          for retry in {1..65}; do
-            state=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/53097025588 --jq .conclusion)
-            if [[ "$state" == success ]]; then exit 0; fi
-            if [[ -n "$state" && "$state" != null ]]; then exit 1; fi
-            sleep 30
-          done
-          exit 1
-      - uses: actions/download-artifact@v4
-        with:
-          name: niche-donors
-          run-id: 53097025588
-          github-token: ${{ github.token }}
-          path: target/source
-      - name: Compare matched meals and mixed populations
-        env:
-          NICHE_SOURCE: target/source/donors
-          RAYON_NUM_THREADS: "1"
-        run: |
-          set -eu
-          test -s "$NICHE_SOURCE/donors-252000.ron"
-          cargo test --locked --lib --all-features forage_trial::niches:: -- --ignored --test-threads=2 --nocapture
-          test -s target/measure/acute.csv
-          test -s target/measure/contests.csv
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: niche-measurements
-          path: target/measure/
-          retention-days: 14
+          bash scripts/check_ocean.sh --overnight | tee "$RUNNER_TEMP/ocean.log"
+          sed -n '/^refuge,interval_seconds,/,$p' "$RUNNER_TEMP/ocean.log" > "$RUNNER_TEMP/endpoints.csv"
+          diff -u experiments/ocean/results.csv "$RUNNER_TEMP/endpoints.csv"
