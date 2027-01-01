@@ -4,6 +4,8 @@
 
 **Start with a puzzle the water already contains.** Two patches of ocean look rich. The animal at one is gaining energy. The other is swimming hard and losing it. With two clicks the player can see what fits through its mouth. With one more they can find the last meal, the energy it kept, and what it spent getting there. Sometimes the answer will be that no meal occurred. Leave the ocean running, follow a family, come back and see whether its descendants found a different solution.
 
+**Try the measured example.** In [A mouthful of water](../../experiments/niches/README.md), compare two four-second meals, switch from diet share to actual intake and follow the only two-way comeback past minute eight. The [shot list and cost breakdown](niches.md) are the implementation brief for a native inspector.
+
 ## A playable first slice
 
 Open [water.html](water.html) from a local checkout in a browser. It is an offline interaction sketch using **eight archived water-only runs**. It has no network dependencies and never reads a save. Switch between Kelp forest and Vent field, pick living or loose matter, then select an individual seed. In the second panel, adjust how much water a hypothetical mouth filters and how much room remains in its reserve. The first control finds the intake plateau. The second reveals when extra food earns nothing. Both use an illustrative single tick with explicit assumptions. The game should offer that comparison in place. GitHub displays the HTML source. This chart and [the data table](results.md#what-the-water-display-would-count) are the static equivalent.
