@@ -50,3 +50,11 @@ Exploratory. Chosen **after** inspecting the census traits and the four example 
 Use each of the same 378 donor bodies and controllers as its own control. Change just the metabolic byte to 68 or 215, which decode to 1.70 and about 4.29, close to the two pooled means. Keep both values for every individual. Reapply all eight free starting poses on cells and plankton at the three original doses. Compute high minus low four-second net energy after averaging the starts. Report counts helped and harmed at each dose and whether the **same** animal does better at the lower setting on cells and the higher one on plankton. Count mean differences within ±0.0001 energy as unresolved. Require a positive net return from each winning setting separately to call both profitable.
 
 This artificial intervention measures a cost in the game, including any change of decisions as reserve diverges. It cannot show that either family evolved its value because of this trade-off. Do not use it to change the primary decision or to prescribe a preferred outcome.
+
+## Addendum · Is delivery limiting?
+
+The first 36 spatial and temporal arrangements all went extinct with zero births. These settings do not test competitive recovery if no group can afford even one child. Keep every failure.
+
+- Repeat every supply arrangement with 6 energy per tile every 15 seconds. All else remains fixed, including donors, starting geometry, cap, time and pass criteria. Treat this as a new, exploratory comparison.
+- In mixed water alone also test 1.5 every 3.75 seconds (225 steps). Both deliver 90 units per second averaged over each block, compared with 22.5 in the primary series. Report delivered, exported and eaten separately. Replacing leftovers can waste much of the supply.
+- Ask first whether births resume, then whether locally born animals breed and whether both survive. A rich-only success cannot replace the original screen. Rates are in game energy and game seconds, without a conversion to physical concentrations.

@@ -10,6 +10,10 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        band: [rich, rich_layouts, fast]
     timeout-minutes: 100
     env:
       RUSTFLAGS: "-D warnings"
@@ -37,35 +41,29 @@ jobs:
           done
           cargo clippy --locked --all-targets --all-features -- -D warnings
           cargo test --locked --lib --all-features forage_trial::niches:: -- --nocapture
-      - name: Wait for verification of the archived 120-minute run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for retry in {1..65}; do
-            state=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/53097025588 --jq .conclusion)
-            if [[ "$state" == success ]]; then exit 0; fi
-            if [[ -n "$state" && "$state" != null ]]; then exit 1; fi
-            sleep 30
-          done
-          exit 1
       - uses: actions/download-artifact@v4
         with:
           name: niche-donors
           run-id: 53097025588
           github-token: ${{ github.token }}
           path: target/source
-      - name: Measure paired digital uptake and upkeep at both parameter settings
+      - name: Check replenishment in the same paired draws
         env:
-          NICHE_SOURCE: target/source/donors
           RAYON_NUM_THREADS: "1"
+          NICHE_SOURCE: target/source/donors
+          BAND: ${{ matrix.band }}
         run: |
-          set -eu
           test -s "$NICHE_SOURCE/donors-252000.ron"
-          cargo test --locked --lib --all-features forage_trial::niches::chamber::metabolism::paired_cost -- --exact --ignored --nocapture
-          test -s target/measure/intervention.csv
+          case "$BAND" in
+            rich) method=rich_uniform ;;
+            rich_layouts) method=rich_layouts ;;
+            fast) method=fast_mixed ;;
+          esac
+          cargo test --locked --lib --all-features "forage_trial::niches::chamber::contest::$method" -- --exact --ignored --nocapture
+          test -s "target/measure/$BAND.csv"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: niche-metabolism
+          name: niche-${{ matrix.band }}
           path: target/measure/
           retention-days: 14
