@@ -84,7 +84,10 @@ def build(data, output, raw=None):
     pack = dict(clips=clips, wild=table("history", "minute root alive cells plankton other exposure"),
                 meals=table("meals", "minute root mode dose source fraction donors positive",
                             lambda r: r["source"] != "empty"),
+                prices=table("intervention", "dose donors cells_net plankton_net crossover profitable",
+                             lambda r: r["minute"] == 0),
                 populations=outcomes,
+                follow=table("duration", "seed rare first_loss_tick lost"),
                 pairs=table("pairs", "seed food result_19 result_629 both band"))
     html = (BASE / "guide.html.in").read_text(encoding="utf8")
     check(html.count("/*OBSERVATIONS*/") == 1, "missing placeholder")

@@ -51,9 +51,11 @@ def exercise(browser, file, size, path):
     if "Minute 100" not in page.locator("#wildNote").text_content():
         raise RuntimeError("Jump to the observed crossover failed")
     page.click("#contrast")
-    page.evaluate("""for(const b of document.querySelectorAll('#minute button,#dose button'))
+    page.evaluate("""for(const b of document.querySelectorAll('#minute button,#dose button,#single button'))
                       b.click()""")
     page.click("#recoveryTab")
+    page.click("#reveal")
+    page.wait_for_selector("#duration", state="visible")
     check(page, errors, path, f"{w}-recovery")
     page.evaluate("""for(const b of document.querySelectorAll('#rare button,#mix button,#draw button,#band button'))
                       b.click()""")

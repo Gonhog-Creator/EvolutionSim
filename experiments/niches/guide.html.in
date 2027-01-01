@@ -105,6 +105,10 @@ select{background:#103039}.series button{font-family:ui-monospace,monospace;padd
 <p class="note" id="verdict"></p>
 <button id="contrast">Find the split at minute 100 ↗</button>
 </aside></div>
+<div class="caveat" style="margin-top:18px"><span class="eyebrow">Change one inherited cost</span>
+<h3 id="testDose"></h3><p class="sub" style="max-width:none" id="counterfactual"></p>
+<div class="choices" style="margin-top:13px" id="single" role="group" aria-label="Cost comparison dose"></div>
+</div>
 <div class="below"><div><h3>How to read the bars</h3><p>Zero is in the middle. Bars show the average change in reserve as a percentage of each animal’s nominal capacity. The number by the name counts the animals tested. Each animal swims for four seconds from eight starts per food.</p></div><div><h3>Six snapshots from one bay</h3><p>These 378 individuals share ancestry. A family name follows the parent that paid for a birth. Try the cell readings at minute 70. Belene took in more cell energy per animal-second, even though cells made up a smaller share of its diet.</p></div></div>
 </section>
 <section role="tabpanel" aria-labelledby="recoveryTab" id="recovery" hidden>
@@ -112,6 +116,7 @@ select{background:#103039}.series button{font-family:ui-monospace,monospace;padd
 <div class="spread"><h3 id="contestLabel"></h3><div class="legend"><span class="one">Lorilen</span><span class="two">Belene</span></div></div>
 <div id="pop" class="graph"></div>
 <div class="questions" id="ends"></div><p class="hint" id="children"></p>
+<div class="caveat" id="after"><button id="reveal" aria-expanded="false" aria-controls="duration">Did both families last?</button><p id="duration" style="margin-top:10px" hidden></p></div>
 </div><aside>
 <div><span class="eyebrow">03 &nbsp; / &nbsp; In competition</span><h2>Can two catch ten?</h2><p class="sub">Put one family in the minority. Swap their places and see if both can recover.</p></div>
 <div><small>Initially rare</small><div class="choices" id="rare" role="group" aria-label="Initially rare family"></div></div>
@@ -135,7 +140,7 @@ const num=(v,p=2)=>(Math.abs(v)<.5*10**-p?0:v).toFixed(p).replace("-","−");
 const signed=(v,p=2)=>(v>=.5*10**-p?"+":"")+num(v,p);
 const pct=v=>signed(100*v,2)+"%";
 const put=(id,s)=>$(id).textContent=s;
-const state={actor:19,source:"cells",minute:70,basis:"share",dose:1.5,rare:19,mix:"mixed",draw:61101,band:"rich"};
+const state={actor:19,source:"cells",minute:70,basis:"share",dose:1.5,rare:19,mix:"mixed",draw:61103,band:"rich"};
 const title=s=>s[0].toUpperCase()+s.slice(1);
 let timer=null;
 const current=()=>data.clips[state.actor+state.source];
@@ -296,6 +301,14 @@ function families(){
   put("verdict",reading+" The predicted split, with both winners gaining, appears in "+predictions.length+" of 6 snapshots at this density.");
   put("contrast",d===6&&at===100?"Compare minute 70 at the same density":"Find the split at minute 100 ↗");
 }
+function price(){
+  const [d,n,c,p,cross,gain]=data.prices.find(x=>x[0]===state.single);
+  put("testDose",cross+" of "+n+" did better with a lower setting on cells and a higher one on plankton.");
+  put("counterfactual","Each animal tried both settings. Raising metabolism from 1.70 to 4.29 raises the filtering limit and upkeep together. The average change in net energy over four seconds was "+signed(c)+" on cells and "+signed(p)+" on plankton. At "+d+" units per tile, "+gain+" animals gained energy with both winning settings.");
+}
+state.single=6;
+choices("single",[.375,1.5,6],price,x=>x+" per tile");
+price();
 choices("minute",minutes,families);
 choices("basis",["share","rate"],families,k=>k==="share"?"Cell share":"Intake rate");
 choices("dose",[.375,1.5,6],families);
@@ -321,10 +334,21 @@ function recovery(){
   }).join("");
   const n=get(8,r)[7];
   put("children",n+" births paid for by locally born members of "+names[r]+". Each point is a census. The line connects observations a minute apart.");
+  $("after").hidden=state.band!=="rich"||f!=="mixed";
+  $("duration").hidden=true;
+  $("reveal").setAttribute("aria-expanded","false");
+  const [,,tick,lost]=data.follow.find(x=>x[0]===s&&x[1]===r);
+  let elapsed=num(tick/3600,2);
+  const message=tick?(lost===-1?"Both families disappeared at the same tick.":names[lost]+" disappeared first.")+" The two families shared this tank for "+elapsed+" simulated minutes.":"Both families were still present at eight simulated hours.";
+  put("duration",message+" The test ran for at least eight minutes and stopped at a census once either family disappeared, with an eight-hour limit.");
   const result=match[r===19?2:3];
   const feedback={"both lost":"Both families died out.","rare lost":"The rare family disappeared.","common lost":"The common family disappeared.","no recovery":"Both survived. The rare family missed the recovery test.","recovered":"The rare family recovered.","capped":"The population cap intervened."};
   put("recoveryNote",feedback[result]+" Across all six draws, "+pairs.filter(x=>x[4]).length+" passed with both starting orders.");
 }
+$("reveal").onclick=()=>{
+  $("duration").hidden=!$("duration").hidden;
+  $("reveal").setAttribute("aria-expanded",!$("duration").hidden);
+};
 choices("rare",actors,recovery,x=>names[x]);
 choices("band",["usual","rich","fast"],()=>{
   Array.from($("mix").children).forEach((b,i)=>{b.disabled=state.band==="fast"&&i>0});

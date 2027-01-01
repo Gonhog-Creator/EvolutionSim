@@ -10,10 +10,6 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        band: [follow_19, follow_629]
     timeout-minutes: 100
     env:
       RUSTFLAGS: "-D warnings"
@@ -21,48 +17,20 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - name: Install Bevy system libraries
+      - name: Install browser test driver
+        run: python3 -m pip install 'playwright==1.55.0'
+      - name: Reconstruct the guide from committed measurements
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
-            libx11-dev libxcursor-dev libxi-dev libxrandr-dev pkg-config
-      - uses: Swatinem/rust-cache@v2
-      - name: Check the controlled chamber
-        run: |
-          rustfmt --edition 2024 src/forage_trial/niches.rs
-          for f in src/forage_trial/niches.rs $(find src/forage_trial/niches -name '*.rs'); do
-            echo "BEGIN_$f"
-            cat "$f"
-            echo "END_$f"
-          done
-          cargo clippy --locked --all-targets --all-features -- -D warnings
-          cargo test --locked --lib --all-features forage_trial::niches:: -- --nocapture
-      - uses: actions/download-artifact@v4
-        with:
-          name: niche-donors
-          run-id: 53097025588
-          github-token: ${{ github.token }}
-          path: target/source
-      - name: Follow the first family loss to an eight-hour horizon
-        env:
-          RAYON_NUM_THREADS: "1"
-          NICHE_SOURCE: target/source/donors
-          BAND: ${{ matrix.band }}
-        run: |
-          test -s "$NICHE_SOURCE/donors-252000.ron"
-          case "$BAND" in
-            follow_19) method=follow_lorilen_rare ;;
-            follow_629) method=follow_belene_rare ;;
-          esac
-          cargo test --locked --lib --all-features "forage_trial::niches::chamber::contest::$method" -- --exact --ignored --nocapture
-          test -s "target/measure/$BAND.csv"
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+          python3 scripts/niche_plot.py
+          git diff --exit-code -- experiments/niches/comparison.svg
+          python3 scripts/niche_guide.py
+          sha256sum target/EvolutionSim-Bay61002.html
+      - name: Test controls, replay and layout offline
+        run: python3 scripts/niche_smoke.py target/EvolutionSim-Bay61002.html --screens target/screens
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: niche-${{ matrix.band }}
-          path: target/measure/
-          retention-days: 14
+          name: niche-screens
+          path: target/screens
+          retention-days: 7

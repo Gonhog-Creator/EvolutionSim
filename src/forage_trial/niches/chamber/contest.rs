@@ -257,10 +257,16 @@ fn interval(w: &mut World, design: Design, tick: u64, b: &mut Boundaries) {
 const HEADER: &str = "seed,rare,food,second,root,alive,births,paid_by_children,cross_mates,starved,aged,extinct_tick,cells,plankton,attempts,ticks,crowded,poor,peak,offered,exports,remaining,consumed,bodies,residual";
 
 fn contest(donors: &[Donor], design: Design, seconds: u64, out: &mut impl Write) {
-    follow(donors,design,seconds,false,out);
+    follow(donors, design, seconds, false, out);
 }
 
-fn follow(donors:&[Donor], design:Design, seconds:u64, stop_on_loss:bool, out:&mut impl Write) {
+fn follow(
+    donors: &[Donor],
+    design: Design,
+    seconds: u64,
+    stop_on_loss: bool,
+    out: &mut impl Write,
+) {
     let mut app = begin(donors, design);
     let w = app.world_mut();
     let mut b = Boundaries::default();
@@ -326,7 +332,9 @@ fn follow(donors:&[Donor], design:Design, seconds:u64, stop_on_loss:bool, out:&m
         }
         // Always reproduce the full eight-minute baseline. With no arrivals
         // a lost paying root cannot return, so the joint lifetime is known.
-        if stop_on_loss && tick>=480*HZ && b.extinct.iter().any(Option::is_some) {break;}
+        if stop_on_loss && tick >= 480 * HZ && b.extinct.iter().any(Option::is_some) {
+            break;
+        }
     }
 }
 
@@ -443,26 +451,33 @@ fn equal_energy_across_space_and_time() {
 }
 
 #[test]
-#[ignore="requires archived 61002 donors"]
+#[ignore = "requires archived 61002 donors"]
 fn follow_lorilen_rare() {
     long_series(ROOTS[0]);
 }
 
 #[test]
-#[ignore="requires archived 61002 donors"]
+#[ignore = "requires archived 61002 donors"]
 fn follow_belene_rare() {
     long_series(ROOTS[1]);
 }
 
-fn long_series(rare:u64) {
-    let Some(dir)=std::env::var_os("NICHE_SOURCE") else {return;};
-    let donors=read_donors(Path::new(&dir),70);
-    let mut out=output(&format!("follow_{rare}"),HEADER);
-    let start=Instant::now();
+fn long_series(rare: u64) {
+    let Some(dir) = std::env::var_os("NICHE_SOURCE") else {
+        return;
+    };
+    let donors = read_donors(Path::new(&dir), 70);
+    let mut out = output(&format!("follow_{rare}"), HEADER);
+    let start = Instant::now();
     for seed in 61101..=61106 {
-        let d=Design{seed,rare,food:"mixed",refill:RICH};
-        follow(&donors,d,8*3600,true,&mut out);
+        let d = Design {
+            seed,
+            rare,
+            food: "mixed",
+            refill: RICH,
+        };
+        follow(&donors, d, 8 * 3600, true, &mut out);
         out.flush().unwrap();
-        println!("{seed} mixed {rare}, {:?}",start.elapsed());
+        println!("{seed} mixed {rare}, {:?}", start.elapsed());
     }
 }

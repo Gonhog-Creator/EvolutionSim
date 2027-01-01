@@ -21,7 +21,7 @@ python3 -m unittest discover -s scripts -p 'test_niche*.py'
 
 ## Reproduce from source
 
-Use the committed Rust toolchain dependencies and Bevy system libraries as for [CI](../../.github/workflows/ci.yml). Run the manual [Actions workflow](../../.github/workflows/niche-lab.yml) or the commands below from a clean checkout on Linux. Keep the three target folders together and use a fresh location for a new experiment. A cached replay log alone lacks the archived animals. The manual workflow uploads the replay, donor files, full trial rows, reduced tables and offline guide for 14 days. The portable observations in this directory survive artifact expiry.
+Use the committed Rust toolchain dependencies and Bevy system libraries as for [CI](../../.github/workflows/ci.yml). Run the manual [Actions workflow](../../.github/workflows/niche-lab.yml) or the commands below from a clean checkout on Linux. Keep the three target folders together and use a fresh location for a new experiment. A cached replay log alone lacks the archived animals. For a sustained comparison, use the supplied job with a full archive. The observation CSV files omit transient internal state. The manual workflow uploads the replay, donor files, full trial rows, reduced tables and offline guide for 14 days. The portable observations in this directory survive artifact expiry.
 
 ```sh
 export LAB_ARCHIVE="$PWD/target/donors"
@@ -37,7 +37,9 @@ cp target/measure/{frames,traits}.csv target/niches/
 python3 scripts/niche_guide.py --data target/niches --raw target/measure --summarize
 ```
 
-The ignored Rust entry points are `matched_meals`, `contest::low_frequency`, `contest::arrangements`, `contest::rich_uniform`, `contest::rich_layouts`, `contest::fast_mixed`, `camera::field_guide` and `metabolism::paired_cost` inside `forage_trial::niches::chamber`. They write separate files. Missing `NICHE_SOURCE` skips these opt-in jobs. The Python checks require the complete matrix. Never treat a skipped or partial run as a zero score.
+The ignored Rust entry points are `matched_meals`, `contest::low_frequency`, `contest::arrangements`, `contest::rich_uniform`, `contest::rich_layouts`, `contest::fast_mixed`, `contest::follow_lorilen_rare`, `contest::follow_belene_rare`, `camera::field_guide` and `metabolism::paired_cost` inside `forage_trial::niches::chamber`. They write separate files. Missing `NICHE_SOURCE` skips these opt-in jobs. The Python checks require the complete matrix. Never treat a skipped or partial run as a zero score.
+
+Run `python3 scripts/niche_plot.py` to render the comparison chart from the committed gap table.
 
 The reference was cut from [the original log](https://github.com/Gonhog-Creator/EvolutionSim/actions/runs/53030617365) at `a700b9f`. The [replay](https://github.com/Gonhog-Creator/EvolutionSim/actions/runs/53097025588) is checked against [all 120 rows](reference.csv). The rolling trace includes the ten pool totals, lineage IDs and parentage, positions and reserves for each step. Inspect any mismatch before reuse. Rust hashing, iteration order and floating point can vary between builds. The replay trace covers the recorded state, never every bit of a controller. Retain any failed seed, compiler version and relevant logs for diagnosis.
 
@@ -51,6 +53,7 @@ The reference was cut from [the original log](https://github.com/Gonhog-Creator/
 | Equal food | [individuals.csv](data/individuals.csv) gives reserve changes divided by capacity, averaged across starting poses for the primary dose and empty water. [meals.csv](data/meals.csv) includes all doses and the held condition. `positive` counts donors whose mean net change was positive. `exhausted` counts trials. `effort` is the fraction of observed ticks spent attempting to eat. |
 | Winners | [gaps.csv](data/gaps.csv) gives Lorilen minus Belene, separately by food. The interaction is cell gap minus plankton gap. A large interaction can occur with the same winner on both. `screen` uses normalized changes. `absolute` applies the same rule in energy units. |
 | A comeback | [census.csv](data/census.csv) and [layouts.csv](data/layouts.csv) include every minute of every contest. `rare` identifies the group starting with two. Counts are cumulative since stocking. `paid_by_children` counts births paid by tank-born parents. `extinct_tick` is zero if still present. `cells` and `plankton` are absorbed amounts. `peak` through `residual` refer to the whole tank and repeat across both family rows. Count them once. The same columns in [rich.csv](data/rich.csv), [rich_layouts.csv](data/rich_layouts.csv) and [fast.csv](data/fast.csv) cover the follow-up supplies. [pairs.csv](data/pairs.csv) scores both starting orders together. |
+| Joint lifetime | [duration.csv](data/duration.csv) gives first loss ticks and last census. `lost` is the first lost root, −1 for simultaneous loss, 0 if still together at eight hours. [follow.csv](data/follow.csv) continues rich mixed histories after the fully matched first eight minutes. It ends at the first whole-minute observation of loss or the horizon. |
 | A different cost | [intervention.csv](data/intervention.csv) gives paired means. Low and high are absolute net energy under the two settings. Other continuous differences are high minus low. Better, crossover, profitable and exhausted are counts. Rows with minute and root zero pool all donors, giving large censuses more weight. The twelve family-by-minute groups preserve the sampling structure. |
 
 ## What is controlled
