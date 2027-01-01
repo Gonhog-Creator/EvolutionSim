@@ -7,38 +7,54 @@ use rand::{RngExt, seq::SliceRandom};
 
 const START: usize = 12;
 const PULSE: u64 = 15 * HZ;
-#[derive(Clone,Copy)]
-struct Refill {dose:f32,period:u64}
+#[derive(Clone, Copy)]
+struct Refill {
+    dose: f32,
+    period: u64,
+}
 
-const USUAL: Refill=Refill{dose:1.5,period:PULSE};
-const RICH: Refill=Refill{dose:6.,period:PULSE};
-const FAST: Refill=Refill{dose:1.5,period:PULSE/4};
-const UNIFORM:[&str;3]=["mixed","cells","plankton"];
+const USUAL: Refill = Refill {
+    dose: 1.5,
+    period: PULSE,
+};
+const RICH: Refill = Refill {
+    dose: 6.,
+    period: PULSE,
+};
+const FAST: Refill = Refill {
+    dose: 1.5,
+    period: PULSE / 4,
+};
+const UNIFORM: [&str; 3] = ["mixed", "cells", "plankton"];
 
 #[derive(Clone, Copy)]
 struct Design {
     seed: u64,
     rare: u64,
     food: &'static str,
-    refill:Refill,
+    refill: Refill,
 }
 
-const LAYOUTS: [&str;3]=["banks","stripes","alternating"];
+const LAYOUTS: [&str; 3] = ["banks", "stripes", "alternating"];
 
 impl Design {
-    fn supply(self,x:usize,pulse:u64)->[f32;2] {
-        let half=[self.refill.dose/2.;2];
-        let side=match self.food {
-            "cells"=>return [self.refill.dose,0.],
-            "plankton"=>return [0.,self.refill.dose],
-            "mixed"=>return half,
-            "alternating"=>pulse.is_multiple_of(2),
-            "banks" | "stripes" if x==N/2=>return half,
-            "banks"=>x<N/2,
-            "stripes"=>x.is_multiple_of(2) == (x < N/2),
-            _=>unreachable!(),
+    fn supply(self, x: usize, pulse: u64) -> [f32; 2] {
+        let half = [self.refill.dose / 2.; 2];
+        let side = match self.food {
+            "cells" => return [self.refill.dose, 0.],
+            "plankton" => return [0., self.refill.dose],
+            "mixed" => return half,
+            "alternating" => pulse.is_multiple_of(2),
+            "banks" | "stripes" if x == N / 2 => return half,
+            "banks" => x < N / 2,
+            "stripes" => x.is_multiple_of(2) == (x < N / 2),
+            _ => unreachable!(),
         };
-        if side==self.seed.is_multiple_of(2) {[self.refill.dose,0.]}else{[0.,self.refill.dose]}
+        if side == self.seed.is_multiple_of(2) {
+            [self.refill.dose, 0.]
+        } else {
+            [0., self.refill.dose]
+        }
     }
 }
 
@@ -209,7 +225,9 @@ fn interval(w: &mut World, design: Design, tick: u64, b: &mut Boundaries) {
         for e in b.cells.drain(..) {
             w.despawn(e);
         }
-        b.cells=by_column(w,N,|x|design.supply(x,(tick-1)/design.refill.period));
+        b.cells = by_column(w, N, |x| {
+            design.supply(x, (tick - 1) / design.refill.period)
+        });
     }
     step(w, tick);
     let l = w.resource::<Ledger>();
@@ -308,34 +326,34 @@ fn contest(donors: &[Donor], design: Design, seconds: u64, out: &mut impl Write)
 #[test]
 #[ignore = "requires archived 61002 donors"]
 fn low_frequency() {
-    series("contests",UNIFORM,USUAL);
+    series("contests", UNIFORM, USUAL);
 }
 
 #[test]
-#[ignore="requires archived 61002 donors"]
+#[ignore = "requires archived 61002 donors"]
 fn arrangements() {
-    series("layouts",LAYOUTS,USUAL);
+    series("layouts", LAYOUTS, USUAL);
 }
 
 #[test]
-#[ignore="requires archived 61002 donors"]
-fn rich_uniform(){
-    series("rich",UNIFORM,RICH);
+#[ignore = "requires archived 61002 donors"]
+fn rich_uniform() {
+    series("rich", UNIFORM, RICH);
 }
 
 #[test]
-#[ignore="requires archived 61002 donors"]
-fn rich_layouts(){
-    series("rich_layouts",LAYOUTS,RICH);
+#[ignore = "requires archived 61002 donors"]
+fn rich_layouts() {
+    series("rich_layouts", LAYOUTS, RICH);
 }
 
 #[test]
-#[ignore="requires archived 61002 donors"]
-fn fast_mixed(){
-    series("fast",["mixed"],FAST);
+#[ignore = "requires archived 61002 donors"]
+fn fast_mixed() {
+    series("fast", ["mixed"], FAST);
 }
 
-fn series<const K:usize>(name:&str,foods:[&'static str;K],refill:Refill){
+fn series<const K: usize>(name: &str, foods: [&'static str; K], refill: Refill) {
     let Some(dir) = std::env::var_os("NICHE_SOURCE") else {
         return;
     };
@@ -377,7 +395,7 @@ fn swaps_are_repeatable_and_replenishment_balances() {
             seed: 61101,
             rare,
             food: "mixed",
-            refill:USUAL,
+            refill: USUAL,
         };
         let mut a = Vec::new();
         let mut b = Vec::new();
@@ -389,22 +407,30 @@ fn swaps_are_repeatable_and_replenishment_balances() {
 
 #[test]
 fn equal_energy_across_space_and_time() {
-    assert_eq!(RICH.dose*FAST.period as f32,FAST.dose*RICH.period as f32);
-    for refill in [USUAL,RICH]{
-    for seed in [61101,61102]{
-        for food in LAYOUTS {
-            let d=Design{seed,food,rare:19,refill};
-            let mut total=[0.;2];
-            for pulse in 0..2{
-                for x in 0..N{
-                    let [a,b]=d.supply(x,pulse);
-                    assert_eq!(a+b,refill.dose);
-                    total[0]+=a;
-                    total[1]+=b;
+    assert_eq!(
+        RICH.dose * FAST.period as f32,
+        FAST.dose * RICH.period as f32
+    );
+    for refill in [USUAL, RICH] {
+        for seed in [61101, 61102] {
+            for food in LAYOUTS {
+                let d = Design {
+                    seed,
+                    food,
+                    rare: 19,
+                    refill,
+                };
+                let mut total = [0.; 2];
+                for pulse in 0..2 {
+                    for x in 0..N {
+                        let [a, b] = d.supply(x, pulse);
+                        assert_eq!(a + b, refill.dose);
+                        total[0] += a;
+                        total[1] += b;
+                    }
                 }
+                assert_eq!(total, [refill.dose * N as f32; 2]);
             }
-            assert_eq!(total,[refill.dose*N as f32;2]);
-        }
         }
     }
 }

@@ -47,6 +47,10 @@ def exercise(browser, file, size, path):
     if "per sec" not in page.locator("#wildNote").inner_text():
         raise RuntimeError("Cell rates missing")
     check(page, errors, None, f"{w}-rates")
+    page.click("#contrast")
+    if "Minute 100" not in page.locator("#wildNote").text_content():
+        raise RuntimeError("Jump to the observed crossover failed")
+    page.click("#contrast")
     page.evaluate("""for(const b of document.querySelectorAll('#minute button,#dose button'))
                       b.click()""")
     page.click("#recoveryTab")

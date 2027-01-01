@@ -78,7 +78,7 @@ select{background:#103039}.series button{font-family:ui-monospace,monospace;padd
 <div class="stage">
 <div class="tank"><svg id="scene" viewBox="-84 -66 168 132" role="img" aria-label="Recorded body joints, mouth trace and remaining edible stock across twenty-five tiles"></svg><span class="pin" id="who"></span></div>
 <div class="scrub"><button id="play">▶ Play</button><input id="clock" type="range" min="0" max="41" value="0" step="1" aria-label="Recorded frame"><output id="timestamp" for="clock"></output></div>
-<p class="hint" id="clipHint">The ring follows the mouth. The fine line marks where it has been.</p>
+<p class="hint" id="clipHint">The ring follows the mouth. At the end, switch families to compare what each kept and spent.</p>
 </div>
 <aside>
 <div><span class="eyebrow">01 &nbsp; / &nbsp; One mouth</span><h2>What pays for a swim?</h2><p class="sub">Switch the food. Watch the same animal start four units from the center of a tile.</p></div>
@@ -103,8 +103,9 @@ select{background:#103039}.series button{font-family:ui-monospace,monospace;padd
 <div><small>Energy per tile</small><div class="choices" id="dose" role="group" aria-label="Energy in each trial tile"></div></div>
 <div id="returns"></div>
 <p class="note" id="verdict"></p>
+<button id="contrast">Find the split at minute 100 ↗</button>
 </aside></div>
-<div class="below"><div><h3>How to read the bars</h3><p>Zero is in the middle. Each bar gives a family’s mean change in reserve as a percentage of each animal’s nominal capacity. Each animal swims for four seconds from eight starts per food.</p></div><div><h3>Six snapshots from one bay</h3><p>These 378 individuals share ancestry. A family name follows the parent that paid for a birth. Try the cell readings at minute 70. Belene took in more cell energy per animal-second, even though cells made up a smaller share of its diet.</p></div></div>
+<div class="below"><div><h3>How to read the bars</h3><p>Zero is in the middle. Bars show the average change in reserve as a percentage of each animal’s nominal capacity. The number by the name counts the animals tested. Each animal swims for four seconds from eight starts per food.</p></div><div><h3>Six snapshots from one bay</h3><p>These 378 individuals share ancestry. A family name follows the parent that paid for a birth. Try the cell readings at minute 70. Belene took in more cell energy per animal-second, even though cells made up a smaller share of its diet.</p></div></div>
 </section>
 <section role="tabpanel" aria-labelledby="recoveryTab" id="recovery" hidden>
 <div class="layout"><div class="charts">
@@ -288,11 +289,21 @@ function families(){
     const width=Math.abs(v)/scale*50;
     return (i%2===0?'<small>'+title(s)+'</small>':'')+'<div class="row"><span>'+names[r]+' · '+n+'</span><b>'+pct(v)+'</b></div><div class="bars" title="'+positive+' of '+n+' gained energy"><i style="background:'+colors[r]+';left:'+(v<0?50-width:50)+'%;width:'+width+'%"></i></div>';
   }).join("");
-  put("verdict","Prediction met in "+minutes.filter(pass).length+" of 6 snapshots at this density. Lorilen must lead on cells and Belene on plankton, with both winners gaining energy.");
+  const predictions=minutes.filter(pass);
+  const winner=(a,b)=>a[5]===b[5]?"Tie":names[a[5]>b[5]?a[1]:b[1]];
+  const sw=winner(trials[0],trials[1]),pw=winner(trials[2],trials[3]);
+  const reading=sw===pw?sw+" leads on both foods.":sw+" leads on cells, "+pw+" on plankton.";
+  put("verdict",reading+" The predicted split, with both winners gaining, appears in "+predictions.length+" of 6 snapshots at this density.");
+  put("contrast",d===6&&at===100?"Compare minute 70 at the same density":"Find the split at minute 100 ↗");
 }
 choices("minute",minutes,families);
 choices("basis",["share","rate"],families,k=>k==="share"?"Cell share":"Intake rate");
 choices("dose",[.375,1.5,6],families);
+$("contrast").onclick=()=>{
+  const jump=state.dose===6&&state.minute===100?70:100;
+  $("dose").children[2].click();
+  $("minute").children[minutes.indexOf(jump)].click();
+};
 function recovery(){
   const r=state.rare,s=state.draw,f=state.mix;
   const designs={mixed:"Each tile holds half of each food.",cells:"One stationary cell at the center of each tile.",plankton:"Only living plankton in each tile.",banks:"One food on each side, a mixture in the middle column.",stripes:"Seven columns of each food around a mixed center column.",alternating:"Every tile switches food together every 15 seconds."};

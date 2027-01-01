@@ -149,16 +149,16 @@ fn step(world: &mut World, tick: u64) {
 
 // Supply exactly the stated amounts to each tile, in stored energy units.
 fn stock(world: &mut World, width: usize, cells: f32, plankton: f32) -> Vec<Entity> {
-    by_column(world,width,|_| [cells,plankton])
+    by_column(world, width, |_| [cells, plankton])
 }
 
-fn by_column(world:&mut World,width:usize,supply:impl Fn(usize)->[f32;2])->Vec<Entity>{
-    let mut ids=Vec::new();
+fn by_column(world: &mut World, width: usize, supply: impl Fn(usize) -> [f32; 2]) -> Vec<Entity> {
+    let mut ids = Vec::new();
     let start = (N - width) / 2;
     let center = (N / 2) as f32;
     for y in start..start + width {
         for x in start..start + width {
-            let [cells,plankton]=supply(x);
+            let [cells, plankton] = supply(x);
             if cells > 0. {
                 let pos = Vec2::new(x as f32 - center, center - y as f32) * 20.;
                 ids.push(
@@ -220,10 +220,18 @@ struct Score {
 }
 
 fn meal(world: &mut World, d: &Donor, held: bool, pose: usize, cells: f32, plankton: f32) -> Score {
-    observe(world,d,held,pose,cells,plankton,|_,_,_,_|{})
+    observe(world, d, held, pose, cells, plankton, |_, _, _, _| {})
 }
 
-fn observe(world:&mut World,d:&Donor,held:bool,pose:usize,cells:f32,plankton:f32,mut sample:impl FnMut(&World,Entity,&[Entity],u64))->Score {
+fn observe(
+    world: &mut World,
+    d: &Donor,
+    held: bool,
+    pose: usize,
+    cells: f32,
+    plankton: f32,
+    mut sample: impl FnMut(&World, Entity, &[Entity], u64),
+) -> Score {
     reset(world, held);
     let ids = stock(world, 5, cells, plankton);
     let heading = if pose < 4 { 0. } else { std::f64::consts::PI };
@@ -238,10 +246,10 @@ fn observe(world:&mut World,d:&Donor,held:bool,pose:usize,cells:f32,plankton:f32
         .entry(d.line.root)
         .or_default()
         .living = 1;
-    sample(world,animal,&ids,0);
+    sample(world, animal, &ids, 0);
     for tick in 1..=4 * HZ {
         step(world, tick);
-        sample(world,animal,&ids,tick);
+        sample(world, animal, &ids, tick);
         if world.get::<Energy>(animal).unwrap().current <= 0. {
             break;
         }
