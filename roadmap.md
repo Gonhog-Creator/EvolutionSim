@@ -8,7 +8,7 @@ Update your row when you start and when you finish, and land that change at once
 |---|---|---|---|
 | Claude, water and visuals | `agent/vent-living` | VENT-1, whether animals could live at vents. Then bodies that rest on the drawn ground | `heat.rs`, `carry.rs`, `falls.rs`, `mats.rs`, `bubbles.rs`, `first_sea.rs`, `passages.rs`, `discoveries.rs`, `biomes.rs`, `world_gen.rs`, `young_ocean.rs`, `currents.rs`, `world.rs`, shaders, `world_mesh.rs`, `lighting.rs`, `src/ui`, `charts.rs`, in `plants.rs` `sway_stems`, spores, stress and old age |
 | Claude, evolution and food web | `agent/winning-genes` | FAMILY-3, why one family wins, then a second way to make a living. Also in `genome.rs` and `squeeze.rs` | `carcass.rs`, `hunting.rs`, `chain.rs`, `stroke.rs`, `creature_ai.rs`, `jointed.rs`, `neural.rs`, `budget.rs`, `microbes.rs`, `save.rs`, `plants.rs` except `sway_stems`, feeding, mating, death and microbes in `sim.rs` |
-| Codex | none active | | |
+| Codex | `codex/feeding-niches` | Offline field guide hover and keyboard contrast verification | `experiments/niches/guide.html.in`, `experiments/niches/results.md`, `scripts/niche_smoke.py`, `.github/workflows/niche-lab.yml` |
 
 ## What the owner wants
 
