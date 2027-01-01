@@ -20,6 +20,28 @@ def check(page, errors, path, filename):
         page.screenshot(path=path / f"{filename}.png", full_page=True)
 
 
+def check_button(button):
+    """Verify opaque button labels both at rest and under the pointer."""
+    for hover in (False, True):
+        if hover:
+            button.hover()
+        ratio = button.evaluate("""b => {
+            function luminance(color) {
+                if (!color.startsWith("rgb(")) throw Error("Expected an opaque label and fill");
+                const [r, g, blue] = color.match(/[0-9.]+/g).map(c => {
+                    const v = Number(c) / 255;
+                    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+                });
+                return 0.2126 * r + 0.7152 * g + 0.0722 * blue;
+            }
+            const style = getComputedStyle(b);
+            const fg = luminance(style.color), bg = luminance(style.backgroundColor);
+            return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+        }""")
+        if ratio < 4.5:
+            raise RuntimeError(f"Low contrast {ratio:.2f} on {button.inner_text()}")
+
+
 def exercise(browser, file, size, path):
     w, h = size
     page = browser.new_page(viewport={"width": w, "height": h})
@@ -29,6 +51,12 @@ def exercise(browser, file, size, path):
     page.set_default_timeout(5000)
     page.goto(file.as_uri())
     check(page, errors, path, f"{w}-bite")
+    page.keyboard.press("Tab")
+    page.keyboard.press("Tab")
+    if not page.locator("#play").evaluate("b => b.matches(':focus-visible') && getComputedStyle(b).outlineStyle !== 'none'"):
+        raise RuntimeError("Keyboard focus indicator missing on Play")
+    check_button(page.locator("#play"))
+    check_button(page.locator("#source button[aria-pressed=true]"))
     page.click("#play")
     page.wait_for_function("Number(document.getElementById('clock').value)>0")
     page.click("#play")

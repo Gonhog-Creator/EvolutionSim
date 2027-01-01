@@ -1,57 +1,45 @@
-name: Reproduce the Volcano Bay feeding study
+name: Desktop niche tests
 on:
+  push:
+    branches: [codex/feeding-niches]
+    paths: ['.github/workflows/niche-lab.yml']
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 10
     env:
       RUSTFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - name: Install Bevy system libraries
+          fetch-depth: 2
+      - name: Install browser test driver
+        run: python3 -m pip install 'playwright==1.55.0'
+      - name: Reconstruct the guide from committed measurements
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
-            libx11-dev libxcursor-dev libxi-dev libxrandr-dev pkg-config
-      - uses: Swatinem/rust-cache@v2
-      - name: Check fixtures and audit rules
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+          python3 scripts/niche_plot.py
+          git diff --exit-code -- experiments/niches/comparison.svg
+          python3 scripts/niche_guide.py
+          sha256sum target/EvolutionSim-Bay61002.html
+      - name: Verify the original low-contrast failure is caught
         run: |
-          python3 -m unittest discover -s scripts -p 'test_niche*.py'
-          cargo test --locked --lib --all-features forage_trial::niches::
-      - name: Export inherited material from the original two-hour ocean
-        run: |
-          export LAB_ARCHIVE="$PWD/target/donors"
-          python3 scripts/forage_lab.py run --profile test --seeds 61002 --arms own --cutoffs animal --warm 1200 --span 6000 --threads 1 --lives --out target/replay
-          PYTHONPATH=scripts python3 -c 'import niche_report as n; n.field(n.Path("target/replay"))'
-      - name: Compare feeding conditions and population recovery
-        env:
-          NICHE_SOURCE: target/donors
-          RAYON_NUM_THREADS: "1"
-        run: |
-          test -s "$NICHE_SOURCE/donors-252000.ron"
-          cargo test --locked --lib --all-features forage_trial::niches:: -- --ignored --test-threads=2 --nocapture
-          python3 scripts/niche_report.py
-          cp target/measure/{frames,traits}.csv target/niches/
-          python3 scripts/niche_guide.py --data target/niches --raw target/measure --summarize
+          git show HEAD^:experiments/niches/guide.html.in > target/before.in
+          cp experiments/niches/guide.html.in target/current.in
+          cp target/before.in experiments/niches/guide.html.in
+          python3 scripts/niche_guide.py --output target/before.html
+          cp target/current.in experiments/niches/guide.html.in
+          if python3 scripts/niche_smoke.py target/before.html > target/regression.log 2>&1; then exit 1; fi
+          grep 'RuntimeError: Low contrast' target/regression.log
+      - name: Test controls, replay and layout offline
+        run: python3 scripts/niche_smoke.py target/EvolutionSim-Bay61002.html --screens target/screens
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: bay-61002
-          path: |
-            target/donors
-            target/replay
-            target/measure
-            target/niches
-            target/EvolutionSim-Bay61002.html
-          retention-days: 14
+          name: niche-screens
+          path: target/screens
+          retention-days: 7

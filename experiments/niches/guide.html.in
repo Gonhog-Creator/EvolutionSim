@@ -17,8 +17,9 @@ h1,h2,h3,p{margin:0}h1,h2,.big{font:400 clamp(36px,4.2vw,58px)/1.04 Georgia,seri
 h2{font-size:clamp(29px,3vw,38px);letter-spacing:-.03em;max-width:22ch}h3{font-size:17px;line-height:1.32;font-weight:500}
 header p,.sub{margin-top:10px;color:var(--muted);font-size:15px;max-width:49ch}
 button,select{font:inherit;color:var(--ink);background:none;border:1px solid var(--line);border-radius:7px;cursor:pointer;padding:10px 14px;font-size:14px;line-height:1.3;min-height:42px}
-button:disabled{opacity:.37;cursor:default}button:enabled:hover,select:hover{background:#21424b}
+button:disabled{opacity:.37;cursor:default}button:where(:enabled):hover,select:hover{background:#21424b}
 :focus-visible{outline:3px solid var(--a);outline-offset:3px}
+button[aria-pressed=true]:hover,.scrub button:hover{box-shadow:inset 0 0 0 2px #071d235c}
 button[aria-pressed=true]{color:#071d23;background:var(--paper);border-color:var(--paper);font-weight:600}
 nav{gap:2px;flex-wrap:wrap}
 nav button{border:none;color:var(--muted);padding:10px 12px;white-space:nowrap}
