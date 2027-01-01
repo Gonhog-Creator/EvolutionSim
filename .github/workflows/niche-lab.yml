@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        band: [rich, rich_layouts, fast]
+        band: [follow_19, follow_629]
     timeout-minutes: 100
     env:
       RUSTFLAGS: "-D warnings"
@@ -47,7 +47,7 @@ jobs:
           run-id: 53097025588
           github-token: ${{ github.token }}
           path: target/source
-      - name: Check replenishment in the same paired draws
+      - name: Follow the first family loss to an eight-hour horizon
         env:
           RAYON_NUM_THREADS: "1"
           NICHE_SOURCE: target/source/donors
@@ -55,9 +55,8 @@ jobs:
         run: |
           test -s "$NICHE_SOURCE/donors-252000.ron"
           case "$BAND" in
-            rich) method=rich_uniform ;;
-            rich_layouts) method=rich_layouts ;;
-            fast) method=fast_mixed ;;
+            follow_19) method=follow_lorilen_rare ;;
+            follow_629) method=follow_belene_rare ;;
           esac
           cargo test --locked --lib --all-features "forage_trial::niches::chamber::contest::$method" -- --exact --ignored --nocapture
           test -s "target/measure/$BAND.csv"
