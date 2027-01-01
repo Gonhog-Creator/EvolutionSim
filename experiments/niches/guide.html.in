@@ -110,7 +110,7 @@ select{background:#103039}.series button{font-family:ui-monospace,monospace;padd
 <h3 id="testDose"></h3><p class="sub" style="max-width:none" id="counterfactual"></p>
 <div class="choices" style="margin-top:13px" id="single" role="group" aria-label="Cost comparison dose"></div>
 </div>
-<div class="below"><div><h3>How to read the bars</h3><p>Zero is in the middle. Bars show the average change in reserve as a percentage of each animal’s nominal capacity. The number by the name counts the animals tested. Each animal swims for four seconds from eight starts per food.</p></div><div><h3>Six snapshots from one bay</h3><p>These 378 individuals share ancestry. A family name follows the parent that paid for a birth. Try the cell readings at minute 70. Belene took in more cell energy per animal-second, even though cells made up a smaller share of its diet.</p></div></div>
+<div class="below"><div><h3>How to read the bars</h3><p>Zero is in the middle. Bars show the average change in reserve as a percentage of each animal’s nominal capacity. The number by the name counts the animals tested. Each animal swims for four seconds from eight starts per food.</p></div><div><h3>Six snapshots from one bay</h3><p>These 378 individuals share ancestry. A family name follows the parent that paid for a birth. Try minute 60. Does the family that relies more heavily on cells also get more energy from them per animal-second? Switch between Cell share and Intake rate, then compare minute 70.</p></div></div>
 </section>
 <section role="tabpanel" aria-labelledby="recoveryTab" id="recovery" hidden>
 <div class="layout"><div class="charts">
@@ -141,7 +141,7 @@ const num=(v,p=2)=>(Math.abs(v)<.5*10**-p?0:v).toFixed(p).replace("-","−");
 const signed=(v,p=2)=>(v>=.5*10**-p?"+":"")+num(v,p);
 const pct=v=>signed(100*v,2)+"%";
 const put=(id,s)=>$(id).textContent=s;
-const state={actor:19,source:"cells",minute:70,basis:"share",dose:1.5,rare:19,mix:"mixed",draw:61103,band:"rich"};
+const state={actor:19,source:"cells",minute:60,basis:"share",dose:1.5,rare:19,mix:"mixed",draw:61103,band:"rich"};
 const title=s=>s[0].toUpperCase()+s.slice(1);
 let timer=null;
 const current=()=>data.clips[state.actor+state.source];
@@ -285,8 +285,18 @@ function families(){
   const at=state.minute,d=state.dose;
   const history=m=>actors.map(r=>data.wild.find(x=>x[0]===m&&x[1]===r));
   chart("wild",Array.from({length:71},(_,j)=>[50+j,...history(50+j).map(r=>r[2])]),at,"Living members of each family, minutes 50 to 120",10);
-  $("wildNote").innerHTML='<span class="eyebrow">Minute '+at+' · Original bay</span>'+history(at).map(([_,r,n,c,p,o,time])=>'<div class="row"><b class="'+(r===19?"one":"two")+'">'+names[r]+'</b><span>'+n+' alive · '+(state.basis==="rate"?num(60*c/time,3)+" per sec":(c+p+o?num(100*c/(c+p+o),0)+'% from cells':'no intake'))+'</span></div>').join("");
-  put("basisNote",state.basis==="share"?"Of all energy absorbed in the last minute, how much came from individual cells? Try switching to intake rate.":"Cell energy divided by total animal-seconds in the preceding minute. Animals that died count for the time they lived.");
+  const share=state.basis==="share";
+  const readings=history(at).map(([_,root,n,c,p,o,time])=>{
+    const divisor=share?c+p+o:time/60;
+    return {root,n,value:divisor?c/divisor:null};
+  });
+  $("wildNote").innerHTML='<span class="eyebrow">Minute '+at+' · Original bay</span>'+readings.map(({root,n,value})=>{
+    const label=value===null?(share?"no intake":"no animals observed"):share?num(100*value,0)+"% from cells":num(value,3)+" per sec";
+    return '<div class="row"><b class="'+(root===19?"one":"two")+'">'+names[root]+'</b><span>'+n+' alive · '+label+'</span></div>';
+  }).join("");
+  const [left,right]=readings.map(r=>r.value);
+  const higher=left===null||right===null?"No comparison available.":left===right?"Both families are tied.":names[left>right?19:629]+(share?" relied more on individual cells.":" absorbed more cell energy per animal-second.");
+  put("basisNote",higher+" "+(share?"Cell share is the fraction of all energy absorbed in the last minute that came from cells.":"Intake rate counts the time each animal lived in the preceding minute, even if it died."));
   const rows=m=>food.flatMap(s=>actors.map(r=>data.meals.find(x=>x[0]===m&&x[1]===r&&x[2]==="free"&&x[3]===d&&x[4]===s)));
   const pass=m=>{const [a,b,c,e]=rows(m).map(x=>x[5]);return a>b&&e>c&&Math.min(a,e)>0};
   const trials=rows(at),scale=Math.max(.005,...data.meals.filter(x=>x[2]==="free"&&x[3]===d).map(x=>Math.abs(x[5])));

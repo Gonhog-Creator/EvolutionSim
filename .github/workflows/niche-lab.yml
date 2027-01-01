@@ -16,7 +16,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
       - name: Install browser test driver
         run: python3 -m pip install 'playwright==1.55.0'
       - name: Reconstruct the guide from committed measurements
@@ -26,16 +25,7 @@ jobs:
           git diff --exit-code -- experiments/niches/comparison.svg
           python3 scripts/niche_guide.py
           sha256sum target/EvolutionSim-Bay61002.html
-      - name: Verify the original low-contrast failure is caught
-        run: |
-          git show HEAD^:experiments/niches/guide.html.in > target/before.in
-          cp experiments/niches/guide.html.in target/current.in
-          cp target/before.in experiments/niches/guide.html.in
-          python3 scripts/niche_guide.py --output target/before.html
-          cp target/current.in experiments/niches/guide.html.in
-          if python3 scripts/niche_smoke.py target/before.html > target/regression.log 2>&1; then exit 1; fi
-          grep 'RuntimeError: Low contrast' target/regression.log
-      - name: Test controls, replay and layout offline
+      - name: Check label contrast, keyboard focus, readings and replay
         run: python3 scripts/niche_smoke.py target/EvolutionSim-Bay61002.html --screens target/screens
       - uses: actions/upload-artifact@v4
         if: always()

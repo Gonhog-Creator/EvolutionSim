@@ -71,10 +71,19 @@ def exercise(browser, file, size, path):
     page.locator("#biteTab").press("ArrowRight")
     page.wait_for_selector("#families", state="visible")
     check(page, errors, path, f"{w}-families")
-    page.locator("#basis button").nth(1).click()
-    if "per sec" not in page.locator("#wildNote").inner_text():
-        raise RuntimeError("Cell rates missing")
-    check(page, errors, None, f"{w}-rates")
+    # At minute 60 the two readings disagree. At 70 Belene leads on both.
+    for minute, share_winner, shares, rates in [
+            (60, "Lorilen", ("41%", "30%"), ("0.193", "0.355")),
+            (70, "Belene", ("52%", "59%"), ("0.341", "0.627"))]:
+        page.locator("#minute").get_by_role("button", name=str(minute), exact=True).click()
+        for index, values, winner in [(0, shares, share_winner), (1, rates, "Belene")]:
+            page.locator("#basis button").nth(index).click()
+            rows = page.locator("#wildNote .row").all_inner_texts()
+            if len(rows) != 2 or any(value not in row for value, row in zip(values, rows)):
+                raise RuntimeError(f"Incorrect readings for minute {minute}: {rows}")
+            if not page.locator("#basisNote").inner_text().startswith(winner):
+                raise RuntimeError(f"Contradictory explanation for minute {minute}")
+            check(page, errors, None, f"{w}-basis-{minute}-{index}")
     page.click("#contrast")
     if "Minute 100" not in page.locator("#wildNote").text_content():
         raise RuntimeError("Jump to the observed crossover failed")
