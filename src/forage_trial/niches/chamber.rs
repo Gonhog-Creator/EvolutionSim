@@ -11,6 +11,7 @@ use std::io::{BufWriter, Write};
 
 mod camera;
 mod contest;
+mod metabolism;
 
 const N: usize = 15;
 const SIDE: f32 = N as f32 * 20.0;

@@ -42,3 +42,11 @@ Added before seeing any chamber results, after reviewing the original within-min
 - **Alternating.** Fill the entire tank with one form and replace it with the other after 15 seconds. Repeat.
 
 Balance which side or pulse goes first by draw parity. Use the same ≥4/6 screen for a follow-up lead. Report how often the two groups persist even when they fail the stricter recovery test. A higher count here might reflect reduced chance of extinction, shared access, or asymmetric growth. Compare against steady mixed and pure stocks before proposing any new ecological rule.
+
+## Addendum · Change one simulated cost
+
+Exploratory. Chosen **after** inspecting the census traits and the four example clips. The two roots have markedly different encoded metabolic rates. This single value affects both the filtering ceiling and upkeep in the desktop code. It does not multiply the direct cell bite rate in these energy rules.
+
+Use each of the same 378 donor bodies and controllers as its own control. Change just the metabolic byte to 68 or 215, which decode to 1.70 and about 4.29, close to the two pooled means. Keep both values for every individual. Reapply all eight free starting poses on cells and plankton at the three original doses. Compute high minus low four-second net energy after averaging the starts. Report counts helped and harmed at each dose and whether the **same** animal does better at the lower setting on cells and the higher one on plankton. Count mean differences within ±0.0001 energy as unresolved. Require a positive net return from each winning setting separately to call both profitable.
+
+This artificial intervention measures a cost in the game, including any change of decisions as reserve diverges. It cannot show that either family evolved its value because of this trade-off. Do not use it to change the primary decision or to prescribe a preferred outcome.

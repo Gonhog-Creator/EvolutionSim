@@ -54,18 +54,18 @@ jobs:
           run-id: 53097025588
           github-token: ${{ github.token }}
           path: target/source
-      - name: Compare banks, stripes and alternation at equal supply
+      - name: Measure paired digital uptake and upkeep at both parameter settings
         env:
           NICHE_SOURCE: target/source/donors
           RAYON_NUM_THREADS: "1"
         run: |
           set -eu
           test -s "$NICHE_SOURCE/donors-252000.ron"
-          cargo test --locked --lib --all-features forage_trial::niches::chamber::contest::arrangements -- --exact --ignored --nocapture
-          test -s target/measure/layouts.csv
+          cargo test --locked --lib --all-features forage_trial::niches::chamber::metabolism::paired_cost -- --exact --ignored --nocapture
+          test -s target/measure/intervention.csv
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: niche-layouts
+          name: niche-metabolism
           path: target/measure/
           retention-days: 14
