@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 532" role="img" aria-labelledby="title desc" font-family="system-ui,sans-serif">
+<title id="title">Who earned more reserve in four seconds?</title>
+<desc id="desc">In the standard ration Lorilen led on both foods in all six snapshots. At a high ration Belene led on both in the first three and Lorilen in the next two. Only at minute 100 did the predicted split appear.</desc>
+<rect width="1100" height="532" rx="14" fill="#0a2027"/>
+<text x="34" y="46" font-size="29" text-anchor="start" fill="#f3f4e8" font-weight="600">Which family earned more reserve?</text>
+<text x="34" y="79" font-size="17" text-anchor="start" fill="#b5cfd0" font-weight="400">Lorilen minus Belene, in percentage points of nominal capacity after four seconds</text>
+<circle cx="802" cy="41" r="6" fill="#ffbf7c"/>
+<text x="819" y="47" font-size="18" text-anchor="start" fill="#f3f4e8" font-weight="400">Cells</text>
+<path d="M914 34l7 7 -7 7 -7 -7Z" fill="#6be1d1"/>
+<text x="931" y="47" font-size="18" text-anchor="start" fill="#f3f4e8" font-weight="400">Plankton</text>
+<path d="M34 101L1066 101" stroke="#35515a" stroke-width="1"/>
+<text x="34" y="170" font-size="15" text-anchor="start" fill="#b5cfd0" font-weight="400">Minute</text>
+<text x="67" y="211" font-size="17" text-anchor="middle" fill="#f3f4e8" font-weight="600">50</text>
+<text x="67" y="253" font-size="17" text-anchor="middle" fill="#f3f4e8" font-weight="600">60</text>
+<text x="67" y="295" font-size="17" text-anchor="middle" fill="#f3f4e8" font-weight="600">70</text>
+<text x="67" y="337" font-size="17" text-anchor="middle" fill="#f3f4e8" font-weight="600">80</text>
+<text x="67" y="379" font-size="17" text-anchor="middle" fill="#f3f4e8" font-weight="600">90</text>
+<text x="67" y="421" font-size="17" text-anchor="middle" fill="#f3f4e8" font-weight="600">100</text>
+<text x="126" y="136" font-size="21" text-anchor="start" fill="#f3f4e8" font-weight="600">1.5 energy per tile</text>
+<text x="126" y="170" font-size="15" text-anchor="start" fill="#b5cfd0" font-weight="400">Belene leads</text>
+<text x="310" y="170" font-size="15" text-anchor="start" fill="#b5cfd0" font-weight="400">Lorilen leads</text>
+<path d="M126 205L546 205" stroke="#254047" stroke-width="1"/>
+<path d="M126 247L546 247" stroke="#254047" stroke-width="1"/>
+<path d="M126 289L546 289" stroke="#254047" stroke-width="1"/>
+<path d="M126 331L546 331" stroke="#254047" stroke-width="1"/>
+<path d="M126 373L546 373" stroke="#254047" stroke-width="1"/>
+<path d="M126 415L546 415" stroke="#254047" stroke-width="1"/>
+<path d="M131 182L131 435" stroke="#27464d" stroke-width="1"/>
+<text x="131" y="457" font-size="15" text-anchor="middle" fill="#b5cfd0" font-weight="400">−3</text>
+<path d="M278 182L278 435" stroke="#99b7b6" stroke-width="1"/>
+<text x="278" y="457" font-size="15" text-anchor="middle" fill="#b5cfd0" font-weight="400">0</text>
+<path d="M425 182L425 435" stroke="#27464d" stroke-width="1"/>
+<text x="425" y="457" font-size="15" text-anchor="middle" fill="#b5cfd0" font-weight="400">+3</text>
+<path d="M523 182L523 435" stroke="#27464d" stroke-width="1"/>
+<text x="523" y="457" font-size="15" text-anchor="middle" fill="#b5cfd0" font-weight="400">+5</text>
+<path d="M311.406 199L312.236 211" stroke="#b7cdd0" stroke-width="2"/>
+<circle cx="311.406" cy="199" r="6" fill="#ffbf7c"/>
+<path d="M312.236 204l7 7 -7 7 -7 -7Z" fill="#6be1d1"/>
+<path d="M332.973 241L318.123 253" stroke="#b7cdd0" stroke-width="2"/>
+<circle cx="332.973" cy="241" r="6" fill="#ffbf7c"/>
+<path d="M318.123 246l7 7 -7 7 -7 -7Z" fill="#6be1d1"/>
+<path d="M336.114 283L328.626 295" stroke="#b7cdd0" stroke-width="2"/>
+<circle cx="336.114" cy="283" r="6" fill="#ffbf7c"/>
+<path d="M328.626 288l7 7 -7 7 -7 -7Z" fill="#6be1d1"/>
+<path d="M383.724 325L353.2 337" stroke="#b7cdd0" stroke-width="2"/>
+<circle cx="383.724" cy="325" r="6" fill="#ffbf7c"/>
+<path d="M353.2 330l7 7 -7 7 -7 -7Z" fill="#6be1d1"/>
+<path d="M364.235 367L361.553 379" stroke="#b7cdd0" stroke-width="2"/>
+<circle cx="364.235" cy="367" r="6" fill="#ffbf7c"/>
+<path d="M361.553 372l7 7 -7 7 -7 -7Z" fill="#6be1d1"/>
+<path d="M357.727 409L320.003 421" stroke="#b7cdd0" stroke-width="2"/>
+<circle cx="357.727" cy="409" r="6" fill="#ffbf7c"/>
+<path d="M320.003 414l7 7 -7 7 -7 -7Z" fill="#6be1d1"/>
+<text x="614" y="136" font-size="21" text-anchor="start" fill="#f3f4e8" font-weight="600">6 energy per tile</text>
+<text x="614" y="170" font-size="15" text-anchor="start" fill="#b5cfd0" font-weight="400">Belene leads</text>
+<text x="798" y="170" font-size="15" text-anchor="start" fill="#b5cfd0" font-weight="400">Lorilen leads</text>
+<path d="M614 205L1034 205" stroke="#254047" stroke-width="1"/>
+<path d="M614 247L1034 247" stroke="#254047" stroke-width="1"/>
+<path d="M614 289L1034 289" stroke="#254047" stroke-width="1"/>
+<path d="M614 331L1034 331" stroke="#254047" stroke-width="1"/>
+<path d="M614 373L1034 373" stroke="#254047" stroke-width="1"/>
+<rect x="604" y="398" width="440" height="36" fill="#234748" rx="6"/>
+<path d="M614 415L1034 415" stroke="#254047" stroke-width="1"/>
+<path d="M619 182L619 435" stroke="#27464d" stroke-width="1"/>
+<text x="619" y="457" font-size="15" text-anchor="middle" fill="#b5cfd0" font-weight="400">−3</text>
+<path d="M766 182L766 435" stroke="#99b7b6" stroke-width="1"/>
+<text x="766" y="457" font-size="15" text-anchor="middle" fill="#b5cfd0" font-weight="400">0</text>
+<path d="M913 182L913 435" stroke="#27464d" stroke-width="1"/>
+<text x="913" y="457" font-size="15" text-anchor="middle" fill="#b5cfd0" font-weight="400">+3</text>
+<path d="M1011 182L1011 435" stroke="#27464d" stroke-width="1"/>
+<text x="1011" y="457" font-size="15" text-anchor="middle" fill="#b5cfd0" font-weight="400">+5</text>
+<path d="M674.419 199L681.211 211" stroke="#b7cdd0" stroke-width="2"/>
+<circle cx="674.419" cy="199" r="6" fill="#ffbf7c"/>
+<path d="M681.211 204l7 7 -7 7 -7 -7Z" fill="#6be1d1"/>
+<path d="M724.046 241L644.288 253" stroke="#b7cdd0" stroke-width="2"/>
+<circle cx="724.046" cy="241" r="6" fill="#ffbf7c"/>
+<path d="M644.288 246l7 7 -7 7 -7 -7Z" fill="#6be1d1"/>
+<path d="M758.668 283L735.881 295" stroke="#b7cdd0" stroke-width="2"/>
+<circle cx="758.668" cy="283" r="6" fill="#ffbf7c"/>
+<path d="M735.881 288l7 7 -7 7 -7 -7Z" fill="#6be1d1"/>
+<path d="M1015.47 325L789.067 337" stroke="#b7cdd0" stroke-width="2"/>
+<circle cx="1015.47" cy="325" r="6" fill="#ffbf7c"/>
+<path d="M789.067 330l7 7 -7 7 -7 -7Z" fill="#6be1d1"/>
+<path d="M905.62 367L814.159 379" stroke="#b7cdd0" stroke-width="2"/>
+<circle cx="905.62" cy="367" r="6" fill="#ffbf7c"/>
+<path d="M814.159 372l7 7 -7 7 -7 -7Z" fill="#6be1d1"/>
+<path d="M901.136 409L702.12 421" stroke="#b7cdd0" stroke-width="2"/>
+<circle cx="901.136" cy="409" r="6" fill="#ffbf7c"/>
+<path d="M702.12 414l7 7 -7 7 -7 -7Z" fill="#6be1d1"/>
+<text x="34" y="504" font-size="19" text-anchor="start" fill="#f3f4e8" font-weight="400">Only minute 100 at the higher ration produced a different winner on each food.</text>
+</svg>

@@ -4,6 +4,8 @@
 
 **Design target.** A player can explain why two descendants of the same colony make a living in different places. An experiment can show whether their differences are inherited and useful. Every proposed equation below is a candidate for the **simulated world**. Retain the current build as a control. Introduce one mechanism per trial and keep an experiment off by default until it earns a place.
 
+**FEED-2 update.** The [single-parameter trials](../../experiments/niches/results.md#change-one-setting-keep-the-same-animal) separate the cost of higher metabolism from the rest of an inherited body. Test [where food stops reaching the mouth](niches.md#next-ecology-experiment) before changing supply, adding chemistry or introducing new feeding traits.
+
 ## One clock and one explicit conversion table
 
 **CLOCK-1.** At 60 Hz [the stroke](../../src/jointed.rs) uses two steps of [1/120 s](../../experiments/ocean/swimmer.rs). [Settings](../../src/ui/settings.rs) can set 10–120 fixed updates/s. In an uninterrupted second the nominal stroke integrates 0.5 s at 30 Hz and 2 s at 120 Hz, while other systems use elapsed time. Check age, work, buoyancy, pressure, injury, neural recurrence, mutation opportunities and the water schedules. First reproduce in a still tank with one fixed brain and the same input sequence. Preserve the failing save.

@@ -22,6 +22,8 @@ use std::time::Instant;
 
 const HZ: u64 = 60;
 
+mod niches;
+
 #[derive(Resource, Clone)]
 struct Run {
     seed: u64,
@@ -676,6 +678,7 @@ fn measure() {
         );
     }
     let mut census = Census::default();
+    let archive = std::env::var_os("LAB_ARCHIVE").map(std::path::PathBuf::from);
     let mut window_start = Instant::now();
     for tick in 1..=run.end {
         if tick > run.warm {
@@ -701,6 +704,12 @@ fn measure() {
         census.step(world, &run, tick);
         if tick == run.warm || tick == run.end || census.window.ticks == 60 * HZ {
             census.flush(world, &run, tick, window_start.elapsed().as_micros());
+            if let Some(folder) = &archive
+                && tick >= run.warm
+                && tick.is_multiple_of(600 * HZ)
+            {
+                niches::record(world, folder, tick);
+            }
             window_start = Instant::now();
         }
     }
